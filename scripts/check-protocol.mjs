@@ -1,5 +1,6 @@
 // The protocol's schema source holds together, and the generated TypeScript is what it gives.
 import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { generate, generatedFile, sourceFile } from '../packages/protocol/build.mjs';
 
 const problems = [];
@@ -49,6 +50,16 @@ try {
   onDisk = readFileSync(generatedFile, 'utf8').replaceAll('\r\n', '\n');
 } catch {}
 if (generated && onDisk !== generated) problems.push('packages/protocol/src/generated.ts is stale: run "npm run build:protocol"');
+
+// The generated file has to be TypeScript that reads: Node loads it, taking the types off
+if (!problems.length) {
+  try {
+    const loaded = await import(pathToFileURL(generatedFile).href);
+    if (loaded.PROTOCOL !== protocol.protocol) problems.push('the generated file gives another protocol version than the schema');
+  } catch (error) {
+    problems.push(`packages/protocol/src/generated.ts does not load: ${String(error.message).split('\n')[0]}`);
+  }
+}
 
 if (problems.length) {
   console.log(`FAIL protocol: ${problems.join('; ')}`);

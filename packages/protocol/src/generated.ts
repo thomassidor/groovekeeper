@@ -134,7 +134,7 @@ export interface Track {
   id: TrackId;
   kind: "audio" | "bus" | "return" | "master";
   name: Name;
-  colour: string | null;
+  colour: Colour;
   /** "Leave as is": commands from the agent or MCP that touch this track fail with LOCKED. */
   locked: boolean;
   volumeDb: Db;
@@ -236,6 +236,25 @@ export interface LogEntry {
 /** What every command that changes the project answers with. */
 export interface Changed {
   revision: Revision;
+}
+
+/** A place on the timeline, in one unit that is named. Beats are quarter notes from the start. Bars and the beats inside them count from 1 and follow the time signature. */
+export type Position = {
+  beats: number;
+} | {
+  seconds: number;
+} | {
+  bar: number;
+  /** 1 if left out. May have a fraction. */
+  beat?: number;
+};
+
+export type Colour = string | null;
+
+/** A clip and the track it is on. */
+export interface ClipOnTrack {
+  trackId: TrackId;
+  clip: Clip;
 }
 
 export type ErrorCode = "INVALID" | "NOT_FOUND" | "LOCKED" | "CONFLICT" | "NO_PROJECT" | "EXISTS" | "IO" | "UNSUPPORTED" | "NOT_YET" | "NOTHING_TO_UNDO" | "INTERNAL";
@@ -395,6 +414,223 @@ export interface Commands {
       canRedo: boolean;
     };
   };
+  /** Copies an audio file into the project. The copy is never changed. */
+  "asset.import": {
+    params: {
+      meta: Meta;
+      /** The file to copy, as an absolute path. */
+      path: string;
+      name?: Name;
+      id?: AssetId;
+    };
+    result: {
+      revision: Revision;
+      asset: Asset;
+    };
+  };
+  /** The audio files of the project. */
+  "asset.list": {
+    params: {
+      meta: Meta;
+    };
+    result: {
+      assets: Array<Asset>;
+    };
+  };
+  /** Adds a track. The master is always there and always last. */
+  "track.create": {
+    params: {
+      meta: Meta;
+      kind: "audio" | "bus" | "return";
+      name: Name;
+      colour?: Colour;
+      partId?: PartId | null;
+      /** Its place among the tracks, from 0. At the end, before the master, if left out. */
+      index?: number;
+      id?: TrackId;
+    };
+    result: {
+      revision: Revision;
+      track: Track;
+    };
+  };
+  /** Changes a track's name, colour, part or place. */
+  "track.update": {
+    params: {
+      meta: Meta;
+      trackId: TrackId;
+      name?: Name;
+      colour?: Colour;
+      partId?: PartId | null;
+      index?: number;
+    };
+    result: Changed;
+  };
+  /** Removes a track with its clips. Tracks that played into it play into the master, and sends to it are removed. */
+  "track.delete": {
+    params: {
+      meta: Meta;
+      trackId: TrackId;
+    };
+    result: Changed;
+  };
+  /** Sets a track's volume. */
+  "track.setVolume": {
+    params: {
+      meta: Meta;
+      trackId: TrackId;
+      volumeDb: Db;
+    };
+    result: Changed;
+  };
+  /** Sets a track's pan. */
+  "track.setPan": {
+    params: {
+      meta: Meta;
+      trackId: TrackId;
+      pan: Pan;
+    };
+    result: Changed;
+  };
+  /** Mutes a track or lets it sound again. */
+  "track.setMute": {
+    params: {
+      meta: Meta;
+      trackId: TrackId;
+      mute: boolean;
+    };
+    result: Changed;
+  };
+  /** Solos a track or ends its solo. */
+  "track.setSolo": {
+    params: {
+      meta: Meta;
+      trackId: TrackId;
+      solo: boolean;
+    };
+    result: Changed;
+  };
+  /** Marks a track "leave as is", or lifts that. Only the user decides this. */
+  "track.setLocked": {
+    params: {
+      meta: Meta;
+      trackId: TrackId;
+      locked: boolean;
+    };
+    result: Changed;
+  };
+  /** Sets where a track plays into: a bus, or the master. */
+  "track.routeTo": {
+    params: {
+      meta: Meta;
+      trackId: TrackId;
+      /** A bus. null: the master. */
+      outputTrackId: TrackId | null;
+    };
+    result: Changed;
+  };
+  /** Sets how much of a track goes to a return track, or removes that send. */
+  "track.setSend": {
+    params: {
+      meta: Meta;
+      trackId: TrackId;
+      toTrackId: TrackId;
+      /** null removes the send. */
+      levelDb: Db | null;
+    };
+    result: Changed;
+  };
+  /** Puts a stretch of an audio file on an audio track. */
+  "clip.add": {
+    params: {
+      meta: Meta;
+      trackId: TrackId;
+      assetId: AssetId;
+      at: Position;
+      /** Where in the file the clip begins. 0 if left out. */
+      offsetSeconds?: number;
+      /** How much of the file it plays. To the file's end if left out. */
+      lengthSeconds?: number;
+      gainDb?: number;
+      id?: ClipId;
+    };
+    result: {
+      revision: Revision;
+      clip: Clip;
+    };
+  };
+  /** Moves a clip in time, to another audio track, or both. */
+  "clip.move": {
+    params: {
+      meta: Meta;
+      clipId: ClipId;
+      at?: Position;
+      trackId?: TrackId;
+    };
+    result: Changed;
+  };
+  /** Moves a clip's start, its end, or both. The audio stays where it is on the timeline. */
+  "clip.trim": {
+    params: {
+      meta: Meta;
+      clipId: ClipId;
+      start?: Position;
+      end?: Position;
+    };
+    result: {
+      revision: Revision;
+      clip: Clip;
+    };
+  };
+  /** Cuts a clip in two at a place inside it. */
+  "clip.split": {
+    params: {
+      meta: Meta;
+      clipId: ClipId;
+      at: Position;
+      newId?: ClipId;
+    };
+    result: {
+      revision: Revision;
+      /** The part before the cut, which keeps the id, and the part after it. */
+      clips: Array<Clip>;
+    };
+  };
+  /** Removes a clip. Its audio file stays in the project. */
+  "clip.delete": {
+    params: {
+      meta: Meta;
+      clipId: ClipId;
+    };
+    result: Changed;
+  };
+  /** Sets a clip's gain. */
+  "clip.setGain": {
+    params: {
+      meta: Meta;
+      clipId: ClipId;
+      gainDb: number;
+    };
+    result: Changed;
+  };
+  /** Sets a clip's fade in, its fade out, or both. */
+  "clip.setFades": {
+    params: {
+      meta: Meta;
+      clipId: ClipId;
+      fadeInSeconds?: number;
+      fadeOutSeconds?: number;
+    };
+    result: Changed;
+  };
+  /** Where a clip is. */
+  "clip.find": {
+    params: {
+      meta: Meta;
+      clipId: ClipId;
+    };
+    result: ClipOnTrack;
+  };
 }
 
 /** Whether a command changes the project. */
@@ -411,6 +647,26 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "history.checkpoint": { changes: true },
   "history.restore": { changes: true },
   "history.list": { changes: false },
+  "asset.import": { changes: true },
+  "asset.list": { changes: false },
+  "track.create": { changes: true },
+  "track.update": { changes: true },
+  "track.delete": { changes: true },
+  "track.setVolume": { changes: true },
+  "track.setPan": { changes: true },
+  "track.setMute": { changes: true },
+  "track.setSolo": { changes: true },
+  "track.setLocked": { changes: true },
+  "track.routeTo": { changes: true },
+  "track.setSend": { changes: true },
+  "clip.add": { changes: true },
+  "clip.move": { changes: true },
+  "clip.trim": { changes: true },
+  "clip.split": { changes: true },
+  "clip.delete": { changes: true },
+  "clip.setGain": { changes: true },
+  "clip.setFades": { changes: true },
+  "clip.find": { changes: false },
 };
 
 /** What the engine tells its clients without being asked. */

@@ -39,8 +39,17 @@ struct Outcome
     nlohmann::json patch;       // with `changed`: turns the full project at fromRevision into the one at revision
 };
 
+/// What an audio file holds, as far as the project needs to know.
+struct AudioFileInfo
+{
+    double sampleRate = 0, lengthSeconds = 0;
+    int channels = 0;
+};
+
 struct ProjectOptions
 {
+    /// Looks into an audio file. Throws CommandError when it is not audio the engine reads. Without it, nothing can be imported.
+    std::function<AudioFileInfo (const std::filesystem::path&)> probeAudio;
     /// project.json is written again after this many changes, and when the project closes.
     int snapshotEvery = 64;
     /// For tests: the ids to hand out, in order, instead of random ones.

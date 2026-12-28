@@ -1,0 +1,614 @@
+// Every command that changes a project: a valid case, an invalid one, a locked track, a conflict, and undo
+// (SPEC section 16). Then what each group of commands does in detail.
+#include "project_commands.h"
+#include "project_fixture.h"
+
+#include <catch2/catch_approx.hpp>
+
+#include <set>
+
+using namespace gkt;
+using Catch::Approx;
+
+namespace
+{
+    // Ids the tests choose themselves, so the cases below can name them
+    const std::string A = "ast_aaaaaaaaaaaa", M = "ast_mmmmmmmmmmmm", T1 = "trk_111111111111", T2 = "trk_222222222222",
+                      B1 = "trk_bbbbbbbbbbbb", R1 = "trk_rrrrrrrrrrrr", C1 = "clp_111111111111", C2 = "clp_222222222222";
+
+    // A small project: a 12.5 second stereo file and a 3 second mono one; two audio tracks, a bus and a return.
+    // On the first track one clip, from 4 to 8 seconds (beat 8 to 16 at 120 bpm), which starts 1 second into its file.
+    struct Song
+    {
+        Song() : host (schemas, withProbe())
+        {
+            run ("project.create", { { "folder", text (scratch.path / "song") }, { "name", "Song" } });
+            run ("asset.import", { { "path", text (pretendAudio (scratch.path / "in" / "bass take.wav", 12.5)) }, { "id", A } });
+            run ("asset.import", { { "path", text (pretendAudio (scratch.path / "in" / "shaker.wav", 3.0, 1, 44100)) }, { "id", M } });
+            run ("track.create", { { "kind", "audio" }, { "name", "Bass" }, { "id", T1 } });
+            run ("track.create", { { "kind", "audio" }, { "name", "Shaker" }, { "id", T2 } });
+            run ("track.create", { { "kind", "bus" }, { "name", "Rhythm" }, { "id", B1 } });
+            run ("track.create", { { "kind", "return" }, { "name", "Room" }, { "id", R1 } });
+            run ("clip.add", { { "trackId", T1 }, { "assetId", A }, { "at", { { "beats", 8 } } }, { "offsetSeconds", 1 }, { "lengthSeconds", 4 }, { "id", C1 } });
+            master = host.state()["tracks"].back()["id"].get<std::string>();
+        }
+
+        gk::Outcome run (const std::string& command, json params, const json& meta = user)
+        {
+            return host.execute (command, with (std::move (params), meta));
+        }
+
+        const json& track (const std::string& id) const
+        {
+            for (const auto& t : host.state()["tracks"])
+                if (t["id"] == id)
+                    return t;
+
+            FAIL ("no track " << id);
+            return host.state();
+        }
+
+        json clip (const std::string& id)
+        {
+            return run ("clip.find", { { "clipId", id } }).result["clip"];
+        }
+
+        long long revision() const { return host.state()["revision"].get<long long>(); }
+
+        gk::Schemas schemas;
+        Scratch scratch;
+        gk::ProjectHost host;
+        std::string master;
+    };
+
+    struct Case
+    {
+        std::string command;
+        json valid;
+        json invalid;
+        std::string invalidAt;
+        // The track to mark "leave as is" for the locked case. Empty: the command touches no track.
+        std::string locks;
+        // A change by the user that this command, based on the revision before it, conflicts with. Null: nothing can.
+        json conflictCommand, conflictParams;
+    };
+
+    std::vector<Case> cases (const Song& song)
+    {
+        const json volume = { { "trackId", T1 }, { "volumeDb", -3 } }, gain = { { "clipId", C1 }, { "gainDb", -2 } };
+        const auto file = text (song.scratch.path / "in" / "bass take.wav");
+
+        return {
+            { "project.setTempo", { { "bpm", 100 } }, json::object(), "", "", "project.setTempo", { { "bpm", 90 } } },
+            { "project.setKey", { { "key", { { "tonic", "C" }, { "mode", "major" } } } }, { { "key", { { "tonic", "H" }, { "mode", "major" } } } }, "/key", "", "project.setKey", { { "key", { { "tonic", "D" }, { "mode", "minor" } } } } },
+            { "project.setBrief", { { "brief", "Dry and close." } }, { { "brief", 5 } }, "/brief", "", "project.setBrief", { { "brief", "Wide." } } },
+            { "asset.import", { { "path", file } }, { { "path", "bass take.wav" } }, "/path", "", nullptr, nullptr },
+            { "track.create", { { "kind", "audio" }, { "name", "Keys" } }, { { "kind", "audio" }, { "name", "Keys" }, { "index", 99 } }, "/index", "", nullptr, nullptr },
+            { "track.update", { { "trackId", T1 }, { "name", "Bass DI" }, { "colour", "#3a7bd5" } }, { { "trackId", T1 } }, "", T1, "track.setVolume", volume },
+            { "track.delete", { { "trackId", T1 } }, { { "trackId", song.master } }, "/trackId", T1, "track.setVolume", volume },
+            { "track.setVolume", { { "trackId", T1 }, { "volumeDb", -6 } }, { { "trackId", T1 }, { "volumeDb", 50 } }, "/volumeDb", T1, "track.setVolume", volume },
+            { "track.setPan", { { "trackId", T1 }, { "pan", -0.5 } }, { { "trackId", T1 }, { "pan", 2 } }, "/pan", T1, "track.setVolume", volume },
+            { "track.setMute", { { "trackId", T1 }, { "mute", true } }, { { "trackId", T1 }, { "mute", "yes" } }, "/mute", T1, "track.setVolume", volume },
+            { "track.setSolo", { { "trackId", T1 }, { "solo", true } }, { { "trackId", song.master }, { "solo", true } }, "/trackId", T1, "track.setVolume", volume },
+            { "track.setLocked", { { "trackId", T2 }, { "locked", true } }, { { "trackId", "trk_000000000000" }, { "locked", true } }, "/trackId", T2, nullptr, nullptr },
+            { "track.routeTo", { { "trackId", T1 }, { "outputTrackId", B1 } }, { { "trackId", T1 }, { "outputTrackId", R1 } }, "/outputTrackId", T1, "track.setVolume", volume },
+            { "track.setSend", { { "trackId", T1 }, { "toTrackId", R1 }, { "levelDb", -12 } }, { { "trackId", T1 }, { "toTrackId", B1 }, { "levelDb", -12 } }, "/toTrackId", T1, "track.setVolume", volume },
+            { "clip.add", { { "trackId", T1 }, { "assetId", A }, { "at", { { "bar", 9 } } } }, { { "trackId", T1 }, { "assetId", A }, { "at", { { "bar", 9 } } }, { "lengthSeconds", 100 } }, "/lengthSeconds", T1, "track.setVolume", volume },
+            { "clip.move", { { "clipId", C1 }, { "at", { { "beats", 32 } } } }, { { "clipId", C1 } }, "", T1, "clip.setGain", gain },
+            { "clip.trim", { { "clipId", C1 }, { "end", { { "seconds", 6 } } } }, { { "clipId", C1 }, { "start", { { "seconds", 2 } } } }, "/start", T1, "clip.setGain", gain },
+            { "clip.split", { { "clipId", C1 }, { "at", { { "seconds", 5 } } } }, { { "clipId", C1 }, { "at", { { "seconds", 9 } } } }, "/at", T1, "clip.setGain", gain },
+            { "clip.delete", { { "clipId", C1 } }, { { "clipId", "clp_000000000000" } }, "/clipId", T1, "clip.setGain", gain },
+            { "clip.setGain", { { "clipId", C1 }, { "gainDb", -3 } }, { { "clipId", C1 }, { "gainDb", 99 } }, "/gainDb", T1, "clip.setGain", gain },
+            { "clip.setFades", { { "clipId", C1 }, { "fadeInSeconds", 0.5 }, { "fadeOutSeconds", 1 } }, { { "clipId", C1 }, { "fadeInSeconds", 100 } }, "/fadeInSeconds", T1, "clip.setGain", gain },
+        };
+    }
+}
+
+TEST_CASE ("every command that changes a project has a valid, an invalid, a locked, a conflict and an undo case")
+{
+    // The table covers every such command the protocol has: a new command without cases fails here
+    {
+        Song song;
+        std::set<std::string> covered, expected;
+
+        for (const auto& c : cases (song))
+            covered.insert (c.command);
+
+        for (const auto& name : song.schemas.commands())
+            if (song.schemas.changesProject (name) && name != "project.create" && name != "batch.apply" && name.rfind ("history.", 0) != 0)
+                expected.insert (name);
+
+        REQUIRE (covered == expected);
+    }
+
+    const auto count = [] { Song song; return cases (song).size(); }();
+
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        Song naming;
+        const auto command = cases (naming)[i].command;
+
+        DYNAMIC_SECTION (command << ": valid, then undone")
+        {
+            Song song;
+            const auto c = cases (song)[i];
+            const auto before = song.host.state();
+            const auto outcome = song.run (c.command, c.valid);
+            CHECK (outcome.changed);
+            CHECK (outcome.revision == before["revision"].get<long long>() + 1);
+            CHECK (body (song.host.state()) != body (before));
+            const auto problem = song.schemas.checkResult (c.command, outcome.result);
+            INFO ((problem ? problem->at + " " + problem->message : std::string()) << "\n" << outcome.result.dump());
+            CHECK_FALSE (problem.has_value());
+            json copy = before;
+            CHECK (copy.patch (outcome.patch) == song.host.state());
+
+            song.run ("history.undo", json::object());
+            CHECK (body (song.host.state()) == body (before));
+            song.run ("history.redo", json::object());
+            CHECK (body (song.host.state()) == body (json (before).patch (outcome.patch)));
+        }
+
+        DYNAMIC_SECTION (command << ": invalid")
+        {
+            Song song;
+            const auto c = cases (song)[i];
+            const auto before = song.host.state();
+            const auto error = refusal ([&] { song.run (c.command, c.invalid); });
+            INFO (error.code << ": " << error.message << " " << error.data.dump());
+            CHECK ((error.code == "INVALID" || error.code == "NOT_FOUND"));
+            CHECK (error.data.value ("at", "?") == c.invalidAt);
+            CHECK_FALSE (error.message.empty());
+            CHECK (song.host.state() == before);
+        }
+
+        DYNAMIC_SECTION (command << ": locked")
+        {
+            Song song;
+            const auto c = cases (song)[i];
+
+            if (c.locks.empty())
+            {
+                // Touches no track: a lock elsewhere does not stop the agent
+                song.run ("track.setLocked", { { "trackId", T1 }, { "locked", true } });
+                CHECK_NOTHROW (song.run (c.command, c.valid, agent));
+            }
+            else
+            {
+                song.run ("track.setLocked", { { "trackId", c.locks }, { "locked", true } });
+                const auto before = song.host.state();
+
+                for (const auto* source : { "agent", "mcp" })
+                {
+                    const auto error = refusal ([&] { song.run (c.command, c.valid, { { "source", source } }); });
+                    INFO (source << ": " << error.code << ": " << error.message);
+                    CHECK (error.code == "LOCKED");
+                    CHECK (song.host.state() == before);
+                }
+
+                // The user's own hand is not held back by the lock
+                if (c.command != "track.setLocked")
+                    CHECK_NOTHROW (song.run (c.command, c.valid));
+            }
+        }
+
+        DYNAMIC_SECTION (command << ": conflict")
+        {
+            Song song;
+            const auto c = cases (song)[i];
+            const auto seen = song.revision();
+            json based = agent;
+            based["baseRevision"] = seen;
+
+            if (c.conflictCommand.is_null())
+            {
+                // Nothing this command builds on can change behind its back
+                song.run ("project.setBrief", { { "brief", "Something else changed." } });
+                song.run ("track.setVolume", { { "trackId", T1 }, { "volumeDb", -1 } });
+
+                if (c.command == "track.setLocked")
+                    CHECK_NOTHROW (song.run (c.command, c.valid, { { "source", "user" }, { "baseRevision", seen } }));
+                else
+                    CHECK_NOTHROW (song.run (c.command, c.valid, based));
+            }
+            else
+            {
+                song.run (c.conflictCommand.get<std::string>(), c.conflictParams);
+                const auto before = song.host.state();
+                const auto error = refusal ([&] { song.run (c.command, c.valid, based); });
+                INFO (error.code << ": " << error.message);
+                CHECK (error.code == "CONFLICT");
+                CHECK (error.data.contains ("current"));
+                CHECK (error.data["revision"] == before["revision"]);
+                CHECK (song.host.state() == before);
+
+                // Having seen the change, the same command goes through
+                based["baseRevision"] = song.revision();
+                CHECK_NOTHROW (song.run (c.command, c.valid, based));
+            }
+        }
+    }
+}
+
+TEST_CASE ("places on the timeline: beats, seconds, bars")
+{
+    json state = { { "tempoMap", json::array ({ { { "beat", 0 }, { "bpm", 120 } } }) }, { "timeSignature", { { "numerator", 4 }, { "denominator", 4 } } } };
+
+    SECTION ("one tempo, four four")
+    {
+        const gk::Timeline t (state);
+        CHECK (t.secondsAt (8) == Approx (4.0));
+        CHECK (t.beatsAt (4.0) == Approx (8.0));
+        CHECK (t.beatsOf ({ { "beats", 3.5 } }) == Approx (3.5));
+        CHECK (t.beatsOf ({ { "seconds", 1.5 } }) == Approx (3.0));
+        CHECK (t.beatsOf ({ { "bar", 1 } }) == Approx (0.0));
+        CHECK (t.beatsOf ({ { "bar", 3 } }) == Approx (8.0));
+        CHECK (t.beatsOf ({ { "bar", 3 }, { "beat", 2.5 } }) == Approx (9.5));
+        CHECK (t.place (9.5) == json ({ { "beats", 9.5 }, { "seconds", 4.75 }, { "bar", 3 }, { "beat", 2.5 } }));
+    }
+
+    SECTION ("six eight: a bar is three quarter notes, and its beats are eighths")
+    {
+        state["timeSignature"] = { { "numerator", 6 }, { "denominator", 8 } };
+        const gk::Timeline t (state);
+        CHECK (t.beatsOf ({ { "bar", 2 } }) == Approx (3.0));
+        CHECK (t.beatsOf ({ { "bar", 2 }, { "beat", 4 } }) == Approx (4.5));
+        CHECK (t.place (4.5)["bar"] == 2);
+        CHECK (t.place (4.5)["beat"].get<double>() == Approx (4.0));
+    }
+
+    SECTION ("a tempo that changes: 120 for 8 beats, then 60")
+    {
+        state["tempoMap"].push_back ({ { "beat", 8 }, { "bpm", 60 } });
+        const gk::Timeline t (state);
+        CHECK (t.secondsAt (8) == Approx (4.0));
+        CHECK (t.secondsAt (10) == Approx (6.0));
+        CHECK (t.beatsAt (6.0) == Approx (10.0));
+        CHECK (t.beatsAt (3.0) == Approx (6.0));
+
+        // There and back, at many places
+        for (double beats = 0; beats < 40; beats += 0.37)
+            CHECK (t.beatsAt (t.secondsAt (beats)) == Approx (beats).margin (1.0e-9));
+    }
+}
+
+TEST_CASE ("an imported file is copied into the project, kept as it is, and named so that nothing is overwritten")
+{
+    Song song;
+    const auto folder = song.host.folder();
+    const auto& first = song.host.state()["assets"][0];
+    CHECK (first == json ({ { "id", A }, { "file", "audio/bass take.wav" }, { "name", "bass take" }, { "sampleRate", 48000.0 }, { "channels", 2 }, { "lengthSeconds", 12.5 }, { "bytes", fs::file_size (folder / "audio" / "bass take.wav") } }));
+
+    // The copy can't be written to
+    {
+        std::ofstream attempt (folder / "audio" / "bass take.wav", std::ios::app);
+        CHECK_FALSE (attempt.good());
+    }
+
+    // The same name again, from another folder and in other letter case: a name of its own
+    const auto again = song.run ("asset.import", { { "path", text (pretendAudio (song.scratch.path / "other" / "Bass Take.WAV", 2.0)) }, { "name", "Bass, second day" } }).result["asset"];
+    CHECK (again["file"] == "audio/Bass Take 2.wav");
+    CHECK (again["name"] == "Bass, second day");
+    CHECK (again["lengthSeconds"] == 2.0);
+    CHECK (fs::exists (folder / "audio" / "Bass Take 2.wav"));
+    CHECK (song.run ("asset.list", json::object()).result["assets"].size() == 3);
+
+    SECTION ("a name with letters outside ASCII, and with characters a file name can't hold")
+    {
+        const auto odd = song.run ("asset.import", { { "path", text (pretendAudio (song.scratch.path / "in" / fs::path (u8"Bløde trommer 音.wav"), 1.0)) } }).result["asset"];
+        CHECK (odd["file"] == "audio/Bløde trommer 音.wav");
+        CHECK (fs::exists (folder / "audio" / fs::path (u8"Bløde trommer 音.wav")));
+        CHECK_FALSE (song.schemas.checkProject (song.host.state()).has_value());
+    }
+
+    SECTION ("what is not audio, or has too many channels, is refused and leaves no file behind")
+    {
+        const auto before = song.host.state();
+        std::ofstream (song.scratch.path / "in" / "notes.txt") << "not audio";
+        CHECK (refusal ([&] { song.run ("asset.import", { { "path", text (song.scratch.path / "in" / "notes.txt") } }); }).code == "UNSUPPORTED");
+        const auto surround = refusal ([&] { song.run ("asset.import", { { "path", text (pretendAudio (song.scratch.path / "in" / "surround.wav", 4.0, 6)) } }); });
+        CHECK (surround.code == "UNSUPPORTED");
+        CHECK (surround.data["options"] == json::array ({ 1, 2 }));
+        CHECK (refusal ([&] { song.run ("asset.import", { { "path", text (song.scratch.path / "in" / "missing.wav") } }); }).code == "NOT_FOUND");
+        CHECK (song.host.state() == before);
+        CHECK_FALSE (fs::exists (folder / "audio" / "notes.txt"));
+        CHECK_FALSE (fs::exists (folder / "audio" / "surround.wav"));
+    }
+
+    SECTION ("a batch that fails takes the files it copied away again")
+    {
+        const auto file = text (pretendAudio (song.scratch.path / "in" / "pad.wav", 5.0));
+        const auto error = refusal ([&] { song.run ("batch.apply", { { "commands", json::array ({ { { "command", "asset.import" }, { "params", { { "path", file } } } },
+                                                                                                  { { "command", "track.setVolume" }, { "params", { { "trackId", "trk_000000000000" }, { "volumeDb", 0 } } } } }) } }); });
+        CHECK (error.code == "NOT_FOUND");
+        CHECK_FALSE (fs::exists (folder / "audio" / "pad.wav"));
+
+        // And one that goes through keeps them
+        song.run ("batch.apply", { { "commands", json::array ({ { { "command", "asset.import" }, { "params", { { "path", file } } } } }) } });
+        CHECK (fs::exists (folder / "audio" / "pad.wav"));
+    }
+
+    SECTION ("an id that is taken is refused")
+    {
+        const auto error = refusal ([&] { song.run ("asset.import", { { "path", text (song.scratch.path / "in" / "shaker.wav") }, { "id", A } }); });
+        CHECK (error.code == "EXISTS");
+        CHECK (error.data["at"] == "/id");
+        CHECK_FALSE (fs::exists (folder / "audio" / "shaker 2.wav"));
+    }
+}
+
+TEST_CASE ("tracks: order, the master, routes and sends")
+{
+    Song song;
+    const auto names = [&]
+    {
+        std::vector<std::string> all;
+
+        for (const auto& t : song.host.state()["tracks"])
+            all.push_back (t["name"].get<std::string>());
+
+        return all;
+    };
+
+    CHECK (names() == std::vector<std::string> { "Bass", "Shaker", "Rhythm", "Room", "Master" });
+
+    SECTION ("a new track goes before the master, or where it is asked to")
+    {
+        song.run ("track.create", { { "kind", "audio" }, { "name", "Keys" } });
+        song.run ("track.create", { { "kind", "audio" }, { "name", "Intro" }, { "index", 0 } });
+        CHECK (names() == std::vector<std::string> { "Intro", "Bass", "Shaker", "Rhythm", "Room", "Keys", "Master" });
+
+        song.run ("track.update", { { "trackId", T2 }, { "index", 0 } });
+        CHECK (names() == std::vector<std::string> { "Shaker", "Intro", "Bass", "Rhythm", "Room", "Keys", "Master" });
+        song.run ("track.update", { { "trackId", T2 }, { "index", 5 } });
+        CHECK (names().back() == "Master");
+        CHECK (names()[5] == "Shaker");
+
+        const auto tooFar = refusal ([&] { song.run ("track.update", { { "trackId", T2 }, { "index", 6 } }); });
+        CHECK (tooFar.data["range"] == json ({ { "min", 0 }, { "max", 5 } }));
+        CHECK (refusal ([&] { song.run ("track.update", { { "trackId", song.master }, { "index", 0 } }); }).code == "INVALID");
+        CHECK (refusal ([&] { song.run ("track.create", { { "kind", "audio" }, { "name", "x" }, { "partId", "prt_000000000000" } }); }).code == "NOT_FOUND");
+    }
+
+    SECTION ("a track that is not there is answered with the tracks that are")
+    {
+        const auto error = refusal ([&] { song.run ("track.setVolume", { { "trackId", "trk_000000000000" }, { "volumeDb", 0 } }); });
+        CHECK (error.code == "NOT_FOUND");
+        CHECK (error.data["options"].size() == 5);
+        CHECK (error.data["options"][0] == json ({ { "id", T1 }, { "name", "Bass" }, { "kind", "audio" } }));
+    }
+
+    SECTION ("routes go to buses, never in a loop")
+    {
+        song.run ("track.create", { { "kind", "bus" }, { "name", "All drums" }, { "id", "trk_cccccccccccc" } });
+        song.run ("track.routeTo", { { "trackId", T1 }, { "outputTrackId", B1 } });
+        song.run ("track.routeTo", { { "trackId", B1 }, { "outputTrackId", "trk_cccccccccccc" } });
+        CHECK (song.track (T1)["outputTrackId"] == B1);
+
+        const auto loop = refusal ([&] { song.run ("track.routeTo", { { "trackId", "trk_cccccccccccc" }, { "outputTrackId", B1 } }); });
+        CHECK (loop.code == "INVALID");
+        CHECK (loop.message.find ("loop") != std::string::npos);
+        CHECK (refusal ([&] { song.run ("track.routeTo", { { "trackId", B1 }, { "outputTrackId", B1 } }); }).code == "INVALID");
+
+        const auto notBus = refusal ([&] { song.run ("track.routeTo", { { "trackId", T1 }, { "outputTrackId", T2 } }); });
+        CHECK (notBus.data["options"].size() == 2);
+        CHECK (refusal ([&] { song.run ("track.routeTo", { { "trackId", song.master }, { "outputTrackId", B1 } }); }).code == "INVALID");
+
+        song.run ("track.routeTo", { { "trackId", T1 }, { "outputTrackId", nullptr } });
+        CHECK (song.track (T1)["outputTrackId"].is_null());
+    }
+
+    SECTION ("a send is set, changed and removed")
+    {
+        song.run ("track.setSend", { { "trackId", T1 }, { "toTrackId", R1 }, { "levelDb", -12 } });
+        song.run ("track.setSend", { { "trackId", T1 }, { "toTrackId", R1 }, { "levelDb", -9 } });
+        CHECK (song.track (T1)["sends"] == json::array ({ { { "toTrackId", R1 }, { "levelDb", -9 } } }));
+        song.run ("track.setSend", { { "trackId", T1 }, { "toTrackId", R1 }, { "levelDb", nullptr } });
+        CHECK (song.track (T1)["sends"].empty());
+        CHECK (refusal ([&] { song.run ("track.setSend", { { "trackId", R1 }, { "toTrackId", R1 }, { "levelDb", 0 } }); }).data["at"] == "/trackId");
+    }
+
+    SECTION ("removing a bus or a return sets right what pointed at it")
+    {
+        song.run ("track.routeTo", { { "trackId", T1 }, { "outputTrackId", B1 } });
+        song.run ("track.setSend", { { "trackId", T1 }, { "toTrackId", R1 }, { "levelDb", -12 } });
+        song.run ("track.setSend", { { "trackId", T2 }, { "toTrackId", R1 }, { "levelDb", -20 } });
+        const auto before = song.host.state();
+
+        song.run ("track.delete", { { "trackId", B1 } });
+        CHECK (song.track (T1)["outputTrackId"].is_null());
+        song.run ("track.delete", { { "trackId", R1 } });
+        CHECK (song.track (T1)["sends"].empty());
+        CHECK (song.track (T2)["sends"].empty());
+        CHECK (names() == std::vector<std::string> { "Bass", "Shaker", "Master" });
+
+        song.run ("history.undo", json::object());
+        song.run ("history.undo", json::object());
+        CHECK (body (song.host.state()) == body (before));
+
+        // The agent may not remove a bus that a "leave as is" track plays into: that would change the track
+        song.run ("track.setLocked", { { "trackId", T1 }, { "locked", true } });
+        const auto locked = refusal ([&] { song.run ("track.delete", { { "trackId", B1 } }, agent); });
+        CHECK (locked.code == "LOCKED");
+        CHECK (locked.data["trackId"] == T1);
+        CHECK (refusal ([&] { song.run ("track.delete", { { "trackId", R1 } }, agent); }).code == "LOCKED");
+    }
+
+    SECTION ("the agent can neither lock nor unlock")
+    {
+        song.run ("track.setLocked", { { "trackId", T1 }, { "locked", true } });
+        CHECK (refusal ([&] { song.run ("track.setLocked", { { "trackId", T1 }, { "locked", false } }, agent); }).code == "LOCKED");
+        CHECK (refusal ([&] { song.run ("track.setLocked", { { "trackId", T2 }, { "locked", true } }, { { "source", "mcp" } }); }).code == "LOCKED");
+        CHECK (song.track (T1)["locked"] == true);
+        CHECK (song.track (T2)["locked"] == false);
+
+        // A batch from the agent with one command on a locked track: none of it applies
+        const auto before = song.host.state();
+        const auto error = refusal ([&] { song.run ("batch.apply", { { "commands", json::array ({ { { "command", "track.setVolume" }, { "params", { { "trackId", T2 }, { "volumeDb", -3 } } } },
+                                                                                                  { { "command", "clip.setGain" }, { "params", { { "clipId", C1 }, { "gainDb", -3 } } } } }) } }, agent); });
+        CHECK (error.code == "LOCKED");
+        CHECK (error.data["index"] == 1);
+        CHECK (song.host.state() == before);
+    }
+}
+
+TEST_CASE ("clips: add, move, trim, split, fades")
+{
+    Song song;
+    CHECK (song.clip (C1) == json ({ { "id", C1 }, { "assetId", A }, { "startBeats", 8.0 }, { "offsetSeconds", 1.0 }, { "lengthSeconds", 4.0 }, { "gainDb", 0.0 },
+                                     { "fadeInSeconds", 0.0 }, { "fadeOutSeconds", 0.0 }, { "stretch", nullptr } }));
+
+    SECTION ("a new clip plays to the end of its file unless told otherwise, and stays inside the file")
+    {
+        const auto whole = song.run ("clip.add", { { "trackId", T2 }, { "assetId", M }, { "at", { { "bar", 2 } } } }).result["clip"];
+        CHECK (whole["startBeats"] == 4.0);
+        CHECK (whole["lengthSeconds"] == 3.0);
+        const auto tail = song.run ("clip.add", { { "trackId", T2 }, { "assetId", M }, { "at", { { "seconds", 10 } } }, { "offsetSeconds", 2.25 } }).result["clip"];
+        CHECK (tail["lengthSeconds"] == Approx (0.75));
+        CHECK (tail["startBeats"] == Approx (20.0));
+
+        const auto tooLong = refusal ([&] { song.run ("clip.add", { { "trackId", T2 }, { "assetId", M }, { "at", { { "beats", 0 } } }, { "offsetSeconds", 1 }, { "lengthSeconds", 2.5 } }); });
+        CHECK (tooLong.data["at"] == "/lengthSeconds");
+        CHECK (tooLong.data["range"]["max"] == Approx (2.0));
+        CHECK (refusal ([&] { song.run ("clip.add", { { "trackId", T2 }, { "assetId", M }, { "at", { { "beats", 0 } } }, { "offsetSeconds", 3 } }); }).data["at"] == "/offsetSeconds");
+
+        const auto onBus = refusal ([&] { song.run ("clip.add", { { "trackId", B1 }, { "assetId", M }, { "at", { { "beats", 0 } } } }); });
+        CHECK (onBus.code == "INVALID");
+        CHECK (onBus.data["options"].size() == 2);
+        const auto noAsset = refusal ([&] { song.run ("clip.add", { { "trackId", T2 }, { "assetId", "ast_000000000000" }, { "at", { { "beats", 0 } } } }); });
+        CHECK (noAsset.code == "NOT_FOUND");
+        CHECK (noAsset.data["options"].size() == 2);
+
+        // Clips on a track are kept in the order they sound in
+        song.run ("clip.add", { { "trackId", T2 }, { "assetId", M }, { "at", { { "beats", 0 } } } });
+        std::vector<double> starts;
+
+        for (const auto& clip : song.track (T2)["clips"])
+            starts.push_back (clip["startBeats"].get<double>());
+
+        CHECK (starts == std::vector<double> { 0.0, 4.0, 20.0 });
+    }
+
+    SECTION ("a clip moves in time, to another track, or both")
+    {
+        song.run ("clip.move", { { "clipId", C1 }, { "at", { { "bar", 5 } } } });
+        CHECK (song.clip (C1)["startBeats"] == 16.0);
+        song.run ("clip.move", { { "clipId", C1 }, { "trackId", T2 }, { "at", { { "seconds", 1 } } } });
+        CHECK (song.track (T1)["clips"].empty());
+        CHECK (song.track (T2)["clips"][0]["id"] == C1);
+        CHECK (song.clip (C1)["startBeats"] == Approx (2.0));
+        CHECK (song.clip (C1)["offsetSeconds"] == 1.0);
+
+        CHECK (refusal ([&] { song.run ("clip.move", { { "clipId", C1 }, { "trackId", R1 } }); }).code == "INVALID");
+
+        // The agent may not move a clip onto a "leave as is" track, nor off one
+        song.run ("track.setLocked", { { "trackId", T1 }, { "locked", true } });
+        CHECK (refusal ([&] { song.run ("clip.move", { { "clipId", C1 }, { "trackId", T1 } }, agent); }).code == "LOCKED");
+        song.run ("clip.move", { { "clipId", C1 }, { "trackId", T1 } });
+        CHECK (refusal ([&] { song.run ("clip.move", { { "clipId", C1 }, { "trackId", T2 } }, agent); }).code == "LOCKED");
+    }
+
+    SECTION ("trimming moves the edges and leaves the audio where it is")
+    {
+        // The clip runs from 4 to 8 seconds and starts 1 second into a 12.5 second file:
+        // the file itself lies from 3 to 15.5 seconds on the timeline
+        auto trimmed = song.run ("clip.trim", { { "clipId", C1 }, { "start", { { "seconds", 5 } } } }).result["clip"];
+        CHECK (trimmed["startBeats"] == Approx (10.0));
+        CHECK (trimmed["offsetSeconds"] == Approx (2.0));
+        CHECK (trimmed["lengthSeconds"] == Approx (3.0));
+
+        trimmed = song.run ("clip.trim", { { "clipId", C1 }, { "start", { { "seconds", 3 } } }, { "end", { { "bar", 8 } } } }).result["clip"];
+        CHECK (trimmed["startBeats"] == Approx (6.0));
+        CHECK (trimmed["offsetSeconds"] == Approx (0.0));
+        CHECK (trimmed["lengthSeconds"] == Approx (11.0));   // bar 8 begins at 14 seconds
+
+        const auto early = refusal ([&] { song.run ("clip.trim", { { "clipId", C1 }, { "start", { { "seconds", 2.5 } } } }); });
+        CHECK (early.data["at"] == "/start");
+        CHECK (early.data["range"]["earliestStart"]["seconds"] == Approx (3.0));
+        CHECK (early.data["range"]["latestEnd"]["seconds"] == Approx (15.5));
+        CHECK (early.data["range"]["latestEnd"]["bar"] == 8);
+        CHECK (refusal ([&] { song.run ("clip.trim", { { "clipId", C1 }, { "end", { { "seconds", 16 } } } }); }).data["at"] == "/end");
+        CHECK (refusal ([&] { song.run ("clip.trim", { { "clipId", C1 }, { "end", { { "seconds", 3 } } } }); }).data["at"] == "/end");
+        CHECK (refusal ([&] { song.run ("clip.trim", { { "clipId", C1 } }); }).data["at"] == "");
+    }
+
+    SECTION ("fades fit inside the clip, and are shortened when the clip is")
+    {
+        song.run ("clip.setFades", { { "clipId", C1 }, { "fadeInSeconds", 1.5 }, { "fadeOutSeconds", 2.5 } });
+        CHECK (song.clip (C1)["fadeInSeconds"] == 1.5);
+        CHECK (song.clip (C1)["fadeOutSeconds"] == 2.5);
+
+        const auto tooLong = refusal ([&] { song.run ("clip.setFades", { { "clipId", C1 }, { "fadeInSeconds", 2 } }); });
+        CHECK (tooLong.data["at"] == "/fadeInSeconds");
+        CHECK (tooLong.data["range"]["max"] == Approx (1.5));   // 4 seconds, less the fade out of 2.5
+        CHECK (refusal ([&] { song.run ("clip.setFades", { { "clipId", C1 } }); }).data["at"] == "");
+
+        song.run ("clip.trim", { { "clipId", C1 }, { "end", { { "seconds", 6 } } } });
+        CHECK (song.clip (C1)["fadeInSeconds"] == 1.5);
+        CHECK (song.clip (C1)["fadeOutSeconds"] == Approx (0.5));
+    }
+
+    SECTION ("a split gives two clips that play exactly what the one did")
+    {
+        song.run ("clip.setFades", { { "clipId", C1 }, { "fadeInSeconds", 0.5 }, { "fadeOutSeconds", 0.25 } });
+        song.run ("clip.setGain", { { "clipId", C1 }, { "gainDb", -4 } });
+        const auto parts = song.run ("clip.split", { { "clipId", C1 }, { "at", { { "seconds", 5.5 } } }, { "newId", C2 } }).result["clips"];
+
+        CHECK (parts[0] == json ({ { "id", C1 }, { "assetId", A }, { "startBeats", 8.0 }, { "offsetSeconds", 1.0 }, { "lengthSeconds", 1.5 }, { "gainDb", -4 },
+                                   { "fadeInSeconds", 0.5 }, { "fadeOutSeconds", 0.0 }, { "stretch", nullptr } }));
+        CHECK (parts[1] == json ({ { "id", C2 }, { "assetId", A }, { "startBeats", 11.0 }, { "offsetSeconds", 2.5 }, { "lengthSeconds", 2.5 }, { "gainDb", -4 },
+                                   { "fadeInSeconds", 0.0 }, { "fadeOutSeconds", 0.25 }, { "stretch", nullptr } }));
+        CHECK (song.track (T1)["clips"].size() == 2);
+
+        const auto outside = refusal ([&] { song.run ("clip.split", { { "clipId", C1 }, { "at", { { "seconds", 5.5 } } } }); });
+        CHECK (outside.data["at"] == "/at");
+        CHECK (outside.data["range"]["after"]["seconds"] == Approx (4.001));
+        CHECK (refusal ([&] { song.run ("clip.split", { { "clipId", C2 }, { "at", { { "seconds", 6 } } }, { "newId", C1 } }); }).code == "EXISTS");
+
+        // One undo makes it one clip again
+        song.run ("history.undo", json::object());
+        CHECK (song.track (T1)["clips"].size() == 1);
+        CHECK (song.clip (C1)["lengthSeconds"] == 4.0);
+    }
+
+    SECTION ("a clip stays on its bar when the tempo changes")
+    {
+        song.run ("project.setTempo", { { "bpm", 60 } });
+        CHECK (song.clip (C1)["startBeats"] == 8.0);
+        CHECK (song.clip (C1)["lengthSeconds"] == 4.0);
+        // ...so the same place in seconds is now another beat
+        song.run ("clip.move", { { "clipId", C1 }, { "at", { { "seconds", 4 } } } });
+        CHECK (song.clip (C1)["startBeats"] == Approx (4.0));
+    }
+}
+
+TEST_CASE ("a conflict is about the thing itself, not about everything near it")
+{
+    Song song;
+    const auto seen = song.revision();
+    const json based = { { "source", "agent" }, { "baseRevision", seen } };
+
+    // The user turns the track down. The agent, who has not seen that, may still change the clip on it...
+    song.run ("track.setVolume", { { "trackId", T1 }, { "volumeDb", -6 } });
+    CHECK_NOTHROW (song.run ("clip.setGain", { { "clipId", C1 }, { "gainDb", -1 } }, based));
+    // ...and the other track
+    CHECK_NOTHROW (song.run ("track.setVolume", { { "trackId", T2 }, { "volumeDb", -2 } }, based));
+    // ...but not the track's own settings
+    CHECK (refusal ([&] { song.run ("track.setPan", { { "trackId", T1 }, { "pan", 0.3 } }, based); }).code == "CONFLICT");
+
+    // The user changes a clip. That is not a change to the track's settings...
+    const auto later = song.revision();
+    const json basedLater = { { "source", "agent" }, { "baseRevision", later } };
+    song.run ("clip.setGain", { { "clipId", C1 }, { "gainDb", -5 } });
+    CHECK_NOTHROW (song.run ("track.setPan", { { "trackId", T1 }, { "pan", 0.1 } }, basedLater));
+    const auto conflict = refusal ([&] { song.run ("clip.setFades", { { "clipId", C1 }, { "fadeInSeconds", 0.1 } }, basedLater); });
+    CHECK (conflict.code == "CONFLICT");
+    CHECK (conflict.data["current"]["gainDb"] == -5);
+
+    // The user takes a clip off the track: the track's clips are not what the agent saw
+    const auto beforeDelete = song.revision();
+    song.run ("clip.delete", { { "clipId", C1 } });
+    const auto gone = refusal ([&] { song.run ("clip.add", { { "trackId", T1 }, { "assetId", A }, { "at", { { "beats", 0 } } } }, { { "source", "agent" }, { "baseRevision", beforeDelete } }); });
+    CHECK (gone.code == "CONFLICT");
+    CHECK_FALSE (gone.data["current"].contains ("clips"));
+}

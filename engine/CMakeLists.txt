@@ -101,7 +101,7 @@ add_custom_command(
     DEPENDS "${GK_PROTOCOL_JSON}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake"
     COMMENT "Building the protocol into the engine"
     VERBATIM)
-add_library(gk_protocol STATIC src/schemas.cpp src/schemas.h src/statediff.cpp src/statediff.h src/project.cpp src/project.h "${GK_PROTOCOL_CPP}")
+add_library(gk_protocol STATIC src/schemas.cpp src/schemas.h src/statediff.cpp src/statediff.h src/project.cpp src/project.h src/project_commands.cpp src/project_commands.h "${GK_PROTOCOL_CPP}")
 target_compile_features(gk_protocol PUBLIC cxx_std_20)
 target_include_directories(gk_protocol PUBLIC src)
 target_link_libraries(gk_protocol PUBLIC nlohmann_json::nlohmann_json PRIVATE nlohmann_json_schema_validator)
@@ -149,8 +149,12 @@ if(GK_BUILD_TESTS)
     target_link_libraries(gk_engine_tests PRIVATE gk_link nlohmann_json::nlohmann_json Catch2::Catch2WithMain)
 
     # Tests of what needs no JUCE: quick to build and to run
-    add_executable(gk_project_tests tests/schema_test.cpp tests/statediff_test.cpp tests/project_test.cpp)
+    add_executable(gk_project_tests tests/schema_test.cpp tests/statediff_test.cpp tests/project_test.cpp tests/commands_test.cpp)
     target_link_libraries(gk_project_tests PRIVATE gk_protocol Catch2::Catch2WithMain)
+    if(MSVC)
+        # The tests hold names with letters outside ASCII: the source files are UTF-8, and so are the strings in them
+        target_compile_options(gk_project_tests PRIVATE /utf-8)
+    endif()
     target_compile_definitions(gk_project_tests PRIVATE
         GK_PROTOCOL_EXAMPLES="${CMAKE_CURRENT_SOURCE_DIR}/../packages/protocol/schema/examples.json")
 

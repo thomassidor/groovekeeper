@@ -81,7 +81,9 @@ export function generate(protocol) {
 
   for (const [name, schema] of Object.entries(protocol.definitions)) {
     const type = typeOf(schema, `definitions/${name}`);
-    out.push(`${comment(schema.description, '')}${type.startsWith('{') ? `export interface ${name} ${type}` : `export type ${name} = ${type};`}`, '');
+    // An interface only for a plain object: a choice between objects (oneOf) is a type
+    const plain = schema.type === 'object' && 'properties' in schema;
+    out.push(`${comment(schema.description, '')}${plain ? `export interface ${name} ${type}` : `export type ${name} = ${type};`}`, '');
   }
 
   out.push(`export type ErrorCode = ${Object.keys(protocol.errors).map((code) => JSON.stringify(code)).join(' | ')};`, '');

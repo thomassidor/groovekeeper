@@ -1,5 +1,6 @@
 // The command layer: a project folder, its command log, undo, batches, checkpoints, and coming back after a crash.
 #include "project.h"
+#include "project_fixture.h"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -8,45 +9,10 @@
 #include <iostream>
 #include <random>
 
-using json = nlohmann::json;
-namespace fs = std::filesystem;
+using namespace gkt;
 
 namespace
 {
-    const json user = { { "source", "user" } };
-
-    std::string text (const fs::path& path)
-    {
-        const auto utf8 = path.u8string();
-        return { utf8.begin(), utf8.end() };
-    }
-
-    // A folder of its own for each use, gone afterwards
-    struct Scratch
-    {
-        Scratch()
-        {
-            static int count = 0;
-            path = fs::temp_directory_path() / ("gk-project-" + std::to_string (std::random_device{}()) + "-" + std::to_string (++count));
-            fs::remove_all (path);
-        }
-
-        ~Scratch()
-        {
-            std::error_code ignored;
-            fs::remove_all (path, ignored);
-        }
-
-        fs::path path;
-    };
-
-    json body (json state)
-    {
-        state.erase ("revision");
-        state.erase ("seq");
-        return state;
-    }
-
     json create (gk::ProjectHost& host, const fs::path& folder)
     {
         return host.execute ("project.create", { { "meta", user }, { "folder", text (folder) }, { "name", "My Song" } }).result;
@@ -55,23 +21,6 @@ namespace
     gk::Outcome brief (gk::ProjectHost& host, const std::string& words, json meta = user)
     {
         return host.execute ("project.setBrief", { { "meta", std::move (meta) }, { "brief", words } });
-    }
-
-    // What a command was refused with
-    template <typename Call>
-    gk::CommandError refusal (Call&& call)
-    {
-        try
-        {
-            call();
-        }
-        catch (const gk::CommandError& error)
-        {
-            return error;
-        }
-
-        FAIL ("the command was not refused");
-        return {};
     }
 
     std::size_t lines (const fs::path& folder)
@@ -460,36 +409,109 @@ TEST_CASE ("a command based on an old revision is refused when what it touches h
 
 namespace
 {
-    // A random command that changes the project, of the ones there are so far
-    void randomCommand (gk::ProjectHost& host, std::mt19937& random)
+    // The ids of everything of one kind in a project
+    std::vector<std::string> ids (const json& state, const char* what)
     {
-        const auto pick = random() % 20;
+        std::vector<std::string> all;
+
+        if (std::string (what) == "clips")
+        {
+            for (const auto& track : state["tracks"])
+                for (const auto& clip : track["clips"])
+                    all.push_back (clip["id"].get<std::string>());
+        }
+        else
+        {
+            for (const auto& item : state[what])
+                all.push_back (item["id"].get<std::string>());
+        }
+
+        return all;
+    }
+
+    // A random command of the ones there are. Many are refused, as they would be in real use: a clip that does not
+    // fit its file, the master asked to move. A refusal changes nothing and is part of the test.
+    void randomCommand (gk::ProjectHost& host, std::mt19937& random, const fs::path& files)
+    {
+        const auto pick = random() % 40;
         const auto number = std::to_string (random() % 1000);
+        const auto& state = host.state();
+        const auto tracks = ids (state, "tracks"), clips = ids (state, "clips"), assets = ids (state, "assets");
+        const auto any = [&] (const std::vector<std::string>& of) { return of.empty() ? std::string ("trk_000000000000") : of[random() % of.size()]; };
+        const auto amount = [&] (double from, double to) { return from + (to - from) * static_cast<double> (random() % 10001) / 10000.0; };
+        const auto place = [&]() -> json
+        {
+            switch (random() % 3)
+            {
+                case 0:   return { { "beats", amount (0, 64) } };
+                case 1:   return { { "seconds", amount (0, 40) } };
+                default:  return { { "bar", 1 + static_cast<int> (random() % 16) }, { "beat", 1 + static_cast<int> (random() % 3) } };
+            }
+        };
+        const auto run = [&] (const std::string& command, json params) { host.execute (command, with (std::move (params), user)); };
 
         try
         {
-            if (pick < 6)
-                brief (host, "brief " + number);
-            else if (pick < 10)
-                host.execute ("project.setTempo", { { "meta", user }, { "bpm", 60 + static_cast<int> (random() % 120) } });
-            else if (pick < 12)
-                host.execute ("project.setKey", { { "meta", user }, { "key", random() % 2 == 0 ? json (nullptr) : json ({ { "tonic", "G" }, { "mode", random() % 2 == 0 ? "major" : "minor" } }) } });
-            else if (pick < 14)
-                host.execute ("batch.apply", { { "meta", user }, { "commands", json::array ({ { { "command", "project.setBrief" }, { "params", { { "brief", "batch " + number } } } },
-                                                                                               { { "command", "project.setTempo" }, { "params", { { "bpm", 70 + static_cast<int> (random() % 50) } } } } }) } });
-            else if (pick < 17)
-                host.execute ("history.undo", { { "meta", user } });
-            else if (pick < 19)
-                host.execute ("history.redo", { { "meta", user } });
-            else if (random() % 2 == 0 || host.state()["checkpoints"].empty())
-                host.execute ("history.checkpoint", { { "meta", user }, { "name", "checkpoint " + number } });
+            if (pick < 3)        brief (host, "brief " + number);
+            else if (pick < 5)   run ("project.setTempo", { { "bpm", 60 + static_cast<int> (random() % 120) } });
+            else if (pick < 6)   run ("project.setTempo", { { "tempoMap", json::array ({ { { "beat", 0 }, { "bpm", 100 } }, { { "beat", 16 + static_cast<int> (random() % 16) }, { "bpm", 80 + static_cast<int> (random() % 60) } } }) } });
+            else if (pick < 7)   run ("project.setKey", { { "key", random() % 2 == 0 ? json (nullptr) : json ({ { "tonic", "G" }, { "mode", random() % 2 == 0 ? "major" : "minor" } }) } });
+            else if (pick < 9)
+            {
+                // A file of a given name always holds the same: running the commands again later finds what the first run found
+                const auto n = static_cast<int> (random() % 6);
+                run ("asset.import", { { "path", text (pretendAudio (files / ("take " + std::to_string (n) + ".wav"), 2.0 + 3.0 * n, 1 + n % 2)) } });
+            }
+            else if (pick < 12)  run ("track.create", { { "kind", std::vector<std::string> { "audio", "audio", "bus", "return" }[random() % 4] }, { "name", "Track " + number } });
+            else if (pick < 13)  run ("track.update", { { "trackId", any (tracks) }, { "name", "Renamed " + number }, { "index", static_cast<int> (random() % 4) } });
+            else if (pick < 14)  run ("track.delete", { { "trackId", any (tracks) } });
+            else if (pick < 16)  run ("track.setVolume", { { "trackId", any (tracks) }, { "volumeDb", amount (-30, 6) } });
+            else if (pick < 17)  run ("track.setPan", { { "trackId", any (tracks) }, { "pan", amount (-1, 1) } });
+            else if (pick < 18)  run ("track.setMute", { { "trackId", any (tracks) }, { "mute", random() % 2 == 0 } });
+            else if (pick < 19)  run ("track.setSolo", { { "trackId", any (tracks) }, { "solo", random() % 2 == 0 } });
+            else if (pick < 20)  run ("track.setLocked", { { "trackId", any (tracks) }, { "locked", random() % 2 == 0 } });
+            else if (pick < 21)
+            {
+                std::vector<std::string> buses;
+
+                for (const auto& track : state["tracks"])
+                    if (track["kind"] == "bus")
+                        buses.push_back (track["id"].get<std::string>());
+
+                run ("track.routeTo", { { "trackId", any (tracks) }, { "outputTrackId", random() % 4 == 0 ? json (nullptr) : json (any (random() % 4 == 0 ? tracks : buses)) } });
+            }
+            else if (pick < 22)  run ("track.setSend", { { "trackId", any (tracks) }, { "toTrackId", any (tracks) }, { "levelDb", random() % 4 == 0 ? json (nullptr) : json (amount (-40, 0)) } });
+            else if (pick < 27)  run ("clip.add", { { "trackId", any (tracks) }, { "assetId", any (assets) }, { "at", place() }, { "offsetSeconds", amount (0, 3) } });
+            else if (pick < 29)  run ("clip.move", { { "clipId", any (clips) }, { "at", place() }, { "trackId", any (tracks) } });
+            else if (pick < 31)  run ("clip.trim", { { "clipId", any (clips) }, { random() % 2 == 0 ? "start" : "end", place() } });
+            else if (pick < 33)
+            {
+                // Mostly a place just inside the clip, so that some cuts go through
+                const auto id = any (clips);
+                json at = place();
+
+                if (! clips.empty() && random() % 4 != 0)
+                    at = { { "beats", host.execute ("clip.find", { { "meta", user }, { "clipId", id } }).result["clip"]["startBeats"].get<double>() + amount (0.1, 2.0) } };
+
+                run ("clip.split", { { "clipId", id }, { "at", at } });
+            }
+            else if (pick < 34)  run ("clip.delete", { { "clipId", any (clips) } });
+            else if (pick < 35)  run ("clip.setGain", { { "clipId", any (clips) }, { "gainDb", amount (-20, 6) } });
+            else if (pick < 36)  run ("clip.setFades", { { "clipId", any (clips) }, { "fadeInSeconds", amount (0, 1) }, { "fadeOutSeconds", amount (0, 1) } });
+            else if (pick < 37)  run ("batch.apply", { { "commands", json::array ({ { { "command", "track.create" }, { "params", { { "kind", "audio" }, { "name", "Batch " + number } } } },
+                                                                                     { { "command", "project.setBrief" }, { "params", { { "brief", "batch " + number } } } },
+                                                                                     { { "command", "track.setVolume" }, { "params", { { "trackId", any (tracks) }, { "volumeDb", amount (-12, 0) } } } } }) } });
+            else if (pick < 38)  run ("history.undo", json::object());
+            else if (pick < 39)  run ("history.redo", json::object());
+            else if (random() % 2 == 0 || state["checkpoints"].empty())
+                run ("history.checkpoint", { { "name", "checkpoint " + number } });
             else
-                host.execute ("history.restore", { { "meta", user }, { "checkpointId", host.state()["checkpoints"][random() % host.state()["checkpoints"].size()]["id"] } });
+                run ("history.restore", { { "checkpointId", any (ids (state, "checkpoints")) } });
         }
         catch (const gk::CommandError& error)
         {
-            // Nothing to undo or redo is an answer, not a fault
-            REQUIRE (error.code == "NOTHING_TO_UNDO");
+            INFO (error.code << ": " << error.message);
+            REQUIRE ((error.code == "NOTHING_TO_UNDO" || error.code == "INVALID" || error.code == "NOT_FOUND"));
         }
     }
 }
@@ -502,16 +524,33 @@ TEST_CASE ("replaying a command log recreates the same state")
     {
         CAPTURE (seed);
         std::mt19937 random (seed);
-        Scratch scratch, other, third;
-        gk::ProjectHost host (schemas, { .snapshotEvery = 7 });
+        Scratch scratch, other, third, files;
+        gk::ProjectHost host (schemas, withProbe ({ .snapshotEvery = 7 }));
         create (host, scratch.path);
+        std::map<std::string, int> ran;
 
-        for (int i = 0; i < 300; ++i)
-            randomCommand (host, random);
+        for (int i = 0; i < 600; ++i)
+            randomCommand (host, random, files.path);
 
         host.save();
         const auto log = gk::ProjectHost::readLog (scratch.path);
-        REQUIRE (log.size() > 100);
+        REQUIRE (log.size() > 250);
+
+        for (const auto& line : log)
+            ++ran[line["command"].get<std::string>()];
+
+        // The run was worth its name: every kind of command went through at least once, and there is something to hear
+        if (seed == 1u)
+        {
+            for (const auto& name : schemas.commands())
+                if (schemas.changesProject (name))
+                {
+                    INFO (name);
+                    CHECK (ran[name] > 0);
+                }
+        }
+
+        CHECK (ids (host.state(), "tracks").size() > 3);
 
         // 1. The commands are run again, one by one, in a new engine that is handed the ids the first one made up
         std::vector<std::string> made;
@@ -521,7 +560,7 @@ TEST_CASE ("replaying a command log recreates the same state")
                 made.push_back (id);
 
         std::size_t next = 0;
-        gk::ProjectOptions options;
+        auto options = withProbe();
         options.makeId = [&] (const std::string&) { REQUIRE (next < made.size()); return made[next++]; };
         gk::ProjectHost replayed (schemas, options);
 
@@ -532,7 +571,14 @@ TEST_CASE ("replaying a command log recreates the same state")
             if (line["command"] == "project.create")
                 params["folder"] = text (other.path);
 
-            replayed.execute (line["command"].get<std::string>(), params);
+            try
+            {
+                replayed.execute (line["command"].get<std::string>(), params);
+            }
+            catch (const gk::CommandError& error)
+            {
+                FAIL ("line " << line["seq"] << ", " << line["command"] << ", was refused when run again: " << error.code << ": " << error.message);
+            }
         }
 
         CHECK (replayed.state() == host.state());
@@ -558,13 +604,13 @@ TEST_CASE ("any sequence of commands, undone step by step, ends where it began")
     {
         CAPTURE (seed);
         std::mt19937 random (seed);
-        Scratch scratch;
-        gk::ProjectHost host (schemas);
+        Scratch scratch, files;
+        gk::ProjectHost host (schemas, withProbe());
         create (host, scratch.path);
         const auto start = body (host.state());
 
-        for (int i = 0; i < 200; ++i)
-            randomCommand (host, random);
+        for (int i = 0; i < 400; ++i)
+            randomCommand (host, random, files.path);
 
         int undone = 0;
 

@@ -1,5 +1,6 @@
 #include "project.h"
 
+#include "project_commands.h"
 #include "statediff.h"
 
 #include <algorithm>
@@ -27,22 +28,6 @@ namespace gk
 
 namespace
 {
-    fs::path pathOf (const std::string& utf8)
-    {
-        return fs::path (std::u8string (utf8.begin(), utf8.end()));
-    }
-
-    std::string textOf (const fs::path& path)
-    {
-        const auto utf8 = path.u8string();
-        return { utf8.begin(), utf8.end() };
-    }
-
-    [[noreturn]] void refuse (std::string code, std::string message, json data = json::object())
-    {
-        throw CommandError { std::move (code), std::move (message), std::move (data) };
-    }
-
     // Written to disk for good, not left in a buffer of the system's
     bool flushToDisk (std::FILE* file)
     {
@@ -119,86 +104,6 @@ namespace
             return e;
         }
     };
-
-    // What a handler is given besides the state it changes
-    struct Context
-    {
-        const json& params;
-        std::string source;
-        std::function<std::string (const std::string&)> newId;
-        // Refuses with CONFLICT if `key` (an id or a top-level field) changed after the revision the sender saw
-        std::function<void (const std::string& key, const json& current)> basedOn;
-    };
-
-    using Handler = json (*) (json& state, Context&);
-
-    //==============================================================================
-    json setTempo (json& state, Context& c)
-    {
-        const bool one = c.params.contains ("bpm"), map = c.params.contains ("tempoMap");
-
-        if (one && map)
-            refuse ("INVALID", "Give bpm or tempoMap, not both.", { { "at", "/tempoMap" } });
-
-        if (! one && ! map && ! c.params.contains ("timeSignature"))
-            refuse ("INVALID", "Give bpm, tempoMap or timeSignature.", { { "at", "" } });
-
-        if (one || map)
-        {
-            c.basedOn ("tempoMap", state["tempoMap"]);
-
-            if (one)
-            {
-                state["tempoMap"] = json::array ({ { { "beat", 0 }, { "bpm", c.params["bpm"] } } });
-            }
-            else
-            {
-                const auto& points = c.params["tempoMap"];
-
-                if (points[0]["beat"].get<double>() != 0.0)
-                    refuse ("INVALID", "The first tempo point is at beat 0.", { { "at", "/tempoMap/0/beat" } });
-
-                for (std::size_t i = 1; i < points.size(); ++i)
-                    if (! (points[i]["beat"].get<double>() > points[i - 1]["beat"].get<double>()))
-                        refuse ("INVALID", "Each tempo point comes after the one before it.", { { "at", "/tempoMap/" + std::to_string (i) + "/beat" } });
-
-                state["tempoMap"] = points;
-            }
-        }
-
-        if (c.params.contains ("timeSignature"))
-        {
-            c.basedOn ("timeSignature", state["timeSignature"]);
-            state["timeSignature"] = c.params["timeSignature"];
-        }
-
-        return json::object();
-    }
-
-    json setKey (json& state, Context& c)
-    {
-        c.basedOn ("key", state["key"]);
-        state["key"] = c.params["key"];
-        return json::object();
-    }
-
-    json setBrief (json& state, Context& c)
-    {
-        c.basedOn ("brief", state["brief"]);
-        state["brief"] = c.params["brief"];
-        return json::object();
-    }
-
-    const std::map<std::string, Handler>& handlers()
-    {
-        static const std::map<std::string, Handler> all {
-            { "project.setTempo", setTempo },
-            { "project.setKey", setKey },
-            { "project.setBrief", setBrief },
-        };
-
-        return all;
-    }
 
     json summaryOf (const json& s)
     {
@@ -314,7 +219,9 @@ struct ProjectHost::Impl
     }
 
     //==============================================================================
-    // What changed, for CONFLICT: every id on the way to a changed place, in the old and the new state
+    // What changed, for CONFLICT. Marked is the innermost thing with an id on the way to each changed place: a clip
+    // whose gain changed, not its track. When an item is put into a list or taken out of it, the list's owner is
+    // marked too: a track whose clips are not the same any more. Top-level fields are marked by their name.
     void markTouched (const json& before, const json& after, const json& patch, long long revision)
     {
         for (const auto& op : patch)
@@ -327,33 +234,56 @@ struct ProjectHost::Impl
                 if (! token.empty())
                     tokens.push_back (token);
 
-            if (! tokens.empty())
-                touched[tokens.front()] = revision;
+            if (tokens.empty())
+                continue;
 
             for (const json* root : { &before, &after })
             {
                 const json* at = root;
+                std::vector<std::string> owners;   // the ids on the way, outermost first
+                bool isItem = false;               // the place itself is an item of a list
+                std::size_t reached = 0;
 
                 for (const auto& token : tokens)
                 {
+                    const bool inList = at->is_array();
+
                     if (at->is_object() && at->contains (token))
                         at = &(*at)[token];
-                    else if (at->is_array() && ! token.empty() && std::all_of (token.begin(), token.end(), ::isdigit)
-                             && std::stoull (token) < at->size())
+                    else if (inList && std::all_of (token.begin(), token.end(), ::isdigit) && std::stoull (token) < at->size())
                         at = &(*at)[std::stoull (token)];
                     else
                         break;
 
+                    ++reached;
+                    isItem = inList;
+
                     if (at->is_object() && at->contains ("id") && (*at)["id"].is_string())
-                        touched[(*at)["id"].get<std::string>()] = revision;
+                        owners.push_back ((*at)["id"].get<std::string>());
                 }
+
+                if (reached != tokens.size())
+                    continue;   // the place is not in this state: it was added, or it is gone
+
+                const bool isItself = isItem && at->is_object() && at->contains ("id");
+
+                if (owners.empty())
+                {
+                    touched[tokens.front()] = revision;
+                    continue;
+                }
+
+                touched[owners.back()] = revision;
+
+                if (isItself)
+                    touched[owners.size() > 1 ? owners[owners.size() - 2] : tokens.front()] = revision;
             }
         }
     }
 
     Context contextFor (const json& params, const json& meta)
     {
-        Context c { params, meta.at ("source").get<std::string>(), {}, {} };
+        Context c { params, meta.at ("source").get<std::string>(), {}, {}, folder, options.probeAudio, {} };
 
         c.basedOn = [this, meta] (const std::string& key, const json& current)
         {
@@ -801,22 +731,41 @@ struct ProjectHost::Impl
         const auto& meta = params.at ("meta");
         json result = json::object();
 
+        // Files a command copied into the project, taken away again if the command, or its batch, does not go through
+        struct Copied
+        {
+            ~Copied()
+            {
+                std::error_code ignored;
+
+                if (! keep)
+                    for (const auto& file : files)
+                        fs::remove (file, ignored);
+            }
+
+            std::vector<fs::path> files;
+            bool keep = false;
+        } copied;
+
         const auto run = [&] (const std::string& name, const json& itsParams)
         {
-            const auto handler = handlers().find (name);
+            const auto handler = commandHandlers().find (name);
 
-            if (handler == handlers().end())
+            if (handler == commandHandlers().end())
                 refuse ("NOT_YET", "This build does not have " + name + " yet.");
 
             auto context = contextFor (itsParams, meta);
             context.newId = [&] (const std::string& kind) { entry.made.push_back (makeId (kind)); return entry.made.back(); };
+            context.copied = [&] (const fs::path& file) { copied.files.push_back (file); };
             return handler->second (next, context);
         };
 
         if (command != "batch.apply")
         {
             result = run (command, params);
-            return commit (std::move (entry), std::move (next), std::move (result), true);
+            auto outcome = commit (std::move (entry), std::move (next), std::move (result), true);
+            copied.keep = true;
+            return outcome;
         }
 
         json results = json::array();
@@ -857,6 +806,7 @@ struct ProjectHost::Impl
         }
 
         auto outcome = commit (std::move (entry), std::move (next), { { "results", results } }, true);
+        copied.keep = true;
 
         for (auto& one : outcome.result["results"])
             one["revision"] = outcome.revision;
@@ -911,6 +861,18 @@ Outcome ProjectHost::execute (const std::string& command, const json& params)
 
     if (command.rfind ("history.", 0) == 0)
         return impl->history (command, params);
+
+    if (! impl->schemas.changesProject (command))
+    {
+        impl->needOpen();
+        const auto query = queryHandlers().find (command);
+
+        if (query == queryHandlers().end())
+            refuse ("NOT_YET", "This build does not have " + command + " yet.");
+
+        const auto revision = impl->state["revision"].get<long long>();
+        return { query->second (impl->state, params), false, false, revision, revision, json::array() };
+    }
 
     return impl->change (command, params);
 }
