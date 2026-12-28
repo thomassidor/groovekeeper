@@ -1,29 +1,52 @@
 # Third-party material
 
-Everything in this repository that someone else made. Add an entry before adding the thing (SPEC section 14). `npm run check` fails when a bundled font has no entry here or no licence file beside it.
+Everything in this repository that someone else made. Add an entry before adding the thing (SPEC section 14). `npm run check` fails when a bundled font has no entry here or no licence file beside it, and when the icon folder has no licence file.
 
 There are no code dependencies yet: the check and build scripts use only Node's standard library.
 
 ## Fonts
 
-All are under the SIL Open Font License 1.1, which allows bundling and redistribution. None declares a Reserved Font Name. Each folder holds the licence text copied from the typeface's own repository.
-
-These are **candidates** for the identity directions (M1 step 1). When the owner has chosen a direction, the chosen ones move to `packages/design/` and the rest are removed.
+Both are under the SIL Open Font License 1.1, which allows bundling and redistribution. Neither declares a Reserved Font Name. Each folder holds the licence text copied from the typeface's own repository.
 
 Files are the latin subsets published by [Fontsource](https://fontsource.org), fetched from jsDelivr at the pinned package version on 2026-12-28. Licences were read at the source repositories on the same day.
 
-| Typeface | File in `docs/identity-directions/fonts/` | Package and version | Source repository | SHA-256 (first 16) |
+| Typeface | File in `packages/design/fonts/` | Package and version | Source repository | SHA-256 (first 16) |
 |---|---|---|---|---|
-| Fraunces | `fraunces/fraunces-latin-opsz-normal.woff2` | `@fontsource-variable/fraunces` 6.0.2 | [undercasetype/Fraunces](https://github.com/undercasetype/Fraunces) | `3b28c4757f906874` |
-| Hanken Grotesk | `hanken-grotesk/hanken-grotesk-latin-wght-normal.woff2` | `@fontsource-variable/hanken-grotesk` 6.0.1 | [marcologous/hanken-grotesk](https://github.com/marcologous/hanken-grotesk) | `d13336905b9d4300` |
 | Space Grotesk | `space-grotesk/space-grotesk-latin-wght-normal.woff2` | `@fontsource-variable/space-grotesk` 6.0.1 | [floriankarsten/space-grotesk](https://github.com/floriankarsten/space-grotesk) | `c30bc6cc905be174` |
 | Space Mono | `space-mono/space-mono-latin-400-normal.woff2` | `@fontsource/space-mono` 6.0.1 | [googlefonts/spacemono](https://github.com/googlefonts/spacemono) | `2b687c676afbfec1` |
 | Space Mono | `space-mono/space-mono-latin-700-normal.woff2` | `@fontsource/space-mono` 6.0.1 | [googlefonts/spacemono](https://github.com/googlefonts/spacemono) | `271ed97e8756a058` |
-| Atkinson Hyperlegible Next | `atkinson-hyperlegible-next/atkinson-hyperlegible-next-latin-wght-normal.woff2` | `@fontsource-variable/atkinson-hyperlegible-next` 6.0.0 | [googlefonts/atkinson-hyperlegible-next](https://github.com/googlefonts/atkinson-hyperlegible-next) | `0a86f2809c02d36f` |
-| Atkinson Hyperlegible Mono | `atkinson-hyperlegible-mono/atkinson-hyperlegible-mono-latin-wght-normal.woff2` | `@fontsource-variable/atkinson-hyperlegible-mono` 6.0.0 | [googlefonts/atkinson-hyperlegible-next-mono](https://github.com/googlefonts/atkinson-hyperlegible-next-mono) | `98129880b10eb55d` |
-| Inter | `inter/inter-latin-wght-normal.woff2` | `@fontsource-variable/inter` 6.0.1 | [rsms/inter](https://github.com/rsms/inter) | `547e20084dd8c790` |
 
-Inter is the text face of the directions page itself, so that the page's own words don't favour a direction. It is also a candidate.
+The wordmark in `assets/brand/` is the word "Groovekeeper" set in Space Grotesk at weight 600 and turned into outlines by `scripts/brand/wordmark.py`. The outlines are a drawing made with the font, not the font itself.
+
+The five other typefaces that were bundled for the directions page (Fraunces, Hanken Grotesk, Atkinson Hyperlegible Next and Mono, Inter) were removed when direction B was chosen. They are still in the history, at the tag `m1-directions`.
+
+## Icons
+
+| Set | Files | Version | Source | Licence |
+|---|---|---|---|---|
+| Lucide | `packages/design/icons/lucide/*.svg` (57 icons, unchanged) | `lucide-static` 1.96.0, fetched from jsDelivr on 2026-12-28 | [lucide-icons/lucide](https://github.com/lucide-icons/lucide) | ISC; the icons that come from Feather are MIT. Full text in `packages/design/icons/lucide/LICENSE` |
+
+The files are kept as published. Where an icon is shown, it is drawn with square line ends and mitred joins, and rectangles lose their rounded corners (`docs/design.md`, Icons); that is a change to how it is drawn, which both licences allow.
+
+The icons in `packages/design/icons/groovekeeper/` were drawn for this project and are under the project's licence.
+
+## Tools used to make files, not bundled
+
+| Tool | Used for | Licence |
+|---|---|---|
+| fontTools 4.69.1, with brotli | Reading the bundled Space Grotesk and writing the wordmark outlines (`scripts/brand/wordmark.py`, run once) | MIT |
+| uharfbuzz 0.57.0 (HarfBuzz) | Placing the letters of the wordmark with the font's own kerning | Apache-2.0 for the binding, MIT-style for HarfBuzz |
+
+They were installed in a temporary Python environment outside the repository. Nothing of them is in the repository or in the product.
+
+## Methods and numbers taken from published work
+
+| What | Where it is used | Source |
+|---|---|---|
+| Colour blindness simulation matrices (protanopia, deuteranopia, tritanopia at full severity) | `scripts/lib/color.mjs` | G. M. Machado, M. M. Oliveira, L. A. F. Fernandes, "A Physiologically-based Model for Simulation of Color Vision Deficiency", IEEE TVCG 15(6), 2009. Numbers read from the authors' page on 2026-12-28 |
+| OKLab colour space | `scripts/lib/color.mjs` | Björn Ottosson, "A perceptual color space for image processing", 2020. Published by its author under the MIT licence and in the public domain |
+| WCAG 2 contrast ratio | `scripts/lib/color.mjs` | W3C, Web Content Accessibility Guidelines 2.2 |
+| Apple Icon Image format (element types, the run-length packing of small icons) | `scripts/lib/png.mjs` | Wikipedia, "Apple Icon Image format", read 2026-12-28. Not checked on a Mac yet |
 
 ## Licence texts
 
