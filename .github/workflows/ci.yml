@@ -3,81 +3,36 @@ on:
   push:
     branches: [main]
   pull_request:
-# A new push to a pull request stops the run of the push before it
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-# The images are pinned, not "latest": the engine's JUCE is tried with these compilers.
+  cancel-in-progress: true
+# Debugging only, never to be merged: where does the plugin test crash on Linux?
 jobs:
-  checks:
-    name: checks (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022, macos-15, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - run: npm ci
-      - run: npm run check
-      - run: npm test
-
   engine:
-    name: engine (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022, macos-15, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
+    name: debug (ubuntu-24.04)
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      # Tracktion Engine names its JUCE submodule by an SSH address, which needs a key. The same repository over HTTPS.
       - name: Fetch Tracktion Engine and JUCE
         run: |
           git config --global url."https://github.com/".insteadOf "git@github.com:"
           git submodule update --init --recursive --depth 1
       - name: Install what JUCE needs on Linux
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb ninja-build libasound2-dev libjack-jackd2-dev libfontconfig1-dev libfreetype-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev
+          sudo apt-get install -y gdb xvfb ninja-build libasound2-dev libjack-jackd2-dev libfontconfig1-dev libfreetype-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev
       - name: Configure
-        run: cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
+        run: cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-g1 -DCMAKE_C_FLAGS=-g1
       - name: Build
-        # A number, not a bare "--parallel": with Makefiles that means no limit, and the runner runs out of memory
         run: cmake --build engine/build --config Release --parallel 4
-      # The plugin tests open a plugin's window. On Linux that needs a display, so one that is not there is made.
-      - name: Test (Linux)
-        if: runner.os == 'Linux'
-        run: xvfb-run --auto-servernum ctest --test-dir engine/build -C Release --output-on-failure
-      - name: Test
-        if: runner.os != 'Linux'
-        run: ctest --test-dir engine/build -C Release --output-on-failure
-      # The link tests start the engine just built and talk to it over its WebSocket. Without the engine they
-      # would be skipped; here that is a failure.
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - run: npm ci
-      # The electron package runs no install script. This fetches the program it names and checks it against
-      # the checksums the package carries.
-      - name: Fetch Electron
-        run: npx --no install-electron
-      # Ubuntu 24.04 keeps programs without privileges from making their own user namespaces, which Chromium's
-      # sandbox needs. Lifting that for the runner keeps the sandbox on, where "--no-sandbox" would turn it off.
-      - name: Let Chromium's sandbox work on the Linux runner
-        if: runner.os == 'Linux'
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Test the link to the engine and the app (Linux, on a display that is not there)
-        if: runner.os == 'Linux'
-        run: xvfb-run --auto-servernum npm test
-        env:
-          GK_ENGINE_REQUIRED: 1
-      - name: Test the link to the engine and the app
-        if: runner.os != 'Linux'
-        run: npm test
-        env:
-          GK_ENGINE_REQUIRED: 1
+      - name: List the tests
+        run: xvfb-run --auto-servernum engine/build/gk_engine_tests --list-tests || true
+      - name: Each plugin test on its own, under gdb
+        run: |
+          for t in "a plugin on the track changes the audio, and taking it off changes it back" "the plugin's own window opens and closes" "scanning finds the test plugin*" "a plugin that hangs or dies*" "*gain*"; do
+            echo "=================== $t"
+            xvfb-run --auto-servernum gdb -batch -ex run -ex "bt 45" -ex "info threads" --args engine/build/gk_engine_tests "$t" 2>&1 | grep -v "^\[New Thread\|^\[Thread .* exited\|^warning: " | tail -90 || true
+          done
+      - name: All tests, under gdb
+        if: always()
+        run: xvfb-run --auto-servernum gdb -batch -ex run -ex "bt 45" --args engine/build/gk_engine_tests 2>&1 | grep -v "^\[New Thread\|^\[Thread .* exited\|^warning: " | tail -120 || true
