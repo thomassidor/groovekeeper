@@ -10,10 +10,11 @@ Versions and licences were read at the npm registry and each project's repositor
 |---|---|---|---|---|
 | typescript | 7.1.2 | Type checking | No | Apache-2.0 |
 | vitest | 5.1.2 | Tests of the TypeScript packages | No | MIT |
+| @types/node | 24.19.5 | Type checking of code that uses Node's own modules | No | MIT |
 | saxes | 6.0.0 | Reading the XML of a Live Set in `packages/ableton-import` | Yes | ISC |
 | xmlchars | 2.2.0 | Comes with saxes: which characters XML allows | Yes | MIT |
 
-typescript and vitest, with what they bring in themselves, are 84 packages on 2026-12-28, under MIT, Apache-2.0, MPL-2.0, ISC or BSD-3-Clause. None of them is shipped. The check reads each one's licence from `package-lock.json`.
+typescript, vitest and @types/node, with what they bring in themselves, are 86 packages on 2026-12-28, under MIT, Apache-2.0, MPL-2.0, ISC or BSD-3-Clause. None of them is shipped. The check reads each one's licence from `package-lock.json`.
 
 saxes brings in xmlchars and nothing else. The saxes package on npm holds no licence file. Its licence text is the `LICENSE` file of [lddubeau/saxes](https://github.com/lddubeau/saxes) at the tag `v6.0.0`: ISC for saxes, and ISC for sax, which it was forked from. That text and the one in xmlchars' package must go into the app's licence notices when the app is packaged.
 
