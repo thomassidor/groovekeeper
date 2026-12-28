@@ -3,7 +3,7 @@
 //
 //   - npm packages: every package in package-lock.json must have a licence on the list below. Every package named in
 //     a package.json of this repository (the root and the workspaces) must be named in THIRD_PARTY.md.
-//   - git submodules: every one in .gitmodules must be named in THIRD_PARTY.md, by the last part of its path.
+//   - git submodules: every one in .gitmodules must be named in THIRD_PARTY.md, by its path.
 //
 // The list holds licences that may be combined with AGPL-3.0 in what is shipped. A new one is added here only
 // after it has been read and found compatible.
@@ -62,7 +62,7 @@ for (const name of named) if (!recorded(name)) problems.push(`${name} is a depen
 const submodules = [];
 if (existsSync(join(root, '.gitmodules'))) {
   for (const m of readFileSync(join(root, '.gitmodules'), 'utf8').matchAll(/^\s*path\s*=\s*(.+)$/gm)) submodules.push(m[1].trim());
-  for (const path of submodules) if (!recorded(path.split('/').pop())) problems.push(`the submodule ${path} has no entry in THIRD_PARTY.md`);
+  for (const path of submodules) if (!thirdParty.includes(path)) problems.push(`the submodule ${path} has no entry in THIRD_PARTY.md`);
 }
 
 if (problems.length) {

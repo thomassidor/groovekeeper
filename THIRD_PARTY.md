@@ -13,6 +13,23 @@ Versions and licences were read at the npm registry and each project's repositor
 
 What these two bring in themselves (84 packages on 2026-12-28) is under MIT, Apache-2.0, MPL-2.0, ISC or BSD-3-Clause. The check reads each one's licence from `package-lock.json`.
 
+## Engine
+
+Built into the engine program. Licences were read in each project's own files at the pinned commit on 2026-12-28.
+
+| What | Version | Where | Licence used |
+|---|---|---|---|
+| Tracktion Engine | v3.2.0 | git submodule `engine/external/tracktion_engine` | GPL-3.0-or-later (it is also offered commercially) |
+| JUCE | 8.0.6, commit `19edd53`, the one Tracktion Engine v3.2.0 pins | its submodule `modules/juce` | AGPL-3.0 (it is also offered commercially) |
+| Steinberg VST3 SDK | 3.7.12 | bundled inside JUCE, `modules/juce_audio_processors/format_types/VST3_SDK` | GPL-3.0, one of the two it offers. From 3.8 the SDK is MIT; JUCE 8.0.6 doesn't have that one yet |
+| Catch2 | 3.16.1 | fetched by CMake when the tests are built; not in the program | BSL-1.0 |
+
+AGPL-3.0 section 13 allows combining with GPL-3.0 code, so the three fit the project's licence.
+
+**Still to do before anything is released:** Tracktion Engine and JUCE each bundle further libraries (in `modules/3rd_party` and inside the JUCE modules: among them choc, crill, libsamplerate, rpmalloc, FLAC and Ogg Vorbis). Their licences have not been read one by one yet. That audit belongs to M2's decision record, and nothing is distributed before it.
+
+Time stretch is off in this build (`TRACKTION_ENABLE_TIMESTRETCH_*=0`). Elastique is proprietary and stays off; which open library to use is decided in M3.
+
 ## Fonts
 
 Both are under the SIL Open Font License 1.1, which allows bundling and redistribution. Neither declares a Reserved Font Name. Each folder holds the licence text copied from the typeface's own repository.
