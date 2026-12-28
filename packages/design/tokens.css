@@ -10,6 +10,8 @@
   --gk-color-text-on-signal: #141B00;
   --gk-color-text-on-light: #0E0F11;
 
+  --gk-color-light-ground: #FFFFFF;
+
   --gk-color-line-divider: #2C3036;
   --gk-color-line-faint: #1C1F23;
   --gk-color-line-outline: #767E87;
@@ -124,7 +126,7 @@
 
   --gk-layout-compact-top-bar: 52px;
   --gk-layout-compact-agent-panel: 344px;
-  --gk-layout-compact-track-header: 216px;
+  --gk-layout-compact-track-header: 224px;
   --gk-layout-compact-detail-panel: 236px;
   --gk-layout-compact-ruler: 44px;
   --gk-layout-compact-row: 33px;

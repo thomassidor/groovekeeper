@@ -25,7 +25,7 @@ for (const [g, bg] of grounds) {
 }
 add('text.onSignal on signal', c.text.onSignal, c.signal.default, TEXT);
 add('ground.base on text.primary (a control that is on)', c.ground.base, c.text.primary, TEXT);
-add('text.onLight on white', c.text.onLight, '#FFFFFF', TEXT);
+add('text.onLight on light.ground', c.text.onLight, c.light.ground, TEXT);
 
 const sunken = c.ground.sunken;
 const measured = mix(c.signal.default, sunken, tokens.opacity.measure);

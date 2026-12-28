@@ -31,7 +31,7 @@ if (process.features.typescript) {
 const fontDir = join(root, 'packages/design/fonts');
 const third = readFileSync(join(root, 'THIRD_PARTY.md'), 'utf8');
 let fontFiles = 0;
-for (const family of readdirSync(fontDir)) {
+for (const family of readdirSync(fontDir).filter((x) => !x.includes('.'))) {
   const files = readdirSync(join(fontDir, family));
   if (!files.includes('OFL.txt')) problems.push(`fonts/${family} has no OFL.txt`);
   for (const f of files.filter((x) => x.endsWith('.woff2'))) {

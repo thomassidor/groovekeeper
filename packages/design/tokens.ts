@@ -15,6 +15,9 @@ export const tokens = {
       onSignal: '#141B00',
       onLight: '#0E0F11',
     },
+    light: {
+      ground: '#FFFFFF',
+    },
     line: {
       divider: '#2C3036',
       faint: '#1C1F23',
@@ -135,7 +138,7 @@ export const tokens = {
       window: [1280, 800],
       topBar: 52,
       agentPanel: 344,
-      trackHeader: 216,
+      trackHeader: 224,
       detailPanel: 236,
       ruler: 44,
       row: 33,

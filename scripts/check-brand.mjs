@@ -75,8 +75,8 @@ if (lateRow[2] - lateRow[1] - f16.s <= f16.g) problems.push('at 16 px the late s
 const pairs = [
   ['squares on the dark ground', c.text.primary, c.ground.base],
   ['late square on the dark ground', c.signal.default, c.ground.base],
-  ['one-colour mark on white', c.text.onLight, '#FFFFFF'],
-  ['tile on white', c.ground.base, '#FFFFFF'],
+  ['one-colour mark on the light ground', c.text.onLight, c.light.ground],
+  ['tile on the light ground', c.ground.base, c.light.ground],
   ['quiet mark on the dark ground', c.text.muted, c.ground.base],
 ];
 for (const [what, a, b] of pairs) if (contrast(a, b) < 3) problems.push(`${what}: ${contrast(a, b).toFixed(2)}, needs 3`);
