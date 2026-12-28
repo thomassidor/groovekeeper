@@ -16,6 +16,9 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ACCEPTED = new Set([
   'MIT', 'MIT-0', 'ISC', '0BSD', 'BSD-2-Clause', 'BSD-3-Clause', 'Apache-2.0', 'BSL-1.0', 'Zlib', 'CC0-1.0', 'Unlicense',
+  // Blue Oak Model License 1.0.0, read on 2026-12-28: everything is allowed; the one condition is to pass on the
+  // licence text or a link to it. It came in with graceful-fs, which only helps to download Electron.
+  'BlueOak-1.0.0',
   'MPL-2.0', 'LGPL-2.1-or-later', 'LGPL-3.0-or-later', 'GPL-3.0-or-later', 'GPL-3.0-only', 'AGPL-3.0-only', 'AGPL-3.0-or-later',
 ]);
 // "(MIT OR Apache-2.0)": one accepted choice is enough. "MIT AND ISC": all of them.

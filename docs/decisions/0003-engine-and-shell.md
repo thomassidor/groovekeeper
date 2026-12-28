@@ -40,13 +40,26 @@ One Windows 11 PC by hand, and GitHub's runners (`windows-2022`, `macos-15`, `ub
 - **Playback runs on past the end of the file.** Stopping at the end is the engine's job to add.
 - **The test PC had no sound output during this step** (Windows listed no active endpoint). The engine reports that with what it found, and `play` fails with the reason. Hearing sound from the engine on Windows is still open: see the list at the end.
 
+### Step 3: the Electron shell and the kill test
+
+- **Electron 45.8.2** (Chromium and Node 24.24). Its main process runs TypeScript files as they are: Node removes the types. No build step was needed for the test window.
+- **The test window is locked down** as SPEC section 3 asks: `contextIsolation` on, `nodeIntegration` off, sandboxed. The page gets six functions through a preload script and nothing of Node. It can't open a window or go to another address. A test reads these settings back from the running app.
+- **Killing the engine does not touch the window.** The app notices through either of two signs (the process ended, the connection closed), starts a new engine, loads the file again and says so. In the test the engine was back 65 ms after the kill, on `--device clock` with no plugins. A real sound card and plugins will add to that; SPEC's target is 10 seconds.
+- **The engine does not outlive the app**, also when the app is killed: the engine quits when its input closes. A test checks that the process is gone.
+- **An engine that keeps dying is not restarted for ever.** After 5 outages in a minute the app stops and says so.
+- **Two traps found:**
+  1. In an ES module main file, `await app.whenReady()` at the top level never returns. Electron holds the ready event until the main file has finished loading. The app hung without any message.
+  2. A sandboxed preload script has to be CommonJS, and it can't be TypeScript without a build step.
+- **Playwright's Electron support works** (playwright-core 1.66.1, marked experimental by its authors). One limit met: after the page tries to navigate and the app stops it, Playwright can no longer drive that page.
+- **`ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are dropped** from the app's environment before anything else runs, with a test.
+
 ### GitHub's macOS runners
 
 Jobs on `macos-15` often wait 15 minutes for a runner and are then cancelled without having started. It happened to most macOS jobs on 2026-12-28, in this repository and in KeeperKit. A cancelled job says nothing about the code; it is run again. If this goes on, macOS is checked late and rarely, which matters for the decision: macOS is the system nobody here can check by hand.
 
 ## Still to do before deciding
 
-- Steps 3 to 6 of the M2 plan: the Electron shell and the kill test, VST3 loading, the agent run, the Live Set reader.
+- Steps 4 to 6 of the M2 plan: VST3 loading, the agent run, the Live Set reader.
 - Read the licences of the libraries bundled inside Tracktion Engine and JUCE one by one (see `THIRD_PARTY.md`).
 
 ## By-hand checks that stay open on macOS and Linux
