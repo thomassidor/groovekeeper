@@ -1,0 +1,17 @@
+{
+  "name": "groovekeeper",
+  "version": "0.0.0",
+  "private": true,
+  "description": "An AI-first DAW: Ableton project or recordings in, finished track out, with every step visible.",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build:directions": "node scripts/directions/build.mjs",
+    "check": "node scripts/check.mjs",
+    "check:contrast": "node scripts/check-contrast.mjs",
+    "check:page": "node scripts/check-page.mjs"
+  }
+}
