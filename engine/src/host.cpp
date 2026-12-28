@@ -9,6 +9,10 @@
 #include <thread>
 #include <utility>
 
+#if JUCE_LINUX || JUCE_BSD
+ #include <dlfcn.h>
+#endif
+
 namespace te = tracktion;
 
 namespace gk
@@ -16,6 +20,38 @@ namespace gk
 
 namespace
 {
+    // JUCE prepares Xlib only for a program that is a JUCEApplication. The engine has its own main, so it does it itself,
+    // once, before anything talks to the X server:
+    //  - XInitThreads, because plugins bring threads of their own that talk to it too
+    //  - an error handler, because Xlib's own ends the program on any error. Errors that mean nothing are common: a
+    //    window that closed a moment ago, or a property no window manager is there to know.
+    // Xlib is looked up the way JUCE does it, at run time: the engine also starts where there is none.
+    struct PreparedXlib
+    {
+        PreparedXlib()
+        {
+           #if JUCE_LINUX || JUCE_BSD
+            static const bool once = []
+            {
+                if (void* xlib = dlopen ("libX11.so.6", RTLD_NOW | RTLD_GLOBAL))
+                {
+                    using Handler = int (*) (void*, void*);
+
+                    if (auto* initThreads = reinterpret_cast<int (*)()> (dlsym (xlib, "XInitThreads")))
+                        initThreads();
+
+                    if (auto* setHandler = reinterpret_cast<Handler (*) (Handler)> (dlsym (xlib, "XSetErrorHandler")))
+                        setHandler ([] (void*, void*) { return 0; });
+                }
+
+                return true;
+            }();
+
+            juce::ignoreUnused (once);
+           #endif
+        }
+    };
+
     // A window of the engine's own that holds a plugin's editor: the only kind of window the engine ever opens.
     struct EditorHolder : te::Plugin::EditorComponent
     {
@@ -292,6 +328,7 @@ struct Host::Impl : private juce::Timer
         wasPlaying = playing;
     }
 
+    PreparedXlib preparedXlib;   // before JUCE
     juce::ScopedJuceInitialiser_GUI juceInit;
     ErrLogger logger;
     const Device device;
@@ -573,6 +610,7 @@ Result Host::describePluginFile (const std::filesystem::path& file, const std::f
     SetErrorMode (0x0001 | 0x0002 | 0x8000);   // SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX
    #endif
 
+    const PreparedXlib preparedXlib;
     const juce::ScopedJuceInitialiser_GUI juce;
     juce::VST3PluginFormat format;
     juce::OwnedArray<juce::PluginDescription> found;
