@@ -32,6 +32,14 @@ Built into the engine program. Licences were read in each project's own files at
 
 AGPL-3.0 section 13 allows combining with GPL-3.0 code, so the three fit the project's licence.
 
+### Changes to JUCE
+
+The build applies the patch files in `engine/patches` to the pinned JUCE before compiling it. JUCE's source in the submodule is otherwise as its makers published it.
+
+| Patch | What it changes | Where it comes from |
+|---|---|---|
+| `juce-8.0.6-vst3-run-loop-linux.patch` | On Linux, the VST3 host's callback for a plugin's file descriptor no longer touches its table of handlers after that table is gone. Without it the engine crashed when a plugin was taken away while two of its descriptors were ready. | The same fix is in later JUCE (read in JUCE 9.0.7, `juce_VST3PluginFormatImpl.h`, on 2026-12-29). Written here against 8.0.6. To be dropped when Tracktion Engine pins a JUCE that has it. |
+
 ### Libraries bundled inside Tracktion Engine and JUCE
 
 Read one by one on 2026-12-28, each in its own licence file or the licence lines at the top of its source, at the pinned commits. "In the engine" says whether this build compiles it in.

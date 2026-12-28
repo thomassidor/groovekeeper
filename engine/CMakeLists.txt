@@ -22,6 +22,24 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${TE}/modules/juce/CMakeLists.txt")
 endif()
 file(READ "${TE}/VERSION.md" GK_TRACKTION_VERSION)
 string(STRIP "${GK_TRACKTION_VERSION}" GK_TRACKTION_VERSION)
+
+# Fixes to the pinned JUCE that the engine can't do without, as patch files in engine/patches. Each says in
+# THIRD_PARTY.md what it is and where it comes from. Applied once: a patch that is already in is left alone.
+find_package(Git REQUIRED)
+file(GLOB GK_JUCE_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/patches/juce-*.patch")
+foreach(patch IN LISTS GK_JUCE_PATCHES)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check --ignore-whitespace "${patch}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${TE}/modules/juce" RESULT_VARIABLE not_applied OUTPUT_QUIET ERROR_QUIET)
+    if(not_applied)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" apply --ignore-whitespace "${patch}"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${TE}/modules/juce" RESULT_VARIABLE failed)
+        if(failed)
+            message(FATAL_ERROR "The patch ${patch} does not apply to the JUCE in ${TE}/modules/juce. Is that JUCE the pinned one, without other changes?")
+        endif()
+        message(STATUS "Applied ${patch}")
+    endif()
+endforeach()
+
 add_subdirectory(${TE}/modules/juce EXCLUDE_FROM_ALL)
 add_subdirectory(${TE}/modules EXCLUDE_FROM_ALL)
 
