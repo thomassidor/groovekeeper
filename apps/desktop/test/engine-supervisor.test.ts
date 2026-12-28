@@ -31,10 +31,20 @@ describe.skipIf(!engineProgram)('the engine supervisor', () => {
   let tone: string;
   let supervisor: EngineSupervisor | null = null;
   let states: EngineState[] = [];
+  let onState: ((state: EngineState) => void) | null = null;
 
   const make = (options: { maxOutagesPerMinute?: number } = {}): EngineSupervisor => {
     states = [];
-    supervisor = new EngineSupervisor({ program: engineProgram!, device: 'clock', onState: (state) => states.push(state), ...options });
+    onState = null;
+    supervisor = new EngineSupervisor({
+      program: engineProgram!,
+      device: 'clock',
+      onState: (state) => {
+        states.push(state);
+        onState?.(state);
+      },
+      ...options,
+    });
     return supervisor;
   };
 
@@ -68,10 +78,20 @@ describe.skipIf(!engineProgram)('the engine supervisor', () => {
     await sleep(300);
     expect((await s.position()).playing).toBe(true);
 
+    // While it is away, a call fails with the reason. The call is made the moment the supervisor says the engine is
+    // away: the engine can be back within 20 ms, sooner than a test that looks now and then would notice.
+    let whileAway: Promise<unknown> | null = null;
+    onState = (state) => {
+      if (state.phase === 'restarting' && !whileAway) {
+        whileAway = s.play(0);
+        whileAway.catch(() => {}); // looked at below
+      }
+    };
+
     const first = s.state.pid!;
     process.kill(first);
-    await until('the supervisor to notice', () => s.state.phase !== 'ready' || s.state.pid !== first);
-    await expect(s.play(0)).rejects.toThrow('starting again'); // while it is away, a call fails with the reason
+    await until('the supervisor to notice', () => whileAway !== null);
+    await expect(whileAway).rejects.toThrow('starting again');
 
     await until('the engine to be ready again', () => s.state.phase === 'ready');
     expect(s.state.pid).not.toBe(first);
