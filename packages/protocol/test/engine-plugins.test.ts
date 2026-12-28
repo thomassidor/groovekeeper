@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { EngineClient, EngineError, startEngine, type Meter, type RunningEngine } from '../src/index.ts';
+import { EngineClient, startEngine, type Meter, type RunningEngine } from '../src/index.ts';
 import { engineProgram, testPluginFolder } from './find-engine.ts';
 import { writeTone } from './tone.ts';
 
@@ -109,8 +109,9 @@ describe.skipIf(!engineProgram || !testPluginFolder)('a plugin in the engine', (
       const scan = await link.call<Scan>('plugins.scan', { path: testPluginFolder });
       await link.call('probe.load', { path: tone });
       await link.call('probe.plugin.insert', { id: scan.found[0]!.id });
-      // The answer to "play" may or may not arrive before the engine is gone
-      await link.call('probe.play').catch((error: unknown) => expect(error).toBeInstanceOf(EngineError));
+      // The answer to "play" may or may not arrive before the engine is gone. If it doesn't, the call fails with
+      // "the engine went away" instead of hanging.
+      await link.call('probe.play').catch((error: unknown) => expect(String(error)).toMatch(/went away|did not start playing/));
       expect(await doomed.exited).toBe(71);
       await closed;
       expect(link.connected).toBe(false);
