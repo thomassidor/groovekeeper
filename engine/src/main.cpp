@@ -3,6 +3,10 @@
 //   groovekeeper-engine --version
 //   groovekeeper-engine --render <audio file> <output.wav>
 //   groovekeeper-engine --serve [--device system|clock] [--allow-origin <origin>]...
+//   groovekeeper-engine --scan-plugin <plugin file> <output file>
+//
+// --scan-plugin is how the engine looks at one plugin: it runs itself as a second process for it, so a plugin that
+// hangs or crashes there takes only that process with it.
 //
 // --serve is how the app runs it. The app writes a token as the first line of the engine's input: never as an
 // argument, because other programs can read command lines. The engine answers with one line of JSON on its output,
@@ -13,6 +17,7 @@
 #include "link_server.h"
 #include "rpc.h"
 
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -24,8 +29,15 @@ namespace
     {
         std::cerr << "Usage: groovekeeper-engine --version\n"
                      "       groovekeeper-engine --render <audio file> <output.wav>\n"
-                     "       groovekeeper-engine --serve [--device system|clock] [--allow-origin <origin>]...\n";
+                     "       groovekeeper-engine --serve [--device system|clock] [--allow-origin <origin>]...\n"
+                     "       groovekeeper-engine --scan-plugin <plugin file> <output file>\n";
         return 2;
+    }
+
+    // Arguments are UTF-8 here on every system
+    std::filesystem::path pathOf (const std::string& utf8)
+    {
+        return std::filesystem::path (std::u8string (utf8.begin(), utf8.end()));
     }
 
     int serve (const std::vector<std::string>& args)
@@ -55,7 +67,7 @@ namespace
         }
 
         gk::Host host (device);
-        gk::Rpc rpc (host);
+        gk::Rpc rpc (host, gk::Host::programPath());
 
         gk::LinkServer server (std::move (options), [&] (std::string message, gk::LinkServer::Reply reply)
         {
@@ -87,10 +99,36 @@ namespace
     }
 }
 
+namespace
+{
+int run (const std::string& command, const std::vector<std::string>& args);
+}
+
+#ifdef _WIN32
+// wmain, so that a path with letters outside the system's code page arrives whole
+int wmain (int argc, wchar_t** argv)
+{
+    std::vector<std::string> all;
+
+    for (int i = 1; i < argc; ++i)
+    {
+        const auto utf8 = std::filesystem::path (argv[i]).u8string();
+        all.emplace_back (utf8.begin(), utf8.end());
+    }
+
+    return run (all.empty() ? std::string() : all.front(), { all.begin() + (all.empty() ? 0 : 1), all.end() });
+}
+#else
 int main (int argc, char** argv)
 {
-    const std::vector<std::string> args (argv + (argc > 1 ? 2 : argc), argv + argc);
-    const std::string command = argc > 1 ? argv[1] : "";
+    return run (argc > 1 ? argv[1] : "", { argv + (argc > 1 ? 2 : argc), argv + argc });
+}
+#endif
+
+namespace
+{
+int run (const std::string& command, const std::vector<std::string>& args)
+{
 
     if (command == "--version" && args.empty())
     {
@@ -102,7 +140,7 @@ int main (int argc, char** argv)
     if (command == "--render" && args.size() == 2)
     {
         gk::Host host;
-        const auto result = host.renderFile (args[0], args[1]);
+        const auto result = host.renderFile (pathOf (args[0]), pathOf (args[1]));
 
         if (! result.ok)
         {
@@ -117,5 +155,16 @@ int main (int argc, char** argv)
     if (command == "--serve")
         return serve (args);
 
+    if (command == "--scan-plugin" && args.size() == 2)
+    {
+        const auto result = gk::Host::describePluginFile (pathOf (args[0]), pathOf (args[1]));
+
+        if (! result.ok)
+            std::cerr << result.error << "\n";
+
+        return result.ok ? 0 : 1;
+    }
+
     return usage();
+}
 }

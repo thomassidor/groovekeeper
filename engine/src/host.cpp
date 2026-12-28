@@ -16,14 +16,115 @@ namespace gk
 
 namespace
 {
+    // A window of the engine's own that holds a plugin's editor: the only kind of window the engine ever opens.
+    struct EditorHolder : te::Plugin::EditorComponent
+    {
+        explicit EditorHolder (te::ExternalPlugin& plugin)
+        {
+            if (auto* instance = plugin.getAudioPluginInstance())
+            {
+                editor.reset (instance->createEditorIfNeeded());
+
+                if (editor == nullptr)
+                    editor = std::make_unique<juce::GenericAudioProcessorEditor> (*instance);
+
+                addAndMakeVisible (*editor);
+                setSize (juce::jmax (8, editor->getWidth()), juce::jmax (8, editor->getHeight()));
+            }
+        }
+
+        bool allowWindowResizing() override { return false; }
+        juce::ComponentBoundsConstrainer* getBoundsConstrainer() override { return editor != nullptr ? editor->getConstrainer() : nullptr; }
+
+        void resized() override
+        {
+            if (editor != nullptr)
+                editor->setBounds (getLocalBounds());
+        }
+
+        void childBoundsChanged (juce::Component* child) override
+        {
+            if (child == editor.get() && editor != nullptr)
+                setSize (juce::jmax (8, editor->getWidth()), juce::jmax (8, editor->getHeight()));
+        }
+
+        std::unique_ptr<juce::AudioProcessorEditor> editor;
+    };
+
+    struct EditorWindow : juce::DocumentWindow
+    {
+        explicit EditorWindow (te::ExternalPlugin& p)
+            : juce::DocumentWindow (p.getName(), juce::Colours::black, juce::DocumentWindow::closeButton, true), plugin (p)
+        {
+            holder = std::make_unique<EditorHolder> (p);
+            setContentNonOwned (holder.get(), true);
+            setResizable (false, false);
+            setTopLeftPosition (plugin.windowState->choosePositionForPluginWindow());
+            setVisible (true);
+            toFront (false);
+        }
+
+        ~EditorWindow() override
+        {
+            clearContentComponent();
+            holder.reset();
+        }
+
+        void closeButtonPressed() override { plugin.windowState->closeWindowExplicitly(); }
+        float getDesktopScaleFactor() const override { return 1.0f; }
+
+        te::ExternalPlugin& plugin;
+        std::unique_ptr<EditorHolder> holder;
+    };
+
     // The engine asks its "UI" to run long jobs and show their progress. There is no UI here: the job just runs.
+    // The one thing it does show is a plugin's own window.
     struct NoUi : te::UIBehaviour
     {
         void runTaskWithProgressBar (te::ThreadPoolJobWithProgress& job) override
         {
             while (job.runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain) {}
         }
+
+        std::unique_ptr<juce::Component> createPluginWindow (te::PluginWindowState& state) override
+        {
+            if (auto* window = dynamic_cast<te::Plugin::WindowState*> (&state))
+                if (auto* external = dynamic_cast<te::ExternalPlugin*> (&window->plugin))
+                    if (external->getAudioPluginInstance() != nullptr)
+                        return std::make_unique<EditorWindow> (*external);
+
+            return {};
+        }
     };
+
+    // Settings are not kept between runs yet: where the engine keeps them is M3's decision. Until then every run
+    // starts the same, on the user's machine and in CI.
+    struct NoSettings : te::PropertyStorage
+    {
+        using te::PropertyStorage::PropertyStorage;
+
+        void removeProperty (te::SettingID) override {}
+        juce::var getProperty (te::SettingID, const juce::var& fallback) override { return fallback; }
+        void setProperty (te::SettingID, const juce::var&) override {}
+        std::unique_ptr<juce::XmlElement> getXmlProperty (te::SettingID) override { return {}; }
+        void setXmlProperty (te::SettingID, const juce::XmlElement&) override {}
+        void removePropertyItem (te::SettingID, juce::StringRef) override {}
+        juce::var getPropertyItem (te::SettingID, juce::StringRef, const juce::var& fallback) override { return fallback; }
+        void setPropertyItem (te::SettingID, juce::StringRef, const juce::var&) override {}
+        std::unique_ptr<juce::XmlElement> getXmlPropertyItem (te::SettingID, juce::StringRef) override { return {}; }
+        void setXmlPropertyItem (te::SettingID, juce::StringRef, const juce::XmlElement&) override {}
+    };
+
+    PluginInfo infoOf (const juce::PluginDescription& d)
+    {
+        PluginInfo info;
+        info.id = d.createIdentifierString().toStdString();
+        info.name = d.name.toStdString();
+        info.maker = d.manufacturerName.toStdString();
+        info.format = d.pluginFormatName.toStdString();
+        info.file = d.fileOrIdentifier.toStdString();
+        return info;
+    }
 
     struct Behaviour : te::EngineBehaviour
     {
@@ -118,7 +219,9 @@ struct Clock
 
 struct Host::Impl : private juce::Timer
 {
-    explicit Impl (Device d) : device (d), engine ("Groovekeeper", std::make_unique<NoUi>(), std::make_unique<Behaviour> (d))
+    explicit Impl (Device d)
+        : device (d),
+          engine (std::make_unique<NoSettings> ("Groovekeeper"), std::make_unique<NoUi>(), std::make_unique<Behaviour> (d))
     {
         if (device == Device::clock)
             clock = std::make_unique<Clock> (engine);
@@ -143,6 +246,11 @@ struct Host::Impl : private juce::Timer
 
         shouldPlay = false;
         edit->getTransport().stop (false, true);
+
+        if (plugin != nullptr)
+            plugin->windowState->closeWindowExplicitly();
+
+        plugin = nullptr;
 
         if (meter != nullptr)
             meter->measurer.removeClient (levels);
@@ -191,6 +299,7 @@ struct Host::Impl : private juce::Timer
     std::unique_ptr<Clock> clock;
     std::unique_ptr<te::Edit> edit;
     juce::ReferenceCountedObjectPtr<te::LevelMeterPlugin> meter;
+    juce::ReferenceCountedObjectPtr<te::ExternalPlugin> plugin;
     te::LevelMeasurer::Client levels;
     std::function<void (const Meter&)> meterCallback;
     bool wasPlaying = false, shouldPlay = false;
@@ -337,6 +446,224 @@ Transport Host::transport() const
     }
 
     return t;
+}
+
+Result Host::renderLoaded (const std::filesystem::path& destination)
+{
+    if (impl->edit == nullptr)
+        return Result::failed ("Nothing is loaded.");
+
+    impl->shouldPlay = false;
+    auto& edit = *impl->edit;
+    edit.getTransport().stop (false, true);
+    edit.getTransport().freePlaybackContext();
+    const auto out = fileOf (destination);
+    out.deleteFile();
+
+    double sampleRate = 48000.0;
+    int channels = 2;
+
+    for (auto* track : te::getAudioTracks (edit))
+        for (auto* clip : track->getClips())
+            if (auto* wave = dynamic_cast<te::WaveAudioClip*> (clip))
+            {
+                sampleRate = wave->getAudioFile().getSampleRate();
+                channels = wave->getAudioFile().getNumChannels();
+            }
+
+    juce::WavAudioFormat wav;
+    te::Renderer::Parameters p (edit);
+    p.destFile = out;
+    p.audioFormat = &wav;
+    p.bitDepth = 32;
+    p.sampleRateForAudio = sampleRate;
+    p.time = { te::TimePosition(), edit.getLength() };
+    p.tracksToDo = te::toBitSet (te::getAllTracks (edit));
+    p.canRenderInMono = channels == 1;
+    p.mustRenderInMono = channels == 1;
+    p.usePlugins = true;
+    p.useMasterPlugins = true;
+
+    if (! te::Renderer::renderToFile ("Render", p).existsAsFile())
+        return Result::failed ("The render wrote no file.");
+
+    if (impl->device != Device::none)
+        edit.getTransport().ensureContextAllocated();
+
+    return {};
+}
+
+#if JUCE_WINDOWS
+extern "C" __declspec (dllimport) unsigned int __stdcall SetErrorMode (unsigned int);
+#endif
+
+std::filesystem::path Host::programPath()
+{
+    const auto path = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName().toStdString();
+    return std::filesystem::path (std::u8string (path.begin(), path.end()));
+}
+
+Result Host::describePluginFile (const std::filesystem::path& file, const std::filesystem::path& output)
+{
+   #if JUCE_WINDOWS
+    // A plugin that crashes here should end this process quietly, not put a system dialog on the screen
+    SetErrorMode (0x0001 | 0x0002 | 0x8000);   // SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX
+   #endif
+
+    const juce::ScopedJuceInitialiser_GUI juce;
+    juce::VST3PluginFormat format;
+    juce::OwnedArray<juce::PluginDescription> found;
+    format.findAllTypesForFile (found, fileOf (file).getFullPathName());
+
+    juce::XmlElement list ("PLUGINS");
+
+    for (auto* description : found)
+        list.addChildElement (description->createXml().release());
+
+    if (! fileOf (output).replaceWithText (list.toString()))
+        return Result::failed ("Can't write the scan's result.");
+
+    return {};
+}
+
+Result Host::scanPlugins (const std::filesystem::path& path, const std::filesystem::path& scanner, double timeoutSeconds, ScanReport& into)
+{
+    const auto where = fileOf (path);
+
+    if (! where.exists())
+        return Result::failed (where.getFullPathName().toStdString() + " does not exist.");
+
+    if (! (timeoutSeconds >= 1.0 && timeoutSeconds <= 600.0))
+        return Result::failed ("The time allowed for one plugin has to be between 1 and 600 seconds.");
+
+    // Finding the files opens none of them
+    juce::VST3PluginFormat format;
+    const auto files = where.hasFileExtension ("vst3")
+                         ? juce::StringArray { where.getFullPathName() }
+                         : format.searchPathsForPlugins (juce::FileSearchPath (where.getFullPathName()), true, false);
+    auto& known = impl->engine.getPluginManager().knownPluginList;
+
+    for (const auto& file : files)
+    {
+        const auto failed = [&] (const juce::String& reason) { into.failed.push_back ({ file.toStdString(), reason.toStdString() }); };
+        const auto result = juce::File::createTempFile (".gkscan");
+        juce::ChildProcess child;
+
+        if (! child.start (juce::StringArray { fileOf (scanner).getFullPathName(), "--scan-plugin", file, result.getFullPathName() }, 0))
+        {
+            failed ("The scanner could not be started.");
+            continue;
+        }
+
+        if (! child.waitForProcessToFinish (static_cast<int> (timeoutSeconds * 1000.0)))
+        {
+            child.kill();
+            result.deleteFile();
+            failed ("It did not answer within " + juce::String (timeoutSeconds, 0) + " seconds. Its scan was stopped.");
+            continue;
+        }
+
+        const auto exitCode = child.getExitCode();
+        const auto xml = juce::parseXML (result);
+        result.deleteFile();
+
+        if (exitCode != 0 || xml == nullptr)
+        {
+            failed ("Its scan stopped without a result (exit code " + juce::String (static_cast<int> (exitCode)) + ").");
+            continue;
+        }
+
+        int count = 0;
+
+        for (auto* entry : xml->getChildIterator())
+        {
+            juce::PluginDescription description;
+
+            if (description.loadFromXml (*entry))
+            {
+                known.addType (description);
+                into.found.push_back (infoOf (description));
+                ++count;
+            }
+        }
+
+        if (count == 0)
+            failed ("No plugin was found in it.");
+    }
+
+    return {};
+}
+
+Result Host::insertPlugin (const std::string& id, PluginInfo& into)
+{
+    if (impl->edit == nullptr)
+        return Result::failed ("Nothing is loaded.");
+
+    for (const auto& description : impl->engine.getPluginManager().knownPluginList.getTypes())
+    {
+        if (description.createIdentifierString().toStdString() != id)
+            continue;
+
+        removePlugin();
+        auto tracks = te::getAudioTracks (*impl->edit);
+        auto created = impl->edit->getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, description);
+        juce::ReferenceCountedObjectPtr<te::ExternalPlugin> external (dynamic_cast<te::ExternalPlugin*> (created.get()));
+
+        if (external == nullptr || tracks.isEmpty())
+            return Result::failed ("The plugin could not be made.");
+
+        if (external->getAudioPluginInstance() == nullptr)
+        {
+            const auto why = external->getLoadError();
+            return Result::failed ("The plugin did not load" + (why.isEmpty() ? std::string (".") : ": " + why.toStdString()));
+        }
+
+        tracks.getFirst()->pluginList.insertPlugin (created, 0, nullptr);
+        impl->plugin = external;
+        into = infoOf (description);
+        into.parameters = external->getNumAutomatableParameters();
+        return {};
+    }
+
+    return Result::failed ("No scanned plugin has that id. Scan its folder first.");
+}
+
+Result Host::removePlugin()
+{
+    if (impl->plugin != nullptr)
+    {
+        impl->plugin->windowState->closeWindowExplicitly();
+        impl->plugin->deleteFromParent();
+        impl->plugin = nullptr;
+    }
+
+    return {};
+}
+
+Result Host::showPluginWindow (bool show, PluginWindow& into)
+{
+    if (impl->plugin == nullptr)
+        return Result::failed ("No plugin is on the track.");
+
+    auto& state = *impl->plugin->windowState;
+
+    if (show)
+        state.showWindowExplicitly();
+    else
+        state.closeWindowExplicitly();
+
+    if (auto* window = state.pluginWindow.get())
+    {
+        into.showing = window->isShowing() && window->isOnDesktop() && window->getPeer() != nullptr;
+        into.width = window->getWidth();
+        into.height = window->getHeight();
+        into.title = window->getName().toStdString();
+    }
+
+    if (show && ! into.showing)
+        return Result::failed ("The plugin's window did not open.");
+
+    return {};
 }
 
 void Host::onMeter (std::function<void (const Meter&)> callback)

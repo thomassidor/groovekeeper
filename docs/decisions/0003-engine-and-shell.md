@@ -53,13 +53,26 @@ One Windows 11 PC by hand, and GitHub's runners (`windows-2022`, `macos-15`, `ub
 - **Playwright's Electron support works** (playwright-core 1.66.1, marked experimental by its authors). One limit met: after the page tries to navigate and the app stops it, Playwright can no longer drive that page.
 - **`ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` are dropped** from the app's environment before anything else runs, with a test.
 
+### Step 4: a VST3 plugin in the engine
+
+Checked two ways. In CI and in the tests: "GK Test Gain", a small plugin built from this repository (`engine/tests/test_plugin`), which halves the signal. On Windows also with a third-party plugin: CHOW Tape Model, as installed on the test PC.
+
+- **Scan.** Each plugin is looked at in a process of its own: the engine runs itself with `--scan-plugin`. One that hangs is stopped after a time limit; one that crashes ends only that process. Both are listed as failed, with the reason, and the scan goes on. The tests make the test plugin hang and die on purpose.
+- **A scan may run none of the plugin's code.** A VST3 can carry a description file (`moduleinfo.json`), and JUCE reads that instead of loading the plugin. Measured: the test plugin, set to hang when loaded, was still found in 54 ms. So a clean scan does not show that such a plugin loads: its code first runs inside the engine, when the plugin is put on a track. CHOW Tape Model carries no such file; its scan ran its code and took 0.35 s.
+- **Load and process.** The test plugin on the track: the render comes back at exactly half (error below 0.000001), and exactly as before once it is taken off. Over the link the meter goes from -6.0 to -12.0 dBFS and back while the engine keeps playing. CHOW Tape Model loaded in 50 ms with 56 parameters; the same tone read -8.2 dBFS through it and -6.0 without.
+- **The plugin's own window.** The engine opens it as a window of the engine process. The app's window does not hold it. CHOW Tape Model's window opened at 722 by 648; Windows lists it as a window of the engine. It took 1.3 to 1.5 s to open. **Nobody has looked at it**: the checks read its size and title, not its picture.
+- **A plugin that crashes while it plays takes the engine with it**, and only the engine. A test does this: the engine ends, the app's connection closes, and step 3's restart takes over. What M3 has to add: remember which plugin was being loaded or was playing when the engine died, and leave it off at the restart. Without that, a bad plugin in a project makes the engine die at every start.
+- **The scan blocks the engine** while it runs: no other command is answered and no meter is sent. Fine for this test; in M3 the scan has to run beside the engine's thread.
+- **Tracktion writes a settings file** in the user's profile by default (on Windows `AppData\Roaming\Groovekeeper\Settings.xml`), holding sound and MIDI device settings, with the names of the machine's MIDI ports. The engine now keeps no settings between runs, so every run starts the same. Where settings live is M3's decision.
+- **Paths.** The engine's arguments are read as UTF-8 on every system now. Before, a path with letters outside the Windows code page would have arrived damaged.
+
 ### GitHub's macOS runners
 
 Jobs on `macos-15` often wait 15 minutes for a runner and are then cancelled without having started. It happened to most macOS jobs on 2026-12-28, in this repository and in KeeperKit. A cancelled job says nothing about the code; it is run again. If this goes on, macOS is checked late and rarely, which matters for the decision: macOS is the system nobody here can check by hand.
 
 ## Still to do before deciding
 
-- Steps 4 to 6 of the M2 plan: VST3 loading, the agent run, the Live Set reader.
+- Steps 5 and 6 of the M2 plan: the agent run, the Live Set reader.
 - Read the licences of the libraries bundled inside Tracktion Engine and JUCE one by one (see `THIRD_PARTY.md`).
 
 ## By-hand checks that stay open on macOS and Linux

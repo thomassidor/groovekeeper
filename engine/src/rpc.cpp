@@ -34,7 +34,17 @@ namespace
         std::string message;
     };
 
-    json call (Host& host, const std::string& method, const json& params)
+    std::filesystem::path pathOf (const std::string& utf8)
+    {
+        return std::filesystem::path (std::u8string (utf8.begin(), utf8.end()));
+    }
+
+    json pluginJson (const PluginInfo& p)
+    {
+        return { { "id", p.id }, { "name", p.name }, { "maker", p.maker }, { "format", p.format }, { "file", p.file } };
+    }
+
+    json call (Host& host, const std::filesystem::path& scanner, const std::string& method, const json& params)
     {
         if (method == "engine.hello")
         {
@@ -57,7 +67,7 @@ namespace
 
             const auto path = params["path"].get<std::string>();
             Loaded loaded;
-            const auto result = host.load (std::filesystem::path (std::u8string (path.begin(), path.end())), loaded);
+            const auto result = host.load (pathOf (path), loaded);
 
             if (! result.ok)
                 throw Failure { failed, result.error };
@@ -97,6 +107,73 @@ namespace
             return { { "seconds", t.seconds }, { "length", t.length }, { "playing", t.playing } };
         }
 
+        if (method == "plugins.scan")
+        {
+            double timeout = 30.0;
+            const bool timeoutGiven = params.is_object() && params.contains ("timeoutSeconds");
+
+            if (! params.is_object() || ! params.contains ("path") || ! params["path"].is_string()
+                || (timeoutGiven && ! params["timeoutSeconds"].is_number()))
+                throw Failure { invalidParams, "plugins.scan needs { path: string, timeoutSeconds?: number }." };
+
+            if (timeoutGiven)
+                timeout = params["timeoutSeconds"].get<double>();
+
+            if (scanner.empty())
+                throw Failure { failed, "This engine has no scanner program." };
+
+            ScanReport report;
+
+            if (const auto result = host.scanPlugins (pathOf (params["path"].get<std::string>()), scanner, timeout, report); ! result.ok)
+                throw Failure { failed, result.error };
+
+            json found = json::array(), notFound = json::array();
+
+            for (const auto& p : report.found)
+                found.push_back (pluginJson (p));
+
+            for (const auto& f : report.failed)
+                notFound.push_back ({ { "file", f.file }, { "reason", f.reason } });
+
+            return { { "found", found }, { "failed", notFound } };
+        }
+
+        if (method == "probe.plugin.insert")
+        {
+            if (! params.is_object() || ! params.contains ("id") || ! params["id"].is_string())
+                throw Failure { invalidParams, "probe.plugin.insert needs { id: string }." };
+
+            PluginInfo info;
+
+            if (const auto result = host.insertPlugin (params["id"].get<std::string>(), info); ! result.ok)
+                throw Failure { failed, result.error };
+
+            auto answer = pluginJson (info);
+            answer["parameters"] = info.parameters;
+            return answer;
+        }
+
+        if (method == "probe.plugin.remove")
+        {
+            if (const auto result = host.removePlugin(); ! result.ok)
+                throw Failure { failed, result.error };
+
+            return json::object();
+        }
+
+        if (method == "probe.plugin.window")
+        {
+            if (! params.is_object() || ! params.contains ("show") || ! params["show"].is_boolean())
+                throw Failure { invalidParams, "probe.plugin.window needs { show: boolean }." };
+
+            PluginWindow window;
+
+            if (const auto result = host.showPluginWindow (params["show"].get<bool>(), window); ! result.ok)
+                throw Failure { failed, result.error };
+
+            return { { "showing", window.showing }, { "width", window.width }, { "height", window.height }, { "title", window.title } };
+        }
+
         throw Failure { methodNotFound, "There is no method \"" + method + "\"." };
     }
 }
@@ -130,7 +207,7 @@ std::string Rpc::handle (const std::string& message)
 
     try
     {
-        const json result = call (host, request["method"].get<std::string>(), params);
+        const json result = call (host, scanner, request["method"].get<std::string>(), params);
         return hasId ? text ({ { "jsonrpc", "2.0" }, { "id", id }, { "result", result } }) : std::string();
     }
     catch (const Failure& failure)

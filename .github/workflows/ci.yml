@@ -44,7 +44,12 @@ jobs:
         run: cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build engine/build --config Release --parallel
+      # The plugin tests open a plugin's window. On Linux that needs a display, so one that is not there is made.
+      - name: Test (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum ctest --test-dir engine/build -C Release --output-on-failure
       - name: Test
+        if: runner.os != 'Linux'
         run: ctest --test-dir engine/build -C Release --output-on-failure
       # The link tests start the engine just built and talk to it over its WebSocket. Without the engine they
       # would be skipped; here that is a failure.

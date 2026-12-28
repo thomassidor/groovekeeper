@@ -114,8 +114,16 @@ if(GK_BUILD_TESTS)
         GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(Catch2)
 
-    add_executable(gk_engine_tests tests/render_test.cpp tests/rpc_test.cpp)
+    add_executable(gk_engine_tests tests/render_test.cpp tests/rpc_test.cpp tests/plugin_test.cpp)
     target_link_libraries(gk_engine_tests PRIVATE gk_link nlohmann_json::nlohmann_json Catch2::Catch2WithMain)
+
+    # The plugin tests need the test plugin, and the engine program as the scanner
+    add_subdirectory(tests/test_plugin)
+    get_target_property(GK_TEST_PLUGIN_FOLDER gk_test_gain_VST3 LIBRARY_OUTPUT_DIRECTORY)
+    add_dependencies(gk_engine_tests gk_test_gain_VST3 groovekeeper-engine)
+    target_compile_definitions(gk_engine_tests PRIVATE
+        GK_TEST_PLUGIN_FOLDER="${GK_TEST_PLUGIN_FOLDER}"
+        GK_ENGINE_PROGRAM="$<TARGET_FILE:groovekeeper-engine>")
 
     enable_testing()
     add_test(NAME engine COMMAND gk_engine_tests)

@@ -57,6 +57,30 @@ struct Meter
     float peakDb[2] = { -100.0f, -100.0f };
 };
 
+struct PluginInfo
+{
+    std::string id, name, maker, format, file;
+    int parameters = 0;
+};
+
+struct ScanReport
+{
+    struct Failure
+    {
+        std::string file, reason;
+    };
+
+    std::vector<PluginInfo> found;
+    std::vector<Failure> failed;
+};
+
+struct PluginWindow
+{
+    bool showing = false;
+    int width = 0, height = 0;
+    std::string title;
+};
+
 /// Everything here is called on the thread that made the Host (the engine's thread), except post() and quit().
 class Host
 {
@@ -72,6 +96,30 @@ public:
     Result play (double fromSeconds);
     Result stop();
     Transport transport() const;
+
+    /// Renders what is loaded, with its plugins, to a 32-bit float WAV.
+    Result renderLoaded (const std::filesystem::path& destination);
+
+    // --- plugins (VST3). M2: a probe: one folder, one plugin on the one track ---
+
+    /// Looks at every VST3 in the folder, or at the one VST3 the path names. Each is looked at in a process of
+    /// its own (`scanner` is this program, run with --scan-plugin), so one that hangs or crashes costs only its
+    /// own scan: it is listed as failed. Nothing else happens on the engine's thread until the scan is done.
+    Result scanPlugins (const std::filesystem::path& where, const std::filesystem::path& scanner, double timeoutSeconds, ScanReport& into);
+
+    /// The scanner's half: looks at one plugin file in this process and writes what it holds to `output`.
+    /// It needs no Host.
+    static Result describePluginFile (const std::filesystem::path& file, const std::filesystem::path& output);
+
+    /// Where this program is.
+    static std::filesystem::path programPath();
+
+    /// Puts a plugin the scan found on the loaded track, first in line. Replaces one put there before.
+    Result insertPlugin (const std::string& id, PluginInfo& into);
+    Result removePlugin();
+
+    /// Opens or closes the plugin's own window.
+    Result showPluginWindow (bool show, PluginWindow& into);
 
     /// Called about 20 times a second while something plays.
     void onMeter (std::function<void (const Meter&)>);
