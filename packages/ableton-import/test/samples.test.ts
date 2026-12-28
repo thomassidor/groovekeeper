@@ -38,9 +38,10 @@ beforeEach(() => {
   asked.length = 0;
 });
 
-// A folder may have two names: on macOS the temporary folder is reached through a link.
+// A folder may have more than one name: on macOS the temporary folder is reached through a link, and on Windows
+// it may be given in its short form (RUNNER~1), which only the system's own realpath turns into the long one.
 const outsideOf = (folders: string[]): string[] => {
-  const names = folders.flatMap((folder) => [folder, realpathSync(folder)]);
+  const names = folders.flatMap((folder) => [folder, realpathSync(folder), realpathSync.native(folder)]);
   return asked.filter((path) => !names.some((folder) => path === folder || path.startsWith(folder + sep)));
 };
 
