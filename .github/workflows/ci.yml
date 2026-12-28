@@ -35,4 +35,5 @@ jobs:
           done
       - name: All tests, under gdb
         if: always()
-        run: xvfb-run --auto-servernum gdb -batch -ex run -ex "bt 45" --args engine/build/gk_engine_tests 2>&1 | grep -v "^\[New Thread\|^\[Thread .* exited\|^warning: " | tail -120 || true
+        run: |
+          xvfb-run --auto-servernum gdb -batch -ex run -ex "bt 45" --args engine/build/gk_engine_tests 2>&1 | grep -v "^\[New Thread\|^\[Thread .* exited\|^warning: " | tail -120 || true
