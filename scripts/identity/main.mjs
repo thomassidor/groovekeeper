@@ -1,12 +1,13 @@
 // The main window (SPEC section 11) in six states: idle, the AI working,
 // waiting for approval, A/B, a plugin crash, and a plan limit reached.
-import { markSvg } from '../brand/art.mjs';
+import { smallMarkSvg } from '../brand/art.mjs';
 import { activity, banner, button, card, f, input, kv, lab, link, message, meter, num, say, seg, sign, stages, stateBlock, tag, tk, toast, toggle, tooltip, trackHeader, v, STATES } from './kit.mjs';
-import { SONG, rng, tracks } from './song.mjs';
+import { SONG, levelAt, rng, tracks } from './song.mjs';
 import { layout, timeline } from './timeline.mjs';
 
 const M = '\u2212'; // a real minus sign
-const mark = (size) => markSvg({ size, line: v('text'), point: v('signal') });
+// The mark in the top bar is one colour. Its late square lights up only while the AI works.
+const mark = (size, working) => smallMarkSvg(size, { line: v('text'), point: v(working ? 'signal' : 'text') });
 
 // ---------------------------------------------------------------- graphs
 
@@ -57,7 +58,7 @@ export function spectrumGraph(w, h, { mode = 'now', band = '11', both = true, se
 function topBar(L, s) {
   const t = s.transport;
   return `<header class="w-top">
-    <div class="w-brand">${mark(24)}<span class="w-proj">${SONG.name}</span></div>
+    <div class="w-brand">${mark(24, s.stages.some((x) => x[1] === 'now'))}<span class="w-proj">${SONG.name}</span></div>
     <div class="w-transport" role="group" aria-label="Transport">${button('', { ic: 'play', state: t === 'play' ? 'on' : '', title: 'Play' })}${button('', { ic: 'square', title: 'Stop' })}${button('', { ic: 'repeat', state: s.loop ? 'on' : '', title: 'Loop' })}</div>
     <div class="w-pos">${num(s.bar, 'big')}${lab('bar')}</div>
     <div class="w-pos">${num(s.time, 'big')}${lab(`of ${SONG.length}`)}</div>
@@ -69,7 +70,7 @@ function topBar(L, s) {
 
 function trackArea(L, s) {
   const rows = tracks
-    .map((t) => trackHeader({ ...t, state: s.states?.[t.id], locked: t.id === 'lead', selected: t.id === s.selected && s.states?.[t.id] !== 'now', solo: s.solo === t.id }, { withMeter: L.size === 'wide' }))
+    .map((t) => trackHeader({ ...t, level: s.transport === 'play' ? Math.min(0.8, levelAt(t, s.timeline.playhead) * 0.72) : 0, state: s.states?.[t.id], locked: t.id === 'lead', selected: t.id === s.selected && s.states?.[t.id] !== 'now', solo: s.solo === t.id }, { withMeter: L.size === 'wide' }))
     .join('');
   return `<section class="w-tl" aria-label="Timeline">
     <div class="w-tl-head">
@@ -131,7 +132,8 @@ const acts = {
 };
 
 const idleStages = [['Prepare', 'kept', 'kept'], ['Arrange', 'kept', 'kept as it was'], ['Mix', 'todo', 'next'], ['Master', 'todo', 'to come']];
-const base = { bar: '1.1', time: '0:00.0', lufs: '19.8', peak: '7.1', level: 0.5, transport: 'stop' };
+// Meters show a level only while the song plays.
+const base = { bar: '1.1', time: '0:00.0', lufs: '19.8', peak: '7.1', level: 0, transport: 'stop' };
 
 // ---------------------------------------------------------------- the six scenes
 
@@ -146,7 +148,7 @@ export const scenes = {
       cards: [
         card({ title: 'Clip gain', fixed: true, body: [kv('Gain', `${M}3.2 dB`, { was: '0.0' }), kv('Highest peak', `${M}11.6 dB`), kv('Fades', '14 added')].join('') + `<p>Set in Prepare.</p>` }),
         card({ title: 'Devices', body: stateBlock('empty', 'No devices yet', 'The mix stage adds EQ, compression and space where they are needed.') }),
-        levels(L, 0.5, `${M}11.6 dB`),
+        levels(L, 0, 'no signal'),
         card({ title: 'Spectrum', note: 'whole song', wide: true, body: spectrumGraph(G(L).spW, G(L).h, { mode: 'done', both: false, band: '' }) }),
       ],
     },
@@ -189,7 +191,7 @@ export const scenes = {
 
   waiting: (L) => ({
     ...base,
-    bar: '25.1', time: '0:55.4', lufs: '16.1', peak: '3.2', level: 0.68,
+    bar: '25.1', time: '0:55.4', lufs: '16.1', peak: '3.2', level: 0.68, transport: 'play',
     stages: [['Prepare', 'kept', 'kept'], ['Arrange', 'kept', 'kept as it was'], ['Mix', 'waiting', 'your turn'], ['Master', 'todo', 'to come']],
     states: { drums: 'changed', bass: 'changed', gtrs: 'changed', vox: 'changed', bv: 'changed', verb: 'changed' },
     selected: 'gtrs',
@@ -269,7 +271,7 @@ export const scenes = {
 
   limit: (L) => ({
     ...base,
-    bar: '49.1', time: '1:50.8', lufs: '16.9', peak: '4.4', level: 0.6,
+    bar: '49.1', time: '1:50.8', lufs: '16.9', peak: '4.4', level: 0.6, transport: 'play',
     stages: [['Prepare', 'kept', 'kept'], ['Arrange', 'kept', 'kept as it was'], ['Mix', 'paused', 'plan limit'], ['Master', 'todo', 'to come']],
     states: { drums: 'changed', bass: 'changed', gtrs: 'changed', vox: 'changed' },
     selected: 'drums',
