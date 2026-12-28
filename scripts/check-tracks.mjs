@@ -5,6 +5,7 @@
 //   node scripts/check-tracks.mjs [--all]
 import { tokens } from '../packages/design/build.mjs';
 import { difference, oklab, simulate, visions } from './lib/color.mjs';
+import { nearest } from './tracks/nearest.mjs';
 
 // Smallest distance allowed between two track colours, by kind of vision.
 export const LIMITS = { normal: 0.09, protanopia: 0.05, deuteranopia: 0.05, tritanopia: 0.05 };
@@ -58,6 +59,11 @@ if (process.argv[1]?.endsWith('check-tracks.mjs')) {
     if (bad) problems.push(`${r.vision}: ${r.pair} are ${r.d.toFixed(3)} apart, need ${r.min}`);
     if (bad || process.argv.includes('--all')) console.log(`${bad ? 'FAIL' : 'ok  '} ${r.vision.padEnd(13)} ${r.what}: closest ${r.d.toFixed(3)} (needs ${r.min}) ${r.pair}`);
   }
+  // A colour from outside becomes the nearest track colour; a grey becomes the neutral.
+  for (const [k, hex] of track) if (nearest(hex) !== k) problems.push(`track.${k} does not map to itself`);
+  const cases = { '#FF0000': '02', '#0000AA': '09', '#00FFFF': '07', '#8B4513': '04', '#FFC0CB': '01', '#4B0082': '12', '#808080': 'neutral', '#FFFFFF': 'neutral', '#000000': 'neutral' };
+  for (const [hex, want] of Object.entries(cases)) if (nearest(hex) !== want) problems.push(`${hex} from outside becomes track.${nearest(hex)}, expected track.${want}`);
+  if (nearest(tokens.color.signal.default) === 'neutral') problems.push('the signal colour from outside becomes the neutral');
   for (const p of problems) console.log(`FAIL ${p}`);
   const worst = rows.filter((r) => r.what === 'track colours').map((r) => `${r.vision} ${r.d.toFixed(3)}`).join(', ');
   console.log(`${problems.length ? 'FAIL' : 'ok'} track colours: ${track.length} plus neutral; closest pairs: ${worst}.`);
