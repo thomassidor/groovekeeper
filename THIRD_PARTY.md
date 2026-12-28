@@ -1,8 +1,17 @@
 # Third-party material
 
-Everything in this repository that someone else made. Add an entry before adding the thing (SPEC section 14). `npm run check` fails when a bundled font has no entry here or no licence file beside it, and when the icon folder has no licence file.
+Everything in this repository that someone else made. Add an entry before adding the thing (SPEC section 14). `npm run check` fails when a bundled font has no entry here or no licence file beside it, when the icon folder has no licence file, when an npm dependency or a git submodule has no entry here, and when any npm package's licence is not on the accepted list in `scripts/check-licences.mjs`.
 
-There are no code dependencies yet: the check and build scripts use only Node's standard library.
+## Code
+
+Versions and licences were read at the npm registry and each project's repository on 2026-12-28.
+
+| Package | Version | Used for | Shipped in the app | Licence |
+|---|---|---|---|---|
+| typescript | 7.1.2 | Type checking | No | Apache-2.0 |
+| vitest | 5.1.2 | Tests of the TypeScript packages | No | MIT |
+
+What these two bring in themselves (84 packages on 2026-12-28) is under MIT, Apache-2.0, MPL-2.0, ISC or BSD-3-Clause. The check reads each one's licence from `package-lock.json`.
 
 ## Fonts
 

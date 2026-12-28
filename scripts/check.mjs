@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const checks = ['check-tokens.mjs', 'check-contrast.mjs', 'check-tracks.mjs', 'check-brand.mjs', 'check-identity.mjs'];
+const checks = ['check-tokens.mjs', 'check-contrast.mjs', 'check-tracks.mjs', 'check-brand.mjs', 'check-identity.mjs', 'check-licences.mjs'];
 let failed = 0;
 for (const name of checks) {
   if (!existsSync(join(here, name))) {
