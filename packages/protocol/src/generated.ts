@@ -94,7 +94,6 @@ export interface Part {
   /** "unknown" until someone says what it is. */
   role: string;
   variants: Array<Variant>;
-  rev: Revision;
 }
 
 export interface Section {
@@ -108,7 +107,6 @@ export interface Section {
     partId: PartId;
     variantId: VariantId;
   }>;
-  rev: Revision;
 }
 
 /** A stretch of an asset on a track. Where it sits is in beats, so it stays on its bar when the tempo changes. What it plays of its file is in seconds. */
@@ -125,7 +123,6 @@ export interface Clip {
   fadeOutSeconds: number;
   /** null: the file plays at its own speed. Filled in from the time stretch step of M3 on. */
   stretch: null;
-  rev: Revision;
 }
 
 export interface Send {
@@ -154,7 +151,6 @@ export interface Track {
   plugins: [];
   /** Filled in from M4 on. */
   automation: [];
-  rev: Revision;
 }
 
 /** A named position in the command log. */
@@ -223,12 +219,26 @@ export interface ProjectSummary {
   };
 }
 
+/** One line of the command log, without its patches. */
+export interface LogEntry {
+  seq: number;
+  revision: Revision;
+  command: string;
+  source: "user" | "import" | "agent" | "mcp";
+  runId?: RunId;
+  reason?: string;
+  /** When, as UTC. */
+  at: string;
+  /** True while an undo has taken this step back and no redo has brought it forward again. */
+  undone: boolean;
+}
+
 /** What every command that changes the project answers with. */
 export interface Changed {
   revision: Revision;
 }
 
-export type ErrorCode = "INVALID" | "NOT_FOUND" | "LOCKED" | "CONFLICT" | "NO_PROJECT" | "EXISTS" | "IO" | "UNSUPPORTED" | "NOT_YET";
+export type ErrorCode = "INVALID" | "NOT_FOUND" | "LOCKED" | "CONFLICT" | "NO_PROJECT" | "EXISTS" | "IO" | "UNSUPPORTED" | "NOT_YET" | "NOTHING_TO_UNDO" | "INTERNAL";
 
 /** What each error code means. */
 export const ERRORS: Record<ErrorCode, string> = {
@@ -241,6 +251,8 @@ export const ERRORS: Record<ErrorCode, string> = {
   IO: "A file could not be read or written.",
   UNSUPPORTED: "The project was written by a newer Groovekeeper, or asks for something this build does not have.",
   NOT_YET: "The command is part of the protocol, and this build does not have it yet.",
+  NOTHING_TO_UNDO: "There is no step to take back, or none to bring forward again.",
+  INTERNAL: "The engine found a fault of its own and changed nothing.",
 };
 
 /** Every command: what it takes and what it answers. */
@@ -311,6 +323,78 @@ export interface Commands {
     };
     result: Changed;
   };
+  /** Applies a list of commands as one step: all of them or none, and one undo takes all of them back. */
+  "batch.apply": {
+    params: {
+      meta: Meta;
+      /** Each with its own params, without meta: the batch's meta counts for all. */
+      commands: Array<{
+        command: string;
+        params: Record<string, unknown>;
+      }>;
+    };
+    result: {
+      revision: Revision;
+      /** What each command answered, in order. */
+      results: Array<Record<string, unknown>>;
+    };
+  };
+  /** Takes back the latest step that has not been taken back. */
+  "history.undo": {
+    params: {
+      meta: Meta;
+    };
+    result: {
+      revision: Revision;
+      /** The log entry that was taken back. */
+      seq: number;
+    };
+  };
+  /** Brings the step that was taken back last forward again. */
+  "history.redo": {
+    params: {
+      meta: Meta;
+    };
+    result: {
+      revision: Revision;
+      /** The log entry that was brought forward. */
+      seq: number;
+    };
+  };
+  /** Names the project as it is now, to come back to. */
+  "history.checkpoint": {
+    params: {
+      meta: Meta;
+      name: Name;
+    };
+    result: {
+      revision: Revision;
+      checkpoint: Checkpoint;
+    };
+  };
+  /** Brings the project back to a checkpoint. The checkpoints themselves stay, and the restore can be undone. */
+  "history.restore": {
+    params: {
+      meta: Meta;
+      checkpointId: CheckpointId;
+    };
+    result: Changed;
+  };
+  /** The newest steps of the command log, newest first. */
+  "history.list": {
+    params: {
+      meta: Meta;
+      /** How many, 50 if left out. */
+      limit?: number;
+      /** Only entries before this one. */
+      before?: number;
+    };
+    result: {
+      entries: Array<LogEntry>;
+      canUndo: boolean;
+      canRedo: boolean;
+    };
+  };
 }
 
 /** Whether a command changes the project. */
@@ -321,6 +405,12 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "project.setTempo": { changes: true },
   "project.setKey": { changes: true },
   "project.setBrief": { changes: true },
+  "batch.apply": { changes: true },
+  "history.undo": { changes: true },
+  "history.redo": { changes: true },
+  "history.checkpoint": { changes: true },
+  "history.restore": { changes: true },
+  "history.list": { changes: false },
 };
 
 /** What the engine tells its clients without being asked. */

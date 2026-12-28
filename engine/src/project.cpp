@@ -1,0 +1,937 @@
+#include "project.h"
+
+#include "statediff.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <ctime>
+#include <fstream>
+#include <random>
+#include <set>
+#include <sstream>
+
+#ifdef _WIN32
+ #include <io.h>
+ #include <share.h>
+#else
+ #include <unistd.h>
+#endif
+
+using json = nlohmann::json;
+namespace fs = std::filesystem;
+
+namespace gk
+{
+
+namespace
+{
+    fs::path pathOf (const std::string& utf8)
+    {
+        return fs::path (std::u8string (utf8.begin(), utf8.end()));
+    }
+
+    std::string textOf (const fs::path& path)
+    {
+        const auto utf8 = path.u8string();
+        return { utf8.begin(), utf8.end() };
+    }
+
+    [[noreturn]] void refuse (std::string code, std::string message, json data = json::object())
+    {
+        throw CommandError { std::move (code), std::move (message), std::move (data) };
+    }
+
+    // Written to disk for good, not left in a buffer of the system's
+    bool flushToDisk (std::FILE* file)
+    {
+        if (std::fflush (file) != 0)
+            return false;
+
+       #ifdef _WIN32
+        return _commit (_fileno (file)) == 0;
+       #else
+        return fsync (fileno (file)) == 0;
+       #endif
+    }
+
+    std::FILE* openFile (const fs::path& path, const char* mode)
+    {
+       #ifdef _WIN32
+        const std::wstring wide (mode, mode + std::char_traits<char>::length (mode));
+        // Others may read the file while it is open here (_wfopen_s would keep them out)
+        return _wfsopen (path.c_str(), wide.c_str(), _SH_DENYNO);
+       #else
+        return std::fopen (path.c_str(), mode);
+       #endif
+    }
+
+    // The state without the two counters the host keeps itself. Patches are made of this.
+    json bodyOf (json state)
+    {
+        state.erase ("revision");
+        state.erase ("seq");
+        return state;
+    }
+
+    const std::set<std::string> folders { "audio", "runs", "plugin-state", "cache", "exports" };
+
+    struct Entry
+    {
+        long long seq = 0, revision = 0, undoes = 0, redoes = 0;
+        std::string command, at;
+        json params, patch, undo;
+        std::vector<std::string> made;
+
+        json line() const
+        {
+            json j = { { "seq", seq }, { "revision", revision }, { "at", at }, { "command", command }, { "params", params }, { "patch", patch } };
+
+            if (! undo.is_null())
+                j["undo"] = undo;
+
+            if (! made.empty())
+                j["made"] = made;
+
+            if (undoes != 0)
+                j["undoes"] = undoes;
+
+            if (redoes != 0)
+                j["redoes"] = redoes;
+
+            return j;
+        }
+
+        static Entry from (const json& j)
+        {
+            Entry e;
+            e.seq = j.at ("seq").get<long long>();
+            e.revision = j.at ("revision").get<long long>();
+            e.at = j.value ("at", "");
+            e.command = j.at ("command").get<std::string>();
+            e.params = j.at ("params");
+            e.patch = j.at ("patch");
+            e.undo = j.value ("undo", json());
+            e.made = j.value ("made", std::vector<std::string>());
+            e.undoes = j.value ("undoes", 0LL);
+            e.redoes = j.value ("redoes", 0LL);
+            return e;
+        }
+    };
+
+    // What a handler is given besides the state it changes
+    struct Context
+    {
+        const json& params;
+        std::string source;
+        std::function<std::string (const std::string&)> newId;
+        // Refuses with CONFLICT if `key` (an id or a top-level field) changed after the revision the sender saw
+        std::function<void (const std::string& key, const json& current)> basedOn;
+    };
+
+    using Handler = json (*) (json& state, Context&);
+
+    //==============================================================================
+    json setTempo (json& state, Context& c)
+    {
+        const bool one = c.params.contains ("bpm"), map = c.params.contains ("tempoMap");
+
+        if (one && map)
+            refuse ("INVALID", "Give bpm or tempoMap, not both.", { { "at", "/tempoMap" } });
+
+        if (! one && ! map && ! c.params.contains ("timeSignature"))
+            refuse ("INVALID", "Give bpm, tempoMap or timeSignature.", { { "at", "" } });
+
+        if (one || map)
+        {
+            c.basedOn ("tempoMap", state["tempoMap"]);
+
+            if (one)
+            {
+                state["tempoMap"] = json::array ({ { { "beat", 0 }, { "bpm", c.params["bpm"] } } });
+            }
+            else
+            {
+                const auto& points = c.params["tempoMap"];
+
+                if (points[0]["beat"].get<double>() != 0.0)
+                    refuse ("INVALID", "The first tempo point is at beat 0.", { { "at", "/tempoMap/0/beat" } });
+
+                for (std::size_t i = 1; i < points.size(); ++i)
+                    if (! (points[i]["beat"].get<double>() > points[i - 1]["beat"].get<double>()))
+                        refuse ("INVALID", "Each tempo point comes after the one before it.", { { "at", "/tempoMap/" + std::to_string (i) + "/beat" } });
+
+                state["tempoMap"] = points;
+            }
+        }
+
+        if (c.params.contains ("timeSignature"))
+        {
+            c.basedOn ("timeSignature", state["timeSignature"]);
+            state["timeSignature"] = c.params["timeSignature"];
+        }
+
+        return json::object();
+    }
+
+    json setKey (json& state, Context& c)
+    {
+        c.basedOn ("key", state["key"]);
+        state["key"] = c.params["key"];
+        return json::object();
+    }
+
+    json setBrief (json& state, Context& c)
+    {
+        c.basedOn ("brief", state["brief"]);
+        state["brief"] = c.params["brief"];
+        return json::object();
+    }
+
+    const std::map<std::string, Handler>& handlers()
+    {
+        static const std::map<std::string, Handler> all {
+            { "project.setTempo", setTempo },
+            { "project.setKey", setKey },
+            { "project.setBrief", setBrief },
+        };
+
+        return all;
+    }
+
+    json summaryOf (const json& s)
+    {
+        long long clips = 0;
+
+        for (const auto& track : s["tracks"])
+            clips += static_cast<long long> (track["clips"].size());
+
+        return { { "id", s["id"] }, { "name", s["name"] }, { "revision", s["revision"] }, { "sampleRate", s["sampleRate"] },
+                 { "tempoMap", s["tempoMap"] }, { "timeSignature", s["timeSignature"] }, { "key", s["key"] }, { "brief", s["brief"] },
+                 { "source", s["source"] },
+                 { "counts", { { "assets", s["assets"].size() }, { "parts", s["parts"].size() }, { "sections", s["sections"].size() },
+                               { "tracks", s["tracks"].size() }, { "clips", clips }, { "checkpoints", s["checkpoints"].size() } } } };
+    }
+}
+
+//==============================================================================
+struct ProjectHost::Impl
+{
+    Impl (const Schemas& s, ProjectOptions o) : schemas (s), options (std::move (o)) {}
+
+    const Schemas& schemas;
+    ProjectOptions options;
+
+    bool open = false;
+    fs::path folder;
+    json state;                            // with revision and seq
+    std::vector<Entry> log;                // log[i] has seq i + 1
+    std::vector<long long> undoable, redoable;
+    std::map<std::string, long long> touched;   // an id or a top-level field -> the revision that last changed it
+    std::FILE* logFile = nullptr;
+    int sinceSnapshot = 0;
+    std::mt19937_64 random { std::random_device{}() };
+
+    //==============================================================================
+    std::string makeId (const std::string& kind)
+    {
+        if (options.makeId)
+            return options.makeId (kind);
+
+        static const char letters[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+        std::string id = kind + "_";
+
+        for (int i = 0; i < 12; ++i)
+            id += letters[random() % 36];
+
+        return id;
+    }
+
+    std::string now() const
+    {
+        if (options.now)
+            return options.now();
+
+        const auto t = std::chrono::system_clock::to_time_t (std::chrono::system_clock::now());
+        std::tm utc {};
+       #ifdef _WIN32
+        gmtime_s (&utc, &t);
+       #else
+        gmtime_r (&t, &utc);
+       #endif
+        char text[32];
+        std::strftime (text, sizeof (text), "%Y-%m-%dT%H:%M:%SZ", &utc);
+        return text;
+    }
+
+    void needOpen() const
+    {
+        if (! open)
+            refuse ("NO_PROJECT", "No project is open.");
+    }
+
+    //==============================================================================
+    // Files
+
+    void closeFiles()
+    {
+        if (logFile != nullptr)
+            std::fclose (logFile);
+
+        logFile = nullptr;
+    }
+
+    void append (const Entry& entry)
+    {
+        const auto line = entry.line().dump (-1, ' ', false, json::error_handler_t::replace) + "\n";
+
+        if (logFile == nullptr || std::fwrite (line.data(), 1, line.size(), logFile) != line.size() || ! flushToDisk (logFile))
+            refuse ("IO", "The command log could not be written. Nothing was changed.");
+    }
+
+    // Whole or not at all: written beside the old file, flushed, then swapped in
+    void writeSnapshot()
+    {
+        const auto target = folder / "project.json", beside = folder / "project.json.new";
+        const auto text = state.dump (2, ' ', false, json::error_handler_t::replace) + "\n";
+        auto* file = openFile (beside, "wb");
+
+        if (file == nullptr)
+            refuse ("IO", "project.json could not be written.");
+
+        const bool written = std::fwrite (text.data(), 1, text.size(), file) == text.size() && flushToDisk (file);
+        std::fclose (file);
+        std::error_code problem;
+
+        if (written)
+            fs::rename (beside, target, problem);
+
+        if (! written || problem)
+            refuse ("IO", "project.json could not be written.");
+
+        sinceSnapshot = 0;
+    }
+
+    //==============================================================================
+    // What changed, for CONFLICT: every id on the way to a changed place, in the old and the new state
+    void markTouched (const json& before, const json& after, const json& patch, long long revision)
+    {
+        for (const auto& op : patch)
+        {
+            const auto path = op["path"].get<std::string>();
+            std::vector<std::string> tokens;
+            std::stringstream stream (path);
+
+            for (std::string token; std::getline (stream, token, '/');)
+                if (! token.empty())
+                    tokens.push_back (token);
+
+            if (! tokens.empty())
+                touched[tokens.front()] = revision;
+
+            for (const json* root : { &before, &after })
+            {
+                const json* at = root;
+
+                for (const auto& token : tokens)
+                {
+                    if (at->is_object() && at->contains (token))
+                        at = &(*at)[token];
+                    else if (at->is_array() && ! token.empty() && std::all_of (token.begin(), token.end(), ::isdigit)
+                             && std::stoull (token) < at->size())
+                        at = &(*at)[std::stoull (token)];
+                    else
+                        break;
+
+                    if (at->is_object() && at->contains ("id") && (*at)["id"].is_string())
+                        touched[(*at)["id"].get<std::string>()] = revision;
+                }
+            }
+        }
+    }
+
+    Context contextFor (const json& params, const json& meta)
+    {
+        Context c { params, meta.at ("source").get<std::string>(), {}, {} };
+
+        c.basedOn = [this, meta] (const std::string& key, const json& current)
+        {
+            if (! meta.contains ("baseRevision"))
+                return;
+
+            const auto found = touched.find (key);
+
+            if (found != touched.end() && found->second > meta["baseRevision"].get<long long>())
+                refuse ("CONFLICT", "That has changed since revision " + std::to_string (meta["baseRevision"].get<long long>()) + ".",
+                        { { "current", current }, { "changedAt", found->second }, { "revision", state["revision"] } });
+        };
+
+        return c;
+    }
+
+    //==============================================================================
+    // Makes `next` the state: logged first, then confirmed. `entry` has its command, params and made ids.
+    Outcome commit (Entry entry, json next, json result, bool undoStep)
+    {
+        const auto before = bodyOf (state);
+        next = bodyOf (std::move (next));
+
+        if (next == before)
+        {
+            result["revision"] = state["revision"];
+            return { std::move (result), false, false, state["revision"].get<long long>(), state["revision"].get<long long>(), json::array() };
+        }
+
+        const auto from = state["revision"].get<long long>();
+        entry.seq = static_cast<long long> (log.size()) + 1;
+        entry.revision = from + 1;
+        entry.at = now();
+        entry.patch = diffState (before, next);
+        entry.undo = diffState (next, before);
+
+        // The engine does not trust its own handlers: the new state has to fit the schema, and the patch has to
+        // lead to it. Otherwise nothing is written.
+        auto full = next;
+        full["revision"] = entry.revision;
+        full["seq"] = entry.seq;
+
+        if (const auto problem = schemas.checkProject (full))
+            refuse ("INTERNAL", "The command would have left a project that breaks its own schema (" + problem->at + ": " + problem->message + "). Nothing was changed.");
+
+        if (before.patch (entry.patch) != next || next.patch (entry.undo) != before)
+            refuse ("INTERNAL", "The engine could not write down the change. Nothing was changed.");
+
+        append (entry);
+
+        markTouched (before, next, entry.patch, entry.revision);
+        state = std::move (full);
+
+        if (entry.undoes != 0)
+        {
+            undoable.pop_back();
+            redoable.push_back (entry.undoes);
+        }
+        else if (entry.redoes != 0)
+        {
+            redoable.pop_back();
+            undoable.push_back (entry.redoes);
+        }
+        else if (undoStep)
+        {
+            undoable.push_back (entry.seq);
+            redoable.clear();
+        }
+
+        json patch = entry.patch;
+        patch.push_back ({ { "op", "replace" }, { "path", "/revision" }, { "value", entry.revision } });
+        patch.push_back ({ { "op", "replace" }, { "path", "/seq" }, { "value", entry.seq } });
+        log.push_back (std::move (entry));
+
+        if (++sinceSnapshot >= options.snapshotEvery)
+            writeSnapshot();
+
+        result["revision"] = state["revision"];
+        return { std::move (result), true, false, from, state["revision"].get<long long>(), std::move (patch) };
+    }
+
+    // The body of the project after the first `upTo` entries of the log
+    json replay (std::size_t upTo) const
+    {
+        json body;
+
+        for (std::size_t i = 0; i < upTo && i < log.size(); ++i)
+            body = body.patch (log[i].patch);
+
+        return body;
+    }
+
+    void rebuildHistory()
+    {
+        undoable.clear();
+        redoable.clear();
+        touched.clear();
+
+        for (const auto& entry : log)
+        {
+            if (entry.undoes != 0)
+            {
+                if (! undoable.empty())
+                    undoable.pop_back();
+
+                redoable.push_back (entry.undoes);
+            }
+            else if (entry.redoes != 0)
+            {
+                if (! redoable.empty())
+                    redoable.pop_back();
+
+                undoable.push_back (entry.redoes);
+            }
+            else if (entry.command != "history.checkpoint" && entry.command != "project.create")
+            {
+                undoable.push_back (entry.seq);
+                redoable.clear();
+            }
+        }
+    }
+
+    //==============================================================================
+    Outcome create (const json& params)
+    {
+        const auto where = pathOf (params["folder"].get<std::string>());
+
+        if (! where.is_absolute())
+            refuse ("INVALID", "The folder has to be a full path.", { { "at", "/folder" } });
+
+        std::error_code problem;
+
+        if (fs::exists (where, problem) && (! fs::is_directory (where, problem) || ! fs::is_empty (where, problem)))
+            refuse ("EXISTS", "There is already something at " + textOf (where) + ". A new project needs an empty folder, or one that is not there yet.");
+
+        fs::create_directories (where, problem);
+
+        for (const auto& name : folders)
+            fs::create_directories (where / name, problem);
+
+        if (problem)
+            refuse ("IO", "The project folder could not be made: " + problem.message());
+
+        closeProject();
+        Entry entry;
+        entry.command = "project.create";
+        entry.params = params;
+        const auto made = [&] (const std::string& kind) { entry.made.push_back (makeId (kind)); return entry.made.back(); };
+
+        json body = {
+            { "schemaVersion", schemas.projectSchemaVersion() },
+            { "id", made ("prj") },
+            { "name", params["name"] },
+            { "sampleRate", params.value ("sampleRate", 48000) },
+            { "tempoMap", json::array ({ { { "beat", 0 }, { "bpm", params.value ("bpm", 120.0) } } }) },
+            { "timeSignature", { { "numerator", 4 }, { "denominator", 4 } } },
+            { "key", nullptr },
+            { "brief", "" },
+            { "source", params.value ("source", "files") },
+            { "assets", json::array() },
+            { "parts", json::array() },
+            { "sections", json::array() },
+            { "tracks", json::array ({ { { "id", made ("trk") }, { "kind", "master" }, { "name", "Master" }, { "colour", nullptr },
+                                         { "locked", false }, { "volumeDb", 0.0 }, { "pan", 0.0 }, { "mute", false }, { "solo", false },
+                                         { "outputTrackId", nullptr }, { "partId", nullptr }, { "sends", json::array() },
+                                         { "clips", json::array() }, { "plugins", json::array() }, { "automation", json::array() } } }) },
+            { "checkpoints", json::array() },
+            { "importReport", nullptr },
+        };
+
+        entry.seq = 1;
+        entry.revision = 1;
+        entry.at = now();
+        entry.patch = json::array ({ { { "op", "add" }, { "path", "" }, { "value", body } } });
+
+        auto full = body;
+        full["revision"] = 1;
+        full["seq"] = 1;
+
+        if (const auto broken = schemas.checkProject (full))
+            refuse ("INTERNAL", "A new project breaks its own schema (" + broken->at + ": " + broken->message + ").");
+
+        folder = where;
+        logFile = openFile (folder / "commands.jsonl", "ab");
+        append (entry);
+        state = std::move (full);
+        log.push_back (std::move (entry));
+        open = true;
+        writeSnapshot();
+        return { summaryOf (state), true, true, 0, 1, json::array() };
+    }
+
+    Outcome openFolder (const json& params)
+    {
+        const auto where = pathOf (params["folder"].get<std::string>());
+
+        if (! where.is_absolute())
+            refuse ("INVALID", "The folder has to be a full path.", { { "at", "/folder" } });
+
+        if (! fs::is_regular_file (where / "commands.jsonl") && ! fs::is_regular_file (where / "project.json"))
+            refuse ("NOT_FOUND", "There is no Groovekeeper project in " + textOf (where) + ".");
+
+        // Everything is read and checked before the open project, if there is one, is let go
+        std::vector<Entry> entries;
+        std::uintmax_t goodBytes = 0;
+        bool cutOff = false;
+        {
+            std::ifstream file (where / "commands.jsonl", std::ios::binary);
+            std::string line;
+
+            while (std::getline (file, line))
+            {
+                // A line counts only if it is whole: it ends with a line break and reads as an entry with the next number
+                const bool ended = ! file.eof();
+                const auto parsed = json::parse (line, nullptr, false);
+                bool good = ended && parsed.is_object();
+
+                if (good)
+                {
+                    try
+                    {
+                        auto entry = Entry::from (parsed);
+                        good = entry.seq == static_cast<long long> (entries.size()) + 1 && entry.patch.is_array();
+
+                        if (good)
+                            entries.push_back (std::move (entry));
+                    }
+                    catch (const json::exception&)
+                    {
+                        good = false;
+                    }
+                }
+
+                if (! good)
+                {
+                    cutOff = true;
+                    break;
+                }
+
+                goodBytes += line.size() + 1;
+            }
+        }
+
+        json snapshot;
+        {
+            std::ifstream file (where / "project.json", std::ios::binary);
+
+            if (file.good())
+                snapshot = json::parse (file, nullptr, false);
+        }
+
+        if (snapshot.is_object() && snapshot.value ("schemaVersion", 0) > schemas.projectSchemaVersion())
+            refuse ("UNSUPPORTED", "This project was written by a newer Groovekeeper (project format " + std::to_string (snapshot.value ("schemaVersion", 0)) + ").");
+
+        const bool snapshotGood = snapshot.is_object() && ! schemas.checkProject (snapshot).has_value()
+                                  && snapshot["seq"].get<long long>() <= static_cast<long long> (entries.size());
+
+        if (! snapshotGood && entries.empty())
+            refuse ("IO", "The project in " + textOf (where) + " can't be read: neither its project file nor its command log is whole.");
+
+        // From the project file, plus what the log has beyond it. Without a good project file: the whole log.
+        json body;
+        long long from = 0;
+
+        if (snapshotGood)
+        {
+            body = bodyOf (snapshot);
+            from = snapshot["seq"].get<long long>();
+        }
+
+        long long revision = snapshotGood ? snapshot["revision"].get<long long>() : 0;
+
+        try
+        {
+            for (std::size_t i = static_cast<std::size_t> (from); i < entries.size(); ++i)
+            {
+                body = body.patch (entries[i].patch);
+                revision = entries[i].revision;
+            }
+        }
+        catch (const json::exception&)
+        {
+            refuse ("IO", "The command log in " + textOf (where) + " does not fit its project file.");
+        }
+
+        auto full = body;
+        full["revision"] = revision;
+        full["seq"] = static_cast<long long> (entries.size());
+
+        if (const auto broken = schemas.checkProject (full))
+            refuse ("IO", "The project in " + textOf (where) + " can't be read (" + broken->at + ": " + broken->message + ").");
+
+        closeProject();
+        folder = where;
+        std::error_code problem;
+
+        if (cutOff)
+            fs::resize_file (folder / "commands.jsonl", goodBytes, problem);
+
+        for (const auto& name : folders)
+            fs::create_directories (folder / name, problem);
+
+        logFile = openFile (folder / "commands.jsonl", "ab");
+
+        if (logFile == nullptr)
+            refuse ("IO", "The command log in " + textOf (where) + " can't be opened for writing.");
+
+        const auto recovered = static_cast<long long> (entries.size()) - from;
+        state = std::move (full);
+        log = std::move (entries);
+        open = true;
+        rebuildHistory();
+
+        if (recovered != 0 || ! snapshotGood)
+            writeSnapshot();
+
+        return { { { "project", summaryOf (state) }, { "recovered", recovered } }, false, true, 0, state["revision"].get<long long>(), json::array() };
+    }
+
+    void closeProject()
+    {
+        if (open)
+        {
+            try
+            {
+                writeSnapshot();
+            }
+            catch (const CommandError&)
+            {
+                // The log has everything: the next open brings the project back from it
+            }
+        }
+
+        closeFiles();
+        open = false;
+        state = json();
+        log.clear();
+        undoable.clear();
+        redoable.clear();
+        touched.clear();
+        folder.clear();
+        sinceSnapshot = 0;
+    }
+
+    //==============================================================================
+    Outcome history (const std::string& command, const json& params)
+    {
+        needOpen();
+        Entry entry;
+        entry.command = command;
+        entry.params = params;
+
+        if (command == "history.undo" || command == "history.redo")
+        {
+            const bool undo = command == "history.undo";
+            auto& from = undo ? undoable : redoable;
+
+            if (from.empty())
+                refuse ("NOTHING_TO_UNDO", undo ? "There is nothing to take back." : "There is nothing to bring forward again.");
+
+            const auto seq = from.back();
+            const auto& step = log[static_cast<std::size_t> (seq - 1)];
+            json next;
+
+            try
+            {
+                next = bodyOf (state).patch (undo ? step.undo : step.patch);
+            }
+            catch (const json::exception&)
+            {
+                refuse ("INTERNAL", "That step does not fit the project as it is now. Nothing was changed.");
+            }
+
+            (undo ? entry.undoes : entry.redoes) = seq;
+            return commit (std::move (entry), std::move (next), { { "seq", seq } }, false);
+        }
+
+        if (command == "history.checkpoint")
+        {
+            auto next = state;
+            entry.made.push_back (makeId ("chk"));
+            const json checkpoint = { { "id", entry.made.back() }, { "name", params["name"] },
+                                      { "seq", static_cast<long long> (log.size()) + 1 }, { "revision", state["revision"].get<long long>() + 1 } };
+            next["checkpoints"].push_back (checkpoint);
+            return commit (std::move (entry), std::move (next), { { "checkpoint", checkpoint } }, false);
+        }
+
+        if (command == "history.restore")
+        {
+            const auto wanted = params["checkpointId"].get<std::string>();
+            const auto& checkpoints = state["checkpoints"];
+            const auto found = std::find_if (checkpoints.begin(), checkpoints.end(), [&] (const json& c) { return c["id"] == wanted; });
+
+            if (found == checkpoints.end())
+                refuse ("NOT_FOUND", "There is no checkpoint " + wanted + ".", { { "options", checkpoints } });
+
+            json next;
+
+            try
+            {
+                next = replay (static_cast<std::size_t> ((*found)["seq"].get<long long>()));
+            }
+            catch (const json::exception&)
+            {
+                refuse ("INTERNAL", "The command log could not be followed back to that checkpoint. Nothing was changed.");
+            }
+
+            // The checkpoints are not part of what a restore brings back: all of them stay
+            next["checkpoints"] = checkpoints;
+            return commit (std::move (entry), std::move (next), json::object(), true);
+        }
+
+        // history.list
+        const auto limit = params.value ("limit", 50LL);
+        const auto before = params.value ("before", static_cast<long long> (log.size()) + 1);
+        json entries = json::array();
+
+        for (auto seq = std::min (before - 1, static_cast<long long> (log.size())); seq >= 1 && static_cast<long long> (entries.size()) < limit; --seq)
+        {
+            const auto& e = log[static_cast<std::size_t> (seq - 1)];
+            const auto& meta = e.params.at ("meta");
+            json item = { { "seq", e.seq }, { "revision", e.revision }, { "command", e.command }, { "source", meta.at ("source") }, { "at", e.at },
+                          { "undone", std::find (redoable.begin(), redoable.end(), e.seq) != redoable.end() } };
+
+            if (meta.contains ("runId"))
+                item["runId"] = meta["runId"];
+
+            if (meta.contains ("reason"))
+                item["reason"] = meta["reason"];
+
+            entries.push_back (std::move (item));
+        }
+
+        return { { { "entries", entries }, { "canUndo", ! undoable.empty() }, { "canRedo", ! redoable.empty() } }, false, false,
+                 state["revision"].get<long long>(), state["revision"].get<long long>(), json::array() };
+    }
+
+    Outcome change (const std::string& command, const json& params)
+    {
+        needOpen();
+        Entry entry;
+        entry.command = command;
+        entry.params = params;
+        auto next = state;
+        const auto& meta = params.at ("meta");
+        json result = json::object();
+
+        const auto run = [&] (const std::string& name, const json& itsParams)
+        {
+            const auto handler = handlers().find (name);
+
+            if (handler == handlers().end())
+                refuse ("NOT_YET", "This build does not have " + name + " yet.");
+
+            auto context = contextFor (itsParams, meta);
+            context.newId = [&] (const std::string& kind) { entry.made.push_back (makeId (kind)); return entry.made.back(); };
+            return handler->second (next, context);
+        };
+
+        if (command != "batch.apply")
+        {
+            result = run (command, params);
+            return commit (std::move (entry), std::move (next), std::move (result), true);
+        }
+
+        json results = json::array();
+        const auto& commands = params["commands"];
+
+        for (std::size_t i = 0; i < commands.size(); ++i)
+        {
+            const auto name = commands[i]["command"].get<std::string>();
+            const auto place = "/commands/" + std::to_string (i);
+
+            try
+            {
+                if (! schemas.hasCommand (name))
+                    refuse ("INVALID", "There is no command \"" + name + "\".", { { "at", place + "/command" } });
+
+                if (! schemas.changesProject (name) || name == "batch.apply" || name == "project.create" || name.rfind ("history.", 0) == 0)
+                    refuse ("INVALID", name + " can't be part of a batch.", { { "at", place + "/command" } });
+
+                auto itsParams = commands[i]["params"];
+
+                if (itsParams.contains ("meta"))
+                    refuse ("INVALID", "A command inside a batch has no meta of its own.", { { "at", place + "/params/meta" } });
+
+                itsParams["meta"] = meta;
+
+                if (const auto problem = schemas.checkParams (name, itsParams))
+                    refuse ("INVALID", problem->message, { { "at", place + "/params" + problem->at } });
+
+                results.push_back (run (name, itsParams));
+            }
+            catch (CommandError& error)
+            {
+                // Which one of the batch it was, for whoever has to correct it
+                error.data["index"] = i;
+                error.message = "Command " + std::to_string (i + 1) + " of the batch (" + name + "): " + error.message + " None of the batch was applied.";
+                throw;
+            }
+        }
+
+        auto outcome = commit (std::move (entry), std::move (next), { { "results", results } }, true);
+
+        for (auto& one : outcome.result["results"])
+            one["revision"] = outcome.revision;
+
+        return outcome;
+    }
+};
+
+//==============================================================================
+ProjectHost::ProjectHost (const Schemas& schemas, ProjectOptions options) : impl (std::make_unique<Impl> (schemas, std::move (options))) {}
+
+ProjectHost::~ProjectHost()
+{
+    impl->closeProject();
+}
+
+bool ProjectHost::isOpen() const                    { return impl->open; }
+const json& ProjectHost::state() const              { return impl->state; }
+fs::path ProjectHost::folder() const                { return impl->folder; }
+void ProjectHost::close()                           { impl->closeProject(); }
+json ProjectHost::summary() const                   { return summaryOf (impl->state); }
+
+void ProjectHost::save()
+{
+    if (impl->open)
+        impl->writeSnapshot();
+}
+
+Outcome ProjectHost::execute (const std::string& command, const json& params)
+{
+    if (! impl->schemas.hasCommand (command))
+        refuse ("INVALID", "There is no command \"" + command + "\".");
+
+    if (const auto problem = impl->schemas.checkParams (command, params))
+        refuse ("INVALID", problem->message, { { "at", problem->at } });
+
+    if (command == "project.create")
+        return impl->create (params);
+
+    if (command == "project.open")
+        return impl->openFolder (params);
+
+    if (command == "project.getState")
+    {
+        impl->needOpen();
+        const auto detail = params.value ("detail", "summary");
+        json result = { { "detail", detail } };
+        result[detail == "full" ? "project" : "summary"] = detail == "full" ? impl->state : summaryOf (impl->state);
+        const auto revision = impl->state["revision"].get<long long>();
+        return { std::move (result), false, false, revision, revision, json::array() };
+    }
+
+    if (command.rfind ("history.", 0) == 0)
+        return impl->history (command, params);
+
+    return impl->change (command, params);
+}
+
+std::vector<json> ProjectHost::readLog (const fs::path& folder)
+{
+    std::vector<json> lines;
+    std::ifstream file (folder / "commands.jsonl", std::ios::binary);
+    std::string line;
+
+    while (std::getline (file, line))
+    {
+        auto parsed = json::parse (line, nullptr, false);
+
+        if (file.eof() || ! parsed.is_object())
+            break;
+
+        lines.push_back (std::move (parsed));
+    }
+
+    return lines;
+}
+
+} // namespace gk

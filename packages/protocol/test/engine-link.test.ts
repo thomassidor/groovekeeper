@@ -62,10 +62,10 @@ describe.skipIf(!engineProgram)('the engine over its WebSocket', () => {
       name: 'groovekeeper-engine',
       version: '0.0.0',
       libraries: 'Tracktion Engine 3.2.0, JUCE 8.0.6',
-      protocol: 1,
+      protocol: 2,
       device: 'clock (no sound card)',
     });
-    expect(engine.protocol).toBe(1);
+    expect(engine.protocol).toBe(2);
   });
 
   test('no token and a wrong token are refused before the handshake', async () => {

@@ -44,4 +44,81 @@ Tempo ramps are not in the format. A Set that has one gets steps, and the import
 
 An id is a kind and twelve characters, such as `trk_0k3m9x2p7q1a`. The engine makes them. The kind in front means a track id can't be passed where a clip id belongs without the schema noticing.
 
-Sections to come: the log and replay, undo, conflicts, locks, recovery.
+## 6. The project on disk
+
+A project is a folder:
+
+| In it | What |
+|---|---|
+| `project.json` | The whole state. Written to a new file, flushed to the disk, then swapped in for the old one: it is never half written. |
+| `commands.jsonl` | The command log: one line of JSON for every change, from the project's first moment. |
+| `audio/`, `runs/`, `plugin-state/`, `cache/`, `exports/` | As SPEC section 4 names them. |
+
+`project.json` is written again every 64 changes and when the project closes. In between, the log is ahead of it.
+
+## 7. The command log, and what "confirmed" means
+
+A change goes through these steps, in this order:
+
+1. The params are held against the command's schema.
+2. The command runs on a copy of the state. If it refuses, the copy is thrown away.
+3. The new state is held against the project's schema. The engine does not trust its own commands: one that would leave a broken project is refused with `INTERNAL`, and nothing is written.
+4. The difference between old and new is worked out as a patch, and the patch back as well. Both are tried.
+5. The line is written to the log and flushed to the disk.
+6. Only then is the new state the state, the event sent, and the command answered.
+
+So a command that was answered is on the disk. One that was not answered may or may not be.
+
+A line holds: `seq`, `revision`, `at`, `command`, `params` (with `meta`), `patch`, `undo`, and `made`: the ids the engine made up while running it.
+
+**What is logged is what happened, not only what was asked.** Replaying the commands gives the same state only if the engine makes up the same ids, so those are in the line. And the patch is there too, so the log can be followed without running any command: a later version of a command may behave differently, and the log of an old project still leads to the same state.
+
+`engine/tests/project_test.cpp` checks both ways for 5 random runs of 300 commands: running the logged commands again in a new engine that is handed the logged ids, and opening a folder that holds only the log. Both give exactly the state the first engine had. That is M3's check "replaying a command log recreates the same state".
+
+The revision counts changes and never goes back: an undo is a change, with a revision of its own. `seq` counts log lines. The two are equal today, and are kept apart because a later log line may not change the project.
+
+## 8. Recovery
+
+Opening a project reads `project.json`, then applies the patches of every log line after the one the file was written at.
+
+- A last line that is cut off, or does not read, is where the log ends. The file is cut back to its last whole line.
+- If `project.json` is missing, broken or does not fit the schema, the whole log is followed from the start.
+- If neither is whole, the project is refused with `IO` and nothing in the folder is touched.
+- A project whose `schemaVersion` is newer than the engine's is refused with `UNSUPPORTED` and not touched.
+
+The answer to `project.open` says how many commands came from the log (`recovered`).
+
+`packages/protocol/test/engine-project.test.ts` kills the real engine five times in the middle of a burst of 200 commands. Every time the project opens to a state that holds every confirmed command, and no command half or twice. On the Windows PC the kill landed with 17 to 36 of the 200 applied.
+
+What this does not cover: a disk that lies about having flushed, and a folder on a network drive or in a sync service that rewrites files behind the engine. SPEC section 12's power-loss case needs a real machine and a human.
+
+Measured on the Windows PC (NVMe disk): 0.5 ms for a command with its flush, 3000 commands in a log of 1.2 MB, and 46 ms to open that project again.
+
+## 9. Undo
+
+Undo applies the stored patch back, and redo the stored patch forward. They are log lines like any other (`undoes`, `redoes` name the line they act on), so what can be undone is known again after the project was closed, and after a crash.
+
+- A new change ends what could be redone.
+- A batch (`batch.apply`) is one line, so one undo takes all of it back. This is what an AI run's steps and an import use.
+- A checkpoint names a place in the log. Making one is not an edit: undo passes over it, and it stays.
+- `history.restore` brings back everything but the list of checkpoints, and is itself one step that can be undone.
+
+Undo is linear in M3: one line of steps for the whole project. Taking back one AI run while keeping later edits (SPEC section 6, "per run") builds on the same lines, by run id, and is M4's.
+
+## 10. Patches compare lists by id
+
+The difference between two states is a JSON Patch (RFC 6902) with `add`, `remove` and `replace`. Lists whose items carry an `id` are compared by id: taking out one clip of 500 is one step, not 498. Items that change places make the list be written anew, which is correct and larger.
+
+The same patch goes to the clients in the event `project.changed`, with two more steps for `revision` and `seq`. A client that holds the state at `fromRevision` applies it and holds the state at `revision`. `ProjectMirror` in `packages/protocol` does that, and fetches the whole state when an event does not fit. In the test, 150 random commands leave the copy equal to the engine's state with no refetch.
+
+## 11. Conflicts
+
+A command may say which revision its sender last saw (`meta.baseRevision`). The engine keeps, in memory, the revision at which each thing last changed: each track, clip, part, section and asset by its id, and each top-level field by its name. A change to a clip also counts as a change to its track.
+
+A command that would change something that changed after `baseRevision` is refused with `CONFLICT`, and the answer holds what is there now (`current`). A command on something nobody touched goes through, even from an old revision. Without `baseRevision` nothing is checked: the user's own edits always apply.
+
+After the project is opened again, nothing counts as changed. A run does not outlive the engine that started it, so no old `baseRevision` is left to compare with.
+
+The project file has no revision on each item. An earlier draft had one; keeping it in memory gives the same answers and leaves the file, and every patch, smaller.
+
+Sections to come: locks, tracks and clips, assets.

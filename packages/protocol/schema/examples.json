@@ -48,11 +48,10 @@
         "id": "prt_0123456789ab",
         "name": "Bass",
         "role": "bass",
-        "rev": 2,
         "variants": [{ "id": "var_0123456789ab", "assetId": "ast_0123456789ab", "offsetSeconds": 0, "lengthSeconds": 12.5, "name": "take 2", "notes": "", "variantSetId": null }]
       }
     ],
-    "sections": [{ "id": "sec_0123456789ab", "name": "Verse", "startBar": 1, "lengthBars": 8, "rev": 3, "choices": [{ "partId": "prt_0123456789ab", "variantId": "var_0123456789ab" }] }],
+    "sections": [{ "id": "sec_0123456789ab", "name": "Verse", "startBar": 1, "lengthBars": 8, "choices": [{ "partId": "prt_0123456789ab", "variantId": "var_0123456789ab" }] }],
     "tracks": [
       {
         "id": "trk_0123456789ab",
@@ -69,8 +68,7 @@
         "sends": [],
         "plugins": [],
         "automation": [],
-        "rev": 4,
-        "clips": [{ "id": "clp_0123456789ab", "assetId": "ast_0123456789ab", "startBeats": 0, "offsetSeconds": 0, "lengthSeconds": 12.5, "gainDb": 0, "fadeInSeconds": 0, "fadeOutSeconds": 0.01, "stretch": null, "rev": 4 }]
+        "clips": [{ "id": "clp_0123456789ab", "assetId": "ast_0123456789ab", "startBeats": 0, "offsetSeconds": 0, "lengthSeconds": 12.5, "gainDb": 0, "fadeInSeconds": 0, "fadeOutSeconds": 0.01, "stretch": null }]
       }
     ],
     "checkpoints": [{ "id": "chk_0123456789ab", "name": "After import", "seq": 2, "revision": 2 }],

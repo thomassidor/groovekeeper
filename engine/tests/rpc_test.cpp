@@ -29,7 +29,7 @@ TEST_CASE ("hello says what the engine is")
     CHECK (answer["jsonrpc"] == "2.0");
     CHECK (answer["id"] == 1);
     CHECK (answer["result"]["name"] == "groovekeeper-engine");
-    CHECK (answer["result"]["protocol"] == 1);
+    CHECK (answer["result"]["protocol"] == 2);
     CHECK (answer["result"]["libraries"] == "Tracktion Engine 3.2.0, JUCE 8.0.6");
     CHECK (answer["result"]["device"].is_null());   // this Host was made without an output
 }

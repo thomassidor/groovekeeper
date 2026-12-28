@@ -280,6 +280,15 @@ int LinkServer::port() const
     return impl->port;
 }
 
+void LinkServer::broadcastText (std::string message)
+{
+    asio::post (impl->io, [this, data = std::move (message)]
+    {
+        for (auto& client : impl->clients)
+            client->send (data, false);
+    });
+}
+
 void LinkServer::broadcast (std::vector<std::uint8_t> frame)
 {
     asio::post (impl->io, [this, data = std::string (frame.begin(), frame.end())]

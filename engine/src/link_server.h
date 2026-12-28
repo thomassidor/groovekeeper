@@ -40,6 +40,9 @@ public:
     /// A binary frame to every client. Any thread. A client that is not keeping up misses frames.
     void broadcast (std::vector<std::uint8_t> frame);
 
+    /// A text message to every client: an event. Any thread. Never dropped, and in the order it was sent in.
+    void broadcastText (std::string message);
+
     /// 32 to 256 characters out of A-Z a-z 0-9 _ -
     static bool validToken (const std::string&);
 

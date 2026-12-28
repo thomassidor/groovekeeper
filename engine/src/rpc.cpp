@@ -16,6 +16,7 @@ namespace
     static_assert (std::endian::native == std::endian::little, "the meter frame is written as the machine holds it");
 
     constexpr int parseError = -32700, invalidRequest = -32600, methodNotFound = -32601, invalidParams = -32602, failed = -32000;
+    constexpr int refused = -32001;   // a command of the protocol was refused: data.code says why
 
     std::string text (const json& j)
     {
@@ -44,7 +45,7 @@ namespace
         return { { "id", p.id }, { "name", p.name }, { "maker", p.maker }, { "format", p.format }, { "file", p.file } };
     }
 
-    json call (Host& host, const std::filesystem::path& scanner, const std::string& method, const json& params)
+    json call (Host& host, const std::filesystem::path& scanner, int protocolVersion, const std::string& method, const json& params)
     {
         if (method == "engine.hello")
         {
@@ -234,15 +235,47 @@ std::string Rpc::handle (const std::string& message)
     if (! (params.is_object() || params.is_array()))
         return error (id, invalidRequest, "params is an object or an array.");
 
+    const auto method = request["method"].get<std::string>();
+
+    if (schemas.hasCommand (method))
+    {
+        try
+        {
+            const auto outcome = project.execute (method, params);
+
+            // Events first: when the one who asked gets its answer, its copy of the project is already up to date
+            if (outcome.opened)
+                event ("project.opened", { { "summary", project.summary() } });
+            else if (outcome.changed)
+                event ("project.changed", { { "fromRevision", outcome.fromRevision }, { "revision", outcome.revision }, { "patch", outcome.patch } });
+
+            return hasId ? text ({ { "jsonrpc", "2.0" }, { "id", id }, { "result", outcome.result } }) : std::string();
+        }
+        catch (const CommandError& refusal)
+        {
+            json data = refusal.data;
+            data["code"] = refusal.code;
+            return hasId ? text ({ { "jsonrpc", "2.0" }, { "id", id },
+                                   { "error", { { "code", refusal.code == "INVALID" ? invalidParams : refused }, { "message", refusal.message }, { "data", data } } } })
+                         : std::string();
+        }
+    }
+
     try
     {
-        const json result = call (host, scanner, request["method"].get<std::string>(), params);
+        const json result = call (host, scanner, schemas.protocolVersion(), method, params);
         return hasId ? text ({ { "jsonrpc", "2.0" }, { "id", id }, { "result", result } }) : std::string();
     }
     catch (const Failure& failure)
     {
         return hasId ? error (id, failure.code, failure.message) : std::string();
     }
+}
+
+void Rpc::event (const std::string& name, json params)
+{
+    if (sendEvent)
+        sendEvent (text ({ { "jsonrpc", "2.0" }, { "method", name }, { "params", std::move (params) } }));
 }
 
 std::vector<std::uint8_t> Rpc::meterFrame (const Meter& meter)

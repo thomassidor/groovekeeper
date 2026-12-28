@@ -108,19 +108,18 @@
       "description": "One musical role, such as \"bass\", with its alternative recordings.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "role", "variants", "rev"],
+      "required": ["id", "name", "role", "variants"],
       "properties": {
         "id": { "$ref": "#/definitions/PartId" },
         "name": { "$ref": "#/definitions/Name" },
         "role": { "description": "\"unknown\" until someone says what it is.", "type": "string", "minLength": 1, "maxLength": 60 },
-        "variants": { "type": "array", "items": { "$ref": "#/definitions/Variant" } },
-        "rev": { "$ref": "#/definitions/Revision" }
+        "variants": { "type": "array", "items": { "$ref": "#/definitions/Variant" } }
       }
     },
     "Section": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "startBar", "lengthBars", "choices", "rev"],
+      "required": ["id", "name", "startBar", "lengthBars", "choices"],
       "properties": {
         "id": { "$ref": "#/definitions/SectionId" },
         "name": { "$ref": "#/definitions/Name" },
@@ -135,15 +134,14 @@
             "required": ["partId", "variantId"],
             "properties": { "partId": { "$ref": "#/definitions/PartId" }, "variantId": { "$ref": "#/definitions/VariantId" } }
           }
-        },
-        "rev": { "$ref": "#/definitions/Revision" }
+        }
       }
     },
     "Clip": {
       "description": "A stretch of an asset on a track. Where it sits is in beats, so it stays on its bar when the tempo changes. What it plays of its file is in seconds.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "assetId", "startBeats", "offsetSeconds", "lengthSeconds", "gainDb", "fadeInSeconds", "fadeOutSeconds", "stretch", "rev"],
+      "required": ["id", "assetId", "startBeats", "offsetSeconds", "lengthSeconds", "gainDb", "fadeInSeconds", "fadeOutSeconds", "stretch"],
       "properties": {
         "id": { "$ref": "#/definitions/ClipId" },
         "assetId": { "$ref": "#/definitions/AssetId" },
@@ -156,8 +154,7 @@
         "stretch": {
           "description": "null: the file plays at its own speed. Filled in from the time stretch step of M3 on.",
           "type": "null"
-        },
-        "rev": { "$ref": "#/definitions/Revision" }
+        }
       }
     },
     "Send": {
@@ -169,7 +166,7 @@
     "Track": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "kind", "name", "colour", "locked", "volumeDb", "pan", "mute", "solo", "outputTrackId", "partId", "sends", "clips", "plugins", "automation", "rev"],
+      "required": ["id", "kind", "name", "colour", "locked", "volumeDb", "pan", "mute", "solo", "outputTrackId", "partId", "sends", "clips", "plugins", "automation"],
       "properties": {
         "id": { "$ref": "#/definitions/TrackId" },
         "kind": { "enum": ["audio", "bus", "return", "master"] },
@@ -185,8 +182,7 @@
         "sends": { "type": "array", "items": { "$ref": "#/definitions/Send" } },
         "clips": { "type": "array", "items": { "$ref": "#/definitions/Clip" } },
         "plugins": { "description": "Filled in from M4 on.", "type": "array", "maxItems": 0 },
-        "automation": { "description": "Filled in from M4 on.", "type": "array", "maxItems": 0 },
-        "rev": { "$ref": "#/definitions/Revision" }
+        "automation": { "description": "Filled in from M4 on.", "type": "array", "maxItems": 0 }
       }
     },
     "Checkpoint": {
@@ -277,6 +273,22 @@
         }
       }
     },
+    "LogEntry": {
+      "description": "One line of the command log, without its patches.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seq", "revision", "command", "source", "at", "undone"],
+      "properties": {
+        "seq": { "type": "integer", "minimum": 1 },
+        "revision": { "$ref": "#/definitions/Revision" },
+        "command": { "type": "string" },
+        "source": { "enum": ["user", "import", "agent", "mcp"] },
+        "runId": { "$ref": "#/definitions/RunId" },
+        "reason": { "type": "string" },
+        "at": { "description": "When, as UTC.", "type": "string" },
+        "undone": { "description": "True while an undo has taken this step back and no redo has brought it forward again.", "type": "boolean" }
+      }
+    },
     "Changed": {
       "description": "What every command that changes the project answers with.",
       "type": "object",
@@ -295,7 +307,9 @@
     "EXISTS": "There is already something at that place: a folder that is not empty, a name in use.",
     "IO": "A file could not be read or written.",
     "UNSUPPORTED": "The project was written by a newer Groovekeeper, or asks for something this build does not have.",
-    "NOT_YET": "The command is part of the protocol, and this build does not have it yet."
+    "NOT_YET": "The command is part of the protocol, and this build does not have it yet.",
+    "NOTHING_TO_UNDO": "There is no step to take back, or none to bring forward again.",
+    "INTERNAL": "The engine found a fault of its own and changed nothing."
   },
 
   "commands": {
@@ -405,6 +419,112 @@
         }
       },
       "result": { "$ref": "#/definitions/Changed" }
+    },
+    "batch.apply": {
+      "summary": "Applies a list of commands as one step: all of them or none, and one undo takes all of them back.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["meta", "commands"],
+        "properties": {
+          "meta": { "$ref": "#/definitions/Meta" },
+          "commands": {
+            "description": "Each with its own params, without meta: the batch's meta counts for all.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 500,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["command", "params"],
+              "properties": { "command": { "type": "string" }, "params": { "type": "object" } }
+            }
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["revision", "results"],
+        "properties": {
+          "revision": { "$ref": "#/definitions/Revision" },
+          "results": { "description": "What each command answered, in order.", "type": "array", "items": { "type": "object" } }
+        }
+      }
+    },
+    "history.undo": {
+      "summary": "Takes back the latest step that has not been taken back.",
+      "changes": true,
+      "params": { "type": "object", "additionalProperties": false, "required": ["meta"], "properties": { "meta": { "$ref": "#/definitions/Meta" } } },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["revision", "seq"],
+        "properties": { "revision": { "$ref": "#/definitions/Revision" }, "seq": { "description": "The log entry that was taken back.", "type": "integer" } }
+      }
+    },
+    "history.redo": {
+      "summary": "Brings the step that was taken back last forward again.",
+      "changes": true,
+      "params": { "type": "object", "additionalProperties": false, "required": ["meta"], "properties": { "meta": { "$ref": "#/definitions/Meta" } } },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["revision", "seq"],
+        "properties": { "revision": { "$ref": "#/definitions/Revision" }, "seq": { "description": "The log entry that was brought forward.", "type": "integer" } }
+      }
+    },
+    "history.checkpoint": {
+      "summary": "Names the project as it is now, to come back to.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["meta", "name"],
+        "properties": { "meta": { "$ref": "#/definitions/Meta" }, "name": { "$ref": "#/definitions/Name" } }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["revision", "checkpoint"],
+        "properties": { "revision": { "$ref": "#/definitions/Revision" }, "checkpoint": { "$ref": "#/definitions/Checkpoint" } }
+      }
+    },
+    "history.restore": {
+      "summary": "Brings the project back to a checkpoint. The checkpoints themselves stay, and the restore can be undone.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["meta", "checkpointId"],
+        "properties": { "meta": { "$ref": "#/definitions/Meta" }, "checkpointId": { "$ref": "#/definitions/CheckpointId" } }
+      },
+      "result": { "$ref": "#/definitions/Changed" }
+    },
+    "history.list": {
+      "summary": "The newest steps of the command log, newest first.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["meta"],
+        "properties": {
+          "meta": { "$ref": "#/definitions/Meta" },
+          "limit": { "description": "How many, 50 if left out.", "type": "integer", "minimum": 1, "maximum": 500 },
+          "before": { "description": "Only entries before this one.", "type": "integer", "minimum": 1 }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["entries", "canUndo", "canRedo"],
+        "properties": {
+          "entries": { "type": "array", "items": { "$ref": "#/definitions/LogEntry" } },
+          "canUndo": { "type": "boolean" },
+          "canRedo": { "type": "boolean" }
+        }
+      }
     }
   },
 
