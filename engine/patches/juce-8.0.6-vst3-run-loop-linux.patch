@@ -1,0 +1,71 @@
+diff --git a/modules/juce_audio_processors/format_types/juce_VST3PluginFormat.cpp b/modules/juce_audio_processors/format_types/juce_VST3PluginFormat.cpp
+index 0abb77a..94354b7 100644
+--- a/modules/juce_audio_processors/format_types/juce_VST3PluginFormat.cpp
++++ b/modules/juce_audio_processors/format_types/juce_VST3PluginFormat.cpp
+@@ -458,7 +458,7 @@ private:
+     public:
+         ~Impl()
+         {
+-            for (const auto& h : eventHandlerMap)
++            for (const auto& h : *eventHandlerMap)
+                 LinuxEventLoop::unregisterFdCallback (h.first);
+         }
+ 
+@@ -468,14 +468,25 @@ private:
+             if (handler == nullptr)
+                 return kInvalidArgument;
+ 
+-            auto& handlers = eventHandlerMap[fd];
++            auto& handlers = (*eventHandlerMap)[fd];
+ 
+             if (handlers.empty())
+             {
+-                LinuxEventLoop::registerFdCallback (fd, [this] (int descriptor)
++                // The Linux event loop copies the callbacks it is about to call, then calls them one by one.
++                // If the callback for one descriptor ends in ~Impl(), the callback for another, which ~Impl()
++                // has just unregistered, is still called in that round. It must not touch the map then.
++                LinuxEventLoop::registerFdCallback (fd, [weak = std::weak_ptr { eventHandlerMap }] (int descriptor)
+                 {
+-                    for (auto* h : eventHandlerMap[descriptor])
+-                        h->onFDIsSet (descriptor);
++                    if (const auto strong = weak.lock())
++                    {
++                        const auto iter = strong->find (descriptor);
++
++                        if (iter == strong->end())
++                            return true;
++
++                        for (auto* h : iter->second)
++                            h->onFDIsSet (descriptor);
++                    }
+ 
+                     return true;
+                 });
+@@ -491,7 +502,7 @@ private:
+             if (handler == nullptr)
+                 return kInvalidArgument;
+ 
+-            for (auto iter = eventHandlerMap.begin(), end = eventHandlerMap.end(); iter != end;)
++            for (auto iter = eventHandlerMap->begin(), end = eventHandlerMap->end(); iter != end;)
+             {
+                 auto& handlers = iter->second;
+ 
+@@ -504,7 +515,7 @@ private:
+                     if (handlers.empty())
+                     {
+                         LinuxEventLoop::unregisterFdCallback (iter->first);
+-                        iter = eventHandlerMap.erase (iter);
++                        iter = eventHandlerMap->erase (iter);
+                         continue;
+                     }
+                 }
+@@ -537,7 +548,8 @@ private:
+         }
+ 
+     private:
+-        std::unordered_map<Linux::FileDescriptor, std::vector<Linux::IEventHandler*>> eventHandlerMap;
++        using EventHandlerMap = std::unordered_map<Linux::FileDescriptor, std::vector<Linux::IEventHandler*>>;
++        std::shared_ptr<EventHandlerMap> eventHandlerMap = std::make_shared<EventHandlerMap>();
+         std::list<TimerCaller> timerCallers;
+     };
+ 
