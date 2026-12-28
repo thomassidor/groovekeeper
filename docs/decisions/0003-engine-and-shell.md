@@ -66,13 +66,25 @@ Checked two ways. In CI and in the tests: "GK Test Gain", a small plugin built f
 - **Tracktion writes a settings file** in the user's profile by default (on Windows `AppData\Roaming\Groovekeeper\Settings.xml`), holding sound and MIDI device settings, with the names of the machine's MIDI ports. The engine now keeps no settings between runs, so every run starts the same. Where settings live is M3's decision.
 - **Paths.** The engine's arguments are read as UTF-8 on every system now. Before, a path with letters outside the Windows code page would have arrived damaged.
 
+### Step 5: one agent run
+
+A model was given three tools on the engine (measure the level, set the track's gain, finish) and one task: bring a track to -18 dBFS RMS, within 0.5 dB. The run goes through KeeperKit 0.12.0's tool loop.
+
+- **On the owner's own Claude login** (Claude Code 2.1.358, model `sonnet`, one run on 2026-12-28): measure (-9.04), set the gain to -8.96 dB, measure (-18.00), finish. Four answers, 6.5 seconds. The level measured after the run, by our code and not by the model: -18.00 dBFS RMS. At list price the run would be $0.015; on a plan nothing is charged for a run. The plan's weekly limit stood at its warning level.
+- **In CI the same run uses a scripted model** (KeeperKit's `fake` backend). The tools and the engine are real.
+- **The app never saw a credential.** The CLI runs on its own login. KeeperKit serves the tools to it on 127.0.0.1 with a token made for the run, and API keys in the environment are ignored.
+- **The model's word is not the result.** `finish_task` is refused until something was measured after the last change, and the level is measured once more after the run. A test has a model claim success at the wrong level: the run is marked as not having reached its target.
+- **KeeperKit holds a call against the tool's schema itself.** A gain outside the range is answered without the tool running.
+- **npm 12 and KeeperKit.** KeeperKit is installed from a tarball on GitHub, which npm 12 refuses by default. `.npmrc` has `allow-remote=root`: only the URLs in this repository's own package files are allowed.
+- **Nothing was missing in KeeperKit** for this run.
+
 ### GitHub's macOS runners
 
 Jobs on `macos-15` often wait 15 minutes for a runner and are then cancelled without having started. It happened to most macOS jobs on 2026-12-28, in this repository and in KeeperKit. A cancelled job says nothing about the code; it is run again. If this goes on, macOS is checked late and rarely, which matters for the decision: macOS is the system nobody here can check by hand.
 
 ## Still to do before deciding
 
-- Steps 5 and 6 of the M2 plan: the agent run, the Live Set reader.
+- Step 6 of the M2 plan, the Live Set reader, is in its own pull request.
 - Read the licences of the libraries bundled inside Tracktion Engine and JUCE one by one (see `THIRD_PARTY.md`).
 
 ## By-hand checks that stay open on macOS and Linux

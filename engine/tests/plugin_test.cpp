@@ -250,3 +250,41 @@ TEST_CASE ("a plugin that hangs or dies while it is scanned is listed as failed,
     CHECK (host.versions() == "Tracktion Engine 3.2.0, JUCE 8.0.6");
     fs::remove_all (folder, ignored);
 }
+
+TEST_CASE ("the track's gain changes what is measured, by that much")
+{
+    gk::Host host;
+    const auto source = temp ("gk-gain-source.wav");
+    fs::remove (source);
+    REQUIRE (host.writeWav (source, tone (48000.0, 2)).ok);
+
+    gk::Levels levels;
+    CHECK (host.measure (levels).error == "Nothing is loaded.");
+    CHECK (host.setTrackGainDb (-6.0).error == "Nothing is loaded.");
+
+    gk::Loaded loaded;
+    REQUIRE (host.load (source, loaded).ok);
+
+    // Left at 0.5 and right at 0.25 of full scale: peak -6.02 dBFS, RMS over both channels -11.07 dBFS
+    REQUIRE (host.measure (levels).ok);
+    CHECK (std::abs (levels.peakDb - -6.02) < 0.01);
+    CHECK (std::abs (levels.rmsDb - -11.07) < 0.01);
+    CHECK (std::abs (levels.seconds - 0.5) < 0.001);
+
+    for (const double gain : { -6.0, -12.5, 3.0, 0.0 })
+    {
+        CAPTURE (gain);
+        REQUIRE (host.setTrackGainDb (gain).ok);
+        double read = 99;
+        REQUIRE (host.trackGainDb (read).ok);
+        CHECK (std::abs (read - gain) < 0.01);
+
+        gk::Levels after;
+        REQUIRE (host.measure (after).ok);
+        CHECK (std::abs (after.rmsDb - (-11.07 + gain)) < 0.02);
+        CHECK (std::abs (after.peakDb - (-6.02 + gain)) < 0.02);
+    }
+
+    CHECK_FALSE (host.setTrackGainDb (6.5).ok);
+    CHECK_FALSE (host.setTrackGainDb (-101.0).ok);
+}

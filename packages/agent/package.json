@@ -1,0 +1,14 @@
+{
+  "name": "@groovekeeper/agent",
+  "version": "0.0.0",
+  "private": true,
+  "description": "M2's agent probe: one run that measures, changes and measures again, through KeeperKit's tool loop. The agent proper starts in M6.",
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "keeperkit": "https://github.com/thomassidor/keeperkit/archive/refs/tags/v0.12.0.tar.gz"
+  }
+}

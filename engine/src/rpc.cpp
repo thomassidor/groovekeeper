@@ -107,6 +107,35 @@ namespace
             return { { "seconds", t.seconds }, { "length", t.length }, { "playing", t.playing } };
         }
 
+        if (method == "probe.measure")
+        {
+            Levels levels;
+
+            if (const auto result = host.measure (levels); ! result.ok)
+                throw Failure { failed, result.error };
+
+            return { { "rmsDb", levels.rmsDb }, { "peakDb", levels.peakDb }, { "seconds", levels.seconds } };
+        }
+
+        if (method == "probe.gain")
+        {
+            if (params.is_object() && params.contains ("db"))
+            {
+                if (! params["db"].is_number() || ! std::isfinite (params["db"].get<double>()))
+                    throw Failure { invalidParams, "probe.gain takes { db?: number }." };
+
+                if (const auto result = host.setTrackGainDb (params["db"].get<double>()); ! result.ok)
+                    throw Failure { failed, result.error };
+            }
+
+            double db = 0;
+
+            if (const auto result = host.trackGainDb (db); ! result.ok)
+                throw Failure { failed, result.error };
+
+            return { { "db", db } };
+        }
+
         if (method == "plugins.scan")
         {
             double timeout = 30.0;

@@ -5,6 +5,8 @@
 //   probe.play      { from? }             -> {}
 //   probe.stop                            -> {}
 //   probe.position                        -> { seconds, length, playing }
+//   probe.measure                         -> { rmsDb, peakDb, seconds }   renders what is loaded and measures it; stops playback
+//   probe.gain      { db? }               -> { db }                       the track's gain; sets it when db is given
 //   plugins.scan    { path, timeoutSeconds? }  -> { found: [{ id, name, maker, format, file }], failed: [{ file, reason }] }
 //                                            path: a folder of VST3s or one VST3. timeoutSeconds: for each plugin, 30 if left out.
 //   probe.plugin.insert  { id }           -> { id, name, maker, format, file, parameters }
