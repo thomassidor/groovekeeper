@@ -3,6 +3,10 @@ on:
   push:
     branches: [main]
   pull_request:
+# A new push to a pull request stops the run of the push before it
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # The images are pinned, not "latest": the engine's JUCE is tried with these compilers.
 jobs:
   checks:
@@ -43,6 +47,7 @@ jobs:
       - name: Configure
         run: cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
       - name: Build
-        run: cmake --build engine/build --config Release --parallel
+        # A number, not a bare "--parallel": with Makefiles that means no limit, and the runner runs out of memory
+        run: cmake --build engine/build --config Release --parallel 4
       - name: Test
         run: ctest --test-dir engine/build -C Release --output-on-failure
