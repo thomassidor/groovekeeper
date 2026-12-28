@@ -1,0 +1,147 @@
+/* Generated from tokens.json by packages/design/build.mjs. Do not edit. */
+:root {
+  --gk-color-ground-base: #0E0F11;
+  --gk-color-ground-panel: #15171A;
+  --gk-color-ground-raised: #1F2226;
+  --gk-color-ground-sunken: #090A0B;
+
+  --gk-color-text-primary: #F2F4F5;
+  --gk-color-text-muted: #A4ACB4;
+  --gk-color-text-on-signal: #141B00;
+  --gk-color-text-on-light: #0E0F11;
+
+  --gk-color-line-divider: #2C3036;
+  --gk-color-line-faint: #1C1F23;
+  --gk-color-line-outline: #767E87;
+  --gk-color-line-focus: #F2F4F5;
+
+  --gk-color-signal-default: #C8F23A;
+
+  --gk-color-status-ok: #56D3A8;
+  --gk-color-status-warn: #FFB340;
+  --gk-color-status-danger: #FF6A62;
+
+  --gk-color-track-10: #B2C5FF;
+  --gk-color-track-11: #C59CFC;
+  --gk-color-track-12: #9E6CA7;
+  --gk-color-track-01: #FDB0B5;
+  --gk-color-track-02: #E27469;
+  --gk-color-track-03: #FA9A61;
+  --gk-color-track-04: #B86E1D;
+  --gk-color-track-05: #B9940C;
+  --gk-color-track-06: #8DBF88;
+  --gk-color-track-07: #71D7D3;
+  --gk-color-track-08: #00B5D6;
+  --gk-color-track-09: #5485CC;
+  --gk-color-track-neutral: #8F979F;
+
+  --gk-color-clip-10: #323746;
+  --gk-color-clip-11: #362D45;
+  --gk-color-clip-12: #2D2230;
+  --gk-color-clip-01: #443234;
+  --gk-color-clip-02: #3D2322;
+  --gk-color-clip-03: #432D20;
+  --gk-color-clip-04: #33220F;
+  --gk-color-clip-05: #332B0B;
+  --gk-color-clip-06: #293529;
+  --gk-color-clip-07: #223B3B;
+  --gk-color-clip-08: #07333C;
+  --gk-color-clip-09: #1B2839;
+  --gk-color-clip-neutral: #292C2F;
+
+  --gk-color-audio-automation: #F2F4F5;
+  --gk-color-audio-before: #A4ACB4;
+  --gk-color-audio-after: #F2F4F5;
+  --gk-color-audio-playhead: #F2F4F5;
+  --gk-color-audio-meter-level: #56D3A8;
+  --gk-color-audio-meter-hot: #FFB340;
+  --gk-color-audio-meter-clip: #FF6A62;
+  --gk-color-audio-meter-mark: #767E87;
+
+  --gk-opacity-bus-wave: 0.8;
+
+  --gk-opacity-measure: 0.07;
+
+  --gk-opacity-band: 0.16;
+
+  --gk-opacity-scrim: 0.72;
+
+  --gk-font-family-text: 'Space Grotesk', system-ui, sans-serif;
+  --gk-font-family-data: 'Space Mono', ui-monospace, monospace;
+
+  --gk-font-size-label: 11px;
+  --gk-font-size-small: 12px;
+  --gk-font-size-body: 13px;
+  --gk-font-size-title: 16px;
+  --gk-font-size-head: 20px;
+  --gk-font-size-screen: 28px;
+  --gk-font-size-display: 40px;
+
+  --gk-font-weight-regular: 400;
+  --gk-font-weight-medium: 500;
+  --gk-font-weight-strong: 600;
+  --gk-font-weight-bold: 700;
+
+  --gk-font-line-tight: 1.15;
+  --gk-font-line-text: 1.4;
+
+  --gk-font-tracking-label: 0.03em;
+  --gk-font-tracking-title: -0.01em;
+
+  --gk-space-1: 2px;
+
+  --gk-space-2: 4px;
+
+  --gk-space-3: 8px;
+
+  --gk-space-4: 12px;
+
+  --gk-space-5: 16px;
+
+  --gk-space-6: 24px;
+
+  --gk-space-7: 32px;
+
+  --gk-space-8: 48px;
+
+  --gk-radius-none: 0px;
+
+  --gk-border-thin: 1px;
+
+  --gk-border-thick: 2px;
+
+  --gk-size-control: 30px;
+
+  --gk-size-control-small: 20px;
+
+  --gk-size-icon: 16px;
+
+  --gk-size-sign: 14px;
+
+  --gk-size-bracket: 10px;
+
+  --gk-size-hit: 24px;
+
+  --gk-layout-compact-top-bar: 52px;
+  --gk-layout-compact-agent-panel: 344px;
+  --gk-layout-compact-track-header: 216px;
+  --gk-layout-compact-detail-panel: 236px;
+  --gk-layout-compact-ruler: 44px;
+  --gk-layout-compact-row: 33px;
+
+  --gk-layout-wide-top-bar: 56px;
+  --gk-layout-wide-agent-panel: 420px;
+  --gk-layout-wide-track-header: 264px;
+  --gk-layout-wide-detail-panel: 300px;
+  --gk-layout-wide-ruler: 48px;
+  --gk-layout-wide-row: 48px;
+
+  --gk-motion-duration-instant: 0ms;
+  --gk-motion-duration-fast: 90ms;
+  --gk-motion-duration-base: 160ms;
+  --gk-motion-duration-slow: 280ms;
+  --gk-motion-duration-pulse: 1800ms;
+
+  --gk-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  --gk-motion-easing-step: steps(2, jump-none);
+}

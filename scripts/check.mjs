@@ -1,20 +1,20 @@
-// Runs every check in this repository. CI calls this and nothing else.
-// Run: npm run check
-
+// Runs every check. This is the one command CI will call: `npm run check`.
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import path from 'node:path';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const checks = ['check-contrast.mjs', 'check-page.mjs'];
-
+const here = dirname(fileURLToPath(import.meta.url));
+const checks = ['check-tokens.mjs', 'check-contrast.mjs', 'check-tracks.mjs', 'check-brand.mjs', 'check-identity.mjs'];
 let failed = 0;
-for (const script of checks) {
-  const result = spawnSync(process.execPath, [path.join(here, script)], { stdio: 'inherit' });
-  if (result.status !== 0) failed += 1;
+for (const name of checks) {
+  if (!existsSync(join(here, name))) {
+    console.log(`FAIL ${name} is missing`);
+    failed++;
+    continue;
+  }
+  const run = spawnSync(process.execPath, [join(here, name)], { stdio: 'inherit' });
+  if (run.status !== 0) failed++;
 }
-if (failed) {
-  console.log(`${failed} of ${checks.length} checks failed.`);
-  process.exit(1);
-}
-console.log(`All ${checks.length} checks passed.`);
+console.log(failed ? `\n${failed} of ${checks.length} checks failed.` : `\nAll ${checks.length} checks passed.`);
+process.exit(failed ? 1 : 0);
