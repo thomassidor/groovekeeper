@@ -1,6 +1,6 @@
 # Groovekeeper design system
 
-Status: **finished and waiting for the owner's approval** (2026-12-28). Direction B, "Offbeat", chosen by the owner on 2026-12-28.
+Status: **approved by the owner on 2026-12-28.** This is the approved design: a change to it needs the owner (see "Changing the system"). Direction B, "Offbeat", chosen by the owner on 2026-12-28.
 
 This file holds the rules and the decisions. [`identity.html`](identity.html) shows them: open it in a browser, it needs no network. Where the two disagree, this file is right and the page has a bug.
 
@@ -207,6 +207,7 @@ Numbered, in the order they were made. A decision is changed by adding a new one
 17. **The identity page is generated and checked.** *Why:* "uses only the tokens" is then true by construction and also tested. The page's colour-blindness figure shows computed colours and is the one region left out of that test.
 18. **Inside the app the mark is one colour; its late square is lit only while the AI works.** *Why:* a lime square in the corner of every window would be the signal colour with no AI at work. This way the mark is the first place that says the AI is on.
 19. **Icons bundled now include some for later screens** (57 bundled, 29 in use). *Why:* they were chosen together so the set is even. Unused ones can be dropped when the interface is built.
+20. **The owner approved the finished system on 2026-12-28**, as it stands, after seeing the page and the screens. *What it covers:* everything in this file and in `identity.html` at the tag `m1-approved`. The points under "Not checked by a script" stay open and were named when approval was asked.
 
 ## What is checked, and what is not
 
@@ -232,4 +233,4 @@ Not checked by a script, and needing a person:
 1. Change `packages/design/tokens.json`, never a generated file.
 2. Run `npm run build`, then `npm run check`.
 3. Add a numbered decision here when a rule changes.
-4. After the owner approves this system, a change to the approved design needs the owner (SPEC: ask before changing the approved design).
+4. The owner approved this system on 2026-12-28 (local tag `m1-approved`). A change to the approved design needs the owner (SPEC: ask before changing the approved design).

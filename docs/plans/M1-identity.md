@@ -1,6 +1,6 @@
 # M1 plan: visual identity and design system
 
-Status: steps 0 to 3 done, 2026-12-28. **Waiting for the owner to approve the finished system.** No interface code has been written, and none is until M1 is approved.
+Status: **M1 is done.** The owner approved the finished system on 2026-12-28 ("Approve the system"; local tag `m1-approved`). No interface code was written in M1; it may begin now, in its own milestone.
 Covers SPEC section 15 (M1) and Appendix B. Follows `M1-identity-outline.md`, which the owner has seen.
 
 M1 produces designs, documents, tokens and icons. It produces no interface code.
@@ -12,7 +12,7 @@ M1 produces designs, documents, tokens and icons. It produces no interface code.
 | 0 | Set up this repository | Local git repository on `main`, licence, README, `THIRD_PARTY.md`, first decision record, check scripts | Done |
 | 1 | Directions | Three directions on one page, with a recommendation | Done. The owner chose **B, Offbeat**, as it stands |
 | 2 | The system | [`docs/design.md`](../design.md), [`docs/identity.html`](../identity.html), `assets/brand/`, `packages/design/` | Done |
-| 3 | Mock-ups | 14 screens, each at 1280 x 800 and 1920 x 1080, in `docs/identity.html` | Done. **The owner approves the system** |
+| 3 | Mock-ups | 14 screens, each at 1280 x 800 and 1920 x 1080, in `docs/identity.html` | Done. **Approved by the owner, 2026-12-28** |
 
 ## What I read and checked first
 
@@ -128,7 +128,7 @@ No set has signs for the AI states or for audio things such as a variant set or 
 
 ## What needs a person
 
-1. **Approval of the finished system**, now. After it, M1 is done and interface work may begin.
+1. ~~Approval of the finished system.~~ Given on 2026-12-28. The points below stay open and do not block the next milestone.
 2. **Whether the mark reads at 16 px.**
 3. **The stranger test** in Appendix B: someone who hasn't seen the project says, from the "AI working" screen, what is being changed and why.
 4. **App icons on real systems**: the Dock, the Windows taskbar and a Linux launcher.

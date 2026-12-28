@@ -7,7 +7,7 @@ An AI-first DAW for Windows, macOS and Linux. You open an Ableton Live project o
 | Milestone | What | Where |
 |---|---|---|
 | M0 | The tool loop the agent runs on | The separate KeeperKit repository |
-| M1 | Visual identity and design system | Here: [the rules](docs/design.md), [the page that shows them, with every screen](docs/identity.html), [the plan](docs/plans/M1-identity.md). Finished, waiting for the owner's approval |
+| M1 | Visual identity and design system | Here: [the rules](docs/design.md), [the page that shows them, with every screen](docs/identity.html), [the plan](docs/plans/M1-identity.md). Done: approved by the owner on 2026-12-28 |
 
 ## Where things are
 
