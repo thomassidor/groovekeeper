@@ -13,7 +13,7 @@ namespace fs = std::filesystem;
 
 namespace
 {
-    const fs::path pluginFolder = GK_TEST_PLUGIN_FOLDER, scanner = GK_ENGINE_PROGRAM;
+    const fs::path pluginFolder = fs::path (GK_TEST_PLUGIN_FILE).parent_path(), scanner = GK_ENGINE_PROGRAM;
 
     gk::AudioData tone (double sampleRate, int channels)
     {
