@@ -94,10 +94,18 @@ TEST_CASE ("a file that changed after the engine used it is refused, not played 
     REQUIRE (host.renderFile (source, rendered).error == "");
     REQUIRE (host.renderFile (source, rendered).error == "");   // unchanged: fine, as often as you like
 
-    REQUIRE (host.writeWav (source, sweep (48000.0, 1)).error == "");
-    const auto result = host.renderFile (source, rendered);
-    CHECK_FALSE (result.ok);
-    CHECK (result.error.find ("has changed") != std::string::npos);
+    // On Windows the system itself may refuse the rewrite, because the engine still has the file open. Either way
+    // the old audio is never played as if it were the new.
+    if (host.writeWav (source, sweep (48000.0, 1)).ok)
+    {
+        const auto result = host.renderFile (source, rendered);
+        CHECK_FALSE (result.ok);
+        CHECK (result.error.find ("has changed") != std::string::npos);
+    }
+    else
+    {
+        SUCCEED ("the system kept the file from being replaced while the engine has it open");
+    }
 
     std::filesystem::remove (source);
     std::filesystem::remove (rendered);
