@@ -1,0 +1,435 @@
+{
+  "title": "Groovekeeper protocol",
+  "description": "The one source for what the app and the engine say to each other, and for the project file. TypeScript types are generated from it (packages/protocol/src/generated.ts) and the engine validates with it. Schemas are JSON Schema draft 7.",
+  "protocol": 2,
+  "projectSchemaVersion": 1,
+
+  "definitions": {
+    "ProjectId": { "type": "string", "pattern": "^prj_[0-9a-z]{12}$" },
+    "AssetId": { "type": "string", "pattern": "^ast_[0-9a-z]{12}$" },
+    "PartId": { "type": "string", "pattern": "^prt_[0-9a-z]{12}$" },
+    "VariantId": { "type": "string", "pattern": "^var_[0-9a-z]{12}$" },
+    "VariantSetId": { "type": "string", "pattern": "^set_[0-9a-z]{12}$" },
+    "SectionId": { "type": "string", "pattern": "^sec_[0-9a-z]{12}$" },
+    "TrackId": { "type": "string", "pattern": "^trk_[0-9a-z]{12}$" },
+    "ClipId": { "type": "string", "pattern": "^clp_[0-9a-z]{12}$" },
+    "CheckpointId": { "type": "string", "pattern": "^chk_[0-9a-z]{12}$" },
+    "RunId": { "type": "string", "pattern": "^run_[0-9a-z]{12}$" },
+
+    "Revision": {
+      "description": "Counts the changes to a project. It goes up by one with every command or batch that changes something.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "Name": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "Bpm": { "type": "number", "minimum": 20, "maximum": 999 },
+    "Db": { "description": "A level in decibels. -100 stands for silence.", "type": "number", "minimum": -100, "maximum": 6 },
+    "Pan": { "description": "-1 is left, 0 the middle, 1 right.", "type": "number", "minimum": -1, "maximum": 1 },
+
+    "Meta": {
+      "description": "Who sends a command, and why. Every command carries it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source"],
+      "properties": {
+        "source": { "enum": ["user", "import", "agent", "mcp"] },
+        "runId": { "$ref": "#/definitions/RunId" },
+        "reason": { "description": "One line for the activity list.", "type": "string", "maxLength": 300 },
+        "baseRevision": {
+          "description": "The revision the sender last saw. If what the command touches has changed since, the command is refused with CONFLICT.",
+          "$ref": "#/definitions/Revision"
+        }
+      }
+    },
+
+    "TempoPoint": {
+      "description": "From this beat on, the tempo is bpm. Beats are quarter notes counted from the start, the first being 0.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["beat", "bpm"],
+      "properties": {
+        "beat": { "type": "number", "minimum": 0 },
+        "bpm": { "$ref": "#/definitions/Bpm" }
+      }
+    },
+    "TimeSignature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["numerator", "denominator"],
+      "properties": {
+        "numerator": { "type": "integer", "minimum": 1, "maximum": 32 },
+        "denominator": { "enum": [1, 2, 4, 8, 16] }
+      }
+    },
+    "Key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tonic", "mode"],
+      "properties": {
+        "tonic": { "enum": ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"] },
+        "mode": { "enum": ["major", "minor"] }
+      }
+    },
+
+    "Asset": {
+      "description": "An imported audio file. It is copied into the project once and never changed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "file", "name", "sampleRate", "channels", "lengthSeconds", "bytes"],
+      "properties": {
+        "id": { "$ref": "#/definitions/AssetId" },
+        "file": { "description": "Path inside the project folder, with forward slashes.", "type": "string", "pattern": "^audio/[^\\\\:*?\"<>|]+$", "maxLength": 300 },
+        "name": { "$ref": "#/definitions/Name" },
+        "sampleRate": { "type": "number", "minimum": 8000, "maximum": 384000 },
+        "channels": { "type": "integer", "minimum": 1, "maximum": 2 },
+        "lengthSeconds": { "type": "number", "minimum": 0 },
+        "bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "Variant": {
+      "description": "One recording of a part: a stretch of an asset.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "assetId", "offsetSeconds", "lengthSeconds", "name", "notes", "variantSetId"],
+      "properties": {
+        "id": { "$ref": "#/definitions/VariantId" },
+        "assetId": { "$ref": "#/definitions/AssetId" },
+        "offsetSeconds": { "type": "number", "minimum": 0 },
+        "lengthSeconds": { "type": "number", "minimum": 0 },
+        "name": { "$ref": "#/definitions/Name" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "variantSetId": {
+          "description": "Variants with the same set belong to one performance (several microphones) and are chosen, moved and stretched together.",
+          "oneOf": [{ "$ref": "#/definitions/VariantSetId" }, { "type": "null" }]
+        }
+      }
+    },
+    "Part": {
+      "description": "One musical role, such as \"bass\", with its alternative recordings.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "role", "variants", "rev"],
+      "properties": {
+        "id": { "$ref": "#/definitions/PartId" },
+        "name": { "$ref": "#/definitions/Name" },
+        "role": { "description": "\"unknown\" until someone says what it is.", "type": "string", "minLength": 1, "maxLength": 60 },
+        "variants": { "type": "array", "items": { "$ref": "#/definitions/Variant" } },
+        "rev": { "$ref": "#/definitions/Revision" }
+      }
+    },
+    "Section": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "startBar", "lengthBars", "choices", "rev"],
+      "properties": {
+        "id": { "$ref": "#/definitions/SectionId" },
+        "name": { "$ref": "#/definitions/Name" },
+        "startBar": { "description": "The first bar is 1.", "type": "integer", "minimum": 1 },
+        "lengthBars": { "type": "integer", "minimum": 1 },
+        "choices": {
+          "description": "Which variant of which part plays in this section.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["partId", "variantId"],
+            "properties": { "partId": { "$ref": "#/definitions/PartId" }, "variantId": { "$ref": "#/definitions/VariantId" } }
+          }
+        },
+        "rev": { "$ref": "#/definitions/Revision" }
+      }
+    },
+    "Clip": {
+      "description": "A stretch of an asset on a track. Where it sits is in beats, so it stays on its bar when the tempo changes. What it plays of its file is in seconds.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "assetId", "startBeats", "offsetSeconds", "lengthSeconds", "gainDb", "fadeInSeconds", "fadeOutSeconds", "stretch", "rev"],
+      "properties": {
+        "id": { "$ref": "#/definitions/ClipId" },
+        "assetId": { "$ref": "#/definitions/AssetId" },
+        "startBeats": { "type": "number", "minimum": 0 },
+        "offsetSeconds": { "description": "Where in the file the clip begins.", "type": "number", "minimum": 0 },
+        "lengthSeconds": { "description": "How much of the file it plays.", "type": "number", "exclusiveMinimum": 0 },
+        "gainDb": { "type": "number", "minimum": -100, "maximum": 24 },
+        "fadeInSeconds": { "type": "number", "minimum": 0 },
+        "fadeOutSeconds": { "type": "number", "minimum": 0 },
+        "stretch": {
+          "description": "null: the file plays at its own speed. Filled in from the time stretch step of M3 on.",
+          "type": "null"
+        },
+        "rev": { "$ref": "#/definitions/Revision" }
+      }
+    },
+    "Send": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["toTrackId", "levelDb"],
+      "properties": { "toTrackId": { "$ref": "#/definitions/TrackId" }, "levelDb": { "$ref": "#/definitions/Db" } }
+    },
+    "Track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "name", "colour", "locked", "volumeDb", "pan", "mute", "solo", "outputTrackId", "partId", "sends", "clips", "plugins", "automation", "rev"],
+      "properties": {
+        "id": { "$ref": "#/definitions/TrackId" },
+        "kind": { "enum": ["audio", "bus", "return", "master"] },
+        "name": { "$ref": "#/definitions/Name" },
+        "colour": { "oneOf": [{ "type": "string", "pattern": "^#[0-9a-f]{6}$" }, { "type": "null" }] },
+        "locked": { "description": "\"Leave as is\": commands from the agent or MCP that touch this track fail with LOCKED.", "type": "boolean" },
+        "volumeDb": { "$ref": "#/definitions/Db" },
+        "pan": { "$ref": "#/definitions/Pan" },
+        "mute": { "type": "boolean" },
+        "solo": { "type": "boolean" },
+        "outputTrackId": { "description": "The bus this track plays into. null: the master.", "oneOf": [{ "$ref": "#/definitions/TrackId" }, { "type": "null" }] },
+        "partId": { "description": "The part this track plays, if it plays one.", "oneOf": [{ "$ref": "#/definitions/PartId" }, { "type": "null" }] },
+        "sends": { "type": "array", "items": { "$ref": "#/definitions/Send" } },
+        "clips": { "type": "array", "items": { "$ref": "#/definitions/Clip" } },
+        "plugins": { "description": "Filled in from M4 on.", "type": "array", "maxItems": 0 },
+        "automation": { "description": "Filled in from M4 on.", "type": "array", "maxItems": 0 },
+        "rev": { "$ref": "#/definitions/Revision" }
+      }
+    },
+    "Checkpoint": {
+      "description": "A named position in the command log.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "seq", "revision"],
+      "properties": {
+        "id": { "$ref": "#/definitions/CheckpointId" },
+        "name": { "$ref": "#/definitions/Name" },
+        "seq": { "description": "The number of the last log entry the checkpoint includes.", "type": "integer", "minimum": 0 },
+        "revision": { "$ref": "#/definitions/Revision" }
+      }
+    },
+    "ReportItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name", "note"],
+      "properties": {
+        "kind": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "name": { "type": "string", "maxLength": 300 },
+        "note": { "type": "string", "maxLength": 600 }
+      }
+    },
+    "ImportReport": {
+      "description": "What an import carried over, what it changed on the way, and what it left out.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["carriedOver", "changed", "leftOut"],
+      "properties": {
+        "carriedOver": { "type": "array", "items": { "$ref": "#/definitions/ReportItem" } },
+        "changed": { "type": "array", "items": { "$ref": "#/definitions/ReportItem" } },
+        "leftOut": { "type": "array", "items": { "$ref": "#/definitions/ReportItem" } }
+      }
+    },
+    "Project": {
+      "description": "The project file, project.json.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "id", "name", "revision", "seq", "sampleRate", "tempoMap", "timeSignature", "key", "brief", "source", "assets", "parts", "sections", "tracks", "checkpoints", "importReport"],
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "id": { "$ref": "#/definitions/ProjectId" },
+        "name": { "$ref": "#/definitions/Name" },
+        "revision": { "$ref": "#/definitions/Revision" },
+        "seq": { "description": "The number of the last entry of commands.jsonl that this state includes.", "type": "integer", "minimum": 0 },
+        "sampleRate": { "enum": [44100, 48000, 88200, 96000] },
+        "tempoMap": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/TempoPoint" } },
+        "timeSignature": { "$ref": "#/definitions/TimeSignature" },
+        "key": { "oneOf": [{ "$ref": "#/definitions/Key" }, { "type": "null" }] },
+        "brief": { "description": "What the user wants, in their words.", "type": "string", "maxLength": 4000 },
+        "source": { "enum": ["ableton", "files"] },
+        "assets": { "type": "array", "items": { "$ref": "#/definitions/Asset" } },
+        "parts": { "type": "array", "items": { "$ref": "#/definitions/Part" } },
+        "sections": { "type": "array", "items": { "$ref": "#/definitions/Section" } },
+        "tracks": { "type": "array", "items": { "$ref": "#/definitions/Track" } },
+        "checkpoints": { "type": "array", "items": { "$ref": "#/definitions/Checkpoint" } },
+        "importReport": { "oneOf": [{ "$ref": "#/definitions/ImportReport" }, { "type": "null" }] }
+      }
+    },
+    "ProjectSummary": {
+      "description": "The project without its lists: what a caller needs to know where it stands.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "revision", "sampleRate", "tempoMap", "timeSignature", "key", "brief", "source", "counts"],
+      "properties": {
+        "id": { "$ref": "#/definitions/ProjectId" },
+        "name": { "$ref": "#/definitions/Name" },
+        "revision": { "$ref": "#/definitions/Revision" },
+        "sampleRate": { "type": "number" },
+        "tempoMap": { "type": "array", "items": { "$ref": "#/definitions/TempoPoint" } },
+        "timeSignature": { "$ref": "#/definitions/TimeSignature" },
+        "key": { "oneOf": [{ "$ref": "#/definitions/Key" }, { "type": "null" }] },
+        "brief": { "type": "string" },
+        "source": { "enum": ["ableton", "files"] },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["assets", "parts", "sections", "tracks", "clips", "checkpoints"],
+          "properties": {
+            "assets": { "type": "integer" },
+            "parts": { "type": "integer" },
+            "sections": { "type": "integer" },
+            "tracks": { "type": "integer" },
+            "clips": { "type": "integer" },
+            "checkpoints": { "type": "integer" }
+          }
+        }
+      }
+    },
+    "Changed": {
+      "description": "What every command that changes the project answers with.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision"],
+      "properties": { "revision": { "$ref": "#/definitions/Revision" } }
+    }
+  },
+
+  "errors": {
+    "INVALID": "The command does not fit its schema, or a value is out of range. The data says where, and the valid range or options where there are any.",
+    "NOT_FOUND": "An id names nothing in this project.",
+    "LOCKED": "The track is marked \"leave as is\", and the command came from the agent or MCP.",
+    "CONFLICT": "What the command touches has changed since the revision it was based on. The data holds the current value.",
+    "NO_PROJECT": "No project is open.",
+    "EXISTS": "There is already something at that place: a folder that is not empty, a name in use.",
+    "IO": "A file could not be read or written.",
+    "UNSUPPORTED": "The project was written by a newer Groovekeeper, or asks for something this build does not have.",
+    "NOT_YET": "The command is part of the protocol, and this build does not have it yet."
+  },
+
+  "commands": {
+    "project.create": {
+      "summary": "Makes a new project in an empty or missing folder and opens it.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["meta", "folder", "name"],
+        "properties": {
+          "meta": { "$ref": "#/definitions/Meta" },
+          "folder": { "description": "An absolute path.", "type": "string", "minLength": 1, "maxLength": 1000 },
+          "name": { "$ref": "#/definitions/Name" },
+          "sampleRate": { "enum": [44100, 48000, 88200, 96000] },
+          "bpm": { "$ref": "#/definitions/Bpm" },
+          "source": { "enum": ["ableton", "files"] }
+        }
+      },
+      "result": { "$ref": "#/definitions/ProjectSummary" }
+    },
+    "project.open": {
+      "summary": "Opens the project in a folder. If the engine stopped in the middle of work last time, the project is brought back to the last confirmed command first.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["meta", "folder"],
+        "properties": {
+          "meta": { "$ref": "#/definitions/Meta" },
+          "folder": { "type": "string", "minLength": 1, "maxLength": 1000 }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["project", "recovered"],
+        "properties": {
+          "project": { "$ref": "#/definitions/ProjectSummary" },
+          "recovered": { "description": "How many commands were taken from the log because the project file was older than the log.", "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "project.getState": {
+      "summary": "The project, at the level of detail asked for.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["meta"],
+        "properties": {
+          "meta": { "$ref": "#/definitions/Meta" },
+          "detail": { "description": "summary: no lists. full: everything. Default: summary.", "enum": ["summary", "full"] }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["detail"],
+        "properties": {
+          "detail": { "enum": ["summary", "full"] },
+          "summary": { "$ref": "#/definitions/ProjectSummary" },
+          "project": { "$ref": "#/definitions/Project" }
+        }
+      }
+    },
+    "project.setTempo": {
+      "summary": "Sets the tempo of the whole project, or the tempo map.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["meta"],
+        "properties": {
+          "meta": { "$ref": "#/definitions/Meta" },
+          "bpm": { "description": "One tempo for the whole project.", "$ref": "#/definitions/Bpm" },
+          "tempoMap": { "description": "Or the whole map. The first point is at beat 0; beats rise.", "type": "array", "minItems": 1, "maxItems": 2000, "items": { "$ref": "#/definitions/TempoPoint" } },
+          "timeSignature": { "$ref": "#/definitions/TimeSignature" }
+        }
+      },
+      "result": { "$ref": "#/definitions/Changed" }
+    },
+    "project.setKey": {
+      "summary": "Sets the key, or clears it with null.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["meta", "key"],
+        "properties": {
+          "meta": { "$ref": "#/definitions/Meta" },
+          "key": { "oneOf": [{ "$ref": "#/definitions/Key" }, { "type": "null" }] }
+        }
+      },
+      "result": { "$ref": "#/definitions/Changed" }
+    },
+    "project.setBrief": {
+      "summary": "Sets what the user wants, in their words.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["meta", "brief"],
+        "properties": {
+          "meta": { "$ref": "#/definitions/Meta" },
+          "brief": { "type": "string", "maxLength": 4000 }
+        }
+      },
+      "result": { "$ref": "#/definitions/Changed" }
+    }
+  },
+
+  "events": {
+    "project.changed": {
+      "summary": "Sent to every client after a change. The patch (RFC 6902) turns the full project at fromRevision into the one at revision.",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["fromRevision", "revision", "patch"],
+        "properties": {
+          "fromRevision": { "$ref": "#/definitions/Revision" },
+          "revision": { "$ref": "#/definitions/Revision" },
+          "patch": { "type": "array", "items": { "type": "object" } }
+        }
+      }
+    },
+    "project.opened": {
+      "summary": "Sent to every client when a project has been opened or made. Clients fetch the state anew.",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["summary"],
+        "properties": { "summary": { "$ref": "#/definitions/ProjectSummary" } }
+      }
+    }
+  }
+}

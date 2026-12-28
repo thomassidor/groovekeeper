@@ -80,6 +80,37 @@ FetchContent_Declare(nlohmann_json
     DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
 FetchContent_MakeAvailable(boost_headers nlohmann_json)
 
+# JSON Schema validation, on the JSON library above. 2.4.1, pinned by its commit.
+FetchContent_Declare(json_schema_validator
+    GIT_REPOSITORY https://github.com/pboettch/json-schema-validator.git
+    GIT_TAG 9abddfa905bb4889cc4ae55f87adcaa71dd3bc23
+    GIT_SHALLOW FALSE)
+set(JSON_VALIDATOR_INSTALL OFF CACHE BOOL "" FORCE)
+set(JSON_VALIDATOR_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(JSON_VALIDATOR_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(JSON_VALIDATOR_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(json_schema_validator)
+
+# The protocol: the schema source of packages/protocol, built into the engine as it is. No JUCE in this library.
+set(GK_PROTOCOL_JSON "${CMAKE_CURRENT_SOURCE_DIR}/../packages/protocol/schema/protocol.json")
+set(GK_PROTOCOL_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/protocol_json.cpp")
+add_custom_command(
+    OUTPUT "${GK_PROTOCOL_CPP}"
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${GK_PROTOCOL_JSON} -DOUTPUT=${GK_PROTOCOL_CPP} -DNAME=gk_protocol_json
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake"
+    DEPENDS "${GK_PROTOCOL_JSON}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake"
+    COMMENT "Building the protocol into the engine"
+    VERBATIM)
+add_library(gk_protocol STATIC src/schemas.cpp src/schemas.h "${GK_PROTOCOL_CPP}")
+target_compile_features(gk_protocol PUBLIC cxx_std_20)
+target_include_directories(gk_protocol PUBLIC src)
+target_link_libraries(gk_protocol PUBLIC nlohmann_json::nlohmann_json PRIVATE nlohmann_json_schema_validator)
+if(MSVC)
+    target_compile_options(gk_protocol PRIVATE /W4)
+else()
+    target_compile_options(gk_protocol PRIVATE -Wall -Wextra)
+endif()
+
 add_library(gk_link STATIC
     src/link_server.cpp
     src/link_server.h
@@ -117,6 +148,12 @@ if(GK_BUILD_TESTS)
     add_executable(gk_engine_tests tests/render_test.cpp tests/rpc_test.cpp tests/plugin_test.cpp)
     target_link_libraries(gk_engine_tests PRIVATE gk_link nlohmann_json::nlohmann_json Catch2::Catch2WithMain)
 
+    # Tests of what needs no JUCE: quick to build and to run
+    add_executable(gk_project_tests tests/schema_test.cpp)
+    target_link_libraries(gk_project_tests PRIVATE gk_protocol Catch2::Catch2WithMain)
+    target_compile_definitions(gk_project_tests PRIVATE
+        GK_PROTOCOL_EXAMPLES="${CMAKE_CURRENT_SOURCE_DIR}/../packages/protocol/schema/examples.json")
+
     # The plugin tests need the test plugin, and the engine program as the scanner
     add_subdirectory(tests/test_plugin)
     # Where JUCE puts the plugin's bundle. Not LIBRARY_OUTPUT_DIRECTORY: on Linux that is a folder inside the bundle.
@@ -128,4 +165,5 @@ if(GK_BUILD_TESTS)
 
     enable_testing()
     add_test(NAME engine COMMAND gk_engine_tests)
+    add_test(NAME project COMMAND gk_project_tests)
 endif()

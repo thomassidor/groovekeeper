@@ -1,0 +1,90 @@
+{
+  "description": "Values that fit the protocol and values that don't, with where the first problem is. The engine's tests hold each against the schemas. All of it is made up.",
+  "meta": { "source": "user" },
+  "params": [
+    { "command": "project.create", "fits": true, "value": { "meta": { "source": "user" }, "folder": "/music/My Song", "name": "My Song" } },
+    { "command": "project.create", "fits": true, "value": { "meta": { "source": "import", "reason": "From a Live Set" }, "folder": "C:\\Music\\My Song", "name": "My Song", "sampleRate": 44100, "bpm": 92.5, "source": "ableton" } },
+    { "command": "project.create", "fits": false, "at": "", "why": "no folder", "value": { "meta": { "source": "user" }, "name": "My Song" } },
+    { "command": "project.create", "fits": false, "at": "/sampleRate", "why": "a rate that is not offered", "value": { "meta": { "source": "user" }, "folder": "/x", "name": "x", "sampleRate": 22050 } },
+    { "command": "project.create", "fits": false, "at": "/bpm", "why": "too slow", "value": { "meta": { "source": "user" }, "folder": "/x", "name": "x", "bpm": 5 } },
+    { "command": "project.create", "fits": false, "at": "/name", "why": "an empty name", "value": { "meta": { "source": "user" }, "folder": "/x", "name": "" } },
+    { "command": "project.create", "fits": false, "at": "", "why": "a field nobody knows", "value": { "meta": { "source": "user" }, "folder": "/x", "name": "x", "colour": "red" } },
+    { "command": "project.create", "fits": false, "at": "/meta/source", "why": "a source that does not exist", "value": { "meta": { "source": "robot" }, "folder": "/x", "name": "x" } },
+    { "command": "project.create", "fits": false, "at": "/meta", "why": "meta without a source", "value": { "meta": {}, "folder": "/x", "name": "x" } },
+    { "command": "project.create", "fits": false, "at": "/meta/runId", "why": "a run id of the wrong shape", "value": { "meta": { "source": "agent", "runId": "42" }, "folder": "/x", "name": "x" } },
+    { "command": "project.open", "fits": true, "value": { "meta": { "source": "user" }, "folder": "/music/My Song" } },
+    { "command": "project.open", "fits": false, "at": "/folder", "why": "the folder is a number", "value": { "meta": { "source": "user" }, "folder": 7 } },
+    { "command": "project.getState", "fits": true, "value": { "meta": { "source": "agent", "runId": "run_0123456789ab" } } },
+    { "command": "project.getState", "fits": true, "value": { "meta": { "source": "mcp" }, "detail": "full" } },
+    { "command": "project.getState", "fits": false, "at": "/detail", "why": "a level of detail that does not exist", "value": { "meta": { "source": "mcp" }, "detail": "everything" } },
+    { "command": "project.setTempo", "fits": true, "value": { "meta": { "source": "user", "baseRevision": 3 }, "bpm": 128 } },
+    { "command": "project.setTempo", "fits": true, "value": { "meta": { "source": "import" }, "tempoMap": [{ "beat": 0, "bpm": 120 }, { "beat": 64, "bpm": 126.5 }], "timeSignature": { "numerator": 6, "denominator": 8 } } },
+    { "command": "project.setTempo", "fits": false, "at": "/bpm", "why": "too fast", "value": { "meta": { "source": "user" }, "bpm": 1200 } },
+    { "command": "project.setTempo", "fits": false, "at": "/tempoMap", "why": "an empty map", "value": { "meta": { "source": "user" }, "tempoMap": [] } },
+    { "command": "project.setTempo", "fits": false, "at": "/tempoMap/1/beat", "why": "a beat before the start", "value": { "meta": { "source": "user" }, "tempoMap": [{ "beat": 0, "bpm": 120 }, { "beat": -4, "bpm": 100 }] } },
+    { "command": "project.setTempo", "fits": false, "at": "/timeSignature/denominator", "why": "no such note value", "value": { "meta": { "source": "user" }, "timeSignature": { "numerator": 4, "denominator": 3 } } },
+    { "command": "project.setTempo", "fits": false, "at": "/meta/baseRevision", "why": "a revision below zero", "value": { "meta": { "source": "user", "baseRevision": -1 }, "bpm": 100 } },
+    { "command": "project.setKey", "fits": true, "value": { "meta": { "source": "user" }, "key": { "tonic": "F#", "mode": "minor" } } },
+    { "command": "project.setKey", "fits": true, "value": { "meta": { "source": "user" }, "key": null } },
+    { "command": "project.setKey", "fits": false, "at": "/key", "why": "a flat: tonics are written with sharps", "value": { "meta": { "source": "user" }, "key": { "tonic": "Bb", "mode": "major" } } },
+    { "command": "project.setBrief", "fits": true, "value": { "meta": { "source": "user" }, "brief": "Warm indie rock, about 3:30, vocals up front." } },
+    { "command": "project.setBrief", "fits": false, "at": "/brief", "why": "not text", "value": { "meta": { "source": "user" }, "brief": ["warm"] } }
+  ],
+  "project": {
+    "schemaVersion": 1,
+    "id": "prj_0123456789ab",
+    "name": "My Song",
+    "revision": 4,
+    "seq": 4,
+    "sampleRate": 48000,
+    "tempoMap": [{ "beat": 0, "bpm": 120 }],
+    "timeSignature": { "numerator": 4, "denominator": 4 },
+    "key": { "tonic": "A", "mode": "minor" },
+    "brief": "",
+    "source": "files",
+    "assets": [{ "id": "ast_0123456789ab", "file": "audio/bass take 2.wav", "name": "bass take 2", "sampleRate": 44100, "channels": 1, "lengthSeconds": 12.5, "bytes": 1102544 }],
+    "parts": [
+      {
+        "id": "prt_0123456789ab",
+        "name": "Bass",
+        "role": "bass",
+        "rev": 2,
+        "variants": [{ "id": "var_0123456789ab", "assetId": "ast_0123456789ab", "offsetSeconds": 0, "lengthSeconds": 12.5, "name": "take 2", "notes": "", "variantSetId": null }]
+      }
+    ],
+    "sections": [{ "id": "sec_0123456789ab", "name": "Verse", "startBar": 1, "lengthBars": 8, "rev": 3, "choices": [{ "partId": "prt_0123456789ab", "variantId": "var_0123456789ab" }] }],
+    "tracks": [
+      {
+        "id": "trk_0123456789ab",
+        "kind": "audio",
+        "name": "Bass",
+        "colour": "#3a7bd5",
+        "locked": false,
+        "volumeDb": -6,
+        "pan": 0,
+        "mute": false,
+        "solo": false,
+        "outputTrackId": null,
+        "partId": "prt_0123456789ab",
+        "sends": [],
+        "plugins": [],
+        "automation": [],
+        "rev": 4,
+        "clips": [{ "id": "clp_0123456789ab", "assetId": "ast_0123456789ab", "startBeats": 0, "offsetSeconds": 0, "lengthSeconds": 12.5, "gainDb": 0, "fadeInSeconds": 0, "fadeOutSeconds": 0.01, "stretch": null, "rev": 4 }]
+      }
+    ],
+    "checkpoints": [{ "id": "chk_0123456789ab", "name": "After import", "seq": 2, "revision": 2 }],
+    "importReport": { "carriedOver": [{ "kind": "track", "name": "Bass", "note": "" }], "changed": [], "leftOut": [{ "kind": "device", "name": "A made-up reverb", "note": "Runs only inside Live." }] }
+  },
+  "projectBroken": [
+    { "why": "a newer schema version", "at": "/schemaVersion", "set": "/schemaVersion", "to": 2 },
+    { "why": "a track without a name", "at": "/tracks/0/name", "set": "/tracks/0/name", "to": "" },
+    { "why": "a pan beyond the right", "at": "/tracks/0/pan", "set": "/tracks/0/pan", "to": 1.5 },
+    { "why": "a clip of no length", "at": "/tracks/0/clips/0/lengthSeconds", "set": "/tracks/0/clips/0/lengthSeconds", "to": 0 },
+    { "why": "an asset outside the audio folder", "at": "/assets/0/file", "set": "/assets/0/file", "to": "../elsewhere.wav" },
+    { "why": "an asset path with a drive letter", "at": "/assets/0/file", "set": "/assets/0/file", "to": "audio/C:/x.wav" },
+    { "why": "a track id of the wrong kind", "at": "/tracks/0/id", "set": "/tracks/0/id", "to": "clp_0123456789ab" },
+    { "why": "three channels", "at": "/assets/0/channels", "set": "/assets/0/channels", "to": 3 },
+    { "why": "a field nobody knows on a track", "at": "/tracks/0", "set": "/tracks/0/fader", "to": 1 }
+  ]
+}

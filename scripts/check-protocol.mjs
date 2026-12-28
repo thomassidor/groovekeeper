@@ -1,0 +1,60 @@
+// The protocol's schema source holds together, and the generated TypeScript is what it gives.
+import { readFileSync } from 'node:fs';
+import { generate, generatedFile, sourceFile } from '../packages/protocol/build.mjs';
+
+const problems = [];
+const protocol = JSON.parse(readFileSync(sourceFile, 'utf8'));
+
+// Every $ref names a definition, and every definition is used
+const used = new Set();
+const walk = (node) => {
+  if (Array.isArray(node)) return node.forEach(walk);
+  if (node === null || typeof node !== 'object') return;
+  if (typeof node.$ref === 'string') {
+    const name = node.$ref.replace('#/definitions/', '');
+    used.add(name);
+    if (!(name in protocol.definitions)) problems.push(`"${node.$ref}" names no definition`);
+  }
+  Object.values(node).forEach(walk);
+};
+walk(protocol);
+for (const name of Object.keys(protocol.definitions)) {
+  if (!used.has(name)) problems.push(`the definition ${name} is not used`);
+}
+
+for (const [name, command] of Object.entries(protocol.commands)) {
+  if (!/^[a-z]+\.[a-z][A-Za-z]*$/.test(name)) problems.push(`${name}: a command is named group.verb`);
+  if (typeof command.summary !== 'string' || !command.summary.endsWith('.')) problems.push(`${name}: needs a summary, a sentence`);
+  if (typeof command.changes !== 'boolean') problems.push(`${name}: says whether it changes the project`);
+  if (command.params?.type !== 'object' || !command.params.required?.includes('meta')) problems.push(`${name}: its params are an object that requires meta`);
+  if (command.params?.properties?.meta?.$ref !== '#/definitions/Meta') problems.push(`${name}: meta is the Meta definition`);
+  if (!command.result) problems.push(`${name}: says what it answers`);
+}
+for (const [name, event] of Object.entries(protocol.events)) {
+  if (!/^[a-z]+\.[a-z][A-Za-z]*$/.test(name)) problems.push(`${name}: an event is named group.what`);
+  if (typeof event.summary !== 'string' || event.params?.type !== 'object') problems.push(`${name}: an event has a summary and params`);
+}
+for (const [code, meaning] of Object.entries(protocol.errors)) {
+  if (!/^[A-Z][A-Z_]*$/.test(code) || typeof meaning !== 'string') problems.push(`${code}: an error code is capitals with a meaning`);
+}
+
+let generated = '';
+try {
+  generated = generate(protocol);
+} catch (error) {
+  problems.push(error.message);
+}
+let onDisk = '';
+try {
+  onDisk = readFileSync(generatedFile, 'utf8').replaceAll('\r\n', '\n');
+} catch {}
+if (generated && onDisk !== generated) problems.push('packages/protocol/src/generated.ts is stale: run "npm run build:protocol"');
+
+if (problems.length) {
+  console.log(`FAIL protocol: ${problems.join('; ')}`);
+  process.exit(1);
+}
+console.log(
+  `ok protocol: version ${protocol.protocol}, ${Object.keys(protocol.commands).length} commands, ${Object.keys(protocol.events).length} events, ` +
+    `${Object.keys(protocol.definitions).length} definitions, ${Object.keys(protocol.errors).length} error codes; the generated types are up to date.`,
+);
