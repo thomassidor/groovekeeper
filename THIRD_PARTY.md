@@ -34,7 +34,7 @@ The icons in `packages/design/icons/groovekeeper/` were drawn for this project a
 
 | Tool | Used for | Licence |
 |---|---|---|
-| fontTools 4.69.1, with brotli | Reading the bundled Space Grotesk and writing the wordmark outlines (`scripts/brand/wordmark.py`, run once) | MIT |
+| fontTools 4.69.1, with brotli | Reading the bundled Space Grotesk and writing the wordmark outlines (`scripts/brand/wordmark.py`, run once), and listing the characters the bundled fonts can draw (`scripts/fonts/glyphs.py`, run when a font file changes) | MIT |
 | uharfbuzz 0.57.0 (HarfBuzz) | Placing the letters of the wordmark with the font's own kerning | Apache-2.0 for the binding, MIT-style for HarfBuzz |
 
 They were installed in a temporary Python environment outside the repository. Nothing of them is in the repository or in the product.
