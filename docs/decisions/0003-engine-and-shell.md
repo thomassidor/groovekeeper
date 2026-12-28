@@ -1,16 +1,83 @@
 # 3. Tracktion Engine and Electron: keep or replace
 
-Date: started 2026-12-28. Status: **open**. M2 ends with the decision. Until then this file collects what M2 measures, step by step, so the decision rests on facts and not on memory.
+Date: 2026-12-28. Status: **proposed**. The owner reads it; with their yes it is accepted and M3 builds on it.
 
-## The question
+## Decision
+
+**Keep both.** Tracktion Engine v3.2.0 with JUCE 8.0.6 stays as the engine, in its own process. Electron stays as the shell.
+
+Neither failed a probe. Everything M2 set out to show works on Windows by hand and on Windows and Linux in CI. Each has costs, listed below with what was measured. Two things are not known yet and could still change the picture: how macOS behaves beyond CI, and what a person sees and hears (see "Checks that stay open").
+
+### Why Tracktion Engine stays
+
+- It does what M2 asked of it: builds as a console program, renders a file back sample for sample, plays without a sound card, hosts a third-party VST3 and opens its window, and measures a gain change exactly (steps 1, 2, 4 and 5 below).
+- Its faults so far are of one kind: defaults made for a different sort of program. A late clip reader, playback stopped by a device rescan, MIDI ports opened, a settings file written, a wrong version string. Each was found in hours, has a way around it in our code, and has a test.
+- What replacing it would mean: JUCE alone gives audio devices, file formats and plugin hosting, but no tracks, clips, tempo map, automation, rendering or time stretch. Writing those is most of an engine, and it is the part SPEC section 3 chose Tracktion Engine to avoid.
+
+What it costs:
+
+- **We are tied to its release rhythm.** v3.2.0 is from May 2025 and is the newest release. It pins JUCE 8.0.6; JUCE itself is at 9. So the VST3 SDK is 3.7.12 under GPL-3.0, not the MIT one. That fits AGPL-3.0, so nothing is blocked, but fixes in newer JUCE reach us only through a new Tracktion release or by moving to its `develop` branch.
+- **Its defaults have to be watched.** The list above will grow in M3. The rule that came out of M2: every Tracktion default we rely on gets a test, as the two-sample delay has.
+- **It brings JUCE's GUI modules into a program with no window of its own**, and with them X11 and FreeType at build time on Linux.
+- **It keeps audio files by path** and, on Windows, open. The project format has to live with "an audio file never changes in place".
+
+What would change the decision: a fault in rendering or timing that can't be worked around from outside Tracktion's code; or no release for a JUCE version that a system update makes necessary.
+
+### Why Electron stays
+
+- It does what M2 asked: a locked-down window, a main process that starts and supervises the engine, and an engine that can be killed without the window noticing more than a status line. The engine was back 65 ms after the kill.
+- It is one browser engine on all three systems. The alternative that was looked at, Tauri, draws with the system's own web view: WebView2 on Windows, WKWebView on macOS, WebKitGTK on Linux. The interface of M1 is drawn by hand (waveforms, meters, a timeline), and the owner has no Mac or Linux machine. With three engines, two of them would be seen by nobody. With Electron, what is seen on Windows is what the others draw.
+- Its main process runs our TypeScript as it is, and Playwright can drive the whole app in CI.
+
+What it costs:
+
+- **Size.** The unpacked program is 358 MB on Windows before our own files. The engine adds 18 MB.
+- **A new Chromium every few weeks.** The version is pinned and has to be moved on purpose, for security fixes above all.
+- **Playwright's Electron support is marked experimental.** It worked, with one limit (below). If it breaks with a new Electron, the tests of the main process still stand.
+
+What would change the decision: nothing measured so far points that way.
+
+### What M3 inherits from M2
+
+Each of these is described under its step below.
+
+1. Keep the "should be playing" watch, or wait for Tracktion's device events instead.
+2. Switch off MIDI devices: v1 has none.
+3. Stop at the end of the material.
+4. Don't use the transport's display position where samples matter.
+5. Run the plugin scan beside the engine's thread.
+6. Remember which plugin was loading or playing when the engine died, and leave it off at the restart.
+7. Decide where settings and the list of scanned plugins live.
+8. Choose the time stretch library.
+9. `probe.` methods, `packages/agent`'s three tools and the test window are thrown away as the real ones arrive.
+
+## Checks that stay open
+
+Nobody has done these. They need a person, and for macOS and Linux a machine the owner does not have.
+
+| What | Windows | macOS | Linux |
+|---|---|---|---|
+| Sound is heard from the engine | **Open.** The test PC had no active sound output on 2026-12-28; the engine reported that correctly | Open | Open |
+| A plugin's window looks right and can be used | **Open.** It opens, with the right size and title; nobody looked | Open | Open |
+| The plugin window sits sensibly beside the app's window (focus, stacking) | Open | Open | Open |
+| A third-party plugin loads | Done: CHOW Tape Model | Open: only the test plugin, in CI | Open: only the test plugin, in CI |
+| The app's window is seen | Open: driven by tests only | Open | Open |
+| The engine as a console program can open a plugin window at all | Done | CI only: see step 4 | CI only, under a virtual display |
+| A run on a real Claude login | Done | Open | Open |
+
+M2's plan named one risk above the others: on macOS a console program may not be allowed to show a window properly, and the engine would then have to be an app bundle. CI can say whether the window opens. It can't say whether it comes to the front, takes the keyboard, or shows in the Dock. That stays open until someone tries it on a Mac.
+
+## The facts, step by step
+
+What M2 measured. The decision above rests on these.
+
+### The question
 
 SPEC section 15, M2: decide and write down whether Tracktion Engine (in a separate engine process) and Electron (for the interface) stay, or what replaces them.
 
-## Where it was checked
+### Where it was checked
 
-One Windows 11 PC by hand, and GitHub's runners (`windows-2022`, `macos-15`, `ubuntu-24.04`) in CI. The owner has no Mac or Linux machine to hand, so on those two systems nothing is heard or looked at by a person. What that leaves open is listed at the end.
-
-## Findings so far
+One Windows 11 PC by hand, and GitHub's runners (`windows-2022`, `macos-15`, `ubuntu-24.04`) in CI. The owner has no Mac or Linux machine to hand, so on those two systems nothing is heard or looked at by a person.
 
 ### Step 1: the engine builds and renders
 
@@ -78,15 +145,16 @@ A model was given three tools on the engine (measure the level, set the track's 
 - **npm 12 and KeeperKit.** KeeperKit is installed from a tarball on GitHub, which npm 12 refuses by default. `.npmrc` has `allow-remote=root`: only the URLs in this repository's own package files are allowed.
 - **Nothing was missing in KeeperKit** for this run.
 
+### Step 6: reading real Live Sets
+
+Not about the engine or the shell, but it bears on M3 and M4. `packages/ableton-import` reads a Live Set where it lies and prints what it holds and what can't be carried over. It was run on four of the owner's Sets, made with Live 11 and Live 12. Nothing of them is in the repository: the tests use made-up Sets.
+
+- **A Set is gzipped XML** and can be read as a stream, without holding it all in memory.
+- **The format moves between versions.** Live 12 renamed the master track's element. The reader goes by the version the file states and lists what it does not know, by element name, so a new Live shows up as a list and not as a crash.
+- **Sample paths can't be trusted.** The absolute paths in a Set were stale. Only the path relative to the project folder resolved. Some Sets also use samples from outside their project folder, which an import has to collect or report.
+- **Nearly every audio clip in the Sets tried was warped.** An import that can't time stretch would carry over almost nothing as it sounds. That makes M3's choice of a time stretch library a precondition for M4, not a detail.
+- **The reader looks for samples only inside the project folder**, or in a folder the user names, and stops when a Set unpacks to more than a set size.
+
 ### GitHub's macOS runners
 
 Jobs on `macos-15` often wait 15 minutes for a runner and are then cancelled without having started. It happened to most macOS jobs on 2026-12-28, in this repository and in KeeperKit. A cancelled job says nothing about the code; it is run again. If this goes on, macOS is checked late and rarely, which matters for the decision: macOS is the system nobody here can check by hand.
-
-## Still to do before deciding
-
-- Step 6 of the M2 plan, the Live Set reader, is in its own pull request.
-- Read the licences of the libraries bundled inside Tracktion Engine and JUCE one by one (see `THIRD_PARTY.md`).
-
-## By-hand checks that stay open on macOS and Linux
-
-To be completed at the end of M2. Known already: nobody hears the sound output or sees a plugin's window on those two systems.
