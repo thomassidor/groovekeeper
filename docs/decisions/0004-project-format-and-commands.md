@@ -171,4 +171,30 @@ Running a log's commands again (section 7) needs the files that were imported to
 
 The command layer does not read audio itself. The engine hands it a function that does, and the tests hand it a stand-in.
 
-Sections to come: sound from the project, time stretch, the import report.
+## 17. Sound from the project
+
+The engine builds Tracktion's edit from the project, in one place (`Host::Impl::build` in `engine/src/host.cpp`). Nothing of Tracktion's own file format is kept.
+
+- **Clips are placed in seconds**, worked out from the project's tempo map by the command layer's own timeline. Tracktion's tempo sequence is set too, for what will follow the tempo later (plugins, the metronome), but no clip's place depends on how Tracktion counts beats. Measured: a clip lands on the sample its place says; a place between two samples goes to the nearest one.
+- **Pan is linear, and named so in the build**: the left side gets `1 - pan` times the level and the right `1 + pan`. In the middle both are at the track's level; all the way to one side, that side is 6 dB up and the other silent. This is Tracktion's default today; it is set by name so that a change of the default changes nothing here. Live's law is another one (constant power). An import does not need the same law: a pan and a volume from Live can be turned into the pan and volume that give the same two levels here. That is for step 9, and the import report will say so.
+- **Fades are straight lines** from and to silence. Measured against a straight line: within 0.0000001.
+- **Solo is worked out in the build and reaches Tracktion as mute.** While any track is soloed, a track with clips sounds only if it is soloed itself or plays, directly or through other buses, into a bus that is. Buses and return tracks stay open and carry what still reaches them. Tracktion's own solo silences the bus a soloed track plays into, which leaves nothing to hear. Open: soloing a return track alone gives silence, because the tracks that send to it are silenced. To be looked at again with the mixer.
+- **A send is taken after the track's own volume and pan** and arrives on the return track through a bus of Tracktion's (aux send and aux return).
+- **A file at another sample rate than the project's** is converted while it plays, by Tracktion. Measured with clicks at 44.1 kHz in a 48 kHz project: each within one sample of its place.
+- **A clip whose audio file is missing, unreadable or changed is silent, and the rest sounds.** The file is named once in `warnings`, on the transport and on a render job, however many clips play it.
+- **What is heard is built anew after a change**, once the commands that are waiting have run: a burst of commands costs one build. Playback goes on from where it was. This is the simple way and it is enough for M3. It will be heard as a short gap when a change arrives while something plays; changing only what changed belongs with the editor (M4).
+
+## 18. Transport, render and jobs
+
+These commands are part of the protocol and change nothing in the project: no log line, no revision.
+
+- `transport.play`, `stop`, `seek`, `get`, and the event `transport.changed` when playback starts, stops or jumps. While it plays, the meter frames carry the place. Playback stops by itself at the end of the last clip. `transport.setLoop` from SPEC section 6 is left for the editor.
+- `render.export` starts a job and answers at once with the job. `job.status` and `job.cancel` take its id; the event `job.progress` is sent as it moves on and once when it ends. The engine remembers the last 20 jobs.
+- **A render works on its own build of the project, made when it starts.** The job carries that revision. Commands are answered while it runs, the project can change, and something else can play: none of it reaches the render.
+- **The file is written beside its destination and moved there when it is whole.** A cancelled or failed render leaves nothing, and a file that was at the destination is replaced only by a finished one.
+- One render at a time. A second is refused with the new error code `BUSY`, which names the running job.
+- A render is WAV, stereo, at the project's sample rate or one of 44.1, 48, 88.2 and 96 kHz, in 16 or 24 bits or 32-bit floating point. 24 bits if nothing is said. No dither yet on 16 bits: to be decided with the export dialog.
+- Without a path the file goes to the project's `exports` folder as `mix 001.wav`, counting up. With a path it has to be a full path ending in `.wav` whose folder exists.
+- The render runs in slices of about 20 ms on the engine's own thread, between commands, not on a thread of its own. SPEC section 3 asks that rendering stays off the audio thread, and it does. Measured on the development PC: ten minutes of one track to 24 bits in 2.6 seconds, 230 times as fast as playing it (SPEC section 11 asks for 5 times); a command sent while a render ran was answered in 32 ms, three runs alike: one slice of the render and the command itself. A thread of its own is the next step if slices turn out to hold up playback or commands on a large project.
+
+Sections to come: time stretch, the import report.

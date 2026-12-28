@@ -62,6 +62,7 @@ target_compile_definitions(gk_engine PRIVATE
     TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=0
     TRACKTION_ENABLE_TIMESTRETCH_RUBBERBAND=0
     TRACKTION_ENABLE_TIMESTRETCH_ELASTIQUE=0)
+target_link_libraries(gk_engine PUBLIC gk_protocol nlohmann_json::nlohmann_json)
 target_link_libraries(gk_engine PRIVATE
     tracktion::tracktion_core
     tracktion::tracktion_engine
@@ -163,7 +164,10 @@ if(GK_BUILD_TESTS)
         GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(Catch2)
 
-    add_executable(gk_engine_tests tests/render_test.cpp tests/rpc_test.cpp tests/plugin_test.cpp)
+    add_executable(gk_engine_tests tests/render_test.cpp tests/rpc_test.cpp tests/plugin_test.cpp tests/project_sound_test.cpp)
+    if(MSVC)
+        target_compile_options(gk_engine_tests PRIVATE /utf-8)
+    endif()
     target_link_libraries(gk_engine_tests PRIVATE gk_link nlohmann_json::nlohmann_json Catch2::Catch2WithMain)
 
     # Tests of what needs no JUCE: quick to build and to run

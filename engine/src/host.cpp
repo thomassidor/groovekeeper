@@ -1,5 +1,8 @@
 #include "host.h"
 
+#include "project_commands.h"
+
+#include <nlohmann/json.hpp>
 #include <tracktion_engine/tracktion_engine.h>
 
 #include <atomic>
@@ -271,6 +274,10 @@ struct Host::Impl : private juce::Timer
     ~Impl() override
     {
         stopTimer();
+
+        if (rendering != nullptr)
+            endRender (RenderState::Stage::cancelled, {});
+
         unload();
         clock.reset();
     }
@@ -311,6 +318,17 @@ struct Host::Impl : private juce::Timer
             transport.play (false);
         }
 
+        // Tracktion goes on past the last clip. A project stops there.
+        if (stopsAtEnd && shouldPlay && transport.getPosition() >= toPosition (edit->getLength()))
+        {
+            shouldPlay = false;
+            transport.stop (false, false);
+            transport.setPosition (toPosition (edit->getLength()));
+
+            if (stoppedAtEnd)
+                stoppedAtEnd();
+        }
+
         const bool playing = transport.isPlaying();
 
         if (playing || wasPlaying)   // one more after the stop, so the last level is not lost
@@ -340,6 +358,33 @@ struct Host::Impl : private juce::Timer
     te::LevelMeasurer::Client levels;
     std::function<void (const Meter&)> meterCallback;
     bool wasPlaying = false, shouldPlay = false;
+
+    // How to render what `edit` holds: a loaded file at its own rate and width, a project at the project's rate in stereo
+    double renderRate = 0;
+    bool renderMono = false;
+    bool stopsAtEnd = false;   // a project does, M2's loaded file plays on as it always did
+
+    // The render that is running, if one is
+    struct Rendering
+    {
+        std::unique_ptr<te::Edit> edit;   // the render's own build of the project. Declared first: it goes last
+        juce::File destination, writingTo;
+        std::unique_ptr<juce::WavAudioFormat> format;
+        std::atomic<float> progress { 0.0f };
+        std::unique_ptr<te::Renderer::RenderTask> task;
+        std::function<void (const RenderState&)> changed;
+        double lastTold = -1;
+    };
+
+    std::unique_ptr<Rendering> rendering;
+    RenderState lastRender;
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true);
+
+    void renderSlice();
+    void endRender (RenderState::Stage, std::string error);
+    std::unique_ptr<te::Edit> build (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems);
+
+    std::function<void()> stoppedAtEnd;
 
     // Size and time of every audio file the engine has used. Tracktion Engine keeps what it read of a file by its
     // path and goes on playing that when the file is rewritten, so a changed file is refused instead.
@@ -424,6 +469,9 @@ Result Host::load (const std::filesystem::path& file, Loaded& into)
 
     impl->meter->measurer.addClient (impl->levels);
     impl->edit = std::move (edit);
+    impl->renderRate = audio.getSampleRate();
+    impl->renderMono = audio.getNumChannels() == 1;
+    impl->stopsAtEnd = false;
 
     if (impl->device != Device::none)
         impl->edit->getTransport().ensureContextAllocated();
@@ -471,6 +519,23 @@ Result Host::stop()
     return {};
 }
 
+Result Host::seek (double seconds)
+{
+    if (impl->edit == nullptr)
+        return Result::failed ("Nothing is loaded.");
+
+    if (! (seconds >= 0.0))
+        return Result::failed ("A place is 0 seconds or later.");
+
+    impl->edit->getTransport().setPosition (te::TimePosition::fromSeconds (std::min (seconds, impl->edit->getLength().inSeconds())));
+    return {};
+}
+
+void Host::onStoppedAtEnd (std::function<void()> callback)
+{
+    impl->stoppedAtEnd = std::move (callback);
+}
+
 Transport Host::transport() const
 {
     Transport t;
@@ -497,16 +562,8 @@ Result Host::renderLoaded (const std::filesystem::path& destination)
     const auto out = fileOf (destination);
     out.deleteFile();
 
-    double sampleRate = 48000.0;
-    int channels = 2;
-
-    for (auto* track : te::getAudioTracks (edit))
-        for (auto* clip : track->getClips())
-            if (auto* wave = dynamic_cast<te::WaveAudioClip*> (clip))
-            {
-                sampleRate = wave->getAudioFile().getSampleRate();
-                channels = wave->getAudioFile().getNumChannels();
-            }
+    const double sampleRate = impl->renderRate > 0 ? impl->renderRate : 48000.0;
+    const int channels = impl->renderMono ? 1 : 2;
 
     juce::WavAudioFormat wav;
     te::Renderer::Parameters p (edit);
@@ -528,6 +585,397 @@ Result Host::renderLoaded (const std::filesystem::path& destination)
         edit.getTransport().ensureContextAllocated();
 
     return {};
+}
+
+//==============================================================================
+// A project
+
+Result Host::audioInfo (const std::filesystem::path& file, AudioInfo& into)
+{
+    const auto in = fileOf (file);
+    te::AudioFile audio (impl->engine, in);
+
+    if (! in.existsAsFile() || ! audio.isValid())
+        return Result::failed ("Can't read " + in.getFullPathName().toStdString() + " as audio.");
+
+    into.sampleRate = audio.getSampleRate();
+    into.channels = audio.getNumChannels();
+    into.lengthSeconds = audio.getLength();
+    return {};
+}
+
+std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems)
+{
+    using json = nlohmann::json;
+    const Timeline timeline (project);
+    const auto& tracks = project.at ("tracks");
+    auto built = te::Edit::createSingleTrackEdit (engine);
+
+    // Tempo and time signature, for what follows them: plugins and, later, the metronome. Clips are placed in
+    // seconds, worked out from the project's own tempo map, so nothing depends on how Tracktion counts beats.
+    // Tracktion's beat is the time signature's note value, the project's a quarter note.
+    {
+        auto& tempo = built->tempoSequence;
+        const auto& signature = project.at ("timeSignature");
+        const auto denominator = signature.at ("denominator").get<int>();
+        tempo.getTimeSig (0)->setStringTimeSig (juce::String (signature.at ("numerator").get<int>()) + "/" + juce::String (denominator));
+        const auto& points = project.at ("tempoMap");
+
+        for (std::size_t i = 0; i < points.size(); ++i)
+        {
+            const auto bpm = points[i].at ("bpm").get<double>();
+
+            if (i == 0)
+            {
+                tempo.getTempo (0)->setBpm (bpm);
+                tempo.getTempo (0)->setCurve (1.0f);
+            }
+            else if (auto added = tempo.insertTempo (te::BeatPosition::fromBeats (points[i].at ("beat").get<double>() * denominator / 4.0), bpm, 1.0f))
+            {
+                added->setCurve (1.0f);   // a step, not a ramp
+            }
+        }
+    }
+
+    // One Tracktion track for every track but the master, in the project's order
+    std::vector<const json*> others;
+
+    for (const auto& track : tracks)
+        if (track.at ("kind") != "master")
+            others.push_back (&track);
+
+    built->ensureNumberOfAudioTracks (static_cast<int> (std::max<std::size_t> (1, others.size())));
+    const auto made = te::getAudioTracks (*built);
+    std::map<std::string, te::AudioTrack*> byId;
+    std::map<std::string, int> auxBus;   // return track id -> the bus its sends arrive on
+
+    for (std::size_t i = 0; i < others.size(); ++i)
+    {
+        byId[others[i]->at ("id").get<std::string>()] = made[static_cast<int> (i)];
+
+        if (others[i]->at ("kind") == "return")
+            auxBus.emplace (others[i]->at ("id").get<std::string>(), static_cast<int> (auxBus.size()));
+    }
+
+    // While any track is soloed, a track with clips sounds only if it is soloed itself or plays, directly or
+    // through other buses, into a bus that is. Buses and return tracks are left open: they carry only what
+    // still reaches them.
+    std::map<std::string, const json*> modelById;
+    bool anySolo = false;
+
+    for (const auto* track : others)
+    {
+        modelById[track->at ("id").get<std::string>()] = track;
+        anySolo = anySolo || track->at ("solo").get<bool>();
+    }
+
+    const auto silencedBySolo = [&] (const json& track)
+    {
+        if (! anySolo || track.at ("kind") != "audio")
+            return false;
+
+        const json* at = &track;
+
+        for (std::size_t steps = 0; at != nullptr && steps <= others.size(); ++steps)
+        {
+            if (at->at ("solo").get<bool>())
+                return false;
+
+            const auto& output = at->at ("outputTrackId");
+            const auto next = output.is_string() ? modelById.find (output.get<std::string>()) : modelById.end();
+            at = next != modelById.end() ? next->second : nullptr;
+        }
+
+        return true;
+    };
+
+    std::map<std::string, bool> usable;   // asset id -> its file can be played
+    std::map<std::string, const json*> assets;
+
+    for (const auto& asset : project.at ("assets"))
+        assets[asset.at ("id").get<std::string>()] = &asset;
+
+    for (std::size_t i = 0; i < others.size(); ++i)
+    {
+        const auto& model = *others[i];
+        auto* track = made[static_cast<int> (i)];
+        track->setName (juce::String::fromUTF8 (model.at ("name").get<std::string>().c_str()));
+
+        if (auto volume = track->getVolumePlugin())
+        {
+            volume->setPanLaw (te::PanLawLinear);   // named here, so that a change of Tracktion's default changes nothing
+            volume->setVolumeDb (static_cast<float> (model.at ("volumeDb").get<double>()));
+            volume->setPan (static_cast<float> (model.at ("pan").get<double>()));
+        }
+
+        // Solo is worked out here and reaches Tracktion as mute only. Tracktion's own solo silences the bus a
+        // soloed track plays into, which leaves nothing to hear.
+        track->setMute (model.at ("mute").get<bool>() || silencedBySolo (model));
+
+        if (model.at ("kind") == "return")
+        {
+            if (auto receiver = built->getPluginCache().createNewPlugin (te::AuxReturnPlugin::xmlTypeName, {}))
+            {
+                track->pluginList.insertPlugin (receiver, 0, nullptr);
+
+                if (auto* aux = dynamic_cast<te::AuxReturnPlugin*> (receiver.get()))
+                    aux->busNumber = auxBus.at (model.at ("id").get<std::string>());
+            }
+        }
+
+        for (const auto& clip : model.at ("clips"))
+        {
+            const auto found = assets.find (clip.at ("assetId").get<std::string>());
+
+            if (found == assets.end())
+            {
+                problems.push_back ("The clip " + clip.at ("id").get<std::string>() + " names an asset that is not in the project.");
+                continue;
+            }
+
+            const auto& asset = *found->second;
+            const auto file = fileOf (folder / pathOf (asset.at ("file").get<std::string>()));
+
+            // An asset's file is looked at once, and a file that can't be used is named once, however many clips play it
+            const auto [looked, first] = usable.try_emplace (asset.at ("id").get<std::string>(), true);
+
+            if (first)
+            {
+                const auto named = "The audio file of \"" + asset.at ("name").get<std::string>() + "\" (" + asset.at ("file").get<std::string>() + ") ";
+
+                if (! file.existsAsFile() || ! te::AudioFile (engine, file).isValid())
+                {
+                    problems.push_back (named + "is missing or can't be read. Its clips are silent.");
+                    looked->second = false;
+                }
+                else if (! unchanged (file))
+                {
+                    problems.push_back (named + "has changed since the engine first used it. Its clips are silent.");
+                    looked->second = false;
+                }
+            }
+
+            if (! looked->second)
+                continue;
+
+            const auto start = timeline.secondsAt (clip.at ("startBeats").get<double>());
+            const te::ClipPosition position { { te::TimePosition::fromSeconds (start), te::TimeDuration::fromSeconds (clip.at ("lengthSeconds").get<double>()) },
+                                              te::TimeDuration::fromSeconds (clip.at ("offsetSeconds").get<double>()) };
+            auto wave = track->insertWaveClip (juce::String::fromUTF8 (asset.at ("name").get<std::string>().c_str()), file, position, false);
+
+            if (wave == nullptr)
+            {
+                problems.push_back ("The clip " + clip.at ("id").get<std::string>() + " could not be put on its track.");
+                continue;
+            }
+
+            wave->setAutoTempo (false);
+            wave->setGainDB (static_cast<float> (clip.at ("gainDb").get<double>()));
+            wave->setFadeInType (te::AudioFadeCurve::linear);
+            wave->setFadeOutType (te::AudioFadeCurve::linear);
+            wave->setFadeIn (te::TimeDuration::fromSeconds (clip.at ("fadeInSeconds").get<double>()));
+            wave->setFadeOut (te::TimeDuration::fromSeconds (clip.at ("fadeOutSeconds").get<double>()));
+        }
+    }
+
+    // Where each track plays into, and what it sends: once every track is there
+    for (std::size_t i = 0; i < others.size(); ++i)
+    {
+        const auto& model = *others[i];
+        auto* track = made[static_cast<int> (i)];
+
+        if (const auto& output = model.at ("outputTrackId"); output.is_string())
+            if (const auto bus = byId.find (output.get<std::string>()); bus != byId.end())
+                track->getOutput().setOutputToTrack (bus->second);
+
+        for (const auto& send : model.at ("sends"))
+        {
+            const auto bus = auxBus.find (send.at ("toTrackId").get<std::string>());
+
+            if (bus == auxBus.end())
+                continue;
+
+            if (auto added = built->getPluginCache().createNewPlugin (te::AuxSendPlugin::xmlTypeName, {}))
+            {
+                // At the end: after the track's own volume and pan
+                track->pluginList.insertPlugin (added, -1, nullptr);
+
+                if (auto* aux = dynamic_cast<te::AuxSendPlugin*> (added.get()))
+                {
+                    aux->busNumber = bus->second;
+                    aux->setGainDb (static_cast<float> (send.at ("levelDb").get<double>()));
+                }
+            }
+        }
+    }
+
+    for (const auto& track : tracks)
+    {
+        if (track.at ("kind") != "master")
+            continue;
+
+        if (auto master = built->getMasterVolumePlugin())
+        {
+            master->setPanLaw (te::PanLawLinear);
+            master->setVolumeDb (track.at ("mute").get<bool>() ? -100.0f : static_cast<float> (track.at ("volumeDb").get<double>()));
+            master->setPan (static_cast<float> (track.at ("pan").get<double>()));
+        }
+    }
+
+    return built;
+}
+
+Result Host::showProject (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems)
+{
+    try
+    {
+        auto edit = impl->build (project, folder, problems);
+        impl->unload();
+
+        if (auto plugin = edit->getPluginCache().createNewPlugin (te::LevelMeterPlugin::xmlTypeName, {}))
+        {
+            edit->getMasterPluginList().insertPlugin (plugin, -1, nullptr);
+            impl->meter = dynamic_cast<te::LevelMeterPlugin*> (plugin.get());
+        }
+
+        if (impl->meter == nullptr)
+            return Result::failed ("Couldn't put a meter on the master.");
+
+        impl->meter->measurer.addClient (impl->levels);
+        impl->edit = std::move (edit);
+        impl->renderRate = project.at ("sampleRate").get<double>();
+        impl->renderMono = false;
+        impl->stopsAtEnd = true;
+
+        if (impl->device != Device::none)
+            impl->edit->getTransport().ensureContextAllocated();
+
+        return {};
+    }
+    catch (const nlohmann::json::exception& error)
+    {
+        return Result::failed (std::string ("The project does not have the shape the engine expects: ") + error.what());
+    }
+}
+
+//==============================================================================
+// Rendering in slices
+
+Result Host::startRender (const nlohmann::json& project, const std::filesystem::path& folder, const RenderRequest& request,
+                          std::function<void (const RenderState&)> changed, std::vector<std::string>& problems)
+{
+    if (impl->rendering != nullptr)
+        return Result::failed ("A render is running.");
+
+    if (request.bitDepth != 16 && request.bitDepth != 24 && request.bitDepth != 32)
+        return Result::failed ("The bit depth is 16, 24 or 32.");
+
+    auto rendering = std::make_unique<Impl::Rendering>();
+    double projectRate = 48000.0;
+
+    try
+    {
+        rendering->edit = impl->build (project, folder, problems);
+        projectRate = project.at ("sampleRate").get<double>();
+    }
+    catch (const nlohmann::json::exception& error)
+    {
+        return Result::failed (std::string ("The project does not have the shape the engine expects: ") + error.what());
+    }
+
+    auto& edit = *rendering->edit;
+    const auto end = request.toSeconds >= 0 ? request.toSeconds : edit.getLength().inSeconds();
+
+    if (! (request.fromSeconds >= 0 && end > request.fromSeconds))
+        return Result::failed ("There is nothing to render between " + std::to_string (request.fromSeconds) + " and " + std::to_string (end) + " seconds.");
+
+    rendering->destination = fileOf (request.destination);
+    // Written beside the destination and moved there when it is whole
+    rendering->writingTo = rendering->destination.getSiblingFile (rendering->destination.getFileName() + ".part");
+    rendering->writingTo.deleteFile();
+    rendering->format = std::make_unique<juce::WavAudioFormat>();
+    rendering->changed = std::move (changed);
+
+    te::Renderer::Parameters p (edit);
+    p.destFile = rendering->writingTo;
+    p.audioFormat = rendering->format.get();
+    p.bitDepth = request.bitDepth;
+    p.sampleRateForAudio = request.sampleRate > 0 ? request.sampleRate : projectRate;
+    p.time = { te::TimePosition::fromSeconds (request.fromSeconds), te::TimePosition::fromSeconds (end) };
+    p.tracksToDo = te::toBitSet (te::getAllTracks (edit));
+    p.canRenderInMono = false;
+    p.mustRenderInMono = false;
+    p.usePlugins = true;
+    p.useMasterPlugins = true;
+
+    rendering->task = std::make_unique<te::Renderer::RenderTask> ("Render", p, &rendering->progress, nullptr);
+    impl->rendering = std::move (rendering);
+    impl->lastRender = { RenderState::Stage::running, 0.0, {}, end - request.fromSeconds, p.sampleRateForAudio, request.bitDepth };
+    juce::MessageManager::callAsync ([impl = impl.get(), alive = std::weak_ptr<bool> (impl->alive)] { if (! alive.expired()) impl->renderSlice(); });
+    return {};
+}
+
+void Host::Impl::renderSlice()
+{
+    if (rendering == nullptr)
+        return;   // cancelled in the meantime
+
+    // A slice of work, then back to the message loop: commands are answered while a render runs
+    const auto until = juce::Time::getMillisecondCounterHiRes() + 20.0;
+
+    do
+    {
+        if (rendering->task->runJob() == juce::ThreadPoolJob::jobHasFinished)
+        {
+            const auto error = rendering->task->errorMessage.toStdString();
+            rendering->task.reset();   // closes the file
+
+            if (! error.empty() || ! rendering->writingTo.existsAsFile())
+                return endRender (RenderState::Stage::failed, error.empty() ? "The render wrote no file." : error);
+
+            rendering->destination.deleteFile();
+
+            if (! rendering->writingTo.moveFileTo (rendering->destination))
+                return endRender (RenderState::Stage::failed, "The rendered file could not be put at " + rendering->destination.getFullPathName().toStdString() + ".");
+
+            return endRender (RenderState::Stage::done, {});
+        }
+    }
+    while (juce::Time::getMillisecondCounterHiRes() < until);
+
+    lastRender.progress = juce::jlimit (0.0, 1.0, static_cast<double> (rendering->progress.load()));
+
+    if (rendering->changed && lastRender.progress >= rendering->lastTold + 0.01)
+    {
+        rendering->lastTold = lastRender.progress;
+        rendering->changed (lastRender);
+    }
+
+    juce::MessageManager::callAsync ([this, stillAlive = std::weak_ptr<bool> (alive)] { if (! stillAlive.expired()) renderSlice(); });
+}
+
+void Host::Impl::endRender (RenderState::Stage stage, std::string error)
+{
+    auto ended = std::move (rendering);
+    ended->task.reset();
+    ended->writingTo.deleteFile();
+    lastRender.stage = stage;
+    lastRender.progress = stage == RenderState::Stage::done ? 1.0 : lastRender.progress;
+    lastRender.error = std::move (error);
+
+    if (ended->changed)
+        ended->changed (lastRender);
+}
+
+RenderState Host::renderState() const
+{
+    return impl->lastRender;
+}
+
+void Host::cancelRender()
+{
+    if (impl->rendering != nullptr)
+        impl->endRender (RenderState::Stage::cancelled, {});
 }
 
 #if JUCE_WINDOWS
@@ -770,6 +1218,11 @@ Result Host::showPluginWindow (bool show, PluginWindow& into)
 void Host::onMeter (std::function<void (const Meter&)> callback)
 {
     impl->meterCallback = std::move (callback);
+}
+
+void Host::pump (int milliseconds)
+{
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (milliseconds);
 }
 
 void Host::run()

@@ -257,7 +257,45 @@ export interface ClipOnTrack {
   clip: Clip;
 }
 
-export type ErrorCode = "INVALID" | "NOT_FOUND" | "LOCKED" | "CONFLICT" | "NO_PROJECT" | "EXISTS" | "IO" | "UNSUPPORTED" | "NOT_YET" | "NOTHING_TO_UNDO" | "INTERNAL";
+export type JobId = string;
+
+/** Where playback stands. It is not part of the project: nothing here is saved or logged. */
+export interface Transport {
+  playing: boolean;
+  seconds: number;
+  /** The same place in quarter notes. */
+  beats: number;
+  /** The end of the last clip. */
+  lengthSeconds: number;
+  /** What could not be made to sound, such as a clip whose audio file is missing. */
+  warnings: Array<string>;
+}
+
+/** Work that takes a while. It runs beside the commands, reports how far it is with the event job.progress, and can be cancelled. */
+export interface Job {
+  id: JobId;
+  kind: "render";
+  stage: "running" | "done" | "cancelled" | "failed";
+  /** From 0 to 1. */
+  progress: number;
+  /** The revision of the project the job works on. Later changes do not reach it. */
+  revision: Revision;
+  warnings: Array<string>;
+  /** Why it failed. */
+  error?: string;
+  result?: RenderResult;
+}
+
+/** The file a render wrote. It is there only when the job is done, never half written. */
+export interface RenderResult {
+  path: string;
+  seconds: number;
+  sampleRate: number;
+  channels: number;
+  bitDepth: 16 | 24 | 32;
+}
+
+export type ErrorCode = "INVALID" | "NOT_FOUND" | "LOCKED" | "CONFLICT" | "NO_PROJECT" | "EXISTS" | "IO" | "UNSUPPORTED" | "NOT_YET" | "NOTHING_TO_UNDO" | "INTERNAL" | "BUSY";
 
 /** What each error code means. */
 export const ERRORS: Record<ErrorCode, string> = {
@@ -272,6 +310,7 @@ export const ERRORS: Record<ErrorCode, string> = {
   NOT_YET: "The command is part of the protocol, and this build does not have it yet.",
   NOTHING_TO_UNDO: "There is no step to take back, or none to bring forward again.",
   INTERNAL: "The engine found a fault of its own and changed nothing.",
+  BUSY: "The engine is doing something this has to wait for. The data names the job.",
 };
 
 /** Every command: what it takes and what it answers. */
@@ -631,6 +670,75 @@ export interface Commands {
     };
     result: ClipOnTrack;
   };
+  /** Starts playing, from a place or from where playback stands. */
+  "transport.play": {
+    params: {
+      meta: Meta;
+      at?: Position;
+    };
+    result: Transport;
+  };
+  /** Stops playing. Playback stays where it stopped. */
+  "transport.stop": {
+    params: {
+      meta: Meta;
+    };
+    result: Transport;
+  };
+  /** Moves playback to a place, playing or not. */
+  "transport.seek": {
+    params: {
+      meta: Meta;
+      at: Position;
+    };
+    result: Transport;
+  };
+  /** Where playback stands. */
+  "transport.get": {
+    params: {
+      meta: Meta;
+    };
+    result: Transport;
+  };
+  /** Starts rendering the project to a WAV file, as a job. One render runs at a time. */
+  "render.export": {
+    params: {
+      meta: Meta;
+      /** Where to write: a full path ending in .wav, whose folder exists. A file that is there is replaced once the render is done. If left out, a new file in the project's exports folder. */
+      path?: string;
+      /** The start if left out. */
+      from?: Position;
+      /** The end of the last clip if left out. */
+      to?: Position;
+      /** The project's if left out. */
+      sampleRate?: 44100 | 48000 | 88200 | 96000;
+      /** 16 and 24 as whole numbers, 32 as floating point. 24 if left out. */
+      bitDepth?: 16 | 24 | 32;
+    };
+    result: {
+      job: Job;
+    };
+  };
+  /** How a job is going. */
+  "job.status": {
+    params: {
+      meta: Meta;
+      jobId: JobId;
+    };
+    result: {
+      job: Job;
+    };
+  };
+  /** Stops a job. What it had written is removed. A job that is over stays as it ended. */
+  "job.cancel": {
+    params: {
+      meta: Meta;
+      jobId: JobId;
+    };
+    result: {
+      job: Job;
+    };
+  };
 }
 
 /** Whether a command changes the project. */
@@ -667,6 +775,13 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "clip.setGain": { changes: true },
   "clip.setFades": { changes: true },
   "clip.find": { changes: false },
+  "transport.play": { changes: false },
+  "transport.stop": { changes: false },
+  "transport.seek": { changes: false },
+  "transport.get": { changes: false },
+  "render.export": { changes: false },
+  "job.status": { changes: false },
+  "job.cancel": { changes: false },
 };
 
 /** What the engine tells its clients without being asked. */
@@ -680,5 +795,13 @@ export interface Events {
   /** Sent to every client when a project has been opened or made. Clients fetch the state anew. */
   "project.opened": {
     summary: ProjectSummary;
+  };
+  /** Sent to every client as a job moves on, and once when it ends. */
+  "job.progress": {
+    job: Job;
+  };
+  /** Sent to every client when playback starts, stops or jumps. While it plays, the meter frames carry the place. */
+  "transport.changed": {
+    transport: Transport;
   };
 }

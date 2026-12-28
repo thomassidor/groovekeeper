@@ -949,6 +949,138 @@
           "$ref": "#/definitions/Clip"
         }
       }
+    },
+    "JobId": {
+      "type": "string",
+      "pattern": "^job_[0-9a-z]{12}$"
+    },
+    "Transport": {
+      "description": "Where playback stands. It is not part of the project: nothing here is saved or logged.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "playing",
+        "seconds",
+        "beats",
+        "lengthSeconds",
+        "warnings"
+      ],
+      "properties": {
+        "playing": {
+          "type": "boolean"
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "beats": {
+          "description": "The same place in quarter notes.",
+          "type": "number",
+          "minimum": 0
+        },
+        "lengthSeconds": {
+          "description": "The end of the last clip.",
+          "type": "number",
+          "minimum": 0
+        },
+        "warnings": {
+          "description": "What could not be made to sound, such as a clip whose audio file is missing.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "Job": {
+      "description": "Work that takes a while. It runs beside the commands, reports how far it is with the event job.progress, and can be cancelled.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "stage",
+        "progress",
+        "revision",
+        "warnings"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/JobId"
+        },
+        "kind": {
+          "enum": [
+            "render"
+          ]
+        },
+        "stage": {
+          "enum": [
+            "running",
+            "done",
+            "cancelled",
+            "failed"
+          ]
+        },
+        "progress": {
+          "description": "From 0 to 1.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "revision": {
+          "description": "The revision of the project the job works on. Later changes do not reach it.",
+          "$ref": "#/definitions/Revision"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "error": {
+          "description": "Why it failed.",
+          "type": "string"
+        },
+        "result": {
+          "$ref": "#/definitions/RenderResult"
+        }
+      }
+    },
+    "RenderResult": {
+      "description": "The file a render wrote. It is there only when the job is done, never half written.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "seconds",
+        "sampleRate",
+        "channels",
+        "bitDepth"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "sampleRate": {
+          "type": "number"
+        },
+        "channels": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "bitDepth": {
+          "enum": [
+            16,
+            24,
+            32
+          ]
+        }
+      }
     }
   },
   "errors": {
@@ -962,7 +1094,8 @@
     "UNSUPPORTED": "The project was written by a newer Groovekeeper, or asks for something this build does not have.",
     "NOT_YET": "The command is part of the protocol, and this build does not have it yet.",
     "NOTHING_TO_UNDO": "There is no step to take back, or none to bring forward again.",
-    "INTERNAL": "The engine found a fault of its own and changed nothing."
+    "INTERNAL": "The engine found a fault of its own and changed nothing.",
+    "BUSY": "The engine is doing something this has to wait for. The data names the job."
   },
   "commands": {
     "project.create": {
@@ -2119,6 +2252,211 @@
       "result": {
         "$ref": "#/definitions/ClipOnTrack"
       }
+    },
+    "transport.play": {
+      "summary": "Starts playing, from a place or from where playback stands.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "at": {
+            "$ref": "#/definitions/Position"
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Transport"
+      }
+    },
+    "transport.stop": {
+      "summary": "Stops playing. Playback stays where it stopped.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Transport"
+      }
+    },
+    "transport.seek": {
+      "summary": "Moves playback to a place, playing or not.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "at"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "at": {
+            "$ref": "#/definitions/Position"
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Transport"
+      }
+    },
+    "transport.get": {
+      "summary": "Where playback stands.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Transport"
+      }
+    },
+    "render.export": {
+      "summary": "Starts rendering the project to a WAV file, as a job. One render runs at a time.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "path": {
+            "description": "Where to write: a full path ending in .wav, whose folder exists. A file that is there is replaced once the render is done. If left out, a new file in the project's exports folder.",
+            "type": "string",
+            "minLength": 1
+          },
+          "from": {
+            "description": "The start if left out.",
+            "$ref": "#/definitions/Position"
+          },
+          "to": {
+            "description": "The end of the last clip if left out.",
+            "$ref": "#/definitions/Position"
+          },
+          "sampleRate": {
+            "description": "The project's if left out.",
+            "enum": [
+              44100,
+              48000,
+              88200,
+              96000
+            ]
+          },
+          "bitDepth": {
+            "description": "16 and 24 as whole numbers, 32 as floating point. 24 if left out.",
+            "enum": [
+              16,
+              24,
+              32
+            ]
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "$ref": "#/definitions/Job"
+          }
+        }
+      }
+    },
+    "job.status": {
+      "summary": "How a job is going.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "jobId"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "jobId": {
+            "$ref": "#/definitions/JobId"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "$ref": "#/definitions/Job"
+          }
+        }
+      }
+    },
+    "job.cancel": {
+      "summary": "Stops a job. What it had written is removed. A job that is over stays as it ended.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "jobId"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "jobId": {
+            "$ref": "#/definitions/JobId"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "$ref": "#/definitions/Job"
+          }
+        }
+      }
     }
   },
   "events": {
@@ -2159,6 +2497,36 @@
         "properties": {
           "summary": {
             "$ref": "#/definitions/ProjectSummary"
+          }
+        }
+      }
+    },
+    "job.progress": {
+      "summary": "Sent to every client as a job moves on, and once when it ends.",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "$ref": "#/definitions/Job"
+          }
+        }
+      }
+    },
+    "transport.changed": {
+      "summary": "Sent to every client when playback starts, stops or jumps. While it plays, the meter frames carry the place.",
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "transport"
+        ],
+        "properties": {
+          "transport": {
+            "$ref": "#/definitions/Transport"
           }
         }
       }

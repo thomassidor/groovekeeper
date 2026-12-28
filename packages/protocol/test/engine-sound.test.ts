@@ -1,0 +1,276 @@
+// Sound from a project, with the real engine program over its WebSocket: files brought in, playback that follows the
+// project, and a render that runs as a job. The engine's own tests hold the rendered samples against what they should
+// be; here it is the commands, the events and the files.
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { EngineClient, EngineError, startEngine, type EngineEvent, type Job, type Meta, type Meter, type RunningEngine } from '../src/index.ts';
+import { engineProgram } from './find-engine.ts';
+import { writeTone } from './tone.ts';
+
+const user: Meta = { source: 'user' };
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function refusal(promise: Promise<unknown>): Promise<EngineError> {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof EngineError) return error;
+    throw error;
+  }
+  throw new Error('The command was not refused.');
+}
+
+async function until(what: string, test: () => boolean, timeoutMs = 20000): Promise<void> {
+  const end = Date.now() + timeoutMs;
+  while (!test()) {
+    if (Date.now() > end) throw new Error(`Waited ${timeoutMs} ms for: ${what}`);
+    await sleep(10);
+  }
+}
+
+/** What a WAV file says about itself, and how many frames it holds. */
+function wavFacts(file: string): { format: number; channels: number; sampleRate: number; bits: number; frames: number } {
+  const bytes = readFileSync(file);
+  expect(bytes.toString('latin1', 0, 4)).toBe('RIFF');
+  let at = 12;
+  let facts = { format: 0, channels: 0, sampleRate: 0, bits: 0 };
+  while (at + 8 <= bytes.length) {
+    const name = bytes.toString('latin1', at, at + 4);
+    const size = bytes.readUInt32LE(at + 4);
+    if (name === 'fmt ') {
+      facts = { format: bytes.readUInt16LE(at + 8), channels: bytes.readUInt16LE(at + 10), sampleRate: bytes.readUInt32LE(at + 12), bits: bytes.readUInt16LE(at + 22) };
+    }
+    if (name === 'data') return { ...facts, frames: size / (facts.channels * (facts.bits / 8)) };
+    at += 8 + size + (size % 2);
+  }
+  throw new Error(`${file} has no data`);
+}
+
+describe.skipIf(!engineProgram)('sound from a project, over the WebSocket', () => {
+  let engine: RunningEngine;
+  let client: EngineClient;
+  let other: EngineClient;
+  let scratch: string;
+  let folder: string;
+  let trackId: string;
+  let assetId: string;
+  const events: EngineEvent[] = [];
+  const seenByOther: EngineEvent[] = [];
+  const meters: Meter[] = [];
+
+  const jobEvents = (id: string): Job[] => events.flatMap((event) => (event.name === 'job.progress' && event.params.job.id === id ? [event.params.job] : []));
+  const lastOf = (id: string): Job | undefined => jobEvents(id).at(-1);
+
+  beforeAll(async () => {
+    scratch = mkdtempSync(join(tmpdir(), 'gk-sound-link-'));
+    folder = join(scratch, 'Song');
+    engine = await startEngine({ program: engineProgram!, device: 'clock' });
+    client = await EngineClient.connect(engine.port, engine.token);
+    other = await EngineClient.connect(engine.port, engine.token);
+    client.onEvent((event) => events.push(event));
+    other.onEvent((event) => seenByOther.push(event));
+    client.onMeter((meter) => meters.push(meter));
+  });
+
+  afterAll(async () => {
+    client?.close();
+    other?.close();
+    await engine?.stop();
+    rmSync(scratch, { recursive: true, force: true });
+  });
+
+  test('without a project there is nothing to play or render', async () => {
+    expect((await refusal(client.command('transport.play', { meta: user }))).reason).toBe('NO_PROJECT');
+    expect((await refusal(client.command('render.export', { meta: user }))).reason).toBe('NO_PROJECT');
+    expect((await refusal(client.command('job.status', { meta: user, jobId: 'job_000000000000' }))).reason).toBe('NOT_FOUND');
+  });
+
+  test('an audio file is brought in with what the engine read in it; something else is refused', async () => {
+    await client.command('project.create', { meta: user, folder, name: 'Song' });
+    const tone = join(scratch, 'tone.wav');
+    writeTone(tone, 3);
+
+    const { asset } = await client.command('asset.import', { meta: user, path: tone });
+    expect(asset).toMatchObject({ name: 'tone', sampleRate: 48000, channels: 2, lengthSeconds: 3 });
+    expect(existsSync(join(folder, asset.file))).toBe(true);
+    assetId = asset.id;
+
+    const notes = join(scratch, 'notes.wav');
+    writeFileSync(notes, 'not audio at all');
+    const error = await refusal(client.command('asset.import', { meta: user, path: notes }));
+    expect(error.reason).toBe('UNSUPPORTED');
+    expect(error.message).toContain('WAV, AIFF, FLAC and Ogg Vorbis');
+    expect(readdirSync(join(folder, 'audio'))).toHaveLength(1); // nothing of it was left in the project
+  });
+
+  test('an empty project has nothing to play or render, and says so', async () => {
+    expect(await client.command('transport.get', { meta: user })).toEqual({ playing: false, seconds: 0, beats: 0, lengthSeconds: 0, warnings: [] });
+    expect((await refusal(client.command('transport.play', { meta: user }))).message).toContain('no clips');
+    expect((await refusal(client.command('render.export', { meta: user }))).message).toContain('no clips');
+  });
+
+  test('playback follows the project: play, change while it plays, seek, stop', async () => {
+    trackId = (await client.command('track.create', { meta: user, kind: 'audio', name: 'Tone' })).track.id;
+    await client.command('clip.add', { meta: user, trackId, assetId, at: { seconds: 1 } });
+    expect(await client.command('transport.get', { meta: user })).toMatchObject({ playing: false, seconds: 0, lengthSeconds: 4 });
+
+    events.length = 0;
+    seenByOther.length = 0;
+    meters.length = 0;
+    const started = await client.command('transport.play', { meta: user, at: { bar: 1, beat: 4 } }); // 1.5 s at 120
+    expect(started).toMatchObject({ playing: true, lengthSeconds: 4, warnings: [] });
+    expect(started.seconds).toBeCloseTo(1.5, 1);
+    expect(events.map((event) => event.name)).toEqual(['transport.changed']); // there before the answer
+    await other.command('transport.get', { meta: user });
+    expect(seenByOther.map((event) => event.name)).toEqual(['transport.changed']);
+
+    await until('the tone to show on the meter', () => meters.some((meter) => meter.peakDb[0] > -6.6 && meter.peakDb[0] < -5.5));
+
+    // A change while it plays: what is heard is built again, and playback goes on from where it was
+    await until('playback to have moved on', () => meters.some((meter) => meter.seconds > 1.7));
+    meters.length = 0;
+    await client.command('track.setVolume', { meta: user, trackId, volumeDb: -12 });
+    await until('the quieter tone to show on the meter', () => meters.some((meter) => meter.peakDb[0] > -18.6 && meter.peakDb[0] < -17.5));
+    const during = await client.command('transport.get', { meta: user });
+    expect(during.playing).toBe(true);
+    expect(during.seconds).toBeGreaterThan(1.7);
+    expect(during.seconds).toBeLessThan(3);
+    expect(during.beats).toBeCloseTo(during.seconds * 2, 6); // 120 a minute
+
+    const jumped = await client.command('transport.seek', { meta: user, at: { seconds: 2.5 } });
+    expect(jumped.playing).toBe(true);
+    expect(jumped.seconds).toBeGreaterThanOrEqual(2.5);
+    expect(jumped.seconds).toBeLessThan(3);
+
+    const stopped = await client.command('transport.stop', { meta: user });
+    expect(stopped.playing).toBe(false);
+    await client.command('track.setVolume', { meta: user, trackId, volumeDb: 0 });
+  });
+
+  test('playback stops at the end of the last clip and says so', async () => {
+    events.length = 0;
+    await client.command('transport.play', { meta: user, at: { seconds: 3.6 } });
+    await until('playback to stop by itself', () => events.some((event) => event.name === 'transport.changed' && !event.params.transport.playing));
+    const rest = await client.command('transport.get', { meta: user });
+    expect(rest).toMatchObject({ playing: false, lengthSeconds: 4 });
+    expect(rest.seconds).toBeCloseTo(4, 3);
+
+    const error = await refusal(client.command('transport.play', { meta: user })); // from where it stands: the end
+    expect(error.reason).toBe('INVALID');
+    expect(error.data.range).toEqual({ from: { seconds: 0 }, to: { seconds: 4 } });
+    await client.command('transport.seek', { meta: user, at: { seconds: 0 } });
+  });
+
+  test('a render is a job: it reports how far it is, and its file is whole when it says done', async () => {
+    events.length = 0;
+    const { job } = await client.command('render.export', { meta: user });
+    expect(job).toMatchObject({ kind: 'render', stage: 'running', progress: 0, warnings: [] });
+    expect(job.revision).toBe((await client.command('project.getState', { meta: user })).summary!.revision);
+
+    await until('the render to end', () => lastOf(job.id)?.stage !== undefined && lastOf(job.id)!.stage !== 'running');
+    const done = lastOf(job.id)!;
+    expect(done).toMatchObject({ stage: 'done', progress: 1 });
+    expect(done.result).toEqual({ path: join(folder, 'exports', 'mix 001.wav'), seconds: 4, sampleRate: 48000, channels: 2, bitDepth: 24 });
+    expect(wavFacts(done.result!.path)).toEqual({ format: 1, channels: 2, sampleRate: 48000, bits: 24, frames: 4 * 48000 });
+    expect((await client.command('job.status', { meta: user, jobId: job.id })).job).toEqual(done);
+    expect(readdirSync(join(folder, 'exports'))).toEqual(['mix 001.wav']); // nothing half written beside it
+
+    const progress = jobEvents(job.id).map((j) => j.progress);
+    expect([...progress].sort((a, b) => a - b)).toEqual(progress);
+  });
+
+  test('a stretch of the project, at another rate and depth, to a place of the sender\'s choosing', async () => {
+    const path = join(scratch, 'out ÆØÅ.wav');
+    const { job } = await client.command('render.export', { meta: user, path, from: { bar: 2 }, to: { seconds: 3 }, sampleRate: 44100, bitDepth: 16 });
+    await until('the render to end', () => lastOf(job.id)?.stage === 'done');
+    expect(lastOf(job.id)!.result).toEqual({ path, seconds: 1, sampleRate: 44100, channels: 2, bitDepth: 16 });
+    expect(wavFacts(path)).toEqual({ format: 1, channels: 2, sampleRate: 44100, bits: 16, frames: 44100 });
+
+    const float = join(scratch, 'float.wav');
+    const second = await client.command('render.export', { meta: user, path: float, bitDepth: 32 });
+    await until('the render to end', () => lastOf(second.job.id)?.stage === 'done');
+    expect(wavFacts(float)).toMatchObject({ format: 3, bits: 32, frames: 4 * 48000 });
+  });
+
+  test('a render that cannot be is refused with the reason', async () => {
+    const relative = await refusal(client.command('render.export', { meta: user, path: 'mix.wav' }));
+    expect(relative).toMatchObject({ reason: 'INVALID', data: { at: '/path' } });
+    const mp3 = await refusal(client.command('render.export', { meta: user, path: join(scratch, 'mix.mp3') }));
+    expect(mp3).toMatchObject({ reason: 'INVALID', data: { at: '/path' } });
+    const nowhere = await refusal(client.command('render.export', { meta: user, path: join(scratch, 'no such folder', 'mix.wav') }));
+    expect(nowhere.reason).toBe('IO');
+    const late = await refusal(client.command('render.export', { meta: user, from: { seconds: 4 } }));
+    expect(late).toMatchObject({ reason: 'INVALID', data: { at: '/from', range: { from: { seconds: 0 }, to: { seconds: 4 } } } });
+    const backwards = await refusal(client.command('render.export', { meta: user, from: { seconds: 2 }, to: { seconds: 1 } }));
+    expect(backwards).toMatchObject({ reason: 'INVALID', data: { at: '/to' } });
+    expect((await refusal(client.command('job.cancel', { meta: user, jobId: 'job_zzzzzzzzzzzz' }))).reason).toBe('NOT_FOUND');
+  });
+
+  test('one render at a time; a cancelled one leaves no file; commands are answered while it runs', async () => {
+    // Half an hour of sound: long enough to still be running a moment later
+    for (const first of [0, 300]) {
+      await client.command('batch.apply', {
+        meta: user,
+        commands: Array.from({ length: 300 }, (_, i) => ({ command: 'clip.add', params: { trackId, assetId, at: { seconds: 4 + (first + i) * 3 } } })),
+      });
+    }
+    const length = (await client.command('transport.get', { meta: user })).lengthSeconds;
+    expect(length).toBe(1804);
+
+    events.length = 0;
+    const path = join(scratch, 'long.wav');
+    const { job } = await client.command('render.export', { meta: user, path });
+    const busy = await refusal(client.command('render.export', { meta: user }));
+    expect(busy).toMatchObject({ reason: 'BUSY', data: { jobId: job.id } });
+
+    // The project changes while the render runs. The render is of the revision it started from.
+    const asked = Date.now();
+    const changed = await client.command('project.setBrief', { meta: user, brief: 'Changed while a render ran.' });
+    const answeredIn = Date.now() - asked;
+    expect(changed.revision).toBe(job.revision + 1);
+    await until('the render to report', () => (lastOf(job.id)?.progress ?? 0) > 0.01);
+    const status = (await client.command('job.status', { meta: user, jobId: job.id })).job;
+    expect(status).toMatchObject({ stage: 'running', revision: job.revision });
+    console.log(`a command sent while a render ran was answered in ${answeredIn} ms`);
+    expect(answeredIn).toBeLessThan(1000);
+
+    const cancelled = (await client.command('job.cancel', { meta: user, jobId: job.id })).job;
+    expect(cancelled.stage).toBe('cancelled');
+    expect(cancelled.progress).toBeLessThan(1);
+    expect(lastOf(job.id)).toEqual(cancelled); // the event came before the answer
+    expect(existsSync(path)).toBe(false);
+    expect(existsSync(`${path}.part`)).toBe(false);
+    expect((await client.command('job.cancel', { meta: user, jobId: job.id })).job).toEqual(cancelled); // again: nothing happens
+
+    // The next one runs
+    const next = await client.command('render.export', { meta: user, path, to: { seconds: 2 } });
+    await until('the render to end', () => lastOf(next.job.id)?.stage === 'done');
+    expect(wavFacts(path).frames).toBe(2 * 48000);
+  });
+
+  test('a clip whose audio file is gone is silent and named once, and the rest plays', async () => {
+    const short = join(scratch, 'short.wav');
+    writeTone(short, 1);
+    const kept = (await client.command('asset.import', { meta: user, path: short })).asset;
+    const second = (await client.command('track.create', { meta: user, kind: 'audio', name: 'Short' })).track.id;
+    await client.command('clip.add', { meta: user, trackId: second, assetId: kept.id, at: { beats: 0 } });
+
+    const lost = (await client.command('asset.list', { meta: user })).assets.find((asset) => asset.id === assetId)!;
+    rmSync(join(folder, lost.file), { force: true });
+
+    // The engine builds what is heard anew after a change: 601 clips play the lost file, and it is named once
+    await client.command('track.setPan', { meta: user, trackId, pan: 0.1 });
+    const state = await client.command('transport.get', { meta: user });
+    expect(state.warnings).toHaveLength(1);
+    expect(state.warnings[0]).toContain('"tone"');
+    expect(state.warnings[0]).toContain('missing');
+    expect(state.lengthSeconds).toBe(1); // what can still be played
+
+    const { job } = await client.command('render.export', { meta: user });
+    expect(job.warnings).toEqual(state.warnings);
+    await until('the render to end', () => lastOf(job.id) !== undefined && lastOf(job.id)!.stage !== 'running');
+    expect(lastOf(job.id)).toMatchObject({ stage: 'done', result: { seconds: 1 } });
+  });
+});
