@@ -119,10 +119,11 @@ if(GK_BUILD_TESTS)
 
     # The plugin tests need the test plugin, and the engine program as the scanner
     add_subdirectory(tests/test_plugin)
-    get_target_property(GK_TEST_PLUGIN_FOLDER gk_test_gain_VST3 LIBRARY_OUTPUT_DIRECTORY)
+    # Where JUCE puts the plugin's bundle. Not LIBRARY_OUTPUT_DIRECTORY: on Linux that is a folder inside the bundle.
+    get_target_property(GK_TEST_PLUGIN_FILE gk_test_gain_VST3 JUCE_PLUGIN_ARTEFACT_FILE)
     add_dependencies(gk_engine_tests gk_test_gain_VST3 groovekeeper-engine)
     target_compile_definitions(gk_engine_tests PRIVATE
-        GK_TEST_PLUGIN_FOLDER="${GK_TEST_PLUGIN_FOLDER}"
+        GK_TEST_PLUGIN_FILE="${GK_TEST_PLUGIN_FILE}"
         GK_ENGINE_PROGRAM="$<TARGET_FILE:groovekeeper-engine>")
 
     enable_testing()
