@@ -25,11 +25,28 @@ One Windows 11 PC by hand, and GitHub's runners (`windows-2022`, `macos-15`, `ub
 - **The VST3 SDK inside JUCE 8.0.6 is 3.7.12**, under the Steinberg licence or GPL-3.0. The MIT-licensed SDK (3.8) that SPEC mentions comes with a later JUCE. GPL-3.0 fits AGPL-3.0, so nothing is blocked.
 - **Time stretch is off in this build.** Tracktion's choices are Elastique (proprietary), Rubber Band (GPL, not bundled), SoundTouch (LGPL, bundled) and, on `develop` only, Signalsmith (MIT). Choosing is M3's job.
 
-*(macOS and Linux results from CI are added here when the runs are in.)*
+- **CI.** Linux (`ubuntu-24.04`, GCC): builds and passes in about 6 minutes, most of it compiling Tracktion Engine and JUCE. Windows (`windows-2022`): builds; one test failed there for the reason in the next point and was changed. macOS: see "GitHub's macOS runners" below.
+- **On Windows the engine keeps audio files open.** In CI the test that rewrites a file the engine had rendered could not replace it: the system refused. So besides the rule above, nothing else can replace a project's audio file while the engine runs.
+
+### Step 2: the link (JSON-RPC over a WebSocket)
+
+- **Boost.Beast 1.93.0** carries the WebSocket, with Asio. Headers only: CMake fetches Boost's release archive (55 MB, checksum pinned) and builds nothing of it. The server refuses a client before the handshake is answered: 403 for an origin that is not on the list, 401 for a missing or wrong token. It listens on 127.0.0.1 only, on a port the system picks.
+- **The token reaches the engine on its input**, as the first line, never as an argument. The engine answers with one line of JSON carrying the port. When its input closes, the engine quits: it can't outlive the app.
+- **Node's built-in WebSocket is enough for the app's side.** Node 24 can send the `Authorization` header (an addition of Node's own: a browser can't), and it sends no `Origin`. No `ws` package is needed.
+- **Tracktion Engine plays without a sound card.** Its "hosted device" lets a thread of ours ask for audio at the speed a sound card would. CI uses that (`--device clock`), so play, stop, position and meters are tested on every system without hardware.
+- **Tracktion stops playback by itself when it rebuilds its device list**, and it does that a few milliseconds after the first playback context of a session is made (it enables a MIDI output, which schedules a rescan). `play` right after `load` was lost in about one run in three. The engine now keeps the intent itself: 20 times a second it checks that what should be playing is, and starts it again if not. The real command layer (M3) must keep this, or find the device events and wait for them.
+- **With the system's devices, Tracktion opens MIDI ports too.** On the test PC it opened a hardware MIDI input and output, and failed on Windows' built-in synth. Groovekeeper v1 has no MIDI: M3 should switch that off.
+- **The reported position lags the audio.** For the first 150 to 200 ms after `play` the position still reads the start, while the meter already shows level. It is the transport's own display value. Anything that needs sample-accurate time must not use it.
+- **Playback runs on past the end of the file.** Stopping at the end is the engine's job to add.
+- **The test PC had no sound output during this step** (Windows listed no active endpoint). The engine reports that with what it found, and `play` fails with the reason. Hearing sound from the engine on Windows is still open: see the list at the end.
+
+### GitHub's macOS runners
+
+Jobs on `macos-15` often wait 15 minutes for a runner and are then cancelled without having started. It happened to most macOS jobs on 2026-12-28, in this repository and in KeeperKit. A cancelled job says nothing about the code; it is run again. If this goes on, macOS is checked late and rarely, which matters for the decision: macOS is the system nobody here can check by hand.
 
 ## Still to do before deciding
 
-- Steps 2 to 6 of the M2 plan: the WebSocket link, the Electron shell and the kill test, VST3 loading, the agent run, the Live Set reader.
+- Steps 3 to 6 of the M2 plan: the Electron shell and the kill test, VST3 loading, the agent run, the Live Set reader.
 - Read the licences of the libraries bundled inside Tracktion Engine and JUCE one by one (see `THIRD_PARTY.md`).
 
 ## By-hand checks that stay open on macOS and Linux

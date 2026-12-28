@@ -1,0 +1,11 @@
+{
+  "name": "@groovekeeper/protocol",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The link between the Groovekeeper app and its engine: start the engine, talk JSON-RPC over a local WebSocket.",
+  "type": "module",
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}
