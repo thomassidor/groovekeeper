@@ -1,0 +1,75 @@
+// The song every mock-up shows: "Harbour Lights", made up for this page. No
+// real recording or project was read to make it.
+export const SONG = { name: 'Harbour Lights', bars: 92, bpm: 104, key: 'A major', length: '3:32', rate: '48 kHz' };
+
+export const sections = [
+  { name: 'Intro', key: 'I', start: 1, bars: 8, energy: 0.5 },
+  { name: 'Verse 1', key: 'V1', start: 9, bars: 16, energy: 0.62 },
+  { name: 'Chorus 1', key: 'C1', start: 25, bars: 8, energy: 0.9 },
+  { name: 'Verse 2', key: 'V2', start: 33, bars: 16, energy: 0.66 },
+  { name: 'Chorus 2', key: 'C2', start: 49, bars: 8, energy: 0.94 },
+  { name: 'Bridge', key: 'B', start: 57, bars: 8, energy: 0.5 },
+  { name: 'Chorus 3', key: 'C3', start: 65, bars: 16, energy: 1 },
+  { name: 'Outro', key: 'O', start: 81, bars: 12, energy: 0.6 },
+];
+
+// colour: a track colour token, 01 to 12 or neutral.
+export const tracks = [
+  { id: 'kick', name: 'Kick', colour: '02', kind: 'audio', wave: 'hits', on: 'V1 C1 V2 C2 C3 O', level: 0.7 },
+  { id: 'snare', name: 'Snare', colour: '02', kind: 'audio', wave: 'hits', on: 'V1 C1 V2 C2 C3 O', level: 0.66 },
+  { id: 'oh', name: 'Overheads', colour: '02', kind: 'audio', wave: 'wash', on: 'V1 C1 V2 C2 B C3 O', level: 0.5 },
+  { id: 'drums', name: 'Drums', colour: '02', kind: 'bus', children: ['kick', 'snare', 'oh'], level: 0.72 },
+  { id: 'bass', name: 'Bass', colour: '05', kind: 'audio', wave: 'sustain', on: 'V1 C1 V2 C2 B C3 O', level: 0.64 },
+  { id: 'gl', name: 'Guitar L', colour: '08', kind: 'audio', wave: 'dense', on: 'I V1 C1 V2 C2 C3 O', level: 0.58 },
+  { id: 'gr', name: 'Guitar R', colour: '08', kind: 'audio', wave: 'dense', on: 'C1 V2 C2 C3', level: 0.56 },
+  { id: 'gtrs', name: 'Guitars', colour: '08', kind: 'bus', children: ['gl', 'gr'], level: 0.62 },
+  { id: 'lead', name: 'Lead guitar', colour: '06', kind: 'audio', wave: 'soft', on: 'I C2 B C3', level: 0.4 },
+  { id: 'wurli', name: 'Wurlitzer', colour: '10', kind: 'audio', wave: 'soft', on: 'I V1 V2 B O', level: 0.38 },
+  { id: 'vox', name: 'Lead vocal', colour: '11', kind: 'audio', wave: 'phrases', on: 'V1 C1 V2 C2 B C3', automation: true, level: 0.68 },
+  { id: 'bv', name: 'Backing vocals', colour: '01', kind: 'audio', wave: 'phrases', on: 'C1 C2 C3', level: 0.44 },
+  { id: 'verb', name: 'Reverb', colour: 'neutral', kind: 'return', children: ['vox', 'bv', 'snare'], level: 0.3 },
+  { id: 'master', name: 'Master', colour: 'neutral', kind: 'master', children: ['kick', 'bass', 'gl', 'vox', 'wurli', 'oh'], level: 0.76 },
+];
+
+export function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Loudness of a track at a bar position, 0 to 1. Made up, but shaped like the
+// instrument: hits for drums, phrases with breaths for voices, and so on.
+function makeEnvelope(track, index) {
+  const rand = rng(1000 + index * 77);
+  const noise = Array.from({ length: 2048 }, () => rand());
+  const on = new Set((track.on || '').split(' '));
+  return (bar) => {
+    const s = sections.find((x) => bar >= x.start && bar < x.start + x.bars);
+    if (!s || !on.has(s.key)) return 0;
+    const i = Math.floor((bar - 1) * 16);
+    const n = noise[i % 2048];
+    const slow = (noise[Math.floor(i / 12) % 2048] + noise[(Math.floor(i / 12) + 1) % 2048]) / 2;
+    let v;
+    if (track.wave === 'hits') v = i % 2 ? 0.28 + 0.3 * n : 0.62 + 0.38 * n;
+    else if (track.wave === 'wash') v = 0.42 + 0.24 * n + 0.2 * slow;
+    else if (track.wave === 'sustain') v = 0.58 + 0.28 * slow + 0.08 * n;
+    else if (track.wave === 'dense') v = 0.52 + 0.4 * n;
+    else if (track.wave === 'soft') v = 0.3 + 0.38 * slow + 0.14 * n;
+    else {
+      const phrase = ((bar - s.start) % 2) / 2; // a line is sung, then a breath
+      const gate = phrase < 0.68 ? Math.min(1, phrase * 14, (0.68 - phrase) * 9) : 0.04;
+      v = gate * (0.5 + 0.5 * n);
+    }
+    let level = v * (0.55 + 0.45 * s.energy);
+    if (s.key === 'O') level *= Math.max(0, Math.min(1, (SONG.bars + 1 - bar) / 6));
+    return Math.min(1, level);
+  };
+}
+
+const envelopes = Object.fromEntries(tracks.map((t, i) => [t.id, makeEnvelope(t, i)]));
+export const levelAt = (t, bar) =>
+  t.children ? Math.min(1, t.children.reduce((sum, c) => sum + envelopes[c](bar), 0) / (t.children.length * 0.72)) : envelopes[t.id](bar);
