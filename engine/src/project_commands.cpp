@@ -161,6 +161,24 @@ double ClipTime::sourceAt (double timelineSeconds) const
     return offset + (timelineSeconds - startSeconds);
 }
 
+bool ClipTime::stretched() const
+{
+    if (pitch != 0.0)
+        return true;
+
+    if (kind == Kind::plain)
+        return false;
+
+    // As recorded, if nothing in the clip is moved by half a sample at the highest rate a file can have
+    const auto all = corners();
+
+    for (const auto& [source, timelineSeconds] : all)
+        if (std::abs ((timelineSeconds - start()) - (source - offset)) > 0.5 / 384000.0)
+            return true;
+
+    return false;
+}
+
 std::vector<std::pair<double, double>> ClipTime::corners() const
 {
     const auto last = offset + length;

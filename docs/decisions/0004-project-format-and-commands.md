@@ -238,7 +238,13 @@ To decide with the interface (M6): whether the user corrects the table before an
 - The library runs "offline": it sees the whole piece before it gives anything back, which sounds better than stretching while playing, and it keeps to the length it is given. A clip is as long as its stretch says, to the sample.
 - The file's name is a sum over everything the result depends on: the library and how it is called, the file, the piece of it, the lengths, the pitch and the fixed places. A clip that is cut, copied or undone finds its file again. The cache can be deleted.
 - Files that nothing plays any more are removed after a day.
-- **The price:** the stretch is worked out when the project is built for playing, on the engine's own thread. Measured on the development PC: one minute of stereo in 5 to 6 seconds, ten times as fast as playing it. A change of tempo makes every clip with markers be stretched again. Until that work is moved to a job with its progress shown, the engine does not answer while it stretches. **To do before the arrangement work of M5**, which stretches many clips.
+- **The price:** the stretch is worked out when the project is built for playing. Measured on the development PC: one minute of stereo at 48 kHz in 5 to 6 seconds with the finer method, ten times as fast as playing it. A change of tempo makes every clip with markers be stretched again. The engine does not answer while it stretches. Moving that work to a job with its progress shown is **to do before the arrangement work of M5**, which stretches many clips.
+- **What is done about it so far:**
+  - *A stretch that moves nothing is no stretch.* Markers that sit at the song's own tempo, as Live writes them for a recording made to its click, leave every sample where it is. Such a clip plays its file as it is, until the tempo changes under it. The test is half a sample at 384 kHz, at every place where the clip's speed could change.
+  - *The missing files of a project are made together*, on up to eight threads (half the PC's, at most), the longest first.
+  - *The audio goes through in pieces.* A recording is never held whole in memory, neither as it goes in nor as it comes out.
+  - Measured with made-up audio shaped like the owner's longest: two clips of 14 minutes at 96 kHz, a marker every second, each 1.3% off the song's tempo, take 47 seconds together (before: about three minutes each, one after the other, with 1.3 GB held). Eight clips of two minutes take 7 seconds. The same clips at the song's tempo: no stretch at all.
+  - A stretched file is kept as 32-bit samples: 14 minutes of stereo at 96 kHz is 650 MB in the project's cache folder. The cache can be deleted.
 
 **What a stretch is** (`Stretch` in the protocol), one of two, with a pitch shift beside either:
 
@@ -371,4 +377,4 @@ A file that is 30 ms off is reported as 30 ms off at every start.
 
 **What this does not show** is that Live reads its numbers as assumed here. For that the owner has to run the two commands on a Set of their own with only audio tracks and no devices, and Live's export of it from the start of the song. **That is the open by-hand check of M3.**
 
-**Long warped clips take long.** Two of the owner's Sets hold clips of 14 minutes at 96 kHz, each warped with about 900 markers that hardly change its speed. Stretching one of those takes minutes and well over a gigabyte of memory, and the engine does not answer meanwhile (section 20). The render in the import command waits for it. Making that fast is the next thing to do.
+**Long warped clips take a while.** Two of the owner's Sets hold clips of 14 minutes at 96 kHz, each warped with about 900 markers. In one Set those markers sit within a few thousandths of a percent of the song's tempo, in the other 1.3% off it: both are real stretches. All of a project's clips are stretched together (section 20), which for eight such clips should come to about a minute on the development PC, and the engine does not answer meanwhile. The render in the import command waits for it.

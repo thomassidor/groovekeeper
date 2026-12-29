@@ -1073,6 +1073,90 @@ TEST_CASE ("stretched audio is made once, kept in the project's cache, and the s
     CHECK (song.lastProblems.empty());
 }
 
+TEST_CASE ("a stretch that moves nothing plays the file as it is, without the stretcher")
+{
+    Song song;   // 120 beats a minute
+    const auto source = noise (2.0, 2);
+    const auto clip = song.clip (song.track ("Noise"), song.asset ("noise", source));
+    const auto cache = song.project.folder() / "cache" / "stretched";
+    const auto made = [&] { return fs::exists (cache) ? static_cast<int> (std::distance (fs::directory_iterator (cache), fs::directory_iterator())) : 0; };
+
+    // Marked as recorded at the song's own tempo, as Live marks a recording made to its click
+    song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "markers", json::array ({ marker (0, 0), marker (0.5, 1), marker (1.25, 2.5), marker (2, 4) }) } } } });
+    CHECK (worst (song.render(), { { &source } }) < exact);
+    CHECK (made() == 0);
+
+    // The same with a rate of one
+    song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "timeRatio", 1 } } } });
+    CHECK (worst (song.render(), { { &source } }) < exact);
+    CHECK (made() == 0);
+
+    // One marker a hundredth of a beat off, and it is a stretch
+    song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "markers", json::array ({ marker (0, 0), marker (0.5, 1.01), marker (2, 4) }) } } } });
+    song.render();
+    CHECK (made() == 1);
+
+    // And when the tempo changes under markers that moved nothing
+    song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "markers", json::array ({ marker (0, 0), marker (2, 4) }) } } } });
+    song.render();
+    CHECK (made() == 1);
+    song.run ("project.setTempo", { { "tempoMap", json::array ({ { { "beat", 0 }, { "bpm", 120 } }, { { "beat", 2 }, { "bpm", 100 } } }) } });
+    CHECK (song.render().frames() == 105600);   // 2 beats in a second, 2 more in 1.2
+    CHECK (made() == 2);
+    CHECK (song.lastProblems.empty());
+}
+
+TEST_CASE ("many clips are stretched at the same time, and each comes out as it does alone")
+{
+    // Eight clips, three seconds apart, each of its own noise and with its own stretch: even rates and markers
+    const auto stretchOf = [] (int i) -> json
+    {
+        if (i % 2 == 0)
+            return { { "timeRatio", 0.8 + 0.07 * i } };
+
+        return { { "markers", json::array ({ marker (0, 0), marker (0.5 + 0.05 * i, 1), marker (2, 4.5) }) } };
+    };
+
+    std::vector<gk::AudioData> sources;
+
+    for (int i = 0; i < 8; ++i)
+        sources.push_back (noise (2.0, 2, rate, 20u + static_cast<unsigned> (i)));
+
+    const auto build = [&] (Song& song, const std::vector<int>& which)
+    {
+        for (const auto i : which)
+        {
+            const auto clip = song.clip (song.track ("Noise " + std::to_string (i)), song.asset ("noise " + std::to_string (i), sources[static_cast<std::size_t> (i)]), { { "seconds", 3 * i } });
+            song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", stretchOf (i) } });
+        }
+    };
+
+    Song all;
+    build (all, { 0, 1, 2, 3, 4, 5, 6, 7 });
+    const auto together = all.render();
+    CHECK (all.lastProblems.empty());
+    const auto cache = all.project.folder() / "cache" / "stretched";
+    CHECK (std::distance (fs::directory_iterator (cache), fs::directory_iterator()) == 8);
+
+    // Once more from nothing: which thread made which file does not matter
+    fs::remove_all (all.project.folder() / "cache");
+    CHECK (all.render().samples == together.samples);
+
+    // And each one alone is what it was among the others
+    for (const auto i : { 0, 3, 7 })
+    {
+        Song one;
+        build (one, { i });
+        const auto alone = one.render();
+        CHECK (one.lastProblems.empty());
+        const auto from = static_cast<std::size_t> (3 * i) * 48000 * 2;
+        REQUIRE (alone.samples.size() > from);
+        REQUIRE (together.samples.size() >= alone.samples.size());
+        CHECK (std::equal (alone.samples.begin() + static_cast<std::ptrdiff_t> (from), alone.samples.end(), together.samples.begin() + static_cast<std::ptrdiff_t> (from)));
+        CHECK (rmsOf (alone, 3.0 * i + 0.2, 3.0 * i + 1.2) > 0.05);
+    }
+}
+
 TEST_CASE ("how long a stretch takes")
 {
     Song song;

@@ -92,7 +92,9 @@ public:
     double sourceAt (double timelineSeconds) const;
 
     /// Whether the audio has to go through the stretcher: a stretch in time, a shift in pitch, or both.
-    bool stretched() const          { return kind != Kind::plain || pitch != 0.0; }
+    /// A stretch that leaves every sample where it is does not: markers at the very tempo of the project, as Live
+    /// writes them for a recording made to its click, change nothing until the tempo changes.
+    bool stretched() const;
     double pitchSemitones() const   { return pitch; }
     /// The places inside the clip where its speed changes, as (seconds of the file, seconds on the timeline), in
     /// order. The clip's two ends are always the first and the last.

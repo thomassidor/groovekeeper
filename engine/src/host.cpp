@@ -7,10 +7,12 @@
 #include <nlohmann/json.hpp>
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <set>
 #include <thread>
 #include <utility>
@@ -395,8 +397,22 @@ struct Host::Impl : private juce::Timer
     void endRender (RenderState::Stage, std::string error);
     std::unique_ptr<te::Edit> build (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems);
     juce::File playable (const juce::File& original, const juce::File& projectFolder, const std::string& assetId);
+    /// A stretched clip's file that is to be made, or is there already.
+    struct StretchWork
+    {
+        juce::File file;
+        bool there = false, failed = false;
+        std::unique_ptr<juce::AudioFormatReader> reader;
+        juce::int64 first = 0;   // the frame of the source the clip begins at
+        StretchStream job;       // without its two functions
+    };
+
+    std::optional<StretchWork> planStretch (const juce::File& source, const ClipTime& time, const nlohmann::json& clip, const juce::File& projectFolder);
+    static bool makeStretch (StretchWork& work);
+    void makeStretches (std::vector<StretchWork>& all);
     juce::File stretched (const juce::File& source, const ClipTime& time, const nlohmann::json& clip, const juce::File& projectFolder);
     std::set<juce::String> stretchedInUse;   // the stretched files the last build plays
+    std::set<juce::String> stretchFailed;    // those of them that could not be made
 
     std::function<void()> stoppedAtEnd;
 
@@ -711,7 +727,7 @@ juce::File Host::Impl::playable (const juce::File& original, const juce::File& p
 // The file a stretched clip plays: the stretch of the clip's own piece of its asset, made once and kept in the
 // project's cache folder under a name that says everything it was made from. Playing and rendering then read the same
 // samples, and a clip that is cut or copied finds its file again. The cache can be deleted.
-juce::File Host::Impl::stretched (const juce::File& source, const ClipTime& time, const nlohmann::json& clip, const juce::File& projectFolder)
+std::optional<Host::Impl::StretchWork> Host::Impl::planStretch (const juce::File& source, const ClipTime& time, const nlohmann::json& clip, const juce::File& projectFolder)
 {
     auto& formats = engine.getAudioFileFormatManager().readFormatManager;
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (source));
@@ -728,8 +744,12 @@ juce::File Host::Impl::stretched (const juce::File& source, const ClipTime& time
     if (inFrames < 2 || outFrames < 2 || inFrames > 0x7fffffff || outFrames > 0x7fffffff)
         return {};
 
-    StretchJob job;
+    StretchWork work;
+    work.first = first;
+    auto& job = work.job;
     job.sampleRate = rate;
+    job.channels = reader->numChannels;
+    job.inFrames = static_cast<std::size_t> (inFrames);
     job.outFrames = static_cast<std::size_t> (outFrames);
     job.pitchSemitones = time.pitchSemitones();
 
@@ -764,83 +784,142 @@ juce::File Host::Impl::stretched (const juce::File& source, const ClipTime& time
         return juce::String::toHexString (static_cast<juce::int64> (hash)).paddedLeft ('0', 16);
     };
 
-    const auto file = projectFolder.getChildFile ("cache").getChildFile ("stretched").getChildFile (sum (14695981039346656037ull) + sum (0x9e3779b97f4a7c15ull) + ".wav");
-    stretchedInUse.insert (file.getFileName());
+    work.file = projectFolder.getChildFile ("cache").getChildFile ("stretched").getChildFile (sum (14695981039346656037ull) + sum (0x9e3779b97f4a7c15ull) + ".wav");
+    stretchedInUse.insert (work.file.getFileName());
 
-    if (file.existsAsFile())
+    if (work.file.existsAsFile())
     {
-        std::unique_ptr<juce::AudioFormatReader> there (formats.createReaderFor (file));
-
-        if (there != nullptr && there->lengthInSamples == outFrames && there->numChannels == reader->numChannels && there->sampleRate == rate)
-            return file;
+        std::unique_ptr<juce::AudioFormatReader> there (formats.createReaderFor (work.file));
+        work.there = there != nullptr && there->lengthInSamples == outFrames && there->numChannels == reader->numChannels && there->sampleRate == rate;
     }
 
-    if (! file.getParentDirectory().createDirectory())
-        return {};
+    work.reader = std::move (reader);
+    return work;
+}
 
-    juce::AudioBuffer<float> in (static_cast<int> (reader->numChannels), static_cast<int> (inFrames));
+// Makes the file. Touches nothing of the engine but the work it is given, so several can run at the same time.
+// The audio goes through in pieces: a long recording is never held whole.
+bool Host::Impl::makeStretch (StretchWork& work)
+{
+    if (work.there)
+        return true;
 
-    if (! reader->read (&in, 0, static_cast<int> (inFrames), first, true, true))
-        return {};
-
-    for (int c = 0; c < in.getNumChannels(); ++c)
-        job.input.emplace_back (in.getReadPointer (c), in.getReadPointer (c) + inFrames);
-
-    in.setSize (0, 0);
-    std::vector<std::vector<float>> out;
-
-    try
-    {
-        out = stretch (job);
-    }
-    catch (const std::exception&)
-    {
-        return {};
-    }
+    if (work.reader == nullptr || ! work.file.getParentDirectory().createDirectory())
+        return false;
 
     // Written beside its place and moved there when it is whole
-    const auto writing = file.getSiblingFile (file.getFileName() + ".part");
+    const auto writing = work.file.getSiblingFile (work.file.getFileName() + ".part");
     writing.deleteFile();
+    bool whole = false;
     {
         auto stream = writing.createOutputStream();
 
         if (stream == nullptr)
-            return {};
+            return false;
 
         juce::WavAudioFormat wav;
-        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), rate, static_cast<unsigned int> (out.size()), 32, {}, 0));
+        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), work.job.sampleRate, static_cast<unsigned int> (work.job.channels), 32, {}, 0));
 
         if (writer == nullptr)
-            return {};
+            return false;
 
         stream.release();   // the writer owns it now
-        std::vector<const float*> channels;
+        const auto channels = static_cast<int> (work.job.channels);
+        auto job = work.job;
 
-        for (const auto& channel : out)
-            channels.push_back (channel.data());
-
-        if (! writer->writeFromFloatArrays (channels.data(), static_cast<int> (channels.size()), static_cast<int> (outFrames)))
+        job.read = [&] (std::size_t from, std::size_t count, float* const* into)
         {
-            writer.reset();
-            writing.deleteFile();
-            return {};
+            return work.reader->read (into, channels, work.first + static_cast<juce::int64> (from), static_cast<int> (count));
+        };
+        job.write = [&] (const float* const* from, std::size_t count)
+        {
+            return writer->writeFromFloatArrays (from, channels, static_cast<int> (count));
+        };
+
+        try
+        {
+            stretch (job);
+            whole = true;
+        }
+        catch (const std::exception&)
+        {
         }
     }
 
-    file.deleteFile();
+    work.reader.reset();
 
-    if (! writing.moveFileTo (file))
+    if (! whole)
     {
         writing.deleteFile();
-        return {};
+        return false;
     }
 
-    return file;
+    work.file.deleteFile();
+
+    if (! writing.moveFileTo (work.file))
+    {
+        writing.deleteFile();
+        return false;
+    }
+
+    work.there = true;
+    return true;
+}
+
+// Every stretched file the project needs and does not have yet, made on several threads at once. A project that
+// was just imported can hold many long clips, and each is stretched on its own.
+void Host::Impl::makeStretches (std::vector<StretchWork>& all)
+{
+    if (all.empty())
+        return;
+
+    // The folder is made here, once: two threads that both find it missing would both try, and one would fail
+    for (auto& work : all)
+        if (! work.file.getParentDirectory().createDirectory())
+            work.reader.reset();
+
+    // The longest first, so that the threads end at about the same time
+    std::sort (all.begin(), all.end(), [] (const StretchWork& a, const StretchWork& b) { return a.job.inFrames > b.job.inFrames; });
+
+    const auto threads = std::min<std::size_t> (all.size(), std::clamp<std::size_t> (std::thread::hardware_concurrency() / 2, 1, 8));
+    std::atomic<std::size_t> next { 0 };
+    const auto run = [&]
+    {
+        for (auto i = next.fetch_add (1); i < all.size(); i = next.fetch_add (1))
+            if (! makeStretch (all[i]))
+                all[i].failed = true;
+    };
+
+    std::vector<std::thread> others;
+
+    for (std::size_t t = 1; t < threads; ++t)
+        others.emplace_back (run);
+
+    run();
+
+    for (auto& other : others)
+        other.join();
+
+    for (const auto& work : all)
+        if (work.failed)
+            stretchFailed.insert (work.file.getFileName());
+}
+
+// The file a stretched clip plays. The build has made the ones that were missing before it asks.
+juce::File Host::Impl::stretched (const juce::File& source, const ClipTime& time, const nlohmann::json& clip, const juce::File& projectFolder)
+{
+    auto work = planStretch (source, time, clip, projectFolder);
+
+    if (! work || stretchFailed.count (work->file.getFileName()) > 0)
+        return {};
+
+    return makeStretch (*work) ? work->file : juce::File();
 }
 
 std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems)
 {
     stretchedInUse.clear();
+    stretchFailed.clear();
     using json = nlohmann::json;
     const Timeline timeline (project);
     const auto& tracks = project.at ("tracks");
@@ -931,6 +1010,59 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
     for (const auto& asset : project.at ("assets"))
         assets[asset.at ("id").get<std::string>()] = &asset;
 
+    // The file a clip's asset is played from, or nothing when it can't be used.
+    // An asset's file is looked at once, and a file that can't be used is named once, however many clips play it.
+    const auto sourceOf = [&] (const json& asset) -> const juce::File*
+    {
+        const auto file = fileOf (folder / pathOf (asset.at ("file").get<std::string>()));
+        const auto [looked, first] = usable.try_emplace (asset.at ("id").get<std::string>(), true);
+
+        if (first)
+        {
+            playing[looked->first] = file.existsAsFile() ? playable (file, fileOf (folder), looked->first) : juce::File();
+            const auto named = "The audio file of \"" + asset.at ("name").get<std::string>() + "\" (" + asset.at ("file").get<std::string>() + ") ";
+
+            if (! file.existsAsFile() || ! playing[looked->first].existsAsFile() || ! te::AudioFile (engine, playing[looked->first]).isValid())
+            {
+                problems.push_back (named + "is missing or can't be read. Its clips are silent.");
+                looked->second = false;
+            }
+            else if (! unchanged (file))
+            {
+                problems.push_back (named + "has changed since the engine first used it. Its clips are silent.");
+                looked->second = false;
+            }
+        }
+
+        return looked->second ? &playing[looked->first] : nullptr;
+    };
+
+    // First the stretched files that are not in the cache yet, all of them together
+    {
+        std::vector<StretchWork> toMake;
+        std::set<juce::String> asked;
+
+        for (const auto* model : others)
+            for (const auto& clip : model->at ("clips"))
+            {
+                const auto found = assets.find (clip.at ("assetId").get<std::string>());
+                const auto* source = found != assets.end() ? sourceOf (*found->second) : nullptr;
+
+                if (source == nullptr)
+                    continue;
+
+                const ClipTime time (clip, timeline);
+
+                if (! time.stretched())
+                    continue;
+
+                if (auto work = planStretch (*source, time, clip, fileOf (folder)); work && ! work->there && asked.insert (work->file.getFileName()).second)
+                    toMake.push_back (std::move (*work));
+            }
+
+        makeStretches (toMake);
+    }
+
     for (std::size_t i = 0; i < others.size(); ++i)
     {
         const auto& model = *others[i];
@@ -970,35 +1102,15 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
             }
 
             const auto& asset = *found->second;
-            const auto file = fileOf (folder / pathOf (asset.at ("file").get<std::string>()));
+            const auto* played = sourceOf (asset);
 
-            // An asset's file is looked at once, and a file that can't be used is named once, however many clips play it
-            const auto [looked, first] = usable.try_emplace (asset.at ("id").get<std::string>(), true);
-
-            if (first)
-            {
-                playing[looked->first] = file.existsAsFile() ? playable (file, fileOf (folder), looked->first) : juce::File();
-                const auto named = "The audio file of \"" + asset.at ("name").get<std::string>() + "\" (" + asset.at ("file").get<std::string>() + ") ";
-
-                if (! file.existsAsFile() || ! playing[looked->first].existsAsFile() || ! te::AudioFile (engine, playing[looked->first]).isValid())
-                {
-                    problems.push_back (named + "is missing or can't be read. Its clips are silent.");
-                    looked->second = false;
-                }
-                else if (! unchanged (file))
-                {
-                    problems.push_back (named + "has changed since the engine first used it. Its clips are silent.");
-                    looked->second = false;
-                }
-            }
-
-            if (! looked->second)
+            if (played == nullptr)
                 continue;
 
             // A stretched clip plays a file of its own, made ahead: what it plays of its asset, stretched. It starts
             // at that file's start and is as long as it.
             const ClipTime time (clip, timeline);
-            auto source = playing[looked->first];
+            auto source = *played;
             te::ClipPosition position { { te::TimePosition::fromSeconds (time.start()), te::TimeDuration::fromSeconds (time.played()) },
                                         te::TimeDuration::fromSeconds (clip.at ("offsetSeconds").get<double>()) };
 
