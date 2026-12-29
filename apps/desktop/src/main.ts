@@ -31,6 +31,7 @@ const supervisor = program
   ? new EngineSupervisor({
       program,
       device: process.env.GK_ENGINE_DEVICE === 'clock' ? 'clock' : 'system',
+      settings: join(app.getPath('userData'), 'engine'),
       onState: (state) => send('gk:engine', state),
       onMeter: (meter) => send('gk:meter', meter),
       onEvent: (event) => send('gk:event', event),
@@ -57,11 +58,13 @@ function refusalOf(error: unknown): Refusal {
 // Commands that name a place on the disk. The page does not choose places: where a project, an audio file or an
 // export is comes from a dialog of the system, asked for by this process.
 const namesAPlace = new Set<string>(['project.create', 'project.open', 'asset.import']);
+// A scan for plugins searches the system's usual folders. Other folders are a place on the disk too.
+const placeIn: Record<string, string> = { 'render.export': 'path', 'plugin.scan': 'folders' };
 
 async function commandFromPage(name: unknown, params: unknown): Promise<unknown> {
   if (typeof name !== 'string' || !Object.hasOwn(COMMANDS, name)) throw new Error('That is not a command.');
   if (typeof params !== 'object' || params === null || Array.isArray(params)) throw new Error('A command takes its values by name.');
-  if (namesAPlace.has(name) || (name === 'render.export' && 'path' in params)) throw new Error('The window does not choose places on the disk.');
+  if (namesAPlace.has(name) || (Object.hasOwn(placeIn, name) && placeIn[name]! in params)) throw new Error('The window does not choose places on the disk.');
   if (!supervisor) throw new Error(noEngine.message!);
 
   // What comes from the window is the user's own hand, whatever the page says it is

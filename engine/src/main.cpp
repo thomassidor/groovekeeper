@@ -2,8 +2,11 @@
 //
 //   groovekeeper-engine --version
 //   groovekeeper-engine --render <audio file> <output.wav>
-//   groovekeeper-engine --serve [--device system|clock] [--allow-origin <origin>]...
+//   groovekeeper-engine --serve [--device system|clock] [--settings <folder>] [--allow-origin <origin>]...
 //   groovekeeper-engine --scan-plugin <plugin file> <output file>
+//
+// --settings is where the engine keeps what it knows of this computer between runs: the plugins its scans found,
+// and the blocklist. Without it that is forgotten when the engine ends.
 //
 // --scan-plugin is how the engine looks at one plugin: it runs itself as a second process for it, so a plugin that
 // hangs or crashes there takes only that process with it.
@@ -29,7 +32,7 @@ namespace
     {
         std::cerr << "Usage: groovekeeper-engine --version\n"
                      "       groovekeeper-engine --render <audio file> <output.wav>\n"
-                     "       groovekeeper-engine --serve [--device system|clock] [--allow-origin <origin>]...\n"
+                     "       groovekeeper-engine --serve [--device system|clock] [--settings <folder>] [--allow-origin <origin>]...\n"
                      "       groovekeeper-engine --scan-plugin <plugin file> <output file>\n";
         return 2;
     }
@@ -44,11 +47,14 @@ namespace
     {
         gk::Device device = gk::Device::system;
         gk::LinkOptions options;
+        std::filesystem::path settings;
 
         for (std::size_t i = 0; i < args.size(); ++i)
         {
             if (args[i] == "--device" && i + 1 < args.size() && (args[i + 1] == "system" || args[i + 1] == "clock"))
                 device = args[++i] == "clock" ? gk::Device::clock : gk::Device::system;
+            else if (args[i] == "--settings" && i + 1 < args.size() && pathOf (args[i + 1]).is_absolute())
+                settings = pathOf (args[++i]);
             else if (args[i] == "--allow-origin" && i + 1 < args.size())
                 options.allowedOrigins.push_back (args[++i]);
             else
@@ -67,6 +73,10 @@ namespace
         }
 
         gk::Host host (device);
+
+        if (! settings.empty())
+            host.usePluginLibrary (settings / "plugins.json");
+
         gk::Rpc rpc (host, gk::Host::programPath());
 
         gk::LinkServer server (std::move (options), [&] (std::string message, gk::LinkServer::Reply reply)

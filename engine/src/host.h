@@ -142,6 +142,29 @@ struct AudioInfo
     int channels = 0;
 };
 
+/// How a scan for plugins is going.
+struct ScanState
+{
+    enum class Stage { running, done, cancelled, failed };
+
+    Stage stage = Stage::running;
+    std::string error;     // why it failed
+    std::string warning;   // something that went wrong beside it: what it found could not be kept
+    double progress = 0;   // 0 to 1, by files
+    int looked = 0;        // files that were opened, each in a process of its own
+    int found = 0;         // plugins they held
+    int blocked = 0;       // files this scan put on the blocklist
+    int skipped = 0;       // files that were not opened, because they are on it
+};
+
+struct ScanRequest
+{
+    std::vector<std::filesystem::path> places;   // folders, or single .vst3 files. Empty: the system's usual VST3 folders
+    std::filesystem::path scanner;               // this program, which is run with --scan-plugin
+    double timeoutSeconds = 30.0;                // for one plugin file
+    bool retry = false;                          // true: files on the blocklist are looked at again
+};
+
 struct PluginWindow
 {
     bool showing = false;
@@ -248,6 +271,44 @@ public:
 
     /// Opens or closes the plugin's own window.
     Result showPluginWindow (bool show, PluginWindow& into);
+
+    // --- third-party plugins in a project (M4) ---
+
+    /// Keeps what the scans find, and the blocklist, in this file, and reads what is there. Without it they are
+    /// forgotten when the Host ends.
+    Result usePluginLibrary (const std::filesystem::path& file);
+    /// { "plugins": [...], "blocked": [...] }, as plugin.list hands them out.
+    nlohmann::json pluginLibrary() const;
+    /// The system's usual VST3 folders.
+    static std::vector<std::filesystem::path> usualPluginFolders();
+
+    /// Looks for plugins beside everything else: each file in a process of its own, with a time limit. A file whose
+    /// scan crashes, hangs or finds nothing goes on the blocklist, and is skipped from then on until it changes or
+    /// `retry` is asked for. `report` is called on the engine's thread: as it goes, and once when it is over.
+    Result startScan (const ScanRequest&, std::function<void (const ScanState&)> report);
+    /// Ends it early. What it found so far is kept; the file it was looking at is not blamed.
+    void cancelScan();
+    bool scanning() const;
+
+    /// Opens or closes the own window of a third-party plugin of the project that is shown.
+    Result showPluginWindow (const std::string& pluginId, bool show, PluginWindow& into);
+    /// true if that plugin's window is open.
+    bool pluginWindowShowing (const std::string& pluginId) const;
+    /// How many third-party plugins of the shown project could not be loaded: the sound passes them unchanged.
+    int pluginsNotLoaded() const;
+
+    /// Called when a third-party plugin of the shown project holds other settings than the project gave it, because
+    /// they were changed in its window. The engine has written them to `file`, in the project's plugin-state folder,
+    /// and counts them as the plugin's from now on: showing a project that says the same changes nothing.
+    void onPluginState (std::function<void (const std::string& pluginId, const std::string& file, long long bytes)>);
+    /// Looks now, also at a plugin that was touched a moment ago. Otherwise it is looked at four times a second,
+    /// when its window is open and what was moved there has come to rest.
+    void savePluginStates();
+
+    /// For tests: moves a parameter of a third-party plugin as a hand in its window would. 0 to 1.
+    Result pokePlugin (const std::string& pluginId, int parameter, double value);
+    /// For tests: where a parameter of it stands, 0 to 1.
+    Result pluginParameter (const std::string& pluginId, int parameter, double& into);
 
     /// Called about 20 times a second while something plays.
     void onMeter (std::function<void (const Meter&)>);

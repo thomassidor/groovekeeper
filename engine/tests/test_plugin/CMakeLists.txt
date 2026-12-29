@@ -2,7 +2,8 @@
 # download. It halves the signal, has one parameter and a window. It is not shipped.
 #
 # With the environment variable GK_TEST_PLUGIN it misbehaves on purpose, so the tests can show what the engine
-# does with a bad plugin: "hang-on-load", "die-on-load", "die-on-process".
+# does with a bad plugin: "hang-on-load", "die-on-load", "die-on-process". "late" makes it 480 samples late, which
+# it tells its host. A copy of it does the same by its name: "GK Hangs", "GK Dies", "GK Falls", "GK Late".
 juce_add_plugin(gk_test_gain
     PRODUCT_NAME "GK Test Gain"
     COMPANY_NAME "Groovekeeper"

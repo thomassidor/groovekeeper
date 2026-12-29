@@ -78,11 +78,13 @@ private:
     std::deque<nlohmann::json> jobs;
     std::string runningJob;   // the render
     std::string stretchJob;   // the making of stretched audio
+    std::string scanJob;      // the scan for plugins
 
     void event (const std::string& name, nlohmann::json params);
     void projectChanged();
     void show (Show how = Show::asNeeded);
     void stretchWhatWaits();
+    void pluginStateSaved (const std::string& pluginId, const std::string& file, long long bytes);
     nlohmann::json heard();
     nlohmann::json transportNow();
     nlohmann::json engineCommand (const std::string& command, const nlohmann::json& params);

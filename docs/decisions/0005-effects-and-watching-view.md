@@ -451,7 +451,53 @@ What this leaves:
 - **A change that builds the song anew while a stretch job runs** is a gap as always; the job goes on if it still makes what is waited for.
 - **Half-made files of an engine that was ended in the middle** stay in the cache for a day, like stretched files nobody plays any more.
 
-## 18. What is not done, and what needs a person
+## 18. Third-party plugins
+
+A project can hold VST3 plugins that are not ours. What we can't see into, we keep whole and name plainly.
+
+**In the project.** A plugin of the type `vst3` says which plugin it is (`plugin`: the id a scan gave it, with its name and its maker, so that it can be named on a computer that does not have it) and keeps its settings as a file (`state`: a file in the project's `plugin-state` folder, in the plugin's own format, with its size). The engine writes these files and never changes one: a file is named after the plugin's id and a hash of what is in it. `state` is null while the plugin is as it came. Its `parameters` are empty: reading, setting and automating them is step E8, and until then those three commands refuse with where the plugin is set, its own window.
+
+**Finding them.** `plugin.scan` is a job of kind `scan`. Each plugin file is opened in a process of its own (the engine program, run with `--scan-plugin`), with a time limit of 30 seconds unless another is given. A file whose scan crashes, runs out of time or finds nothing goes on the blocklist with the reason; the scan goes on with the next file. A file on the blocklist is not opened again until it has changed (its size or date, for a bundle those of the files in it) or the scan is asked to `retry`. The job says how many files it opened, how many plugins it found, how many files it blocked and how many it skipped, and it can be cancelled: what it had found is kept, and the file it was looking at is not blamed.
+
+What the scans found, and the blocklist, is kept in `plugins.json` in a settings folder the app hands the engine (`--settings`; the app gives it a folder inside its own data folder). Without one it is forgotten when the engine ends. A plugin file that is no longer there is forgotten when the engine starts and before each scan. `plugin.list` hands out both lists, with or without a project.
+
+**Where to look is the user's to say.** A scan runs what it finds. Without `folders` it searches the system's usual VST3 folders. With `folders` it is refused for anyone but the user: an agent does not choose where code is run from. The app's window may not name folders either, as with every place on the disk (section 7); a dialog for that is for the window's step.
+
+**In the song.** The engine makes the plugin through Tracktion, gives it its state file, and it plays in its place among the bundled effects. Tracktion makes up for a plugin that is late, and keeps its delay when it is switched off, so switching one on or off is done where it stands, while the song plays. So is a change of its settings: other settings are loaded into the plugin that is there, and with null the ones it was made with, which the engine noted when it made it. Only which plugin it is, where it sits, and whether it is there at all build the song anew.
+
+**When it is not there.** A plugin that no scan here has found, or that does not load, leaves its place: the sound passes unchanged, the transport's warnings name it with its track and its maker, and it stays in the project with its settings, untouched. The same plugin found under another path than on the computer the project comes from (the id holds the path) is taken by its name and its maker. When a scan finds something while the open project waits for a plugin, the song is built anew with it.
+
+**Its own window.** `plugin.openWindow` opens and closes it; the window belongs to the engine's process, not to the app's window. Built anew, the song opens again the windows that were open.
+
+**What a hand changes there** becomes a command of the user, `plugin.setState`, with a new state file: in the log, undone and redone like everything else. The engine notices by the plugin saying that something of it moved, while its window is open or was just closed; it then asks the plugin for its settings and holds them against what it last had. It looks when what was moved has been still for 0.4 seconds, after 1.5 seconds at the latest, when the window closes, and before every command, so that what the hand did comes before what is asked next and a conflict is seen as one. Settings the engine itself gave the plugin (an undo) are not taken for a hand: it notes what the plugin says it holds right after. A plugin that moves by itself with its window closed is not followed.
+
+**Two commands SPEC's table does not have.** `plugin.setState` is how a window change gets into the log; without it such a change would be outside undo. `plugin.openWindow` is in SPEC's list of what the AI may do ("open its window"), named here. With `transport.setListening` (section 16) that is for the owner to say yes to.
+
+What was checked, on Windows 11:
+
+| What | How | Result |
+| --- | --- | --- |
+| A scan with a good plugin, one that dies and one that hangs | Three copies of the test plugin in one folder, 2 seconds allowed | 3 opened, 1 found, 2 on the blocklist with "stopped without a result" and "did not answer within 2 seconds"; the scan finishes; the engine's thread went on meanwhile and was told of the progress |
+| The blocklist | The same scan again; one blocked file changed; `retry` | 1 opened and 2 skipped, in under 2 seconds; the changed one opened again and blocked again; all 3 opened |
+| Kept between runs | A new engine with the same settings file; over the WebSocket a second run of the program | the plugin is listed and loads without a scan; a file that is gone is forgotten |
+| Cancelled | A scan stopped while it looked at the one that hangs | over within 5 seconds as `cancelled`; the good one kept; nothing blocked |
+| Heard | A tone through the plugin, rendered | half the level, to 1e-6; switched off, the full level, without building anew |
+| Settings | A parameter moved as a hand would, window open | told once, with a file whose name and size fit; taken into the project it changes nothing in the engine; undo and redo set the plugin where it stands, and are not taken for a hand; built anew and in another engine it has them; a render, which makes its own plugin, has them |
+| Not there | A project naming a plugin nobody scanned | the rest sounds to 1e-6, the warning names it, its window is refused with the reason; found by name and maker after a scan |
+| Late | A copy of the plugin that is 480 samples late and says so, beside a track without it | in step to 1e-6, switched on and off |
+| By command | Scan, list, insert, window, a hand, undo, redo, cancel, over the RPC layer and over the WebSocket | as above; the hand's change is `plugin.setState` from `user` in the log |
+
+What this leaves:
+
+- **Nobody has looked at a plugin's window.** The tests read that it is open, its size and its title.
+- **In this step only the test plugin was loaded.** CHOW Tape Model, which the owner chose for trying a real one and which M2 loaded (decision 3), comes back in step E8, where its parameters get a profile. The usual plugin folders of this computer have not been scanned: the tests always name their own folder.
+- **A scan opens every file that is not blocked, each time.** Skipping the ones that were found well and have not changed would make a second scan of many plugins quick. Not done.
+- **A plugin that crashes while it plays takes the engine with it.** That is step E9.
+- **A change in a plugin's window that the plugin does not announce** (a few plugins say nothing when a preset is chosen) is seen when the window closes, not before.
+- **M2's probes are still there.** `plugins.scan` and `probe.plugin.*`, which are not in the protocol, scan a path they are given and put one plugin on the probe's one track. They are what M2's tests and its agent run use, and only a client that holds the engine's token reaches them. They go when the agent gets its tools from the protocol (M5); until then the rule about who says where to look holds for the protocol's `plugin.scan` only.
+- **State files are never removed.** Every change by hand leaves one, so that undo finds it. A way to clear out the ones no checkpoint or log line needs is not there yet.
+
+## 19. What is not done, and what needs a person
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
 - **Nobody has listened to a change while the song plays.** The numbers say no gap and no click (section 16). Whether twenty commands in a row sound like a hand on the desk is for the owner's ears.

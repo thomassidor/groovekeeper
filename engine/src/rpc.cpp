@@ -40,7 +40,7 @@ namespace
 
     bool isEngineCommand (const std::string& name)
     {
-        return name.rfind ("transport.", 0) == 0 || name.rfind ("render.", 0) == 0 || name.rfind ("job.", 0) == 0;
+        return name.rfind ("transport.", 0) == 0 || name.rfind ("render.", 0) == 0 || name.rfind ("job.", 0) == 0 || name == "plugin.scan" || name == "plugin.openWindow";
     }
 
     ProjectOptions optionsWith (Host& host)
@@ -55,6 +55,7 @@ namespace
 
             return AudioFileInfo { info.sampleRate, info.lengthSeconds, info.channels };
         };
+        options.scannedPlugins = [&host] { return host.pluginLibrary(); };
         return options;
     }
 
@@ -242,6 +243,33 @@ Rpc::Rpc (Host& h, std::filesystem::path scannerProgram)
     : host (h), scanner (std::move (scannerProgram)), project (schemas, optionsWith (h))
 {
     host.onStoppedAtEnd ([this] { event ("transport.changed", { { "transport", transportNow() } }); });
+    host.onPluginState ([this] (const std::string& pluginId, const std::string& file, long long bytes) { pluginStateSaved (pluginId, file, bytes); });
+}
+
+// What was changed in a third-party plugin's own window gets into the project as a command of the user: into its
+// log and its undo, like everything else. The engine has written the settings into the project folder already.
+void Rpc::pluginStateSaved (const std::string& pluginId, const std::string& file, long long bytes)
+{
+    if (! project.isOpen())
+        return;
+
+    try
+    {
+        const auto outcome = project.execute ("plugin.setState", { { "meta", { { "source", "user" }, { "reason", "Changed in the plugin's own window." } } }, { "pluginId", pluginId },
+                                                                   { "state", { { "file", file }, { "bytes", bytes } } } });
+
+        if (outcome.changed)
+        {
+            projectChanged();
+            event ("project.changed", { { "fromRevision", outcome.fromRevision }, { "revision", outcome.revision }, { "patch", outcome.patch } });
+        }
+    }
+    catch (const CommandError& refusal)
+    {
+        // A plugin that was taken off its track a moment ago has nothing to save
+        if (refusal.code != "NOT_FOUND")
+            warnings.push_back ("What was changed in a plugin's window could not be saved to the project: " + refusal.message);
+    }
 }
 
 //==============================================================================
@@ -355,6 +383,8 @@ void Rpc::show (Show way)
     if (shown || ! project.isOpen())
         return;
 
+    // What a hand changed in a plugin's window a moment ago goes into the project first
+    host.savePluginStates();
     const auto before = host.transport();
     warnings.clear();
     Shown how;
@@ -428,13 +458,123 @@ json Rpc::engineCommand (const std::string& command, const json& params)
         if (command == "job.cancel" && id == runningJob)
             host.cancelRender();   // tells the job through its callback
 
+        if (command == "job.cancel" && id == scanJob)
+            host.cancelScan();     // it ends when the plugin it is looking at has been let go
+
         return { { "job", *job (id) } };
+    }
+
+    if (command == "plugin.scan")
+    {
+        if (! scanJob.empty())
+            refuse ("BUSY", "A scan for plugins is running. Wait for it, or cancel it.", { { "jobId", scanJob } });
+
+        // A scan runs what it finds. Where it looks is not for an agent to say.
+        if (params.contains ("folders") && params["meta"]["source"] != "user")
+            refuse ("UNSUPPORTED", "Where plugins are looked for is the user's to say. Without `folders` the system's usual VST3 folders are searched.", { { "at", "/folders" } });
+
+        ScanRequest request;
+        request.scanner = scanner;
+        request.retry = params.value ("retry", false);
+        request.timeoutSeconds = params.value ("timeoutSeconds", 30.0);
+
+        if (params.contains ("folders"))
+            for (std::size_t i = 0; i < params["folders"].size(); ++i)
+            {
+                const auto place = pathOf (params["folders"][i].get<std::string>());
+                const auto at = "/folders/" + std::to_string (i);
+                std::error_code problem;
+
+                if (! place.is_absolute())
+                    refuse ("INVALID", "A place to look for plugins is given as a full path.", { { "at", at } });
+
+                if (! std::filesystem::exists (place, problem))
+                    refuse ("NOT_FOUND", textOf (place) + " is not there.", { { "at", at } });
+
+                request.places.push_back (place);
+            }
+
+        const auto id = newJobId();
+        const auto started = host.startScan (request, [this, id] (const ScanState& state)
+        {
+            const bool over = state.stage != ScanState::Stage::running;
+
+            if (over)
+                scanJob.clear();
+
+            auto* j = job (id);
+
+            if (j == nullptr)
+                return;
+
+            (*j)["progress"] = state.progress;
+            (*j)["scan"] = { { "looked", state.looked }, { "found", state.found }, { "blocked", state.blocked }, { "skipped", state.skipped } };
+
+            if (over)
+            {
+                (*j)["stage"] = state.stage == ScanState::Stage::done ? "done" : state.stage == ScanState::Stage::cancelled ? "cancelled" : "failed";
+
+                if (state.stage == ScanState::Stage::failed)
+                    (*j)["error"] = state.error;
+
+                if (! state.warning.empty())
+                    (*j)["warnings"].push_back (state.warning);
+            }
+
+            event ("job.progress", { { "job", *j } });
+
+            // A plugin the open project waited for may be there now: the song is built anew with it
+            if (over && state.found > 0 && project.isOpen() && host.pluginsNotLoaded() > 0)
+            {
+                shown = false;
+                show (Show::afresh);
+                event ("transport.changed", { { "transport", transportNow() } });
+            }
+        });
+
+        if (! started.ok)
+            refuse ("UNSUPPORTED", started.error);
+
+        scanJob = id;
+        jobs.push_back ({ { "id", id }, { "kind", "scan" }, { "stage", "running" }, { "progress", 0.0 },
+                          { "revision", project.isOpen() ? project.state()["revision"].get<long long>() : 0 }, { "warnings", json::array() },
+                          { "scan", { { "looked", 0 }, { "found", 0 }, { "blocked", 0 }, { "skipped", 0 } } } });
+
+        while (jobs.size() > 20)
+            jobs.pop_front();
+
+        return { { "job", jobs.back() } };
     }
 
     if (! project.isOpen())
         refuse ("NO_PROJECT", "No project is open.");
 
     show();
+
+    if (command == "plugin.openWindow")
+    {
+        const auto id = params["pluginId"].get<std::string>();
+        const json* found = nullptr;
+
+        for (const auto& track : project.state()["tracks"])
+            for (const auto& plugin : track["plugins"])
+                if (plugin["id"] == id)
+                    found = &plugin;
+
+        if (found == nullptr)
+            refuse ("NOT_FOUND", "There is no effect " + id + ".", { { "at", "/pluginId" } });
+
+        if ((*found)["type"] != "vst3")
+            refuse ("INVALID", "Only a third-party plugin has a window of its own. This is a bundled effect: its values are set with plugin.setParameters.", { { "at", "/pluginId" } });
+
+        PluginWindow window;
+
+        if (const auto done = host.showPluginWindow (id, params.value ("open", true), window); ! done.ok)
+            refuse ("UNSUPPORTED", done.error, { { "at", "/pluginId" } });
+
+        return { { "window", { { "open", window.showing }, { "title", window.title }, { "width", window.width }, { "height", window.height } } } };
+    }
+
     const Timeline timeline (project.state());
     const auto secondsOf = [&] (const json& position) { return timeline.secondsAt (timeline.beatsOf (position)); };
 
@@ -672,6 +812,9 @@ std::string Rpc::handle (const std::string& message)
 
     if (schemas.hasCommand (method))
     {
+        // What a hand changed in a plugin's window comes before what is asked for now
+        host.savePluginStates();
+
         try
         {
             if (isEngineCommand (method))
