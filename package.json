@@ -21,9 +21,10 @@
     "check:brand": "node scripts/check-brand.mjs",
     "check:identity": "node scripts/check-identity.mjs",
     "test": "vitest run --passWithNoTests",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p apps/desktop/src/window",
     "check:licences": "node scripts/check-licences.mjs",
-    "check:protocol": "node scripts/check-protocol.mjs"
+    "check:protocol": "node scripts/check-protocol.mjs",
+    "build:app": "npm run build --workspace apps/desktop"
   },
   "workspaces": [
     "packages/*",

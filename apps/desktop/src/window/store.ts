@@ -1,0 +1,99 @@
+// What the window knows: the engine's state, a read-only copy of the project that follows the engine's events, and
+// where playback stands. One small store of our own; components read it with useStore (use-store.ts).
+//
+// Answers and events reach the window by different roads, and not always in the order the engine sent them. So
+// nothing here trusts the order: the project goes by its revision, and playback is read again when an event came
+// while an answer was on its way.
+import type { Project, Transport } from '../../../../packages/protocol/src/generated.ts';
+import { ProjectMirror, type ProjectSource } from '../../../../packages/protocol/src/mirror.ts';
+import type { Bridge, EngineEvent, EngineState, Meter } from './bridge.ts';
+
+export interface View {
+  engine: EngineState | null;
+  project: Project | null;
+  transport: Transport | null;
+  /** The last meter frame while something plays: where playback is, and how loud. */
+  meter: Meter | null;
+}
+
+export interface Store {
+  get(): View;
+  subscribe(listener: () => void): () => void;
+}
+
+/** Starts following the engine through the bridge. */
+export function follow(bridge: Bridge): Store {
+  let view: View = { engine: null, project: null, transport: null, meter: null };
+  const listeners = new Set<() => void>();
+  const eventListeners: Array<(event: EngineEvent) => void> = [];
+
+  const set = (change: Partial<View>): void => {
+    view = { ...view, ...change };
+    for (const listener of listeners) listener();
+  };
+
+  // The mirror asks for the whole state through the bridge, and is told of events as the bridge brings them
+  const source: ProjectSource = {
+    async command(name, params) {
+      const answer = await bridge.command(name, { detail: params.detail });
+      if (!answer.ok) throw new Error(answer.refusal.message);
+      return answer.value;
+    },
+    onEvent: (listener) => void eventListeners.push(listener),
+  };
+
+  let mirror: ProjectMirror | null = null;
+  let enginePid: number | null = null;
+
+  // Where playback stands has no revision to go by. An answer that an event overtook may be older than what the
+  // event said, so it is thrown away and asked for again.
+  let transportNews = 0;
+  const readTransport = async (): Promise<void> => {
+    for (;;) {
+      const seen = transportNews;
+      const answer = await bridge.command('transport.get');
+      if (seen !== transportNews) continue;
+      set({ transport: answer.ok ? answer.value : null });
+      return;
+    }
+  };
+
+  // A new engine is another process, with the project opened anew: everything is fetched from it. While the engine
+  // is away, the window keeps showing what it had.
+  const engineChanged = async (engine: EngineState): Promise<void> => {
+    set({ engine });
+    if (engine.phase !== 'ready' || engine.pid === enginePid) return;
+    enginePid = engine.pid;
+    set({ meter: null });
+
+    if (mirror) {
+      await mirror.refresh();
+    } else {
+      mirror = await ProjectMirror.follow(source);
+      mirror.onChange((project) => set({ project }));
+      set({ project: mirror.project });
+    }
+    await readTransport();
+  };
+
+  bridge.onEngineState((engine) => void engineChanged(engine));
+  bridge.onEvent((event) => {
+    for (const listener of eventListeners) listener(event);
+    if (event.name === 'transport.changed') {
+      transportNews++;
+      set({ transport: event.params.transport, ...(event.params.transport.playing ? {} : { meter: null }) });
+    }
+    // What can be played follows the project
+    if (event.name === 'project.opened' || event.name === 'project.changed') void readTransport();
+  });
+  bridge.onMeter((meter) => set({ meter }));
+  void bridge.engineState().then(engineChanged);
+
+  return {
+    get: () => view,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}
