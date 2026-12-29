@@ -4,6 +4,7 @@
 #include "de_esser.h"
 #include "eq.h"
 #include "gate.h"
+#include "limiter.h"
 #include "saturation.h"
 #include "stereo_width.h"
 
@@ -99,6 +100,9 @@ std::unique_ptr<Effect> makeEffect (const std::string& type)
 
     if (type == "saturation")
         return std::make_unique<Saturation>();
+
+    if (type == "limiter")
+        return std::make_unique<Limiter>();
 
     return nullptr;
 }

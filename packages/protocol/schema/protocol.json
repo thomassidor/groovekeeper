@@ -2023,6 +2023,40 @@
             "default": 100
           }
         ]
+      },
+      {
+        "type": "limiter",
+        "name": "Limiter",
+        "summary": "Holds the sound under a ceiling, counted between the samples too (true peak). It looks 5 ms ahead and turns down before a peak comes, so nothing is cut off. The gain comes before it: more gain means more limiting. One gain for left and right. Sound under the ceiling passes as it is.",
+        "parameters": [
+          {
+            "id": "gainDb",
+            "name": "Gain",
+            "kind": "number",
+            "unit": "dB",
+            "min": -12,
+            "max": 24,
+            "default": 0
+          },
+          {
+            "id": "ceilingDb",
+            "name": "Ceiling",
+            "kind": "number",
+            "unit": "dB",
+            "min": -12,
+            "max": 0,
+            "default": -1
+          },
+          {
+            "id": "releaseMs",
+            "name": "Release",
+            "kind": "number",
+            "unit": "ms",
+            "min": 10,
+            "max": 1000,
+            "default": 100
+          }
+        ]
       }
     ]
   },

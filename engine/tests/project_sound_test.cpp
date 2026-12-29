@@ -997,6 +997,61 @@ TEST_CASE ("an effect that is late is made up for: what it does is heard at the 
     }
 }
 
+TEST_CASE ("the limiter in a project sounds as it does by hand, and is in its place")
+{
+    Song song;
+    const auto sound = sumOf (tone (220, 1.0, 0.6), late (3000, 0.5, 1.0, 0.5));
+    const auto both = sumOf (sound, sound);   // two tracks of it: well over full scale
+    song.clip (song.track ("One"), song.asset ("one", sound));
+    song.clip (song.track ("Two"), song.asset ("two", sound));
+
+    // What a limiter is late by at this sample rate: its 5 ms of looking ahead and 37 samples
+    auto asked = gk::makeEffect ("limiter");
+    asked->prepare (sound.sampleRate, 2);
+    const auto lateBy = static_cast<std::size_t> (asked->latencyFrames());
+    REQUIRE (lateBy == 277);
+
+    const auto inPlace = [&] (const std::string& type, const gk::AudioData& in, const json& set, std::size_t late)
+    {
+        auto padded = in;
+        padded.samples.resize (padded.samples.size() + late * 2, 0.0f);
+        auto out = byHand (type, padded, padded, set);
+        out.samples.erase (out.samples.begin(), out.samples.begin() + static_cast<std::ptrdiff_t> (late * 2));
+        return out;
+    };
+
+    SECTION ("on the master it holds what the tracks add up to")
+    {
+        song.run ("plugin.insert", { { "trackId", song.master() }, { "type", "limiter" } });
+        const auto expected = inPlace ("limiter", both, json::object(), lateBy);
+        const auto got = song.render();
+        CHECK (song.lastProblems.empty());
+        CHECK (worst (got, { { &expected } }) < exact);
+
+        float highest = 0;
+
+        for (const auto sample : got.samples)
+            highest = std::max (highest, std::abs (sample));
+
+        CHECK (highest <= std::pow (10.0f, -1.0f / 20.0f) * 1.000001f);
+    }
+
+    SECTION ("after a saturation: two effects that are late by different amounts")
+    {
+        const json drive = { { "driveDb", 12 } }, limit = { { "gainDb", 6 }, { "ceilingDb", -3 } };
+        song.run ("plugin.insert", { { "trackId", song.master() }, { "type", "saturation" }, { "parameters", drive } });
+        song.run ("plugin.insert", { { "trackId", song.master() }, { "type", "limiter" }, { "parameters", limit } });
+        // By hand, one after the other without a cut in between: the limiter also hears what the saturation still
+        // gives after the file's end
+        auto padded = both;
+        padded.samples.resize (padded.samples.size() + (76 + lateBy) * 2, 0.0f);
+        const auto bent = byHand ("saturation", padded, padded, drive);
+        auto expected = byHand ("limiter", bent, bent, limit);
+        expected.samples.erase (expected.samples.begin(), expected.samples.begin() + static_cast<std::ptrdiff_t> ((76 + lateBy) * 2));
+        CHECK (worst (song.render(), { { &expected } }) < exact);
+    }
+}
+
 TEST_CASE ("a file at another sample rate plays at the right speed and place")
 {
     Song song;
