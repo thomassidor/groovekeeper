@@ -2,6 +2,7 @@
 // The styles are in ../components.css and the values in ../tokens.css; a page loads both.
 export * from './components.tsx';
 export * from './window.tsx';
+export * from './graphs.tsx';
 export * from './timeline/scene.ts';
 export { paintFrom, paintTimeline, type Brush, type TimelinePaint } from './timeline/paint.ts';
 export { TimelineCanvas, painting, type TimelineCanvasProps } from './timeline/Timeline.tsx';

@@ -32,6 +32,10 @@ export interface Scene {
 }
 
 export function topBar(layout: Layout, scene: Scene): string;
+export function eqGraph(w: number, h: number, options?: { mode?: 'now' | 'done' | 'plain'; cut?: boolean; hp?: number }): string;
+export function spectrumGraph(w: number, h: number, options?: { mode?: 'now' | 'done'; band?: string; both?: boolean; seed?: number }): string;
+/** The panel under the timeline: what is picked, as cards. */
+export function detail(layout: Layout, scene: Scene): string;
 /** The timeline's panel: the track names on the left, the lanes with the drawn timeline on the right. */
 export function trackArea(layout: Layout, scene: Scene): string;
 export const scenes: Record<'idle' | 'working' | 'waiting' | 'ab' | 'crash' | 'limit', (layout: Layout) => Scene>;

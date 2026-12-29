@@ -2,9 +2,9 @@
 // of its drawing in docs/identity.html (scripts/identity/main.mjs) and takes its looks from the same styles; the
 // tests hold them against each other. They show what they are given and say what was pressed: where it comes from
 // and what a press does is the app's business (apps/desktop/src/window).
-import type { ReactNode } from 'react';
-import { Button, Lab, Meter, Num, Stages, Switch, type Stage } from './components.tsx';
-import { mark } from './icons.ts';
+import type { ReactNode, Ref } from 'react';
+import { Button, Lab, Meter, Num, Sign, Stages, Switch, type Stage } from './components.tsx';
+import { mark, stateWords } from './icons.ts';
 
 /** The mark, as the top bar has it: one colour. Its late square lights up only while the AI works. */
 export function Mark({ working = false }: { working?: boolean }) {
@@ -118,5 +118,47 @@ export function TrackArea({ followAi, onFollowAi, headers, scrollY = 0, children
       </div>
       <div className="w-tl-lanes">{children}</div>
     </section>
+  );
+}
+
+// ---------------------------------------------------------------- the detail panel
+
+/** The panel under the timeline: what is picked, in a line of words and a row of cards. */
+export function Detail({ label = 'Selected track', head, bodyRef, children }: { label?: string; head: ReactNode; bodyRef?: Ref<HTMLDivElement>; children?: ReactNode }) {
+  return (
+    <section className="w-detail" aria-label={label}>
+      <div className="dt-head">{head}</div>
+      <div className="dt-body" ref={bodyRef}>
+        {children}
+      </div>
+    </section>
+  );
+}
+
+/** The first words of the detail panel: the name of what is picked, and what kind of thing it is. */
+export function DetailTitle({ name, kind }: { name: string; kind: string }) {
+  return (
+    <>
+      <span className="dt-title">{name}</span>
+      <Lab>{kind}</Lab>
+    </>
+  );
+}
+
+/** At the right of the detail's first line: what the AI is doing to what is picked, or did. */
+export function DetailState({ state, children }: { state: 'now' | 'changed' | 'failed'; children?: string }) {
+  if (state === 'now') {
+    return (
+      <span className="dt-now">
+        <Sign state="now" />
+        {stateWords.now}
+      </span>
+    );
+  }
+  return (
+    <span className={state === 'failed' ? 'dt-state is-failed' : 'dt-state'}>
+      <Sign state={state} />
+      {children}
+    </span>
   );
 }

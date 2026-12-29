@@ -151,8 +151,23 @@ export function Timeline({ children }: { children?: ReactNode }) {
     seek(beatAtX({ pxPerBeat, scrollX }, event.clientX - event.currentTarget.getBoundingClientRect().left));
   };
 
-  // With the timeline in focus: the arrows move playback a bar, Home and End to the song's ends; + and − zoom
-  // about the playhead, 0 shows the whole song
+  // The track above or below the picked one, brought into the picture if it is outside it. With none picked: the
+  // first going down, the last going up.
+  const pickBy = (step: number): void => {
+    const tracks = project?.tracks ?? [];
+    if (tracks.length === 0) return;
+    const at = tracks.findIndex((track) => track.id === selected);
+    const next = at < 0 ? (step > 0 ? 0 : tracks.length - 1) : Math.max(0, Math.min(tracks.length - 1, at + step));
+    store.select(tracks[next]!.id);
+    const { frame: f, limits: l, scrollY: y } = now.current;
+    const top = next * f.rowHeight;
+    const shown = f.height - f.rulerHeight;
+    if (top < y) setLooking((before) => ({ ...before, scrollY: top }));
+    else if (top + f.rowHeight > y + shown) setLooking((before) => ({ ...before, scrollY: Math.min(l.y, top + f.rowHeight - shown) }));
+  };
+
+  // With the timeline in focus: Left and Right move playback a bar, Home and End to the song's ends; Up and Down
+  // pick the track above or below, Escape none; + and − zoom about the playhead, 0 shows the whole song
   const onKeyDown = (event: KeyboardEvent<HTMLCanvasElement>): void => {
     if (!song || event.ctrlKey || event.metaKey || event.altKey) return;
     const bars = playheadBeat / song.beatsPerBar;
@@ -162,6 +177,9 @@ export function Timeline({ children }: { children?: ReactNode }) {
       ArrowLeft: () => can && seek((Math.ceil(bars - 1e-6) - 1) * song.beatsPerBar),
       Home: () => can && seek(0),
       End: () => can && seek(song.endBeats),
+      ArrowDown: () => pickBy(1),
+      ArrowUp: () => pickBy(-1),
+      Escape: () => store.select(null),
       '+': () => zoomBy(1.25, about),
       '=': () => zoomBy(1.25, about),
       '-': () => zoomBy(0.8, about),

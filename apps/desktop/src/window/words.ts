@@ -67,3 +67,19 @@ export function barBeat(beats: number, signature: TimeSignature): string {
 export function count(amount: number, one: string, many = `${one}s`): string {
   return `${amount} ${amount === 1 ? one : many}`;
 }
+
+/** A number as short as it is: "30", "2.5". */
+export function plain(value: number, decimals = 1): string {
+  return Number.isInteger(value) ? String(value).replace('-', minus) : number(value, decimals);
+}
+
+/** A frequency: "80 Hz", "3.1 kHz". */
+export function frequency(hz: number): string {
+  return hz < 1000 ? `${plain(Math.round(hz * 10) / 10)} Hz` : `${number(hz / 1000)} kHz`;
+}
+
+/** Where a track sits from left to right, from -1 to 1: "centre", "25 L", "100 R". */
+export function pan(value: number): string {
+  const part = Math.round(Math.abs(value) * 100);
+  return part === 0 ? 'centre' : `${part} ${value < 0 ? 'L' : 'R'}`;
+}

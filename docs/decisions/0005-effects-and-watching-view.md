@@ -693,7 +693,7 @@ Step W4. The lanes are now the drawn timeline, painted from the project the engi
 | Keys, with the timeline in focus | Left and Right: a bar back or on. Home, End: the song's ends. `+`, `−`: in and out about the playhead; `0`: the whole song. Space plays, as everywhere. |
 | S, M on a track | `transport.setListening`: for listening only, never in the project. |
 | The switch on a track | `track.setLocked`: "leave as is". |
-| A track's name | Picks the track (only the window knows it); the detail panel will show it (W5). |
+| A track's name | Picks the track (only the window knows it); the detail panel shows it (section 25). |
 
 While it plays, the playhead goes on between the engine's 20 frames a second, by at most a tenth of a second, and a playhead that leaves the picture takes the picture along, unless the wheel was used in the last 2.5 seconds.
 
@@ -701,13 +701,56 @@ While it plays, the playhead goes on between the engine's 20 frames a second, by
 
 - **"Follow AI" is "not now"** until there is an AI to follow (M6); its brackets and "measuring" are painted by the painter and shown in the gallery, but the app never asks for them yet.
 - **The master's S can't be pressed**: the engine refuses a solo of the master, which is everything. It is still drawn as the design has it. **Yours to say** whether it should go from the drawing or be shown as "not now".
-- **A mute that is part of the mix** (`track.setMute`) is not the M button and shows nowhere in the timeline yet; the track's detail (W5) will say it.
+- **A mute that is part of the mix** (`track.setMute`) is not the M button and shows nowhere in the timeline; the track's detail says it (section 25).
 - **The meters on the track names** of the large window need a level for each track, which the engine's meter frame does not carry. They are left out until it does (M5, with the other measurements).
 - **The time signature** is not written in the ruler after all: the drawing has no place for it. The bars follow it.
-- **Not done:** a loop by a click on a section (still yours to say, section 23), and the keys for the tracks (picking a track by keyboard comes with the detail panel).
+- **Not done:** a loop by a click on a section (still yours to say, section 23). Picking a track by the keys came with the detail panel (section 25).
 - **Kept pictures** of each gallery group are now taken with the group alone on the page: a group that ends between two pixels moved every later one by a part of a pixel. All 17 were written anew; `apps/desktop/screenshots/win32/` has `timeline.png` and `timeline-near.png` beside the window's.
 
-## 25. What is not done, and what needs a person
+## 25. The track detail
+
+The panel under the timeline shows the picked track: a card for each of its effects in the order the sound passes through them, and one for the track's levels. Everything in it is read: the AI sets the values, the user reads them. Step W5 of the plan.
+
+**The graphs are components now**, and with them every cell of the drawn gallery is a React component: `EqGraph` and `SpectrumGraph` (`packages/design/src/graphs.tsx`) give the markup of their drawings and are held against them, as is the detail panel of five drawn scenes at both sizes. They show numbers they are given. The spectrum has nothing to show in the app until the measurements of M5 (plan, choice 8).
+
+**The EQ's curve is worked out in the window**, from the EQ's values and the project's sample rate, with the same filters the engine's EQ is made of (`apps/desktop/src/window/detail/eq.ts`). No command hands the curve out, and none is added for it. That the two are one curve is held by a table, `engine/tests/eq_curves.json`: twelve settings at 25 frequencies each, written from the window's working out and read by the engine's tests, which hold the engine's curve against it to a millionth of a dB. The engine's tests already hold its curve against the sound. So the picture is the curve of what is heard.
+
+**What a card says:**
+
+| | |
+| --- | --- |
+| EQ | The curve, and a row for each thing that does something: the high-pass, each band that is on with a gain, the low-pass, the output gain. A band that is off, or on without gain, changes nothing and is not said. With one row it is the drawn card, the row under the curve; with more, the rows stand beside it. |
+| Every other bundled effect | A row for each value, with its unit, named as the protocol names it. Values behind a switch of their own are one row: "Mono below: off", or "150 Hz". A delay says its note or its time, whichever it goes by. |
+| A value a lane moves | From where to where: "−4.0 to −1.5 dB". |
+| A third-party plugin | Who made it, and what the plugin itself shows for the parameters of its profile that matter (`plugin.getParameters`, asked again after each change to the project). A button opens its own window. |
+| Bypassed | The mark, and no values. |
+| Not installed | A plugin the engine has not found on this computer (`plugin.list`): the mark, and that its settings are kept. |
+| Stopped working | A plugin that stopped the engine and is still switched off: the mark, and "Try it again", which switches it on (`plugin.bypass`, as the user). |
+| Levels | Volume, pan, each send; a mute in the mix when it is on. For the master: the level of the mix while it plays. |
+
+**Where this goes beyond the drawings**, with the design's own parts and tokens:
+
+- **More values than a card is high stand in columns** (six to a column). The drawn cards have at most five rows; a compressor has eight values.
+- **More cards than the panel is wide: the row scrolls**, by the wheel or a thin scrollbar in the design's line colour, and no card gets narrower than what it says. A vocal with an EQ and two more effects is already wider than the small window.
+- **With no track picked** the panel says so with the design's empty state.
+
+**Yours to say** whether these three are as you want them.
+
+**Up, Down and Escape** in the timeline pick the track above or below, or none, and bring the picked one into the picture: a track can now be picked without a mouse.
+
+**What the cards do not say:**
+
+- **"Bypassed by you at 14:40. The AI leaves a bypassed device alone."** The drawing says who and when, and that the AI leaves it alone. The engine has no such rule: an agent may switch a bundled effect on again. The card says only "Bypassed. Its settings are kept." **Yours to say** whether the rule should be made (it would be a change to the command layer).
+- **A track's own level** ("Peak now" and the meter) and **how far a compressor or the limiter turns down** ("Reducing"): the engine measures the mix and nothing else yet. They come with the measurements of M5.
+- **"Clip gain", takes and "Changed in Mix · 2 edits"** of the drawn scenes belong to the AI's stages (M6) and to the activity list (W6).
+- **The window can't switch an effect off**, or on again but for one that stopped the engine: the design has no control for it, and the spec asks before any control for editing by hand is added.
+- **An automated band of the EQ** is drawn where its values stand in the project, not where the lane has it at the playhead.
+
+**Found on the way:** the gallery took the curves of its two new cells from the drawing script, which reads files, and the app's page then loaded nothing at all. The app's tests said so at once. The curves of the pictures are now in a module of their own (`scripts/identity/curves.mjs`).
+
+**The app's tests keep what is the app's in a folder of their own** from here on (`--user-data-dir`): the engine's list of plugins there is the test's and not the person's. Until now a test started the app on the person's own folder, where the engine made its file of marks and would have read the person's list of plugins.
+
+## 26. What is not done, and what needs a person
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
 - **Nobody has listened to a change while the song plays.** The numbers say no gap and no click (section 16). Whether twenty commands in a row sound like a hand on the desk is for the owner's ears.
@@ -718,6 +761,6 @@ While it plays, the playhead goes on between the engine's 20 frames a second, by
 - **Nobody has listened to the saturation or the limiter either.** What the limiter does to low notes is a thing to listen for: under about 100 Hz its 5 ms can't hold one gain across a whole wave, and a short release then bends the wave.
 - **Nobody has listened to the reverb or the delay.** A reverb is judged by ear more than any other effect here: the numbers say how long it rings, not whether one wants to hear it.
 - **The delay learns the tempo map when the song is built.** A change of tempo builds the song anew (section 16), so it always has the right one.
-- **The limiter shows nothing yet.** How far it turns down is not sent to the window; that comes with the meters of M5 and the track detail (W5).
+- **The limiter shows nothing yet.** How far it turns down is not sent to the window; that comes with the meters of M5.
 - **Nobody has listened to automation.** The numbers say each value is on its sample. Whether a fade sounds like a fade is quickly heard.
 - **A late effect and what the user hears while playing.** In a render, Tracktion makes up for an effect's lateness, and the tests show it to the sample. While playing it does the same in its graph, but nothing here has measured that against the playhead on screen.

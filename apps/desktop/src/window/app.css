@@ -82,6 +82,37 @@ ol {
   outline-offset: calc(-1 * var(--gk-border-thick));
 }
 
+/* The detail panel. A track can have more devices than the panel is wide: the row of cards scrolls then, and no
+   card gets narrower than what it says. */
+.w-detail .dt-body {
+  overflow: auto hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--gk-color-line-outline) transparent;
+}
+
+.w-detail .dt-body > .c-card {
+  min-width: min-content;
+}
+
+.w-detail .c-card > p {
+  min-width: var(--head);
+}
+
+/* An effect with more values than a card is high: they stand in columns beside each other */
+.dv-rows {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(6, auto);
+  align-content: start;
+  gap: var(--gk-space-2) var(--gk-space-6);
+}
+
+/* The EQ with more than one thing switched on: its curve, and beside it what the curve is made of */
+.dv-beside {
+  display: flex;
+  gap: var(--gk-space-5);
+}
+
 /* Until the activity list is there: what the engine says, at the foot of the panel */
 .w-agent {
   justify-content: space-between;

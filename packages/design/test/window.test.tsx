@@ -1,10 +1,12 @@
 // The parts of the main window against their drawings: the scenes of docs/identity.html, each at both sizes.
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, test } from 'vitest';
-import { scenes, topBar, trackArea, type Scene } from '../../../scripts/identity/main.mjs';
+import type { ReactNode } from 'react';
+import { eqDemo, spectrumDemo } from '../../../scripts/identity/curves.mjs';
+import { detail, scenes, topBar, trackArea, type Layout, type Scene } from '../../../scripts/identity/main.mjs';
 import { SONG, levelAt, tracks } from '../../../scripts/identity/song.mjs';
 import { layout } from '../../../scripts/identity/timeline.mjs';
-import { Button, Mark, TopBar, TrackArea, TrackHeader, type TopBarProps } from '../src/index.ts';
+import { Button, Card, Detail, DetailState, DetailTitle, EqGraph, KeyValue, Meter, Num, SpectrumGraph, StateBlock, TopBar, TrackArea, TrackHeader, Mark, type TopBarProps } from '../src/index.ts';
 import { lines } from './markup.ts';
 
 const minus = '\u2212';
@@ -118,5 +120,176 @@ describe('what the top bar adds to its drawing', () => {
   test('the level that clipped stays lit', () => {
     expect(renderToStaticMarkup(<TopBar {...idle} level={1} clipped />)).toContain('m-clip');
     expect(renderToStaticMarkup(<TopBar {...idle} level={1} />)).not.toContain('m-clip');
+  });
+});
+
+// The detail panel of each drawn scene with a track picked, put together from the components as the app does it.
+// (The scene "ab" has the comparison there, which comes with the activity list.)
+describe('the detail panel is its drawing', () => {
+  const G = (L: Layout) => (L.size === 'wide' ? { eqW: 330, spW: 310, h: 150 } : { eqW: 266, spW: 234, h: 104 });
+  const cut = { now: 'EQ curve: a 3 dB cut at 3.1 kHz is being made; the dashed line is the curve before.', done: 'EQ curve: a 3 dB cut at 3.1 kHz; the dashed line is the curve before.' };
+  const vocalBand = { colour: '11', fromHz: 2000, toHz: 4000 };
+  const banded = 'Spectrum before (dashed) and after, with the lead vocal\u2019s band from 2 to 4 kHz marked.';
+
+  const levels = (L: Layout, level: number, peak = `${minus}11.8 dB`): ReactNode => (
+    <Card title="Levels">
+      <KeyValue name="Volume" value={`${minus}6.5 dB`} />
+      <KeyValue name="Pan" value="centre" />
+      <KeyValue name="To Reverb" value={`${minus}18.0 dB`} />
+      <KeyValue name="Peak now" value={peak} />
+      <Meter value={level} width={L.size === 'wide' ? 180 : 118} target={0.86} />
+    </Card>
+  );
+  const busCompressor = (n: number): ReactNode => (
+    <Card n={n} title="Bus compressor">
+      <KeyValue name="Ratio" value="2 : 1" />
+      <KeyValue name="Threshold" value={`${minus}16.0 dB`} />
+      <KeyValue name="Attack" value="30 ms" />
+      <KeyValue name="Release" value="120 ms" />
+      <KeyValue name="Reducing" value="1.8 dB" />
+    </Card>
+  );
+  const overlap = (value: string): ReactNode => (
+    <div className="c-kv">
+      <span className="lab">
+        <i className="sw tk-11" />
+        Overlap with Lead vocal
+      </span>
+      <Num>{value}</Num>
+    </div>
+  );
+  const guitars = 'bus \u00b7 Guitar L, Guitar R';
+
+  const made: Record<Exclude<keyof typeof scenes, 'ab'>, (L: Layout) => ReactNode> = {
+    idle: (L) => (
+      <Detail head={<DetailTitle name="Lead vocal" kind={'audio \u00b7 4 takes, take 2 chosen'} />}>
+        <Card title="Clip gain" fixed>
+          <KeyValue name="Gain" value={`${minus}3.2 dB`} was="0.0" />
+          <KeyValue name="Highest peak" value={`${minus}11.6 dB`} />
+          <KeyValue name="Fades" value="14 added" />
+          <p>Set in Prepare.</p>
+        </Card>
+        <Card title="Devices">
+          <StateBlock kind="empty" title="No devices yet">
+            The mix stage adds EQ, compression and space where they are needed.
+          </StateBlock>
+        </Card>
+        {levels(L, 0, 'no signal')}
+        <Card title="Spectrum" note="whole song" wide>
+          <SpectrumGraph width={G(L).spW} height={G(L).h} levels={spectrumDemo().before} label="Spectrum." />
+        </Card>
+      </Detail>
+    ),
+    working: (L) => (
+      <Detail
+        head={
+          <>
+            <DetailTitle name="Guitars" kind={guitars} />
+            <DetailState state="now" />
+          </>
+        }
+      >
+        <Card n={1} title="EQ" note="band 4 of 8" state="now" fixed>
+          <EqGraph width={G(L).eqW} height={G(L).h} curve={eqDemo().after} before={eqDemo().before} now tag={{ hz: 3100, db: -3, text: '3.1 kHz' }} label={cut.now} />
+          <KeyValue name="Cut at 3.1 kHz" value={`${minus}3.0 dB`} was="0.0" />
+        </Card>
+        {busCompressor(2)}
+        {levels(L, 0.55)}
+        <Card title="Before and after" note="spectrum" wide>
+          <SpectrumGraph width={G(L).spW} height={G(L).h} levels={spectrumDemo().after} before={spectrumDemo().before} now band={vocalBand} label={banded} />
+          {overlap('0.62 before')}
+        </Card>
+      </Detail>
+    ),
+    waiting: (L) => (
+      <Detail
+        head={
+          <>
+            <DetailTitle name="Guitars" kind={guitars} />
+            <DetailState state="changed">{'Changed in Mix \u00b7 2 edits'}</DetailState>
+          </>
+        }
+      >
+        <Card n={1} title="EQ" note="band 4 of 8" fixed>
+          <EqGraph width={G(L).eqW} height={G(L).h} curve={eqDemo().after} before={eqDemo().before} label={cut.done} />
+          <KeyValue name="Cut at 3.1 kHz" value={`${minus}3.0 dB`} was="0.0" />
+        </Card>
+        {busCompressor(2)}
+        {levels(L, 0.52, `${minus}12.4 dB`)}
+        <Card title="Before and after" note="spectrum" wide>
+          <SpectrumGraph width={G(L).spW} height={G(L).h} levels={spectrumDemo().after} before={spectrumDemo().before} band={vocalBand} label={banded} />
+          {overlap('0.41')}
+        </Card>
+      </Detail>
+    ),
+    crash: (L) => (
+      <Detail
+        head={
+          <>
+            <DetailTitle name="Guitars" kind={guitars} />
+            <DetailState state="failed">A plugin stopped working</DetailState>
+          </>
+        }
+      >
+        <Card n={1} title="EQ" note="band 4 of 8" fixed>
+          <EqGraph width={G(L).eqW} height={G(L).h} curve={eqDemo({ cut: false }).after} label="EQ curve: a high-pass at 80 Hz." />
+          <KeyValue name="Cut at 3.1 kHz" value="not made" />
+        </Card>
+        <Card n={2} title="Tape Deck 2" maker={'VST3 \u00b7 Northfield Audio'} state="crashed">
+          <p>Bypassed since 14:31. Its settings are kept.</p>
+          <div className="c-card-btns">
+            <Button small icon="refresh-cw">
+              Try it again
+            </Button>
+            <Button small disabled>
+              Open its window
+            </Button>
+          </div>
+        </Card>
+        {busCompressor(3)}
+        {levels(L, 0, 'no signal')}
+      </Detail>
+    ),
+    limit: (L) => (
+      <Detail
+        head={
+          <>
+            <DetailTitle name="Drums" kind={'bus \u00b7 Kick, Snare, Overheads'} />
+            <DetailState state="changed">{'Changed in Mix \u00b7 1 edit'}</DetailState>
+          </>
+        }
+      >
+        <Card n={1} title="Bus compressor" fixed>
+          <KeyValue name="Ratio" value="2 : 1" />
+          <KeyValue name="Threshold" value={`${minus}14.0 dB`} />
+          <KeyValue name="Attack" value="30 ms" />
+          <KeyValue name="Release" value="auto" />
+          <KeyValue name="Reducing" value="2.1 dB" />
+        </Card>
+        <Card n={2} title="EQ" state="bypassed">
+          <p>Bypassed by you at 14:40. The AI leaves a bypassed device alone.</p>
+        </Card>
+        {levels(L, 0.64, `${minus}8.9 dB`)}
+        <Card title="Before and after" note="spectrum" wide>
+          <SpectrumGraph width={G(L).spW} height={G(L).h} levels={spectrumDemo(5).after} before={spectrumDemo(5).before} label="Spectrum before (dashed) and after." />
+        </Card>
+      </Detail>
+    ),
+  };
+
+  for (const size of ['compact', 'wide'] as const) {
+    test.each(Object.keys(made) as Array<keyof typeof made>)(`${size}: %s`, (name) => {
+      const L = layout(size);
+      expect(lines(renderToStaticMarkup(made[name](L)))).toEqual(lines(detail(L, scenes[name](L))));
+    });
+  }
+
+  test('a curve that goes beyond 12 dB is drawn at the edge, not outside the graph', () => {
+    const markup = renderToStaticMarkup(<EqGraph width={266} height={104} curve={eqDemo().after.map((_, i) => (i < 60 ? -40 : 30))} label="EQ curve." />);
+    const curve = /class="g-after" d="([^"]+)"/.exec(markup)![1]!;
+    const ys = [...curve.matchAll(/[ML][\d.]+ ([\d.-]+)/g)].map((found) => Number(found[1]));
+    expect(ys).toHaveLength(121);
+    expect(Math.min(...ys)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...ys)).toBeLessThanOrEqual(104);
   });
 });
