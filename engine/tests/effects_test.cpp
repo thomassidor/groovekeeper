@@ -4,6 +4,7 @@
 #include "effects/compressor.h"
 #include "effects/de_esser.h"
 #include "effects/gate.h"
+#include "effects/stereo_width.h"
 #include "effects/effect.h"
 #include "project_commands.h"
 
@@ -628,19 +629,24 @@ TEST_CASE ("every bundled effect: something that is no number, coming in, does n
 
         for (const float bad : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity() })
         {
+            // Two sides, so that an effect that works on what differs between them has work to do
             auto made = gk::makeEffect (type);
             made->set (gk::Parameters (table, settings));
-            made->prepare (48000, 1);
+            made->prepare (48000, 2);
 
-            auto first = noise (2048, 15);
+            auto first = noise (2048, 15), other = noise (2048, 17);
             first[700] = bad;
-            play (*made, first, 2048);
+            float* both[] = { first.data(), other.data() };
+            made->process (both, 2, 2048);
             CHECK (allFinite (first));
+            CHECK (allFinite (other));
 
             // A second of ordinary sound later, nothing of it is left: what comes out is numbers again
-            auto later = noise (48000, 16);
-            play (*made, later);
+            auto later = noise (48000, 16), laterOther = noise (48000, 18);
+            float* after[] = { later.data(), laterOther.data() };
+            made->process (after, 2, 48000);
             CHECK (allFinite (later));
+            CHECK (allFinite (laterOther));
         }
     }
 }
@@ -1320,4 +1326,119 @@ TEST_CASE ("the bus compressor's attack and release, both sides, make-up gain an
         const auto expected = 0.25 * std::pow (10.0, (busCurveDb (-6, -24, 4) + 6) / 20.0) + 0.75 * std::pow (10.0, -6 / 20.0);
         CHECK (peakDb (heard, heard.size() / 2) == Approx (20.0 * std::log10 (expected)).margin (0.05));
     }
+}
+
+//==============================================================================
+// Stereo width
+
+namespace
+{
+    struct Sides { std::vector<float> left, right; };
+
+    Sides playTwo (gk::Effect& e, Sides sound, int block = 512)
+    {
+        for (std::size_t at = 0; at < sound.left.size(); at += static_cast<std::size_t> (block))
+        {
+            float* both[] = { sound.left.data() + at, sound.right.data() + at };
+            e.process (both, 2, static_cast<int> (std::min<std::size_t> (static_cast<std::size_t> (block), sound.left.size() - at)));
+        }
+
+        return sound;
+    }
+
+    std::vector<float> middleOf (const Sides& s)
+    {
+        std::vector<float> all (s.left.size());
+
+        for (std::size_t i = 0; i < all.size(); ++i)
+            all[i] = (s.left[i] + s.right[i]) * 0.5f;
+
+        return all;
+    }
+
+    std::vector<float> sideOf (const Sides& s)
+    {
+        std::vector<float> all (s.left.size());
+
+        for (std::size_t i = 0; i < all.size(); ++i)
+            all[i] = (s.left[i] - s.right[i]) * 0.5f;
+
+        return all;
+    }
+}
+
+TEST_CASE ("stereo width at 100 % leaves the sound exactly as it is, and so does a sound with one channel")
+{
+    const Sides source { noise (4800, 61), noise (4800, 62) };
+    const auto heard = playTwo (*effect ("stereoWidth", json::object(), 48000, 2), source);
+    CHECK (heard.left == source.left);
+    CHECK (heard.right == source.right);
+
+    auto mono = source.left;
+    play (*effect ("stereoWidth", { { "widthPercent", 0 }, { "monoBelow.on", true } }, 48000, 1), mono);
+    CHECK (mono == source.left);
+}
+
+TEST_CASE ("stereo width is a gain on what differs between the sides, and leaves what they share")
+{
+    const double rate = 48000;
+    const Sides source { noise (9600, 63), noise (9600, 64) };
+
+    for (const double percent : { 0.0, 50.0, 100.0, 150.0, 200.0 })
+    {
+        const auto heard = playTwo (*effect ("stereoWidth", { { "widthPercent", percent } }, rate, 2), source);
+        const auto middleBefore = middleOf (source), middleAfter = middleOf (heard), sideBefore = sideOf (source), sideAfter = sideOf (heard);
+        double worstMiddle = 0, worstSide = 0;
+
+        for (std::size_t i = 0; i < middleBefore.size(); ++i)
+        {
+            worstMiddle = std::max (worstMiddle, std::abs (static_cast<double> (middleAfter[i]) - middleBefore[i]));
+            worstSide = std::max (worstSide, std::abs (static_cast<double> (sideAfter[i]) - sideBefore[i] * percent / 100.0));
+        }
+
+        INFO (percent << " %");
+        CHECK (worstMiddle < 1.0e-7);
+        CHECK (worstSide < 1.0e-7);
+    }
+
+    // At 0 % both sides are the same
+    const auto mono = playTwo (*effect ("stereoWidth", { { "widthPercent", 0 } }, rate, 2), source);
+    CHECK (mono.left == mono.right);
+
+    // A sound that is the same on both sides passes whatever the width
+    const Sides same { source.left, source.left };
+    const auto still = playTwo (*effect ("stereoWidth", { { "widthPercent", 200 }, { "monoBelow.on", true } }, rate, 2), same);
+    CHECK (still.left == same.left);
+    CHECK (still.right == same.right);
+}
+
+TEST_CASE ("mono below a frequency: the low end goes to the middle, the rest stays where it was")
+{
+    for (const double rate : { 44100.0, 96000.0 })
+    {
+        auto made = effect ("stereoWidth", { { "monoBelow.on", true }, { "monoBelow.frequencyHz", 200 } }, rate, 2);
+        const auto& width = dynamic_cast<gk::StereoWidth&> (*made);
+        INFO ("at " << rate << " Hz");
+        CHECK (width.sideDb (200) == Approx (-3.01).margin (0.05));
+        CHECK (width.sideDb (50) == Approx (-24.1).margin (0.3));   // two octaves below a 12 dB slope
+        CHECK (width.sideDb (5000) == Approx (0).margin (0.01));
+
+        // A tone on the left only: half of it is middle, half is side
+        for (const double hz : { 40.0, 100.0, 200.0, 1000.0, 8000.0 })
+        {
+            made->reset();
+            Sides source { toneAt (-6, hz, 2.0, rate), std::vector<float> (static_cast<std::size_t> (2.0 * rate), 0.0f) };
+            const auto heard = playTwo (*made, source);
+            const auto from = heard.left.size() / 2;
+            INFO ("a tone at " << hz << " Hz on the left");
+            CHECK (toneDbAt (middleOf (heard), hz, rate, from) == Approx (-12.02).margin (0.01));
+            CHECK (toneDbAt (sideOf (heard), hz, rate, from) == Approx (-12.02 + width.sideDb (hz)).margin (0.02));
+        }
+    }
+
+    // Width and "mono below" together: the side is doubled above, and gone below
+    auto both = effect ("stereoWidth", { { "widthPercent", 200 }, { "monoBelow.on", true }, { "monoBelow.frequencyHz", 300 } }, 48000, 2);
+    const auto& width = dynamic_cast<gk::StereoWidth&> (*both);
+    CHECK (width.sideDb (6000) == Approx (6.02).margin (0.01));
+    CHECK (width.sideDb (30) < -30);
 }

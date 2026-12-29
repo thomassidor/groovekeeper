@@ -42,6 +42,9 @@ for (const [code, meaning] of Object.entries(protocol.errors)) {
 // The bundled effects: every parameter has an id of its own and a default it could be set to
 const seenTypes = new Set();
 for (const effect of protocol.effects?.list ?? []) {
+  // What plugin.list gives back must fit its own schema: found here, not first in the engine's tests
+  const longest = protocol.definitions.EffectInfo.properties.summary.maxLength;
+  if (effect.summary.length > longest) problems.push(`${effect.type}: its summary has ${effect.summary.length} characters, and may have ${longest}`);
   if (seenTypes.has(effect.type)) problems.push(`the effect ${effect.type} is there twice`);
   seenTypes.add(effect.type);
   const ids = new Set();

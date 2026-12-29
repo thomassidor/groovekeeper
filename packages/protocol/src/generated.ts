@@ -1715,6 +1715,105 @@ export const EFFECTS: EffectInfo[] = [
         "default": 100
       }
     ]
+  },
+  {
+    "type": "stereoWidth",
+    "name": "Stereo width",
+    "summary": "Makes the stereo picture narrower or wider: 0 % is mono, 100 % leaves it as it is, 200 % doubles what differs between the sides. It can also make everything below a frequency mono, which keeps the low end in the middle.",
+    "parameters": [
+      {
+        "id": "widthPercent",
+        "name": "Width",
+        "kind": "number",
+        "unit": "%",
+        "min": 0,
+        "max": 200,
+        "default": 100
+      },
+      {
+        "id": "monoBelow.on",
+        "name": "Mono below",
+        "kind": "toggle",
+        "default": false
+      },
+      {
+        "id": "monoBelow.frequencyHz",
+        "name": "Mono below frequency",
+        "kind": "number",
+        "unit": "Hz",
+        "min": 20,
+        "max": 500,
+        "default": 120
+      }
+    ]
+  },
+  {
+    "type": "saturation",
+    "name": "Saturation",
+    "summary": "Rounds off the tops of the waves, which adds overtones and holds the level back: gently with little drive, towards a square wave with much. The drive is a gain before the curve, which starts to bend around 12 dB under full scale. It is no limiter: single peaks can come out a few dB over full scale.",
+    "parameters": [
+      {
+        "id": "driveDb",
+        "name": "Drive",
+        "kind": "number",
+        "unit": "dB",
+        "min": 0,
+        "max": 36,
+        "default": 6
+      },
+      {
+        "id": "outputGainDb",
+        "name": "Output gain",
+        "kind": "number",
+        "unit": "dB",
+        "min": -36,
+        "max": 12,
+        "default": 0
+      },
+      {
+        "id": "mixPercent",
+        "name": "Mix",
+        "kind": "number",
+        "unit": "%",
+        "min": 0,
+        "max": 100,
+        "default": 100
+      }
+    ]
+  },
+  {
+    "type": "limiter",
+    "name": "Limiter",
+    "summary": "Holds the sound under a ceiling, counted between the samples too (true peak). It looks 5 ms ahead and turns down before a peak comes, so nothing is cut off. The gain comes before it: more gain means more limiting. One gain for left and right. Sound under the ceiling passes as it is.",
+    "parameters": [
+      {
+        "id": "gainDb",
+        "name": "Gain",
+        "kind": "number",
+        "unit": "dB",
+        "min": -12,
+        "max": 24,
+        "default": 0
+      },
+      {
+        "id": "ceilingDb",
+        "name": "Ceiling",
+        "kind": "number",
+        "unit": "dB",
+        "min": -12,
+        "max": 0,
+        "default": -1
+      },
+      {
+        "id": "releaseMs",
+        "name": "Release",
+        "kind": "number",
+        "unit": "ms",
+        "min": 10,
+        "max": 1000,
+        "default": 100
+      }
+    ]
   }
 ];
 

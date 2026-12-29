@@ -217,11 +217,65 @@ Step E2, second part. Each has its table in the protocol file and is plain C++ l
 
 **How low tones read.** The compressor, the gate and the bus compressor let go a little between one wave's peak and the next. For a tone at 1 kHz that is less than 0.1 dB. For the bus compressor at 50 Hz it is up to 0.7 dB, because there the loudness itself moves with each wave. The tests say which margin they use and why.
 
-## 13. What is not done, and what needs a person
+## 13. Stereo width, saturation and the limiter
+
+Step E3. Each has its table in the protocol file and is plain C++ like the others.
+
+**Stereo width** (`stereoWidth`): width (0 to 200 %, default 100), "mono below" on or off, and its frequency (20 to 500 Hz, default 120).
+
+- The sound is split into what both sides share and what they differ by. The width is a gain on the difference: 0 % is mono, 200 % is twice the difference. "Mono below" puts a 12 dB high-pass on the difference, which leaves the low end in the middle whatever the width.
+- At 100 % with "mono below" off, and for a sound that is the same on both sides, it passes the sound to the last bit.
+- It is no louder in mono for being wider: what both sides share is never touched.
+
+**Four times the sample rate** (`oversampling.h`), which the saturation and the limiter share.
+
+- Bending a wave makes overtones. Those above half the sample rate come back down as tones that were never played. So what bends is done at four times the rate, and the way there and back is ours: two doublings, each a linear-phase filter made as a Kaiser-windowed sinc, 139 taps and 27 or 28.
+- Written here rather than taken from JUCE's `dsp` module because the effects are plain C++ without JUCE (section 5), and so that its filters can be measured: flat within 0.001 dB to 20 kHz at 44.1 kHz, and 98 dB down from where sound would fold back.
+- Up and down again with one and a half samples in between is 76 samples late, at any sample rate.
+
+**The saturation** (`saturation`): drive (0 to 36 dB, default 6), output gain (−36 to 12 dB), mix.
+
+- The curve is the hyperbolic tangent: a straight line for quiet sound, bending from about 12 dB under full scale. It adds odd overtones and no even ones.
+- **Four times the rate was not enough by itself.** With much drive the wave is nearly square, and a square wave's overtones fall off slowly. So each sample is also not read off the curve, but is the curve's mean over the stretch from the sample before to this one, worked out exactly from the curve's integral (antiderivative anti-aliasing: Parker, Zavalishin and Le Bivic, DAFx 2016). Three taps after it make up for the half dB it would dull at 20 kHz.
+- **What folds back below 20 kHz, measured** on a full-scale tone at 997, 4999 and 9973 Hz, at 44.1 and 48 kHz, added up and counted against the tone: under −120 dB with no drive, under −86 dB at 12 dB of drive, about −47 dB at the worst with 24 and 36 dB of drive. At the default drive on a tone 12 dB under full scale: under −140 dB. So it is clean where a mix would use it and audible only where the sound is a square wave already.
+- **It is no limiter.** A square wave that holds only what the sample rate can carry goes over its own top: steady tones come out up to 2.3 dB over full scale at the most drive, single peaks at an onset and in noise up to 5 dB. The description says so.
+- It is 76 samples late and says so. The untouched sound for the mix is held back as long: at a mix of 0 the sound comes out as it went in, 76 samples later, to the last bit.
+
+**The limiter** (`limiter`): gain (−12 to 24 dB, default 0), ceiling (−12 to 0 dB, default −1), release (10 to 1000 ms, default 100).
+
+- **It counts between the samples too** (true peak): it looks at the sound at four times the rate, and between those points with a parabola through three of them.
+- **It looks 5 ms ahead**, which is not a setting. For each sample: the gain that would put its surroundings at the ceiling; the lowest of those over the 5 ms to come; let go of with the release; and the mean of that over 5 ms, which makes the way down a slope and not a step. The gain a sample gets is a mean of values that are each at most its own, so it is never more than it needs.
+- One gain for all channels. Sound under the ceiling passes to the last bit.
+- It is late by 5 ms and 37 samples: 258 samples at 44.1 kHz, 277 at 48 kHz.
+- **What it can't see all of:** sound right under half the sample rate. The filter that takes the sound to four times the rate lets go there, as that of any true-peak meter does. White noise up to half the rate came out up to 0.28 dB over the ceiling. Music has next to nothing there. Sound with nothing above 20 kHz stayed within 0.03 dB.
+- The samples themselves are never over the ceiling.
+
+**A fault in Tracktion Engine, found by these tests and fixed as a patch.** The saturation was the first effect here that is late. Rendering through it, the file began with 76 samples of silence and its first block lost 76 samples at its end: Tracktion Engine 3.2.0 drops the samples for latency from the wrong end of the first block. One line, in `engine/patches/tracktion-3.2.0-render-latency-offset.patch`, applied by the build like the JUCE patch and recorded in `THIRD_PARTY.md`. The same line was in their `develop` branch on 2026-12-29. **Not yet reported to its makers: that is a message to other people, and the owner's to send or to ask for.**
+
+| What | How | Result |
+|---|---|---|
+| Width: the two parts | Width 0, 50, 100, 150, 200 % on a sound that differs between the sides, sample by sample | the difference times the width, the shared part untouched, within 0.0000001 of full scale |
+| Width: "mono below" | Tones from 40 Hz to 8 kHz, at 44.1 and 96 kHz | the difference on the high-pass's curve within 0.02 dB, the shared part within 0.01 dB |
+| Oversampler: the filters | Their response worked out from the taps | within 0.001 dB to 20 kHz; 98 dB down where it matters |
+| Oversampler: the way up | One sample, and tones | the sample comes out as it went in and nothing at the places of the other samples, within 0.000000001; between the samples a tone is the tone, within −90 dB |
+| Saturation: quiet sound | Tones at −60 dB from 20 Hz to 20 kHz at 44.1, 48 and 96 kHz; sample by sample | within 0.02 dB; the same samples 76 later |
+| Saturation: the curve | A low tone at 0 to 24 dB of drive, −36 to 0 dB | its top at the hyperbolic tangent, within 0.05 dB |
+| Saturation: overtones | The third and fifth against what the curve gives, the second and fourth | within 0.05 dB; under −120 dB |
+| Saturation: what folds back | See above | bounds of −120, −80, −45 and −40 dB at 0, 12, 24, 36 dB of drive |
+| Limiter: true peak | Measured in the tests at 16 places a sample with a sinc of their own. Tones at a quarter, a sixth and an eighth of the rate sampled beside their tops; tones setting in; noise to 20 kHz 12 dB over; a square wave; clicks; a burst; a sweep. Ceilings −1 and −6 dB, at 44.1, 48 and 96 kHz | tones, clicks, burst and sweep within 0.01 dB of the ceiling; noise to 20 kHz within 0.05; the square wave within 0.1; white noise to half the rate within 0.35 |
+| Limiter: no more than needed | A steady tone, once settled | within 0.01 dB under the ceiling |
+| Limiter: the slope | One sample 12 dB over, in a steady level | nothing until 5 ms before; down by the same step each sample; at the gain it needs when the click comes; what is left after one release time is 1/e, within 2 % |
+| Limiter: both sides | A loud left and a quiet right | the same gain on both |
+| In a project | The saturation on a track, a bus, the master, two in a row, beside a track without one, and on the track a compressor listens to; the limiter on the master, and after a saturation | the same samples as by hand, at the place of the sound |
+
+## 14. What is not done, and what needs a person
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
 - **A change while the project plays leaves a short gap** (section 5), until step E6.
 - **Linux runs the same tests in CI; macOS does not since 2026-12-29**, when the owner had it switched off until further word. The EQ (step E1) passed there before that. Nothing later has run on macOS. Nobody has heard either system.
 - **A look at the frame.** The tests read sizes, fonts and words off the window. Whether it looks as the design means it to is for the owner's eyes, on each system.
 - **The compressor has no filter on what it listens to**, and only the compressor can listen to another track. The gate and the de-esser listen to their own.
-- **None of the dynamics effects looks ahead.** The first wave of a sudden sound gets through a compressor before it has reacted, and a gate lets a sound in over its attack time. Looking ahead costs a delay that every other track must be given too; the limiter (step E3) is where that is built.
+- **None of the dynamics effects looks ahead.** The first wave of a sudden sound gets through a compressor before it has reacted, and a gate lets a sound in over its attack time. Looking ahead costs a delay that every other track must be given too. The limiter (section 13) does it, and shows that the delay is made up for; the compressors and the gate could be given the same if listening says they need it.
+- **Nobody has listened to the saturation or the limiter either.** What the limiter does to low notes is a thing to listen for: under about 100 Hz its 5 ms can't hold one gain across a whole wave, and a short release then bends the wave.
+- **The limiter shows nothing yet.** How far it turns down is not sent to the window; that comes with the meters of M5 and the track detail (W5).
+- **A late effect and what the user hears while playing.** In a render, Tracktion makes up for an effect's lateness, and the tests show it to the sample. While playing it does the same in its graph, but nothing here has measured that against the playhead on screen.
