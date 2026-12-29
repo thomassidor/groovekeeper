@@ -59,68 +59,27 @@ ol {
   }
 }
 
-/* A refusal is said over the timeline, at its lower left */
-.w-tl {
-  position: relative;
-}
-
-/* Until the timeline is drawn (the next step): the tracks as a list */
-.tracks-for-now {
-  grid-column: 1 / -1;
-  min-height: 0;
-  overflow: auto;
-  background: var(--gk-color-ground-base);
-}
-
-.tracks-for-now.empty {
+/* The lanes fill what is left beside the track names. The picture lies in them without pushing them wider: its
+   size is taken from theirs, not the other way round. */
+.lanes {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
   display: grid;
   place-items: center;
-  color: var(--gk-color-text-muted);
 }
 
-.ruler {
-  height: var(--ruler);
-  margin-left: var(--head);
-  border-left: var(--gk-border-thin) solid var(--gk-color-line-divider);
-  border-bottom: var(--gk-border-thin) solid var(--gk-color-line-divider);
+.lanes .c-timeline {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+  cursor: pointer;
 }
 
-.track-row {
-  display: grid;
-  grid-template-columns: var(--head) minmax(0, 1fr);
-  height: var(--row);
-  border-bottom: var(--gk-border-thin) solid var(--gk-color-line-faint);
-}
-
-.track-name {
-  display: flex;
-  align-items: center;
-  gap: var(--gk-space-3);
-  min-width: 0;
-  padding: 0 var(--gk-space-4);
-  background: var(--gk-color-ground-panel);
-  border-right: var(--gk-border-thin) solid var(--gk-color-line-divider);
-}
-
-.track-name .name {
-  font-weight: var(--gk-font-weight-medium);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.track-name .notes,
-.lane {
-  color: var(--gk-color-text-muted);
-  font-size: var(--gk-font-size-small);
-  white-space: nowrap;
-}
-
-.lane {
-  display: flex;
-  align-items: center;
-  gap: var(--gk-space-4);
-  padding: 0 var(--gk-space-4);
+/* The outline of the timeline in focus lies inside it: outside there is no room */
+.gk .lanes .c-timeline:focus-visible {
+  outline-offset: calc(-1 * var(--gk-border-thick));
 }
 
 /* Until the activity list is there: what the engine says, at the foot of the panel */

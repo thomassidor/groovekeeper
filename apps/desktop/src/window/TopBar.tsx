@@ -38,7 +38,8 @@ export function TopBar() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== ' ' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.target instanceof Element && event.target.closest('input, textarea, [tabindex]')) return;
+      // The timeline takes the arrow keys, not Space: with the timeline in focus Space still plays
+      if (event.target instanceof Element && event.target.closest('input, textarea, [tabindex]:not(canvas)')) return;
       event.preventDefault();
       toggle.current();
     };

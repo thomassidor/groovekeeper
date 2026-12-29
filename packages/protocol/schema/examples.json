@@ -128,7 +128,10 @@
     { "command": "render.export", "fits": false, "at": "/bitDepth", "why": "a depth that is not offered", "value": { "meta": { "source": "user" }, "bitDepth": 8 } },
     { "command": "render.export", "fits": false, "at": "/sampleRate", "why": "a rate that is not offered", "value": { "meta": { "source": "user" }, "sampleRate": 22050 } },
     { "command": "job.status", "fits": true, "value": { "meta": { "source": "user" }, "jobId": "job_0123456789ab" } },
-    { "command": "job.cancel", "fits": false, "at": "/jobId", "why": "not a job id", "value": { "meta": { "source": "user" }, "jobId": "7" } }
+    { "command": "job.cancel", "fits": false, "at": "/jobId", "why": "not a job id", "value": { "meta": { "source": "user" }, "jobId": "7" } },
+    { "command": "asset.getPeaks", "fits": true, "value": { "meta": { "source": "user" }, "assetId": "ast_0123456789ab" } },
+    { "command": "asset.getPeaks", "fits": false, "at": "/assetId", "why": "a clip is not an audio file", "value": { "meta": { "source": "user" }, "assetId": "clp_0123456789ab" } },
+    { "command": "asset.getPeaks", "fits": false, "at": "", "why": "no file named", "value": { "meta": { "source": "user" } } }
   ],
   "project": {
     "schemaVersion": 1,

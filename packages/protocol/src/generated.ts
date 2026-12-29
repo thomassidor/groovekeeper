@@ -723,6 +723,21 @@ export interface Commands {
       assets: Array<Asset>;
     };
   };
+  /** The outline of one of the project's audio files, for drawing its waveform: the highest level of every fiftieth of a second, left and right taken together. It is made once, beside everything else, and kept in the project's cache folder. While it is being made, ready is false and peaks is empty: ask again. */
+  "asset.getPeaks": {
+    params: {
+      meta: Meta;
+      assetId: AssetId;
+    };
+    result: {
+      assetId: AssetId;
+      ready: boolean;
+      /** How many levels there are for a second of the file. */
+      perSecond: number;
+      /** One byte for each level, as base64. 0 is silence, 255 is full scale or more; a level that is not silence is at least 1. */
+      peaks: string;
+    };
+  };
   /** Makes a part: one musical role, such as the bass, that holds its alternative recordings. */
   "part.create": {
     params: {
@@ -1338,6 +1353,7 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "history.list": { changes: false },
   "asset.import": { changes: true },
   "asset.list": { changes: false },
+  "asset.getPeaks": { changes: false },
   "part.create": { changes: true },
   "part.update": { changes: true },
   "part.delete": { changes: true },

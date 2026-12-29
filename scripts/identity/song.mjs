@@ -70,6 +70,21 @@ function makeEnvelope(track, index) {
   };
 }
 
+// How the lead vocal's level is ridden through the song: a value from 0 to 1 at each bar of the sections it is
+// sung in. Verses and the bridge are ridden more than the choruses.
+export function rides() {
+  const base = { V1: 0.46, C1: 0.64, V2: 0.5, C2: 0.66, B: 0.4, C3: 0.72 };
+  const rand = rng(4242);
+  const points = [];
+  for (const s of sections.filter((q) => base[q.key])) {
+    for (let b = 0; b <= s.bars; b += 1) {
+      const ride = s.key.startsWith('V') || s.key === 'B' ? (rand() - 0.5) * 0.16 : (rand() - 0.5) * 0.05;
+      points.push({ bar: s.start + b * 0.98, value: base[s.key] + ride });
+    }
+  }
+  return points;
+}
+
 const envelopes = Object.fromEntries(tracks.map((t, i) => [t.id, makeEnvelope(t, i)]));
 export const levelAt = (t, bar) =>
   t.children ? Math.min(1, t.children.reduce((sum, c) => sum + envelopes[c](bar), 0) / (t.children.length * 0.72)) : envelopes[t.id](bar);

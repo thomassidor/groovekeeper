@@ -39,7 +39,11 @@ import {
   type ActivityProps,
   type TrackHeaderProps,
 } from './components.tsx';
+import tokens from '../tokens.json' with { type: 'json' };
 import { stateWords } from './icons.ts';
+import { clipScene, songScene } from './timeline/song.ts';
+import { TimelineCanvas } from './timeline/Timeline.tsx';
+import type { TimelineScene } from './timeline/scene.ts';
 
 export interface GalleryCell {
   label: string;
@@ -47,7 +51,9 @@ export interface GalleryCell {
   style?: string;
   /** null: not a React component. `later` says which step draws it. */
   body: ReactNode | null;
-  later?: 'W4' | 'W5';
+  later?: 'W5';
+  /** Painted on a canvas, where the drawing is SVG: alike to the eye, not pixel for pixel. */
+  canvas?: boolean;
 }
 
 export interface GalleryGroup {
@@ -59,6 +65,20 @@ export interface GalleryGroup {
 }
 
 const M = '\u2212'; // a real minus sign
+
+// A clip by itself, and the curve the drawing lays over it (in the picture's own pixels)
+const ClipDemo = ({ scene, label }: { scene: TimelineScene; label: string }) => <TimelineCanvas className="doc-clipdemo" scene={scene} label={label} />;
+const demoCurve: Array<[number, number]> = [
+  [2, 26],
+  [40, 22],
+  [80, 24],
+  [120, 12],
+  [160, 14],
+  [218, 9],
+];
+// The lanes of the small window: what is left of its width beside the track names and the agent panel
+const small = tokens.layout.compact;
+const compactLanes = { width: small.window.value[0]! - small.agentPanel.value - small.trackHeader.value, rulerHeight: small.ruler.value, rowHeight: small.row.value };
 const column = 'display:flex;flex-direction:column';
 const row33 = 'width:216px;--row:33px';
 
@@ -252,12 +272,30 @@ export const gallery: GalleryGroup[] = [
   {
     name: 'Clip and automation',
     why: 'Read-only: no handles, no points. A locked clip has a dashed edge. What the AI is changing has brackets.',
-    cells: ['Clip', 'On a track left as is', 'Bus: the sum, fainter, no body', 'The AI is changing it', 'With automation', 'The AI is writing automation'].map((label) => ({ label, body: null, later: 'W4' as const })),
+    cells: [
+      { label: 'Clip', body: <ClipDemo label="A clip of Guitar L" scene={clipScene('gl')} /> },
+      { label: 'On a track left as is', body: <ClipDemo label="A clip with a dashed edge" scene={clipScene('gl', { locked: true })} /> },
+      { label: 'Bus: the sum, fainter, no body', body: <ClipDemo label="The sum of the guitars" scene={clipScene('gtrs')} /> },
+      { label: 'The AI is changing it', body: <ClipDemo label="A clip with brackets round it" scene={clipScene('gl', { now: true })} /> },
+      { label: 'With automation', body: <ClipDemo label="A clip with a curve over it" scene={clipScene('gl', { curve: demoCurve })} /> },
+      { label: 'The AI is writing automation', body: <ClipDemo label="A clip with a curve in the signal colour" scene={clipScene('gl', { curve: demoCurve, curveNow: true })} /> },
+    ].map((cell) => ({ ...cell, canvas: true })),
   },
   {
     name: 'Timeline',
     why: 'Sections and bar numbers on top, one lane per track, a beat grid of dots. Clicking moves the playhead; nothing in it can be dragged.',
-    cells: [{ label: 'With the AI at work on one lane, the bars it is measuring, a loop, and the playhead', body: null, later: 'W4' }],
+    cells: [
+      {
+        label: 'With the AI at work on one lane, the bars it is measuring, a loop, and the playhead',
+        canvas: true,
+        body: (
+          <TimelineCanvas
+            label="A timeline with the Guitars lane being changed, Chorus 1 being measured, and a loop over Chorus 2."
+            scene={songScene(compactLanes, { playhead: 27.3, now: 'gtrs', measure: 'C1', loop: [49, 56] })}
+          />
+        ),
+      },
+    ],
   },
   {
     name: 'Device card',
@@ -402,7 +440,7 @@ export function Gallery() {
           </div>
           <div className="doc-comp-body gk">
             {group.cells.map((cell, i) => (
-              <div key={i} className="doc-cell" style={styleOf(cell.style)} data-later={cell.later}>
+              <div key={i} className="doc-cell" style={styleOf(cell.style)} data-later={cell.later} data-canvas={cell.canvas ? '' : undefined}>
                 {cell.body}
                 <span className="lab">{cell.label}</span>
               </div>

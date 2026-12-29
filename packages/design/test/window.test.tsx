@@ -1,10 +1,10 @@
 // The parts of the main window against their drawings: the scenes of docs/identity.html, each at both sizes.
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, test } from 'vitest';
-import { scenes, topBar, type Scene } from '../../../scripts/identity/main.mjs';
-import { SONG } from '../../../scripts/identity/song.mjs';
+import { scenes, topBar, trackArea, type Scene } from '../../../scripts/identity/main.mjs';
+import { SONG, levelAt, tracks } from '../../../scripts/identity/song.mjs';
 import { layout } from '../../../scripts/identity/timeline.mjs';
-import { Button, Mark, TopBar, type TopBarProps } from '../src/index.ts';
+import { Button, Mark, TopBar, TrackArea, TrackHeader, type TopBarProps } from '../src/index.ts';
 import { lines } from './markup.ts';
 
 const minus = '\u2212';
@@ -45,6 +45,45 @@ describe('the top bar is its drawing', () => {
     expect(lit(renderToStaticMarkup(<Mark />))).toBe(0);
     expect(lit(renderToStaticMarkup(<Mark working />))).toBe(1);
     expect(renderToStaticMarkup(<Mark />).match(/<rect /g)).toHaveLength(9);
+  });
+});
+
+describe('the timeline\'s panel is its drawing: the track names and their switches, beside the lanes', () => {
+  for (const size of ['compact', 'wide'] as const) {
+    test.each(Object.keys(scenes) as Array<keyof typeof scenes>)(`${size}: %s`, (name) => {
+      const L = layout(size);
+      const scene = scenes[name](L);
+      const headers = tracks.map((track) => (
+        <TrackHeader
+          key={track.id}
+          name={track.name}
+          kind={track.kind}
+          colour={track.colour}
+          state={scene.states?.[track.id]}
+          locked={track.id === 'lead'}
+          selected={track.id === scene.selected && scene.states?.[track.id] !== 'now'}
+          solo={scene.solo === track.id}
+          level={scene.transport === 'play' ? Math.min(0.8, levelAt(track, scene.timeline.playhead) * 0.72) : 0}
+          withMeter={size === 'wide'}
+        />
+      ));
+      // The lanes are a canvas in the app and SVG in the drawing: what is in them is held in gallery-page.test.ts
+      const drawn = trackArea(L, scene)
+        .replace(/<svg class="c-timeline"[\s\S]*?<\/svg>/, '')
+        .replace(/<div class="w-toast">[\s\S]*<\/div>(?=<\/div>\s*<\/section>)/, '');
+      expect(lines(renderToStaticMarkup(<TrackArea followAi headers={headers} />))).toEqual(lines(drawn));
+    });
+  }
+
+  test('with no AI at work there is nothing to follow: the switch is "not now"', () => {
+    const markup = renderToStaticMarkup(<TrackArea followAi={null} headers={null} />);
+    expect(markup).toContain('class="c-sw is-disabled"');
+    expect(markup).not.toContain('tabindex');
+  });
+
+  test('the track names go with their rows when those are scrolled', () => {
+    expect(renderToStaticMarkup(<TrackArea followAi={null} headers={null} scrollY={66} />)).toContain('class="w-tl-rows" style="transform:translateY(-66px)"');
+    expect(renderToStaticMarkup(<TrackArea followAi={null} headers={null} />)).toContain('class="w-tl-rows"></div>');
   });
 });
 

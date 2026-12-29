@@ -1,0 +1,181 @@
+// A project as the timeline shows it: rows of clips with their waveforms and curves, in beats. Made once for each
+// state of the project; how far the picture is zoomed and scrolled, and where playback stands, is added per picture.
+import type { TimelineClip, TimelineRow, TimelineSection } from '../../../../../packages/design/src/timeline/scene.ts';
+import { trackColour } from '../../../../../packages/design/src/track-colour.ts';
+import type { AutomationLane, Project, Track } from '../../../../../packages/protocol/src/generated.ts';
+import type { Peaks } from './peaks.ts';
+import { clipSpan, Tempo } from './time.ts';
+
+export interface Song {
+  tempo: Tempo;
+  beatsPerBar: number;
+  /** Where the last clip or section ends, in beats. */
+  endBeats: number;
+  /** What the timeline shows the grid for, and can be scrolled to: the song, in whole bars, and never less than 32 bars. */
+  lengthBeats: number;
+  sections: TimelineSection[];
+  rows: TimelineRow[];
+}
+
+const leastBars = 32;
+
+// A curve is drawn over the row's height. A level in dB goes from 60 under to 6 over; a pan from left to right;
+// a parameter of an effect over the stretch of its own values, since the window does not know its unit.
+const dbFloor = -60;
+const dbTop = 6;
+
+function curveOf(lane: AutomationLane, lengthBeats: number): Array<{ beat: number; value: number }> {
+  const values = lane.points.map((point) => point.value);
+  let place: (value: number) => number;
+  if (lane.target.kind === 'volume' || lane.target.kind === 'send') {
+    place = (value) => (Math.max(dbFloor, Math.min(dbTop, value)) - dbFloor) / (dbTop - dbFloor);
+  } else if (lane.target.kind === 'pan') {
+    place = (value) => (Math.max(-1, Math.min(1, value)) + 1) / 2;
+  } else {
+    const least = Math.min(...values);
+    const most = Math.max(...values);
+    place = (value) => (most > least ? (value - least) / (most - least) : 0.5);
+  }
+  const points = lane.points.map((point) => ({ beat: point.beat, value: place(point.value) }));
+  // Before the first point the value is that point's, after the last one the last's
+  const first = points[0]!;
+  const last = points[points.length - 1]!;
+  return [...(first.beat > 0 ? [{ beat: 0, value: first.value }] : []), ...points, ...(last.beat < lengthBeats ? [{ beat: lengthBeats, value: last.value }] : [])];
+}
+
+// One curve to a row: the track's level if it is automated, since that is what a mix is mostly made of, else its
+// pan, else a send, else the first of its effects' parameters. The track's detail names them all.
+const order: Array<AutomationLane['target']['kind']> = ['volume', 'pan', 'send', 'parameter'];
+const shownLane = (track: Track): AutomationLane | null =>
+  [...track.automation].filter((lane) => lane.points.length > 0).sort((a, b) => order.indexOf(a.target.kind) - order.indexOf(b.target.kind))[0] ?? null;
+
+/** The outlines of the audio files, as far as they have come (peaks.ts). */
+export interface Outlines {
+  /** An audio file's outline, or null while there is none. */
+  of(assetId: string): Peaks | null;
+  /** How many have come so far. */
+  readonly arrived: number;
+}
+
+const gainOf = (db: number): number => (db <= -100 ? 0 : 10 ** (db / 20));
+
+/**
+ * What flows into a bus, a return or the master, as one waveform: at each place the levels of its sources, each
+ * with its track's volume (and a send's level), added as sounds that have nothing to do with each other add up,
+ * by their power. It is an outline of the sum and not a measurement: effects, pans and automation are not in it.
+ *
+ * A column of it asks every source, so what was worked out is kept for as long as the columns are the same ones:
+ * until the zoom changes or another outline has come.
+ */
+function sumOf(sources: Array<{ clips: readonly TimelineClip[]; gain: number }>, outlines: Outlines): TimelineClip | null {
+  const all = sources.flatMap((source) => source.clips);
+  if (all.length === 0) return null;
+  const fromBeat = Math.min(...all.map((clip) => clip.fromBeat));
+  const toBeat = Math.max(...all.map((clip) => clip.toBeat));
+  let kept = new Map<number, number>();
+  let keptFor = '';
+  return {
+    fromBeat,
+    toBeat,
+    level: (from, to) => {
+      const wide = to - from;
+      const made = `${wide} ${outlines.arrived}`;
+      if (made !== keptFor) {
+        kept = new Map();
+        keptFor = made;
+      }
+      const column = Math.round((from - fromBeat) / wide);
+      const before = kept.get(column);
+      if (before !== undefined) return before;
+      let power = 0;
+      for (const source of sources) {
+        let most = 0;
+        for (const clip of source.clips) if (clip.fromBeat < to && clip.toBeat > from) most = Math.max(most, clip.level(Math.max(from, clip.fromBeat), Math.min(to, clip.toBeat)));
+        power += (most * source.gain) ** 2;
+      }
+      const level = Math.min(1, Math.sqrt(power));
+      kept.set(column, level);
+      return level;
+    },
+  };
+}
+
+/** What of a project the timeline shows. */
+export function songOf(project: Project, outlines: Outlines): Song {
+  const tempo = new Tempo(project.tempoMap);
+  const beatsPerBar = (project.timeSignature.numerator * 4) / project.timeSignature.denominator;
+
+  const sections = project.sections.map((section) => ({
+    name: section.name,
+    bar: section.startBar,
+    startBeat: (section.startBar - 1) * beatsPerBar,
+    lengthBeats: section.lengthBars * beatsPerBar,
+  }));
+
+  let endBeats = Math.max(0, ...sections.map((section) => section.startBeat + section.lengthBeats));
+  const spans = project.tracks.map((track) =>
+    track.clips.map((clip) => {
+      const span = clipSpan(clip, tempo);
+      endBeats = Math.max(endBeats, span.toBeat);
+      return { clip, span };
+    }),
+  );
+  const lengthBeats = Math.max(leastBars, Math.ceil(endBeats / beatsPerBar - 1e-9)) * beatsPerBar;
+
+  // What plays into what: a track into its bus, or into the master; into a return, whatever sends to it
+  const master = project.tracks.find((track) => track.kind === 'master');
+  const made = new Map<string, readonly TimelineClip[]>();
+  const clipsOf = (track: Track, i: number, above: readonly string[] = []): readonly TimelineClip[] => {
+    const before = made.get(track.id);
+    if (before) return before;
+    let clips: TimelineClip[];
+    if (track.kind === 'audio') {
+      clips = recorded(i);
+    } else {
+      // (the engine lets no sound come back to where it started; a project that says otherwise is not followed round)
+      const inside = [...above, track.id];
+      const sources = project.tracks.flatMap((other, j) => {
+        if (other.id === track.id || inside.includes(other.id) || other.mute) return [];
+        const into = other.kind === 'master' ? undefined : (other.outputTrackId ?? master?.id);
+        const send = other.sends.find((one) => one.toTrackId === track.id);
+        const gain = (into === track.id ? gainOf(other.volumeDb) : 0) + (send ? gainOf(other.volumeDb) * gainOf(send.levelDb) : 0);
+        return gain > 0 ? [{ clips: clipsOf(other, j, inside), gain }] : [];
+      });
+      const sum = sumOf(sources, outlines);
+      clips = sum ? [sum] : [];
+    }
+    if (above.length === 0) made.set(track.id, clips);
+    return clips;
+  };
+
+  const recorded = (i: number): TimelineClip[] =>
+    spans[i]!.map(({ clip, span }): TimelineClip => {
+      const gain = 10 ** (clip.gainDb / 20);
+      const fileEnd = clip.offsetSeconds + clip.lengthSeconds;
+      return {
+        fromBeat: span.fromBeat,
+        toBeat: span.toBeat,
+        level: (fromBeat, toBeat) => {
+          const peaks = outlines.of(clip.assetId);
+          if (!peaks) return 0;
+          const from = Math.max(clip.offsetSeconds, span.sourceAt(fromBeat));
+          const to = Math.min(fileEnd, span.sourceAt(toBeat));
+          return to <= from ? 0 : Math.min(1, peaks.between(from, to) * gain);
+        },
+      };
+    });
+
+  const rows = project.tracks.map((track, i): TimelineRow => {
+    const clips = clipsOf(track, i);
+    const lane = shownLane(track);
+    return {
+      colour: trackColour(track.colour),
+      bus: track.kind !== 'audio',
+      locked: track.locked,
+      clips,
+      automation: lane ? curveOf(lane, lengthBeats) : null,
+    };
+  });
+
+  return { tempo, beatsPerBar, endBeats, lengthBeats, sections, rows };
+}

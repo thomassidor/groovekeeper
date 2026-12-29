@@ -1,0 +1,503 @@
+// The timeline in the app, with a made-up song of 32 tracks behind it: what it shows, that a click, the wheel and
+// the keys do what they should, that solo, mute and "as is" reach the engine, and that it keeps 60 pictures a
+// second while it is scrolled and zoomed. Driven through Playwright; the engine runs with "--device clock".
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
+import { build } from 'vite';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import tokens from '../../../packages/design/tokens.json' with { type: 'json' };
+import { pixelsApart, readPng } from '../../../packages/design/test/png.ts';
+import { EngineClient, startEngine, type Commands, type Meta, type Transport } from '../../../packages/protocol/src/index.ts';
+import type { Answer, Bridge, FromPage } from '../src/window/bridge.ts';
+import { engineProgram } from './find-engine.ts';
+
+const appFolder = resolve(import.meta.dirname, '..');
+const electronProgram = (): string => createRequire(import.meta.url)('electron') as unknown as string;
+const keptShots = join(appFolder, 'screenshots', process.platform);
+const newShots = join(appFolder, 'out', 'shots', process.platform);
+const user: Meta = { source: 'user' };
+const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+
+// ---- the made-up song: 92 bars at 104, eight sections, 26 recordings, four buses, a return and the master
+const bpm = 104;
+const sections: Array<[name: string, startBar: number, lengthBars: number]> = [
+  ['Intro', 1, 8],
+  ['Verse 1', 9, 16],
+  ['Chorus 1', 25, 8],
+  ['Verse 2', 33, 16],
+  ['Chorus 2', 49, 8],
+  ['Bridge', 57, 8],
+  ['Chorus 3', 65, 16],
+  ['Outro', 81, 12],
+];
+const groups: Array<{ bus: string | null; colour: string; shape: 'hits' | 'held' | 'phrases'; names: string[] }> = [
+  { bus: 'Drums', colour: '02', shape: 'hits', names: ['Kick', 'Snare', 'Hat', 'Tom', 'Overheads L', 'Overheads R', 'Room', 'Clap'] },
+  { bus: null, colour: '05', shape: 'held', names: ['Bass DI', 'Bass amp'] },
+  { bus: 'Guitars', colour: '08', shape: 'held', names: ['Guitar L', 'Guitar R', 'Guitar lead', 'Acoustic'] },
+  { bus: 'Keys', colour: '10', shape: 'held', names: ['Piano', 'Organ', 'Pad', 'Strings'] },
+  { bus: 'Vocals', colour: '11', shape: 'phrases', names: ['Lead vocal', 'Double', 'Harmony 1', 'Harmony 2', 'Ad libs'] },
+  { bus: null, colour: '06', shape: 'hits', names: ['Shaker', 'Tambourine', 'Risers'] },
+];
+const colourOf = (name: string): string => (tokens.color.track as Record<string, { value: string }>)[name]!.value.toLowerCase();
+const eightBars = (8 * 4 * 60) / bpm;
+
+// Eight bars of a tone whose level has the shape of an instrument, as a 16-bit WAV. Made up: nothing is recorded.
+function writeShape(file: string, shape: 'hits' | 'held' | 'phrases'): void {
+  const sampleRate = 48000;
+  const frames = Math.round(eightBars * sampleRate);
+  const beat = 60 / bpm;
+  const data = Buffer.alloc(frames * 4);
+  for (let f = 0; f < frames; f++) {
+    const t = f / sampleRate;
+    let level: number;
+    if (shape === 'hits') level = 0.85 * Math.exp(-((t % beat) / beat) * 7) * (Math.floor(t / beat) % 2 ? 0.6 : 1);
+    else if (shape === 'held') level = 0.45 + 0.2 * Math.sin(t * 1.7) + 0.1 * Math.sin(t * 9.1);
+    else level = (t % (beat * 8)) / (beat * 8) < 0.66 ? 0.5 + 0.25 * Math.sin(t * 5.3) : 0.02;
+    const value = Math.round(Math.sin((2 * Math.PI * 220 * f) / sampleRate) * level * Math.min(1, f / 480, (frames - 1 - f) / 480) * 32767);
+    data.writeInt16LE(value, f * 4);
+    data.writeInt16LE(value, f * 4 + 2);
+  }
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + data.length, 4);
+  header.write('WAVEfmt ', 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(2, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 4, 28);
+  header.writeUInt16LE(4, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(data.length, 40);
+  writeFileSync(file, Buffer.concat([header, data]));
+}
+
+describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => {
+  let folder: string;
+  let app: ElectronApplication;
+  let page: Page;
+  let clips = 0;
+  const ids: Record<string, string> = {};
+  const pageErrors: string[] = [];
+
+  const canvas = () => page.locator('[data-gk="timeline"]');
+  const number = async (name: string): Promise<number> => Number(await canvas().getAttribute(`data-${name}`));
+  const header = (name: string) => page.locator('.w-tl-rows .c-tr', { has: page.locator('.c-tr-name', { hasText: new RegExp(`^${name}$`) }) });
+  const box = async (): Promise<{ x: number; y: number; width: number; height: number }> => (await canvas().boundingBox())!;
+
+  async function until<T>(what: string, read: () => Promise<T>, wanted: (value: T) => boolean, timeout = 15000): Promise<T> {
+    const end = Date.now() + timeout;
+    let value = await read();
+    while (!wanted(value)) {
+      if (Date.now() > end) throw new Error(`Waited ${timeout} ms for ${what}. It is still ${JSON.stringify(value)}.`);
+      await sleep(40);
+      value = await read();
+    }
+    return value;
+  }
+
+  function command<K extends keyof Commands>(name: K, params?: FromPage<K>): Promise<Answer<Commands[K]['result']>> {
+    return page.evaluate(([n, p]) => (globalThis as unknown as { gk: Bridge }).gk.command(n as never, p as never), [name, params ?? {}] as const) as Promise<Answer<Commands[K]['result']>>;
+  }
+
+  async function done<K extends keyof Commands>(name: K, params?: FromPage<K>): Promise<Commands[K]['result']> {
+    const answer = await command(name, params);
+    if (!answer.ok) throw new Error(`${name} was refused: ${answer.refusal.message}`);
+    return answer.value;
+  }
+
+  const transport = (): Promise<Transport> => done('transport.get');
+
+  async function looksAsKept(name: string, selector: string): Promise<void> {
+    await page.mouse.move(0, 0);
+    const shot = await page.locator(selector).screenshot({ animations: 'disabled', caret: 'hide' });
+    const file = join(keptShots, `${name}.png`);
+    const write = (into: string): void => {
+      mkdirSync(into, { recursive: true });
+      writeFileSync(join(into, `${name}.png`), shot);
+    };
+    if (process.env.GK_UPDATE_SHOTS === '1') return write(keptShots);
+    if (!existsSync(file)) return write(newShots);
+    const now = readPng(shot);
+    const { count, where } = pixelsApart(now, readPng(readFileSync(file)), 40);
+    const same = count <= now.width * now.height * 0.002;
+    if (!same) write(newShots);
+    expect(same, `${name} no longer looks like its kept picture: ${count} of ${now.width * now.height} pixels differ, ${where}. The new one is in ${newShots}.`).toBe(true);
+  }
+
+  beforeAll(async () => {
+    await build({ configFile: join(appFolder, 'vite.config.ts') });
+
+    folder = mkdtempSync(join(tmpdir(), 'gk-timeline-'));
+    const project = join(folder, 'Harbour Lights');
+    const own = await startEngine({ program: engineProgram!, device: 'clock' });
+    const client = await EngineClient.connect(own.port, own.token);
+    await client.command('project.create', { meta: user, folder: project, name: 'Harbour Lights', bpm });
+    for (const [name, startBar, lengthBars] of sections) await client.command('section.create', { meta: user, name, startBar, lengthBars });
+
+    const assets: Record<string, string> = {};
+    for (const shape of ['hits', 'held', 'phrases'] as const) {
+      const file = join(folder, `${shape}.wav`);
+      writeShape(file, shape);
+      assets[shape] = (await client.command('asset.import', { meta: user, path: file })).asset.id;
+    }
+
+    let n = 0;
+    for (const group of groups) {
+      const made: string[] = [];
+      for (const name of group.names) {
+        const { track } = await client.command('track.create', { meta: user, kind: 'audio', name, colour: colourOf(group.colour) });
+        ids[name] = track.id;
+        made.push(track.id);
+        // Each recording plays in most of the sections, in pieces of 8 bars
+        const adds: Array<{ command: 'clip.add'; params: Omit<Commands['clip.add']['params'], 'meta'> }> = [];
+        for (const [s, [, startBar, lengthBars]] of sections.entries()) {
+          if ((n * 7 + s * 3) % 5 === 0) continue;
+          for (let bar = 0; bar < lengthBars; bar += 8) {
+            const bars = Math.min(8, lengthBars - bar);
+            adds.push({ command: 'clip.add', params: { trackId: track.id, assetId: assets[group.shape]!, at: { bar: startBar + bar }, lengthSeconds: (eightBars * bars) / 8, gainDb: -(n % 4) * 2 } });
+          }
+        }
+        await client.command('batch.apply', { meta: user, commands: adds as never });
+        clips += adds.length;
+        n++;
+      }
+      if (group.bus) {
+        const { track } = await client.command('track.create', { meta: user, kind: 'bus', name: group.bus, colour: colourOf(group.colour) });
+        ids[group.bus] = track.id;
+        for (const trackId of made) await client.command('track.routeTo', { meta: user, trackId, outputTrackId: track.id });
+      }
+    }
+    ids.Reverb = (await client.command('track.create', { meta: user, kind: 'return', name: 'Reverb' })).track.id;
+    await client.command('track.setLocked', { meta: user, trackId: ids['Guitar lead']!, locked: true });
+    // The lead vocal's level is ridden: up for the choruses
+    const rides = sections.flatMap(([name, startBar, lengthBars]) => {
+      const level = name.startsWith('Chorus') ? -3 : name.startsWith('Verse') ? -9 : -14;
+      return [
+        { beat: (startBar - 1) * 4, value: level },
+        { beat: (startBar - 1 + lengthBars / 2) * 4, value: level + 2 },
+        { beat: (startBar - 1 + lengthBars) * 4, value: level },
+      ];
+    });
+    await client.command('automation.setPoints', { meta: user, trackId: ids['Lead vocal']!, target: { kind: 'volume' }, points: rides });
+    client.close();
+    await own.stop();
+
+    app = await electron.launch({
+      executablePath: electronProgram(),
+      args: [appFolder, '--force-device-scale-factor=1', '--disable-lcd-text'],
+      env: { ...(process.env as Record<string, string>), GK_ENGINE: engineProgram!, GK_ENGINE_DEVICE: 'clock', GK_OPEN_PROJECT: project },
+    });
+    page = await app.firstWindow();
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    page.on('console', (message) => {
+      if (message.type() === 'error') pageErrors.push(message.text());
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await canvas().waitFor({ timeout: 60000 });
+    // An outline is asked for when its clip is first painted: the drums' and the held notes' are in view, the
+    // voices' rows are further down
+    await until('the outlines of what is in view', () => number('outlines'), (count) => count === 2, 30000);
+    await page.evaluate('document.fonts.ready.then(() => undefined)');
+  }, 240000);
+
+  afterAll(async () => {
+    await app?.close();
+    rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+  });
+
+  test('it shows the whole song: every track by name, the lanes beside them, nothing gone wrong', async () => {
+    const names = await page.locator('.w-tl-rows .c-tr-name').allTextContents();
+    expect(names).toHaveLength(32);
+    expect(names.slice(0, 10)).toEqual(['Kick', 'Snare', 'Hat', 'Tom', 'Overheads L', 'Overheads R', 'Room', 'Clap', 'Drums', 'Bass DI']);
+    expect(names.slice(-2)).toEqual(['Reverb', 'Master']);
+    expect(clips).toBeGreaterThan(200);
+    expect(await canvas().getAttribute('aria-label')).toBe('The timeline of Harbour Lights: 32 tracks, 8 sections. Click to move playback.');
+
+    // The whole song fits the lanes; the picture has their size, pixel for pixel
+    const lanes = await box();
+    expect([lanes.width, lanes.height]).toEqual([712, 512]);
+    expect(await number('px-per-beat')).toBeCloseTo(712 / (92 * 4), 3);
+    expect(await canvas().evaluate((element) => [(element as unknown as { width: number }).width, (element as unknown as { height: number }).height])).toEqual([712, 512]);
+
+    await looksAsKept('timeline', '.w-tl');
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('a click moves playback there, in the ruler and in the lanes alike', async () => {
+    const lanes = await box();
+    // Bar 25, where Chorus 1 begins, is 24 bars in
+    await page.mouse.click(lanes.x + (24 * 712) / 92, lanes.y + 200);
+    await until('playback at bar 25', async () => (await transport()).beats, (beats) => Math.abs(beats - 96) < 0.6);
+    await until('the top bar', () => page.locator('[data-gk="bar"]').textContent(), (bar) => bar === '25.1' || bar === '24.4');
+    expect(Math.abs((await number('playhead-beat')) - (await transport()).beats)).toBeLessThan(0.01);
+
+    await page.mouse.click(lanes.x + 356, lanes.y + 10);
+    await until('playback in the middle of the song', async () => (await transport()).beats, (beats) => Math.abs(beats - 184) < 0.6);
+    expect((await transport()).playing).toBe(false);
+  });
+
+  test('the playhead is where playback is: a white line down the lanes', async () => {
+    // Two pictures with playback at two places: they differ where the playhead is in the one or the other, from
+    // the ruler's foot to the picture's, and nowhere else
+    const shot = async (bar: number): Promise<ReturnType<typeof readPng>> => {
+      await done('transport.seek', { at: { bar } });
+      await until('the playhead', () => number('playhead-beat'), (beat) => beat === (bar - 1) * 4);
+      return readPng(await canvas().screenshot({ animations: 'disabled' }));
+    };
+    const a = await shot(47);
+    const b = await shot(70);
+    const differing = new Map<number, number>();
+    for (let y = 0; y < a.height; y++) {
+      for (let x = 0; x < a.width; x++) {
+        const at = (y * a.width + x) * 4;
+        if (Math.abs(a.pixels[at]! - b.pixels[at]!) + Math.abs(a.pixels[at + 1]! - b.pixels[at + 1]!) + Math.abs(a.pixels[at + 2]! - b.pixels[at + 2]!) > 24) {
+          expect(y, `a difference at ${x}, ${y}`).toBeGreaterThanOrEqual(44);
+          differing.set(x, (differing.get(x) ?? 0) + 1);
+        }
+      }
+    }
+    const xA = (46 * 712) / 92;
+    const xB = (69 * 712) / 92;
+    const columns = [...differing.keys()].sort((p, q) => p - q);
+    // Each playhead: a line a pixel wide, and under the ruler its small flag, 10 pixels wide
+    for (const x of columns) expect(Math.min(Math.abs(x + 0.5 - xA), Math.abs(x + 0.5 - xB)), `column ${x}`).toBeLessThanOrEqual(5.5);
+    for (const x of [xA, xB]) {
+      const line = Math.max(differing.get(Math.floor(x)) ?? 0, differing.get(Math.floor(x) - 1) ?? 0, differing.get(Math.round(x)) ?? 0);
+      // All the way down, but where the line lies over something as light as itself
+      expect(line, `the line at ${x}`).toBeGreaterThan((512 - 44) * 0.8);
+    }
+  });
+
+  test('the wheel goes through the tracks, and the names go with their rows', async () => {
+    const lanes = await box();
+    await page.mouse.move(lanes.x + 300, lanes.y + 300);
+    const first = async (): Promise<number> => (await header('Kick').boundingBox())!.y;
+    const before = await first();
+    await page.mouse.wheel(0, 99);
+    await until('three rows scrolled away', () => number('scroll-y'), (y) => y === 99);
+    expect(await first()).toBe(before - 99);
+
+    // 32 rows of 33 pixels under a ruler of 44, in a picture 512 high: 588 pixels to scroll, and no further
+    await page.mouse.wheel(0, 5000);
+    await until('the last row at the foot', () => number('scroll-y'), (y) => y === 32 * 33 - (512 - 44));
+    // The voices have come into view, and with them the outline of their audio
+    await until('the third outline', () => number('outlines'), (count) => count === 3);
+    expect((await header('Master').boundingBox())!.y + 33).toBe(lanes.y + 512);
+    // The corner with the switch stays where it is, over the names that pass under it
+    expect((await page.locator('.w-tl-corner').boundingBox())!.y).toBe(lanes.y);
+    await page.mouse.wheel(0, -5000);
+    await until('back at the top', () => number('scroll-y'), (y) => y === 0);
+    expect(await first()).toBe(before);
+  });
+
+  test('the wheel with Ctrl zooms about the pointer; sideways, or with Shift, it goes through the song', async () => {
+    const lanes = await box();
+    const fit = await number('px-per-beat');
+    const pointer = 500;
+    const beatUnder = async (): Promise<number> => (pointer + (await number('scroll-x'))) / (await number('px-per-beat'));
+    const before = await beatUnder();
+
+    await page.mouse.move(lanes.x + pointer, lanes.y + 200);
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, -400);
+    await page.keyboard.up('Control');
+    await until('zoomed in', () => number('px-per-beat'), (zoom) => zoom > fit * 2.5);
+    expect(await number('px-per-beat')).toBeCloseTo(fit * Math.exp(1), 2);
+    // The beat under the pointer has stayed under it, to the pixel the scroll is rounded to
+    expect(Math.abs((await beatUnder()) - before)).toBeLessThan(1 / (await number('px-per-beat')));
+
+    const x = await number('scroll-x');
+    await page.keyboard.down('Shift');
+    await page.mouse.wheel(0, 120);
+    await page.keyboard.up('Shift');
+    await until('scrolled right', () => number('scroll-x'), (now) => now === x + 120);
+    await page.mouse.wheel(-120, 0);
+    await until('scrolled back', () => number('scroll-x'), (now) => now === x);
+
+    // No further in than a beat 96 pixels wide, and no further out than the whole song
+    await page.keyboard.down('Control');
+    await page.mouse.wheel(0, -5000);
+    await until('all the way in', () => number('px-per-beat'), (zoom) => zoom === 96);
+    await looksAsKept('timeline-near', '.w-tl');
+    // (the picture was taken with the pointer out of the way)
+    await page.mouse.move(lanes.x + pointer, lanes.y + 200);
+    await page.mouse.wheel(0, 9000);
+    await page.keyboard.up('Control');
+    await until('all the way out', () => number('px-per-beat'), (zoom) => Math.abs(zoom - fit) < 1e-3);
+    expect(await number('scroll-x')).toBe(0);
+  });
+
+  test('with the timeline in focus the keys move playback by bars and zoom; Space still plays', async () => {
+    await done('transport.seek', { at: { bar: 10, beat: 3 } });
+    await canvas().focus();
+    const beats = async (): Promise<number> => (await transport()).beats;
+    await page.keyboard.press('ArrowRight');
+    await until('the next bar', beats, (beat) => Math.abs(beat - 40) < 1e-6);
+    await page.keyboard.press('ArrowRight');
+    await until('the bar after', beats, (beat) => Math.abs(beat - 44) < 1e-6);
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowLeft');
+    await until('two bars back', beats, (beat) => Math.abs(beat - 36) < 1e-6);
+    await page.keyboard.press('End');
+    await until('the end of the song', beats, (beat) => Math.abs(beat - 92 * 4) < 0.01);
+    await page.keyboard.press('Home');
+    await until('the start', beats, (beat) => beat === 0);
+
+    const fit = await number('px-per-beat');
+    await page.keyboard.press('+');
+    await until('one step in', () => number('px-per-beat'), (zoom) => Math.abs(zoom - fit * 1.25) < 1e-3);
+    await page.keyboard.press('-');
+    await page.keyboard.press('-');
+    await until('out again, and no further than the whole song', () => number('px-per-beat'), (zoom) => Math.abs(zoom - fit) < 1e-3);
+    await page.keyboard.press('+');
+    await page.keyboard.press('+');
+    await page.keyboard.press('0');
+    await until('the whole song', () => number('px-per-beat'), (zoom) => Math.abs(zoom - fit) < 1e-3);
+
+    await page.keyboard.press('Space');
+    await until('playback', async () => (await transport()).playing, (playing) => playing);
+    await page.keyboard.press('Space');
+    await until('it to stop', async () => (await transport()).playing, (playing) => !playing);
+    await done('transport.seek', { at: { beats: 0 } });
+  });
+
+  test('solo and mute are for listening only; "as is" is the project\'s', async () => {
+    const solo = header('Snare').getByRole('button', { name: 'Solo, for listening only' });
+    const mute = header('Hat').getByRole('button', { name: 'Mute, for listening only' });
+    const { summary } = await done('project.getState');
+
+    await solo.click();
+    await until('the snare soloed', async () => (await transport()).listening, (listening) => listening.solo.join() === ids.Snare && listening.mute.length === 0);
+    await until('the button down', () => solo.getAttribute('aria-pressed'), (pressed) => pressed === 'true');
+    await mute.click();
+    await header('Kick').getByRole('button', { name: 'Solo, for listening only' }).click();
+    await until('two soloed, one muted', async () => (await transport()).listening, (listening) => listening.solo.length === 2 && listening.mute.join() === ids.Hat);
+    expect(await header('Hat').evaluate((element) => element.classList.contains('is-muted'))).toBe(true);
+    // Nothing of it is in the project
+    expect((await done('project.getState')).summary!.revision).toBe(summary!.revision);
+
+    // Three presses, one right after the other: the buttons show it at once, and the engine gets all three
+    await solo.click();
+    await header('Kick').getByRole('button', { name: 'Solo, for listening only' }).click();
+    await mute.click();
+    expect(await solo.getAttribute('aria-pressed')).toBe('false');
+    expect(await mute.getAttribute('aria-pressed')).toBe('false');
+    await until('all taken back', async () => (await transport()).listening, (listening) => listening.solo.length === 0 && listening.mute.length === 0);
+
+    // "As is": by click and by keyboard, and it is a change to the project
+    const lock = header('Bass amp').getByRole('switch');
+    expect(await lock.getAttribute('aria-label')).toBe('Leave Bass amp as is');
+    await lock.click();
+    await until('the track left as is', async () => (await done('project.getState', { detail: 'full' })).project!.tracks.find((track) => track.id === ids['Bass amp'])!.locked, (locked) => locked);
+    await until('the switch on', () => lock.getAttribute('aria-checked'), (on) => on === 'true');
+    await lock.focus();
+    await page.keyboard.press('Space');
+    await until('the switch off', () => lock.getAttribute('aria-checked'), (on) => on === 'false');
+    // The one made "as is" ahead shows it. The master has no such switch, and can't be soloed (it is everything):
+    // its S is there as drawn, but can't be reached or pressed
+    expect(await header('Guitar lead').getByRole('switch').getAttribute('aria-checked')).toBe('true');
+    expect(await header('Master').getByRole('switch').count()).toBe(0);
+    const masterSolo = header('Master').getByRole('button', { name: 'Solo, for listening only' });
+    expect(await masterSolo.getAttribute('tabindex')).toBeNull();
+    expect(await header('Master').getByRole('button', { name: 'Mute, for listening only' }).getAttribute('tabindex')).toBe('0');
+    await masterSolo.click();
+    await sleep(300);
+    expect((await transport()).listening).toEqual({ solo: [], mute: [] });
+    expect(await page.locator('[data-gk="refused"]').count()).toBe(0);
+  });
+
+  test('a click on a track\'s name picks it, and a second one lets it go; its switches do not pick it', async () => {
+    const picked = (name: string): Promise<boolean> => header(name).evaluate((element) => element.classList.contains('is-selected'));
+    await header('Bass DI').locator('.c-tr-name').click();
+    await until('the track picked', () => picked('Bass DI'), (is) => is);
+    await header('Piano').locator('.c-tr-name').click();
+    await until('another picked instead', async () => [await picked('Bass DI'), await picked('Piano')], ([a, b]) => !a && !!b);
+    await header('Organ').getByRole('button', { name: 'Mute, for listening only' }).click();
+    await header('Organ').getByRole('button', { name: 'Mute, for listening only' }).click();
+    expect(await picked('Organ')).toBe(false);
+    await header('Piano').locator('.c-tr-name').click();
+    await until('none picked', () => picked('Piano'), (is) => !is);
+  });
+
+  test('while it plays the playhead moves with every picture, and takes the picture along when it leaves it', async () => {
+    // Zoomed in, a little before the right edge of what is in view
+    await canvas().focus();
+    for (let i = 0; i < 12; i++) await page.keyboard.press('+');
+    const zoom = await until('zoomed in', () => number('px-per-beat'), (value) => value > 20);
+    const at = (await number('scroll-x')) / zoom + 690 / zoom;
+    await done('transport.seek', { at: { beats: at } });
+    const scrolled = await number('scroll-x');
+    await done('transport.play');
+    // Every picture has the playhead a little further: the engine tells 20 times a second, the window goes on between
+    const places = (await page.evaluate(`(async () => {
+      const canvas = document.querySelector('[data-gk="timeline"]');
+      const seen = [];
+      for (let i = 0; i < 60; i++) {
+        await new Promise(requestAnimationFrame);
+        seen.push(Number(canvas.getAttribute('data-playhead-beat')));
+      }
+      return seen;
+    })()`)) as number[];
+    // (a build machine has other work beside this, and may show fewer pictures than it was asked for)
+    expect(new Set(places).size).toBeGreaterThan(process.env.CI ? 20 : 35);
+    for (let i = 1; i < places.length; i++) expect(places[i]! - places[i - 1]!, `picture ${i}`).toBeGreaterThanOrEqual(-0.2);
+    await until('the picture to go along', () => number('scroll-x'), (x) => x > scrolled + 300);
+    await done('transport.stop');
+    await done('transport.seek', { at: { beats: 0 } });
+    await page.keyboard.press('0');
+    await until('the whole song', () => number('scroll-x'), (x) => x === 0);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('60 pictures a second while the 32 tracks are scrolled and zoomed, measured', async () => {
+    const measured = (await page.evaluate(`(async () => {
+      const canvas = document.querySelector('[data-gk="timeline"]');
+      const rect = canvas.getBoundingClientRect();
+      const at = { bubbles: true, cancelable: true, clientX: rect.left + 300, clientY: rect.top + 200 };
+      const turns = [
+        { deltaY: -36, ctrlKey: true },
+        { deltaX: 70, deltaY: 9 },
+        { deltaY: 36, ctrlKey: true },
+        { deltaX: -70, deltaY: -9 },
+      ];
+      await new Promise(requestAnimationFrame);
+      const frames = [];
+      const paints = [];
+      const before = window.gkPainting.count;
+      let last = await new Promise(requestAnimationFrame);
+      for (let i = 0; i < 360; i++) {
+        canvas.dispatchEvent(new WheelEvent('wheel', { ...at, ...turns[Math.floor(i / 45) % 4] }));
+        const now = await new Promise(requestAnimationFrame);
+        frames.push(now - last);
+        paints.push(window.gkPainting.lastMs);
+        last = now;
+      }
+      return { frames, paints, painted: window.gkPainting.count - before };
+    })()`)) as { frames: number[]; paints: number[]; painted: number };
+
+    const sorted = (values: number[]): number[] => [...values].sort((a, b) => a - b);
+    const middle = (values: number[]): number => sorted(values)[Math.floor(values.length / 2)]!;
+    const high = (values: number[], part: number): number => sorted(values)[Math.floor(values.length * part)]!;
+    const frame = middle(measured.frames);
+    const late = measured.frames.filter((ms) => ms > frame * 1.5).length;
+    const report = `${measured.painted} pictures in ${measured.frames.length} frames; a frame every ${frame.toFixed(2)} ms (${(1000 / frame).toFixed(1)} a second), 95 of 100 within ${high(measured.frames, 0.95).toFixed(2)} ms, ${late} late; painting one takes ${middle(measured.paints).toFixed(2)} ms, 95 of 100 within ${high(measured.paints, 0.95).toFixed(2)} ms, at most ${Math.max(...measured.paints).toFixed(2)} ms`;
+    mkdirSync(join(appFolder, 'out'), { recursive: true });
+    writeFileSync(join(appFolder, 'out', `timeline-frames-${process.platform}.txt`), `${report}\n`);
+    console.log(report);
+
+    // Painting leaves most of a frame's 16.7 ms free
+    expect(middle(measured.paints)).toBeLessThan(8);
+    // A build machine has no graphics card and other work beside this: that every frame gets its picture, and
+    // the rate, are held where a person looks
+    expect(measured.painted).toBeGreaterThanOrEqual(process.env.CI ? measured.frames.length * 0.8 : measured.frames.length - 2);
+    if (!process.env.CI) {
+      expect(frame).toBeLessThan(17.5);
+      expect(late).toBeLessThanOrEqual(measured.frames.length * 0.05);
+    }
+  });
+});

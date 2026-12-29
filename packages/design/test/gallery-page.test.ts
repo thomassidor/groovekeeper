@@ -3,7 +3,8 @@
 // 1. Each component, as React draws it, against its drawing from docs/identity.html, pixel for pixel. Both are
 //    put on a page with the same styles in the same browser on the same computer, so nothing may differ: but for
 //    the last step of rounding at the edge of a letter, where the browser itself is not the same twice (measured:
-//    now and then 4 pixels of 390 000, each 1 of 255 away in one colour).
+//    now and then 4 pixels of 390 000, each 1 of 255 away in one colour). The clips and the timeline are painted
+//    on a canvas where the drawing is SVG: those are held to be alike to the eye (see the test).
 // 2. Each against the screenshot that is kept for this system in packages/design/screenshots, where one is kept.
 //    Those are the pictures the owner approves. Another computer smooths letters a little differently, so a few
 //    pixels may differ; a changed colour, size or word is far more than that.
@@ -17,6 +18,7 @@ import { _electron as electron, type ElectronApplication, type Page } from 'play
 import { build } from 'vite';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { componentGallery } from '../../../scripts/identity/page.mjs';
+import { timelineDefs } from '../../../scripts/identity/timeline.mjs';
 import { pixelsApart, readPng } from './png.ts';
 
 interface DrawnGroup {
@@ -51,6 +53,8 @@ const escape = (text: string): string => text.replace(/&/g, '&amp;').replace(/</
 
 // Which cells have no React component yet: taken from the React gallery's own page, below
 let later: Array<Set<number>> = [];
+// Which groups have a cell that is painted on a canvas where the drawing is SVG
+let painted: boolean[] = [];
 
 // The drawn gallery as a page: the drawings' own markup, in the same frame and with the same styles as the React one
 function drawnPage(groups: DrawnGroup[], styles: string[]): string {
@@ -60,7 +64,7 @@ function drawnPage(groups: DrawnGroup[], styles: string[]): string {
       return `<div class="doc-comp ${group.top ? 'is-top' : ''}" id="${idOf(group.name)}"><div class="doc-comp-head"><b>${escape(group.name)}</b><span class="mut">${escape(group.why)}</span></div><div class="doc-comp-body gk">${cells}</div></div>`;
     })
     .join('');
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Drawn</title>${styles.map((href) => `<link rel="stylesheet" href="${href}">`).join('')}</head><body><div id="page">${body}</div></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Drawn</title>${styles.map((href) => `<link rel="stylesheet" href="${href}">`).join('')}</head><body>${timelineDefs('compact')}<div id="page">${body}</div></body></html>`;
 }
 
 describe.skipIf(!hasElectron)('the gallery page, in the browser the app has', () => {
@@ -74,7 +78,17 @@ describe.skipIf(!hasElectron)('the gallery page, in the browser the app has', ()
   const shots = async (): Promise<Buffer[]> => {
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     const out: Buffer[] = [];
-    for (const group of groups) out.push(await page.locator(`#${idOf(group.name)}`).screenshot({ animations: 'disabled', caret: 'hide' }));
+    // Each group by itself on the page: its picture then does not depend on how tall the groups above it are
+    // (a group that ends between two pixels moves every later one by a part of a pixel)
+    const only = (id: string | null): Promise<void> =>
+      page.evaluate((shown) => {
+        for (const group of document.querySelectorAll<HTMLElement>('.doc-comp')) group.style.display = shown === null || group.id === shown ? '' : 'none';
+      }, id);
+    for (const group of groups) {
+      await only(idOf(group.name));
+      out.push(await page.locator(`#${idOf(group.name)}`).screenshot({ animations: 'disabled', caret: 'hide' }));
+    }
+    await only(null);
     return out;
   };
 
@@ -94,6 +108,7 @@ describe.skipIf(!hasElectron)('the gallery page, in the browser the app has', ()
     expect(await page.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual([1280, 800]);
 
     later = (await page.evaluate(() => [...document.querySelectorAll('.doc-comp:not(.doc-live)')].map((group) => [...group.querySelectorAll('.doc-cell')].flatMap((cell, i) => (cell.hasAttribute('data-later') ? [i] : []))))).map((cells) => new Set(cells));
+    painted = await page.evaluate(() => [...document.querySelectorAll('.doc-comp:not(.doc-live)')].map((group) => group.querySelector('[data-canvas]') !== null));
     react.push(...(await shots()));
 
     // The drawings, on a page beside the built one so that it finds the same styles
@@ -126,8 +141,12 @@ describe.skipIf(!hasElectron)('the gallery page, in the browser the app has', ()
       expect(a.width, group.name).toBeGreaterThan(600);
       expect(a.height, group.name).toBeGreaterThan(60);
       expect(new Set(a.pixels.subarray(0, a.width * a.height * 4).filter((_, at) => at % 4 === 0)).size, group.name).toBeGreaterThan(2);
-      const { count, where } = pixelsApart(a, b, 2);
-      if (count > 0) {
+      // A canvas and SVG are two painters. They put the same shapes in the same places, but smooth an edge that
+      // lies between two pixels each in their own way. Measured: of the timeline's 763 059 pixels, 4 807 differ at
+      // all and 54 by more than 48 of 255; of the clips' 307 901, 221 and none. So 1 pixel in 2 000 may differ by
+      // more than 48: a line that is missing, a waveform moved by a pixel or another colour is far more than that.
+      const { count, where } = painted[i] ? pixelsApart(a, b, 48) : pixelsApart(a, b, 2);
+      if (count > (painted[i] ? a.width * a.height * 0.0005 : 0)) {
         apart.push(`${group.name}: ${count} of ${a.width * a.height} pixels, ${where}`);
         // Both pictures, for a person who goes looking
         const folder = join(design, 'dist', 'shots', 'apart');

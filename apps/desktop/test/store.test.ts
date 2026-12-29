@@ -62,7 +62,7 @@ describe('the window\'s store', () => {
   test('it starts with what the engine has', async () => {
     const m = made();
     const store = follow(m.bridge);
-    expect(store.get()).toEqual({ engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null });
+    expect(store.get()).toEqual({ engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null });
     await tick();
     expect(store.get().engine).toMatchObject({ phase: 'ready', pid: 100 });
     expect(store.get().project).toMatchObject({ name: 'Song', revision: 1 });
@@ -158,6 +158,48 @@ describe('the window\'s store', () => {
     expect(done.ok).toBe(true);
     expect(store.get().refused).toBeNull();
     expect(m.engine.asked.slice(-3)).toEqual(['transport.play', 'transport.play', 'transport.stop']);
+  });
+
+  test('what the window asks by itself is not said when it is refused: nobody pressed anything', async () => {
+    const m = made();
+    const store = follow(m.bridge);
+    await tick();
+    m.engine.refuses['asset.getPeaks'] = 'Can\'t read it as audio.';
+
+    const answer = await store.ask('asset.getPeaks', { assetId: 'ast_0123456789ab' });
+    expect(answer.ok).toBe(false);
+    expect(store.get().refused).toBeNull();
+    // And it does not put away a refusal that is being shown
+    m.engine.refuses['transport.play'] = 'A render is running.';
+    await store.command('transport.play');
+    await store.ask('transport.get');
+    expect(store.get().refused).toBe('A render is running.');
+  });
+
+  test('a picked track stays picked until another is, or none, or it is no longer there', async () => {
+    const m = made();
+    m.engine.project = { revision: 1, name: 'Song', tracks: [{ id: 'trk_a' }, { id: 'trk_b' }] } as unknown as Project;
+    const store = follow(m.bridge);
+    await tick();
+    expect(store.get().selected).toBeNull();
+
+    store.select('trk_a');
+    expect(store.get().selected).toBe('trk_a');
+    store.select('trk_b');
+    expect(store.get().selected).toBe('trk_b');
+    // A change elsewhere in the project leaves it picked
+    m.event({ name: 'project.changed', params: { fromRevision: 1, revision: 2, patch: [{ op: 'replace', path: '/revision', value: 2 }] } });
+    await tick();
+    expect(store.get().selected).toBe('trk_b');
+    // The track is deleted: nothing is picked
+    m.event({ name: 'project.changed', params: { fromRevision: 2, revision: 3, patch: [{ op: 'remove', path: '/tracks/1' }, { op: 'replace', path: '/revision', value: 3 }] } });
+    await tick();
+    expect(store.get().project!.tracks).toHaveLength(1);
+    expect(store.get().selected).toBeNull();
+
+    store.select('trk_a');
+    store.select(null);
+    expect(store.get().selected).toBeNull();
   });
 
   test('while the engine is away the project stays; from a new engine everything is fetched anew', async () => {

@@ -3,7 +3,7 @@
 // between the mock-ups (the playhead, what the AI is working on) is drawn on top.
 import { tokens } from '../../packages/design/build.mjs';
 import { f, tk } from './kit.mjs';
-import { SONG, levelAt, rng, sections, tracks } from './song.mjs';
+import { SONG, levelAt, rides, sections, tracks } from './song.mjs';
 
 export function layout(size) {
   const L = tokens.layout[size];
@@ -37,17 +37,10 @@ export function clipShapes(t, x0, x1, top, rowH, ppb, { locked = false } = {}) {
 function automationPath(L, row) {
   const { ppb } = geometry(L);
   const top = L.rulerH + row * L.rowH;
-  const base = { V1: 0.46, C1: 0.64, V2: 0.5, C2: 0.66, B: 0.4, C3: 0.72 };
-  const rand = rng(4242);
   const y = (v) => f(top + L.rowH - 4 - v * (L.rowH - 8));
-  let d = '';
-  for (const s of sections.filter((q) => base[q.key])) {
-    for (let b = 0; b <= s.bars; b += 1) {
-      const ride = s.key.startsWith('V') || s.key === 'B' ? (rand() - 0.5) * 0.16 : (rand() - 0.5) * 0.05;
-      d += `${d ? 'L' : 'M'}${f((s.start - 1 + b * 0.98) * ppb)} ${y(base[s.key] + ride)}`;
-    }
-  }
-  return d;
+  return rides()
+    .map((point, i) => `${i ? 'L' : 'M'}${f((point.bar - 1) * ppb)} ${y(point.value)}`)
+    .join('');
 }
 
 // The parts that never change: one <symbol> for the lanes and one for the clips.

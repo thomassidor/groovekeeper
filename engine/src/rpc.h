@@ -24,6 +24,7 @@
 #pragma once
 
 #include "host.h"
+#include "outline.h"
 #include "project.h"
 #include "schemas.h"
 
@@ -102,6 +103,9 @@ private:
         long long revision = 0;   // of the project when it began: a change to the project ends it
         nlohmann::json over;      // the loop the loudness was measured over, or null
     };
+
+    /// The outlines of the project's audio files, for drawing them (asset.getPeaks).
+    Outlines outlines;
 
     std::unique_ptr<Compared> compared;
     void renderCompared (int side);

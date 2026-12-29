@@ -86,7 +86,8 @@ jobs:
         env:
           GK_ENGINE_REQUIRED: 1
       # The components and the window as this system draws them: where no screenshots are kept for it yet, or
-      # where they no longer match the kept ones, the new ones are here to be looked at.
+      # where they no longer match the kept ones, the new ones are here to be looked at. And how fast the timeline
+      # was painted here.
       - name: Keep the screenshots of the components and the window
         if: always()
         uses: actions/upload-artifact@v7
@@ -95,4 +96,5 @@ jobs:
           path: |
             packages/design/dist/shots
             apps/desktop/out/shots
+            apps/desktop/out/timeline-frames-*.txt
           if-no-files-found: ignore

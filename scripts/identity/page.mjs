@@ -200,7 +200,7 @@ function componentSection() {
   const tra = (extra, opt) => k.trackHeader({ name: 'Lead vocal', kind: 'audio', colour: '11', ...extra }, opt);
   const t5 = tracks[5];
   const clip = (opts, extra = '', cls = '') => `<svg class="doc-clipdemo ${cls}" width="220" height="40" viewBox="0 0 220 40">${clipShapes(opts.t ?? t5, 0.5, 219.5, 0, 40, 9, opts)}${extra}</svg>`;
-  const br = (w, h) => `<path class="c-bracket" d="M1 10V1H10M${w - 1} 10V1H${w - 10}M1 ${h - 10}V${h - 1}H10M${w - 1} ${h - 10}V${h - 1}H${w - 10}"/>`;
+  const br = (w, h) => `<path class="c-bracket" d="M1 10V1H10M${w - 1} 10V1H${w - 10}M1 ${h - 11}V${h - 2}H10M${w - 1} ${h - 11}V${h - 2}H${w - 10}"/>`;
   const autoPath = 'M2 26L40 22L80 24L120 12L160 14L218 9';
 
   return sect(

@@ -1,0 +1,285 @@
+// The timeline's panel with what the engine has: the track names with their switches, and beside them the lanes,
+// painted on a canvas (packages/design). It is read-only. A click moves playback there; the wheel scrolls, and
+// with Ctrl it zooms about the pointer; solo and mute are for listening only, "as is" keeps the AI off a track.
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import {
+  TimelineCanvas,
+  TrackArea,
+  TrackHeader,
+  beatAtX,
+  scrollLimits,
+  trackColour,
+  xOfBeat,
+  zoomAbout,
+  type TimelineScene,
+} from '../../../../../packages/design/src/index.ts';
+import type { Listening } from '../../../../../packages/protocol/src/generated.ts';
+import { theStore, useStore } from '../use-store.ts';
+import { count } from '../words.ts';
+import { PeakStore } from './peaks.ts';
+import { songOf } from './scene.ts';
+
+// How far in the picture goes: a beat this many pixels wide. How far out: the whole song in the panel.
+const mostPxPerBeat = 96;
+// After the user has scrolled, the picture stays where they put it for this long before it follows playback again
+const leaveAloneMs = 2500;
+// Between two frames of the engine's meter (20 a second) the playhead goes on by itself, but never far
+const mostGuessedSeconds = 0.1;
+
+interface Looking {
+  /** Pixels a beat. null: the whole song fits the panel. */
+  pxPerBeat: number | null;
+  scrollX: number;
+  scrollY: number;
+}
+
+const toggled = (list: readonly string[], id: string): string[] => (list.includes(id) ? list.filter((one) => one !== id) : [...list, id]);
+
+export function Timeline({ children }: { children?: ReactNode }) {
+  const store = theStore();
+  const project = useStore((view) => view.project);
+  const transport = useStore((view) => view.transport);
+  const meter = useStore((view) => view.meter);
+  const selected = useStore((view) => view.selected);
+  const enginePid = useStore((view) => (view.engine?.phase === 'ready' ? view.engine.pid : null));
+  const can = enginePid !== null && !!project && !!transport;
+
+  // ---- how large the lanes are, and the ruler and a row at this size of window
+  const lanes = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 0, height: 0, ruler: 0, row: 0 });
+  useLayoutEffect(() => {
+    const element = lanes.current?.parentElement;
+    if (!element) return;
+    const measure = (): void => {
+      const style = getComputedStyle(element);
+      const next = { width: Math.floor(element.clientWidth), height: Math.floor(element.clientHeight), ruler: parseFloat(style.getPropertyValue('--ruler')), row: parseFloat(style.getPropertyValue('--row')) };
+      setSize((before) => (before.width === next.width && before.height === next.height && before.ruler === next.ruler && before.row === next.row ? before : next));
+    };
+    measure();
+    const watching = new ResizeObserver(measure);
+    watching.observe(element);
+    return () => watching.disconnect();
+  }, []);
+
+  // ---- the project as the timeline shows it, and the outlines of its audio files as they come
+  const [outlines, setOutlines] = useState(0);
+  const projectId = project?.id ?? null;
+  // A new project or a new engine gets a store of its own: what was asked of the old one is no longer waited for
+  const outlinesOf = `${projectId} ${enginePid}`;
+  const kept = useRef<{ of: string; store: PeakStore } | null>(null);
+  if (kept.current?.of !== outlinesOf) {
+    kept.current?.store.close();
+    kept.current = { of: outlinesOf, store: new PeakStore((assetId) => store.ask('asset.getPeaks', { assetId }), () => setOutlines((n) => n + 1)) };
+  }
+  const peaks = kept.current.store;
+  const song = useMemo(() => (project ? songOf(project, peaks) : null), [project, peaks]);
+
+  // ---- how far it is zoomed and scrolled
+  const [looking, setLooking] = useState<Looking>({ pxPerBeat: null, scrollX: 0, scrollY: 0 });
+  const fit = song && size.width > 0 ? size.width / song.lengthBeats : 1;
+  const pxPerBeat = Math.max(fit, looking.pxPerBeat ?? fit);
+  const frame = { width: size.width, height: size.height, rulerHeight: size.ruler, rowHeight: size.row, pxPerBeat, lengthBeats: song?.lengthBeats ?? 0, rows: song?.rows ?? [] };
+  const limits = scrollLimits(frame);
+  const scrollX = Math.min(limits.x, looking.scrollX);
+  const scrollY = Math.min(limits.y, looking.scrollY);
+
+  // ---- where playback stands, going on between the engine's frames
+  const playing = !!transport?.playing;
+  const heard = useRef({ seconds: 0, at: 0, frame: meter });
+  if (heard.current.frame !== meter && meter) heard.current = { seconds: meter.seconds, at: performance.now(), frame: meter };
+  const [, setFrame] = useState(0);
+  const leftAlone = useRef(0);
+  let seconds = transport?.seconds ?? 0;
+  if (playing && meter) {
+    seconds = meter.seconds + Math.min(mostGuessedSeconds, Math.max(0, (performance.now() - heard.current.at) / 1000));
+    seconds = Math.min(seconds, transport?.loop ? transport.loop.toSeconds : (transport?.lengthSeconds ?? seconds));
+  }
+  const playheadBeat = song ? song.tempo.beatsAt(seconds) : 0;
+
+  // What the handlers below read, as it is now
+  const now = useRef({ frame, limits, pxPerBeat, scrollX, scrollY, fit, playheadBeat, song });
+  now.current = { frame, limits, pxPerBeat, scrollX, scrollY, fit, playheadBeat, song };
+
+  useEffect(() => {
+    if (!playing) return;
+    let next = requestAnimationFrame(function again() {
+      setFrame((n) => n + 1);
+      // Playback that leaves the picture takes the picture with it, unless the user has just put it elsewhere
+      const { frame: f, limits: l, pxPerBeat: zoom, scrollX: x, playheadBeat: beat } = now.current;
+      const at = beat * zoom - x;
+      if (performance.now() - leftAlone.current > leaveAloneMs && f.width > 0 && (at < 0 || at > f.width - 8)) {
+        setLooking((before) => ({ ...before, scrollX: Math.max(0, Math.min(l.x, beat * zoom - f.width * 0.1)) }));
+      }
+      next = requestAnimationFrame(again);
+    });
+    return () => cancelAnimationFrame(next);
+  }, [playing]);
+
+  const scrollBy = (dx: number, dy: number): void => {
+    const { limits: l, scrollX: x, scrollY: y } = now.current;
+    setLooking((before) => ({ ...before, scrollX: Math.max(0, Math.min(l.x, x + dx)), scrollY: Math.max(0, Math.min(l.y, y + dy)) }));
+  };
+  const zoomBy = (factor: number, x: number): void => {
+    const { frame: f, pxPerBeat: zoom, scrollX: from, fit: least } = now.current;
+    const next = zoomAbout({ pxPerBeat: zoom, scrollX: from }, x, factor, least, Math.max(least, mostPxPerBeat));
+    const most = scrollLimits({ ...f, pxPerBeat: next.pxPerBeat }).x;
+    // Zoomed all the way out is "the whole song", and stays that when the window is made wider
+    setLooking((before) => ({ ...before, pxPerBeat: next.pxPerBeat <= least ? null : next.pxPerBeat, scrollX: Math.min(most, next.scrollX) }));
+  };
+
+  // The wheel: up and down through the tracks, sideways (or with Shift) through the song, with Ctrl in and out.
+  // Asked for by hand, since the page must be told not to scroll or zoom itself.
+  useEffect(() => {
+    const element = lanes.current;
+    if (!element) return;
+    const onWheel = (event: WheelEvent): void => {
+      event.preventDefault();
+      leftAlone.current = performance.now();
+      const step = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? now.current.frame.rowHeight : 1;
+      if (event.ctrlKey || event.metaKey) zoomBy(Math.exp(-event.deltaY * step * 0.0025), event.clientX - element.getBoundingClientRect().left);
+      else if (event.shiftKey) scrollBy((event.deltaY + event.deltaX) * step, 0);
+      else scrollBy(event.deltaX * step, event.deltaY * step);
+    };
+    element.addEventListener('wheel', onWheel, { passive: false });
+    return () => element.removeEventListener('wheel', onWheel);
+  }, []);
+
+  const seek = (beats: number): void => void store.command('transport.seek', { at: { beats: Math.max(0, beats) } });
+
+  const onClick = (event: MouseEvent<HTMLCanvasElement>): void => {
+    if (!can) return;
+    seek(beatAtX({ pxPerBeat, scrollX }, event.clientX - event.currentTarget.getBoundingClientRect().left));
+  };
+
+  // With the timeline in focus: the arrows move playback a bar, Home and End to the song's ends; + and − zoom
+  // about the playhead, 0 shows the whole song
+  const onKeyDown = (event: KeyboardEvent<HTMLCanvasElement>): void => {
+    if (!song || event.ctrlKey || event.metaKey || event.altKey) return;
+    const bars = playheadBeat / song.beatsPerBar;
+    const about = Math.max(0, Math.min(size.width, xOfBeat({ pxPerBeat, scrollX }, playheadBeat)));
+    const does: Record<string, () => void> = {
+      ArrowRight: () => can && seek((Math.floor(bars + 1e-6) + 1) * song.beatsPerBar),
+      ArrowLeft: () => can && seek((Math.ceil(bars - 1e-6) - 1) * song.beatsPerBar),
+      Home: () => can && seek(0),
+      End: () => can && seek(song.endBeats),
+      '+': () => zoomBy(1.25, about),
+      '=': () => zoomBy(1.25, about),
+      '-': () => zoomBy(0.8, about),
+      '0': () => setLooking((before) => ({ ...before, pxPerBeat: null, scrollX: 0 })),
+    };
+    const what = does[event.key];
+    if (!what) return;
+    event.preventDefault();
+    what();
+  };
+
+  // ---- the track names and their switches
+  // Solo and mute. The engine takes a moment to make what is heard anew, and a second press may come before it
+  // has answered the first. So the presses add up here, the buttons show the sum at once, and the engine is sent
+  // the sum as it stands each time it is free: no press is lost, and none undoes another.
+  const [wanted, setWanted] = useState<Listening | null>(null);
+  const listenState = useRef<{ wanted: Listening | null; sending: boolean }>({ wanted: null, sending: false });
+  const listen = (list: 'solo' | 'mute', trackId: string): void => {
+    const state = listenState.current;
+    const had = state.wanted ?? store.get().transport?.listening;
+    if (!had) return;
+    const next = { ...had, [list]: toggled(had[list], trackId) };
+    state.wanted = next;
+    setWanted(next);
+    if (state.sending) return;
+    state.sending = true;
+    void (async () => {
+      let sent: Listening | null = null;
+      let fine = true;
+      while (fine && state.wanted !== sent) {
+        sent = state.wanted!;
+        fine = (await store.command('transport.setListening', { solo: sent.solo, mute: sent.mute })).ok;
+      }
+      state.sending = false;
+      if (!fine) state.wanted = null;
+      setSettled((n) => n + 1);
+    })();
+  };
+  // Once the engine has it all, the buttons show what the engine says again: as soon as that is what was wanted,
+  // or at once if it refused
+  const [settled, setSettled] = useState(0);
+  const listening = transport?.listening;
+  useEffect(() => {
+    const state = listenState.current;
+    if (state.sending) return;
+    const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((id) => b.includes(id));
+    if (state.wanted === null || (listening && same(listening.solo, state.wanted.solo) && same(listening.mute, state.wanted.mute))) {
+      state.wanted = null;
+      setWanted(null);
+    }
+  }, [listening, settled]);
+  const shown = wanted ?? listening;
+  const tracks = project?.tracks;
+  const headers = useMemo(
+    () =>
+      tracks?.map((track) => (
+        <TrackHeader
+          key={track.id}
+          name={track.name}
+          kind={track.kind}
+          colour={trackColour(track.colour)}
+          locked={track.locked}
+          solo={!!shown?.solo.includes(track.id)}
+          muted={!!shown?.mute.includes(track.id)}
+          selected={track.id === selected}
+          // The master is everything: there is nothing to hear it apart from
+          onSolo={can && shown && track.kind !== 'master' ? () => listen('solo', track.id) : undefined}
+          onMute={can && shown ? () => listen('mute', track.id) : undefined}
+          onLock={can ? (locked) => void store.command('track.setLocked', { trackId: track.id, locked }) : undefined}
+          onSelect={() => store.select(track.id === selected ? null : track.id)}
+        />
+      )) ?? null,
+    // (`listen` reads what is wanted and the store when it is pressed)
+    [tracks, shown, selected, can, store],
+  );
+
+  const scene: TimelineScene | null =
+    song && size.width > 0 && size.height > 0
+      ? {
+          ...frame,
+          scrollX,
+          scrollY,
+          beatsPerBar: song.beatsPerBar,
+          sections: song.sections,
+          playheadBeat,
+          loop: transport?.loop ? { fromBeat: transport.loop.fromBeats, toBeat: transport.loop.toBeats } : null,
+          // The AI's own marks come with the AI
+          measuring: null,
+          now: null,
+        }
+      : null;
+
+  return (
+    <TrackArea followAi={null} headers={headers} scrollY={scrollY}>
+      <div ref={lanes} className="lanes">
+        {scene && project ? (
+          <TimelineCanvas
+            scene={scene}
+            label={`The timeline of ${project.name}: ${count(project.tracks.length, 'track')}, ${count(project.sections.length, 'section')}. Click to move playback.`}
+            tabIndex={0}
+            onClick={onClick}
+            onKeyDown={onKeyDown}
+            data-gk="timeline"
+            data-px-per-beat={pxPerBeat.toFixed(4)}
+            data-scroll-x={Math.round(scrollX)}
+            data-scroll-y={Math.round(scrollY)}
+            data-playhead-beat={playheadBeat.toFixed(3)}
+            data-outlines={outlines}
+          />
+        ) : (
+          !project && (
+            <p className="quiet" data-gk="no-project">
+              No project is open.
+            </p>
+          )
+        )}
+      </div>
+      {children}
+    </TrackArea>
+  );
+}

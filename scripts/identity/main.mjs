@@ -68,14 +68,14 @@ export function topBar(L, s) {
   </header>`;
 }
 
-function trackArea(L, s) {
+export function trackArea(L, s) {
   const rows = tracks
     .map((t) => trackHeader({ ...t, level: s.transport === 'play' ? Math.min(0.8, levelAt(t, s.timeline.playhead) * 0.72) : 0, state: s.states?.[t.id], locked: t.id === 'lead', selected: t.id === s.selected && s.states?.[t.id] !== 'now', solo: s.solo === t.id }, { withMeter: L.size === 'wide' }))
     .join('');
   return `<section class="w-tl" aria-label="Timeline">
     <div class="w-tl-head">
       <div class="w-tl-corner">${toggle('Follow AI', { on: true })}<span class="w-cols"><span>listen</span><span>as is</span></span></div>
-      ${rows}
+      <div class="w-tl-rows">${rows}</div>
     </div>
     <div class="w-tl-lanes">${timeline(L.size, s.timeline)}${s.toast ? `<div class="w-toast">${s.toast}</div>` : ''}</div>
   </section>`;
@@ -310,8 +310,8 @@ export const mainCss = tk(`
 .w-top .c-stages{margin-left:auto}
 
 .w-tl{display:grid;grid-template-columns:var(--head) minmax(0,1fr);background:$sunken;overflow:hidden;min-height:0}
-.w-tl-head{background:$panel;border-right:$thin solid $line}
-.w-tl-corner{height:var(--ruler);display:flex;flex-direction:column;justify-content:space-between;padding:6px $sp3 3px 10px;border-bottom:$thin solid $line}
+.w-tl-head{background:$panel;border-right:$thin solid $line;overflow:hidden}
+.w-tl-corner{position:relative;z-index:1;background:$panel;height:var(--ruler);display:flex;flex-direction:column;justify-content:space-between;padding:6px $sp3 3px 10px;border-bottom:$thin solid $line}
 .w-tl-corner .c-sw{font-family:$f-data;font-size:$s-label;letter-spacing:$t-label;text-transform:uppercase}
 .w-cols{display:flex;justify-content:flex-end;gap:5px;font-size:$s-label;line-height:1.2;color:$muted;white-space:nowrap}
 .w-cols span:first-child{width:40px;text-align:center}

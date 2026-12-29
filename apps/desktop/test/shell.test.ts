@@ -47,7 +47,9 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
 
   /** The text of the one element with this data-gk name. */
   const text = async (name: string): Promise<string> => (await page.locator(`[data-gk="${name}"]`).first().textContent()) ?? '';
-  const trackNames = (): Promise<string[]> => page.locator('[data-gk="track-name"]').allTextContents();
+  const trackNames = (): Promise<string[]> => page.locator('.w-tl-rows .c-tr-name').allTextContents();
+  /** The header of the track with this name: its name, its kind and its switches. */
+  const header = (name: string) => page.locator('.w-tl-rows .c-tr', { has: page.locator('.c-tr-name', { hasText: new RegExp(`^${name}$`) }) });
   /** A transport button of the top bar, and whether it is down. */
   const button = (name: 'Play' | 'Stop' | 'Loop') => page.getByRole('button', { name, exact: true });
   const down = async (name: 'Play' | 'Stop' | 'Loop'): Promise<boolean> => (await button(name).getAttribute('aria-pressed')) === 'true';
@@ -184,8 +186,10 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     expect(await text('tempo')).toBe('96 bpm');
     expect(await text('key')).toBe('key not set');
     expect(await trackNames()).toEqual(['Bass', 'Drums', 'Master']);
-    expect(await page.locator('[data-gk="track-notes"]').allTextContents()).toEqual(['bus', 'master']);
-    expect(await page.locator('[data-gk="lane"]').first().textContent()).toBe('1 clip');
+    expect(await page.locator('.w-tl-rows .c-tr-kind').allTextContents()).toEqual(['bus', 'master']);
+    expect(await page.locator('[data-gk="timeline"]').getAttribute('aria-label')).toBe('The timeline of Night Drive: 3 tracks, 0 sections. Click to move playback.');
+    // The one clip's waveform has come from the engine
+    await until('the outline of the clip\'s audio', () => page.locator('[data-gk="timeline"]').getAttribute('data-outlines'), (count) => count === '1');
     expect(await text('bar')).toBe('1.1');
     expect(await text('time')).toBe('0:00.0');
     expect(await text('length')).toBe('of 0:20');
@@ -217,12 +221,15 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
         background: getComputedStyle(document.body).backgroundColor,
         topBar: box('.w-top').height,
         agentPanel: box('.w-agent').width,
-        trackName: box('.track-name').width,
+        trackName: box('.w-tl-head').width,
         detailPanel: box('.w-detail').height,
-        row: box('.track-row').height,
+        row: box('.w-tl-rows .c-tr').height,
+        ruler: box('.w-tl-corner').height,
+        // The picture fills the lanes: what is left of the window beside the names and the agent panel
+        lanes: box('[data-gk="timeline"]'),
       };
     })()`)) as { family: string };
-    expect(look).toMatchObject({ grotesk: true, mono: true, background: 'rgb(14, 15, 17)', topBar: 52, agentPanel: 344, trackName: 224, detailPanel: 236, row: 33 });
+    expect(look).toMatchObject({ grotesk: true, mono: true, background: 'rgb(14, 15, 17)', topBar: 52, agentPanel: 344, trackName: 224, detailPanel: 236, row: 33, ruler: 44, lanes: { width: 712, height: 512 } });
     expect(look.family).toContain('Space Grotesk');
     expect(pageErrors).toEqual([]);
   });
@@ -236,7 +243,9 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
 
     await done('track.setLocked', { trackId: track.id, locked: true });
     await done('track.setMute', { trackId: track.id, mute: true });
-    await until('the notes on it', () => page.locator('[data-gk="track-notes"]').first().textContent(), (notes) => notes === 'left as is, muted');
+    // "As is" shows on its switch. A mute that is part of the mix is not the M button, which is for listening only
+    await until('the switch to be on', () => header('Vocal').getByRole('switch').getAttribute('aria-checked'), (on) => on === 'true');
+    expect(await header('Vocal').getByRole('button', { name: 'Mute, for listening only' }).getAttribute('aria-pressed')).toBe('false');
 
     await done('project.setTempo', { bpm: 122.5 });
     await done('project.setKey', { key: { tonic: 'G', mode: 'minor' } });
@@ -245,7 +254,6 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
 
     // A device on a track
     await done('plugin.insert', { trackId: bassId, type: 'eq', parameters: { 'band2.on': true, 'band2.gainDb': -3 } });
-    await until('the device to be counted', () => page.locator(`[data-track-id="${bassId}"] [data-gk="lane"]`).textContent(), (lane) => lane === '1 clip1 device');
 
     // A batch, and its undo
     await done('batch.apply', { commands: [{ command: 'track.delete', params: { trackId: track.id } }, { command: 'track.create', params: { kind: 'return', name: 'Room' } }] });

@@ -2,7 +2,8 @@
 // of its drawing in docs/identity.html (scripts/identity/main.mjs) and takes its looks from the same styles; the
 // tests hold them against each other. They show what they are given and say what was pressed: where it comes from
 // and what a press does is the app's business (apps/desktop/src/window).
-import { Button, Lab, Meter, Num, Stages, type Stage } from './components.tsx';
+import type { ReactNode } from 'react';
+import { Button, Lab, Meter, Num, Stages, Switch, type Stage } from './components.tsx';
 import { mark } from './icons.ts';
 
 /** The mark, as the top bar has it: one colour. Its late square lights up only while the AI works. */
@@ -82,5 +83,40 @@ export function TopBar({ name, working, playing = false, looping = false, bar, t
       </div>
       <Stages items={stages} />
     </header>
+  );
+}
+
+export interface TrackAreaProps {
+  /** Whether the view follows what the AI is at. null: there is no AI at work to follow. */
+  followAi: boolean | null;
+  onFollowAi?: (on: boolean) => void;
+  /** The track headers, one for each row, in order. */
+  headers: ReactNode;
+  /** How far the rows are scrolled down, in pixels: the headers go with their rows. */
+  scrollY?: number;
+  /** The lanes: the timeline, and what is said over it. */
+  children?: ReactNode;
+}
+
+/** The timeline's panel: the track names with their switches on the left, the lanes on the right. */
+export function TrackArea({ followAi, onFollowAi, headers, scrollY = 0, children }: TrackAreaProps) {
+  return (
+    <section className="w-tl" aria-label="Timeline">
+      <div className="w-tl-head">
+        <div className="w-tl-corner">
+          <Switch on={followAi ?? false} disabled={followAi === null} onChange={onFollowAi}>
+            Follow AI
+          </Switch>
+          <span className="w-cols">
+            <span>listen</span>
+            <span>as is</span>
+          </span>
+        </div>
+        <div className="w-tl-rows" style={scrollY ? { transform: `translateY(${-scrollY}px)` } : undefined}>
+          {headers}
+        </div>
+      </div>
+      <div className="w-tl-lanes">{children}</div>
+    </section>
   );
 }
