@@ -52,13 +52,19 @@ export const usedIcons = new Set();
 const iconCache = new Map();
 
 // A Lucide icon, drawn the Offbeat way: flat line ends, mitred joins, square rectangles.
-export function icon(name, size = 16, cls = '') {
-  usedIcons.add(name);
+// What is inside an icon's <svg>, with the rounded corners taken off its rectangles.
+export function iconInner(name) {
   if (!iconCache.has(name)) {
     const raw = readFileSync(join(ICONS, 'lucide', `${name}.svg`), 'utf8');
     const inner = raw.slice(raw.indexOf('>', raw.indexOf('<svg')) + 1, raw.lastIndexOf('</svg>')).replace(/\s+/g, ' ').replace(/ r[xy]="[^"]*"/g, '').replace(/> </g, '><').trim();
     iconCache.set(name, inner);
   }
+  return iconCache.get(name);
+}
+
+export function icon(name, size = 16, cls = '') {
+  usedIcons.add(name);
+  iconInner(name);
   return `<svg class="${cx('ic', cls)}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true">${iconCache.get(name)}</svg>`;
 }
 
@@ -75,12 +81,33 @@ export const STATES = {
 const signCache = new Map();
 
 // One of the AI state signs. Always shown with its word, or with the word as a tooltip.
-export function sign(state, size = 14) {
+export function signInner(state) {
   if (!STATES[state]) throw new Error(`No sign for "${state}"`);
   if (!signCache.has(state)) {
     const raw = readFileSync(join(ICONS, 'groovekeeper', `state-${state}.svg`), 'utf8');
-    signCache.set(state, raw.slice(raw.indexOf('>') + 1, raw.lastIndexOf('</svg>')).trim());
+    signCache.set(state, byClass(raw.slice(raw.indexOf('>') + 1, raw.lastIndexOf('</svg>')).trim()));
   }
+  return signCache.get(state);
+}
+
+// A sign's file carries its two colours that are not the text colour as a style on the shape, so that the file
+// is right by itself. On a page, a style written on an element is one the app's own rules refuse (its
+// Content-Security-Policy lets styles come from its style sheets only), so here each becomes a class, and the
+// colour comes from signCss below.
+const signColours = new Map();
+function byClass(inner) {
+  const out = inner.replace(/<([a-z]+)((?:\s+[a-z-]+="[^"]*")*?)\s+style="(stroke|fill):var\(--gk-color-([a-z-]+),#[0-9A-Fa-f]{6}\)"/g, (_, tag, before, property, colour) => {
+    const name = `sg-${property}-${colour}`;
+    signColours.set(name, `${property}:var(--gk-color-${colour})`);
+    const had = /\sclass="([^"]*)"/.exec(before);
+    return had ? `<${tag}${before.replace(had[0], ` class="${had[1]} ${name}"`)}` : `<${tag} class="${name}"${before}`;
+  });
+  if (out.includes('style=')) throw new Error(`A sign has a style this does not know: ${out}`);
+  return out;
+}
+
+export function sign(state, size = 14) {
+  signInner(state);
   return `<svg class="sg sg-${state}" width="${size}" height="${size}" viewBox="0 0 14 14" fill="none" aria-hidden="true">${signCache.get(state)}</svg>`;
 }
 
@@ -246,6 +273,9 @@ export function tabs(items, on) {
 
 // ---------------------------------------------------------------- CSS
 
+for (const state of Object.keys(STATES)) signInner(state);
+const signCss = [...signColours].map(([name, rule]) => `.sg .${name}{${rule}}`).join('');
+
 export const kitCss = tk(`
 .gk{font-family:$f-text;font-size:$s-body;line-height:$l-text;font-weight:$w-regular;color:$text;text-align:left;-webkit-font-smoothing:antialiased}
 .gk *,.gk *::before,.gk *::after{box-sizing:border-box;margin:0;padding:0}
@@ -259,6 +289,7 @@ export const kitCss = tk(`
 .num{font-family:$f-data;font-variant-numeric:tabular-nums}
 .mut{color:$muted}
 .sg{color:$text}
+${signCss}
 .sg-reverted,.sg-paused{color:$muted}
 .sg-waiting{color:$warn}
 .sg-failed{color:$danger}

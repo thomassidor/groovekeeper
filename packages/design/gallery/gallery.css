@@ -1,0 +1,27 @@
+/* The page around the components: every component in every state, and under them a few that can be worked.
+   Every colour, size and space is a token of packages/design. */
+
+body {
+  margin: 0;
+  padding: var(--gk-space-6);
+  background: var(--gk-color-ground-base);
+  color: var(--gk-color-text-primary);
+  font-family: var(--gk-font-family-text);
+  font-size: var(--gk-font-size-body);
+  line-height: var(--gk-font-line-text);
+}
+
+.doc-comp:first-child {
+  margin-top: 0;
+}
+
+.mut {
+  color: var(--gk-color-text-muted);
+}
+
+.doc-live-said {
+  min-height: var(--gk-size-control);
+  display: flex;
+  align-items: center;
+  color: var(--gk-color-text-muted);
+}

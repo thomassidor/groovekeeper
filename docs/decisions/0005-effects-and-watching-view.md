@@ -603,7 +603,32 @@ SPEC section 9 asks to "switch between any two checkpoints during playback witho
 - **Two commands that SPEC section 6 does not list**: `transport.compare` and `transport.hear`. The spec asks for the behaviour and names no command for it. **Yours to say**, with the others of this record.
 - **Nobody has listened to a switch.** The numbers say no click and the same loudness. Whether 50 ms is the right length for the crossfade is for the owner's ears.
 
-## 22. What is not done, and what needs a person
+## 22. The components, as React
+
+Step W2. The components of `docs/design.md` section 6 are React components in `packages/design/src/components.tsx`: 36 of them, from `Icon` and `Button` to `Task` and `Note`.
+
+**A component is its drawing.** `docs/identity.html` is drawn by `scripts/identity`, and its section 6 shows every component in every state. A React component gives the same elements, the same classes and the same words as the script that draws it, and takes its looks from the same styles: `packages/design/components.css` is written by the same build from the same rules (`npm run build:identity`), and `npm run check` fails when it is stale. So there is one set of styles, and no second hand that copies a look.
+
+**Three checks hold them together**, in `packages/design/test`:
+
+| Check | What it holds |
+| --- | --- |
+| The markup | The React gallery (`src/gallery.tsx`) has the drawn gallery's 17 groups and 99 cells, in order. For 90 of them, what React gives is the drawing's markup: every element, class, attribute and word. |
+| The picture | Both galleries are put on a page in the app's own browser (Electron, through Playwright), and each group is held against its drawing pixel for pixel. Allowed: 2 of 255 in a colour, which is the browser's own rounding at the edge of a letter (measured: now and then 4 pixels of 390 000 differ by 1). |
+| The kept screenshots | `packages/design/screenshots/<system>/` has one picture of each group. The test holds the page against them. Another computer smooths letters a little differently, so 0.2 % of the pixels may differ by more than 40 of 255. `GK_UPDATE_SHOTS=1 npm test` writes them anew; a changed look then shows as changed pictures in the pull request. |
+
+The 9 cells that are not held are named in the test, each with the step that brings it: the clip, the automation and the timeline are drawn on a canvas (W4), and the two graphs in a device card come with the track detail (W5).
+
+**What the components add: they can be worked.** A drawing has no pointer and no keyboard, so the drawings show "hover" and "focus" as states of their own (`is-hover`, `is-focus`). The build writes each such rule once more for `:hover` and `:focus-visible`, so the real states look as the drawn ones. A part that is given something to do can be reached with Tab and pressed with Enter or Space; one that is "not now" can't be reached and does nothing. A press belongs to the part itself: solo on a track does not also select the track. An input that is typed in is a real text field inside the drawn box. All of it is tried on the same page, under "Try them", by click and by key.
+
+- **No `<button>`.** The drawings use `span role="button"`, and so do the components, since the pictures are held to the pixel. The price is that Enter and Space are handled by hand. A screen reader is told the same either way.
+- **The signs carry no style of their own on a page.** The files of the "changing now" and "to come" signs have their two colours as a style on the shape, so that a file is right by itself. The app's page takes styles from its style sheets only (its Content-Security-Policy), and refused them: the signs lost their colours. The picture check found it. On a page they now get the colours by class, in the drawings too.
+- **No colour and no size but the tokens.** `npm run check` reads the React code for it. The components get all of them from the style sheet; the gallery page lays its cells out with the widths the drawn gallery has.
+- **To look at them:** `npm run gallery` builds the page and opens it.
+- **Not done here:** selecting a track by keyboard (it comes with the track list, W4, as a list worked by the arrow keys), and a select's list of options (it comes with the first screen that needs one, W7).
+- **The Windows screenshots are for the owner to approve**; they are from this PC. The Linux ones are made in CI. None exists for macOS.
+
+## 23. What is not done, and what needs a person
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
 - **Nobody has listened to a change while the song plays.** The numbers say no gap and no click (section 16). Whether twenty commands in a row sound like a hand on the desk is for the owner's ears.

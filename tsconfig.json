@@ -26,6 +26,7 @@
     "apps/*/test/**/*.ts"
   ],
   "exclude": [
-    "apps/desktop/src/window"
+    "apps/desktop/src/window",
+    "packages/design"
   ]
 }

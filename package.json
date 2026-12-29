@@ -21,10 +21,12 @@
     "check:brand": "node scripts/check-brand.mjs",
     "check:identity": "node scripts/check-identity.mjs",
     "test": "vitest run --passWithNoTests",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p apps/desktop/src/window",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p apps/desktop/src/window && tsc --noEmit -p packages/design",
     "check:licences": "node scripts/check-licences.mjs",
     "check:protocol": "node scripts/check-protocol.mjs",
-    "build:app": "npm run build --workspace apps/desktop"
+    "build:app": "npm run build --workspace apps/desktop",
+    "build:gallery": "vite build --config packages/design/gallery/vite.config.ts",
+    "gallery": "npm run build:gallery && electron packages/design/gallery/electron-main.cjs packages/design/dist/gallery/index.html"
   },
   "workspaces": [
     "packages/*",
