@@ -193,6 +193,9 @@ struct Host::Impl : private juce::Timer
     ErrLogger logger;
     const Device device;
     te::Engine engine;
+    // macOS slows the timers of a program that shows nothing ("App Nap"): on a CI Mac the 20 meters a second came as 8.
+    // An audio engine is never idle in that sense. Does nothing on other systems.
+    juce::ScopedLowPowerModeDisabler awake;
     std::unique_ptr<Clock> clock;
     std::unique_ptr<te::Edit> edit;
     juce::ReferenceCountedObjectPtr<te::LevelMeterPlugin> meter;
