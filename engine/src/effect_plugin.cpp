@@ -254,6 +254,16 @@ double EffectPlugin::getLatencySeconds()
 }
 
 //==============================================================================
+const char* MarkPlugin::xmlTypeName = "gkMark";
+
+MarkPlugin::MarkPlugin (tracktion::PluginCreationInfo info) : Plugin (info) {}
+
+MarkPlugin::~MarkPlugin()
+{
+    notifyListenersOfDeletion();
+}
+
+//==============================================================================
 const char* RidePlugin::xmlTypeName = "gkRide";
 
 RidePlugin::RidePlugin (tracktion::PluginCreationInfo info) : Plugin (info) {}

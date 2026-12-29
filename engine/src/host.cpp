@@ -288,6 +288,19 @@ struct Clock
 
                 // Whoever asks takes it away: a bigger one is put in, a smaller one is left
                 for (auto seen = biggestStep.load(); biggest > seen && ! biggestStep.compare_exchange_weak (seen, biggest);) {}
+
+                // The last few seconds, for a test to look at
+                {
+                    const juce::SpinLock::ScopedLockType lock (keptLock);
+
+                    for (int i = 0; i < blockSize; ++i)
+                    {
+                        kept[keptAt] = block.getSample (0, i);
+                        keptAt = (keptAt + 1) % kept.size();
+                    }
+
+                    keptEver += blockSize;
+                }
                 next += step;
                 std::this_thread::sleep_until (next);
             }
@@ -305,6 +318,10 @@ struct Clock
     std::atomic<float> lastPeak { 0.0f };   // of the block that was played last: what a sound card would have been given
     std::atomic<float> biggestStep { 0.0f };   // between two samples that followed each other, since it was last asked for
     float lastSample = 0.0f;
+    juce::SpinLock keptLock;
+    std::vector<float> kept = std::vector<float> (static_cast<size_t> (sampleRate) * 4);   // the left side of what was played last
+    size_t keptAt = 0;
+    long long keptEver = 0;
     std::thread thread;
 };
 
@@ -378,6 +395,7 @@ struct Host::Impl : private juce::Timer
     {
         engine.getPluginManager().createBuiltInType<EffectPlugin>();
         engine.getPluginManager().createBuiltInType<RidePlugin>();
+        engine.getPluginManager().createBuiltInType<MarkPlugin>();
 
         if (device == Device::clock)
             clock = std::make_unique<Clock> (engine);
@@ -574,6 +592,7 @@ struct Host::Impl : private juce::Timer
             }
 
             te::ExternalPlugin* plugin = nullptr;   // the edit's own. nullptr: it could not be loaded
+            unsigned char* mark = nullptr;          // its two bytes among the marks, or nullptr. See Marks.
             juce::AudioPluginInstance* watched = nullptr;
             std::string name, why;                  // what it is called, and why it is not there
             std::string stateFile;                  // the state file of the project it holds. Empty: as it came
@@ -630,6 +649,81 @@ struct Host::Impl : private juce::Timer
     double loopFrom = 0, loopTo = 0;
 
     // --- third-party plugins ---
+    // Which third-party plugins the engine is inside at this moment, in a small file that is mapped into memory: a
+    // plugin that crashes takes the engine with it, and what is written here is what is left to say which one it
+    // was. The app reads the file when the engine has gone away by itself.
+    //   8 bytes "GKMARKS1", 8 bytes of nothing, then 256 records of 32 bytes:
+    //   byte 0: not 0 while the audio thread runs the plugin; byte 1: not 0 while the engine's own thread calls
+    //   into it (making it, its settings, its window); from byte 2: the plugin's id in the project, ended by a 0.
+    struct Marks
+    {
+        static constexpr int records = 256, header = 16, record = 32;
+
+        bool open (const juce::File& file)
+        {
+            mapped.reset();
+            byId.clear();
+            juce::MemoryBlock empty (static_cast<size_t> (header + records * record), true);
+            std::memcpy (empty.getData(), "GKMARKS1", 8);
+
+            if (! (file.getParentDirectory().createDirectory().wasOk() && file.replaceWithData (empty.getData(), empty.getSize())))
+                return false;
+
+            mapped = std::make_unique<juce::MemoryMappedFile> (file, juce::MemoryMappedFile::readWrite);
+
+            if (mapped->getData() == nullptr || mapped->getSize() < empty.getSize())
+                mapped.reset();
+
+            return mapped != nullptr;
+        }
+
+        // The two bytes of a plugin, which stay its own for as long as the engine runs. nullptr: there is no file,
+        // or more plugins have come by than it has room for; such a one is not told of.
+        unsigned char* of (const std::string& pluginId)
+        {
+            if (mapped == nullptr || pluginId.size() > static_cast<size_t> (record - 3))
+                return nullptr;
+
+            auto found = byId.find (pluginId);
+
+            if (found == byId.end())
+            {
+                if (byId.size() >= static_cast<size_t> (records))
+                    return nullptr;
+
+                found = byId.emplace (pluginId, static_cast<int> (byId.size())).first;
+                auto* at = static_cast<unsigned char*> (mapped->getData()) + header + found->second * record;
+                std::memcpy (at + 2, pluginId.c_str(), pluginId.size() + 1);
+            }
+
+            return static_cast<unsigned char*> (mapped->getData()) + header + found->second * record;
+        }
+
+        std::unique_ptr<juce::MemoryMappedFile> mapped;
+        std::map<std::string, int> byId;
+    } marks;
+
+    // While one of these lives, the marks say that the engine's own thread is inside the plugin
+    struct Inside
+    {
+        explicit Inside (unsigned char* mark) : byte (mark != nullptr ? mark + 1 : nullptr)
+        {
+            if (byte != nullptr)
+                std::atomic_ref<unsigned char> (*byte).store (1);
+        }
+
+        ~Inside()
+        {
+            if (byte != nullptr)
+                std::atomic_ref<unsigned char> (*byte).store (0);
+        }
+
+        unsigned char* byte;
+    };
+
+    // Plugins of the project, by their ids in it, that are not made: they stopped the engine the last time
+    std::set<std::string> leftOut;
+
     PluginLibrary library;
     std::function<void (const std::string&, const std::string&, long long)> pluginStateChanged;
     int stateTick = 0;
@@ -680,6 +774,7 @@ struct Host::Impl : private juce::Timer
         if (instance == nullptr)
             return false;
 
+        const Inside inside (one.mark);
         juce::MemoryBlock data = one.asItCame;
         std::string name;
 
@@ -754,7 +849,12 @@ struct Host::Impl : private juce::Timer
                 one.touched = false;
 
             juce::MemoryBlock holds;
-            instance->getStateInformation (holds);
+
+            {
+                const Inside inside (one.mark);
+                instance->getStateInformation (holds);
+            }
+
             const auto hash = hashOf (holds);
 
             if (hash == one.held)
@@ -1253,6 +1353,25 @@ Transport Host::transport() const
 double Host::playedPeak() const
 {
     return impl->clock != nullptr ? impl->clock->lastPeak.load() : 0.0;
+}
+
+std::vector<float> Host::playedLately (double seconds)
+{
+    std::vector<float> out;
+
+    if (impl->clock == nullptr)
+        return out;
+
+    auto& clock = *impl->clock;
+    const juce::SpinLock::ScopedLockType lock (clock.keptLock);
+    const auto wanted = static_cast<size_t> (std::max (0.0, seconds) * Clock::sampleRate);
+    const auto have = std::min ({ wanted, clock.kept.size(), static_cast<size_t> (clock.keptEver) });
+    out.reserve (have);
+
+    for (size_t i = 0; i < have; ++i)
+        out.push_back (clock.kept[(clock.keptAt + clock.kept.size() - have + i) % clock.kept.size()]);
+
+    return out;
 }
 
 double Host::playedStep()
@@ -1839,7 +1958,8 @@ static nlohmann::json structureOf (const nlohmann::json& project)
 }
 
 // Makes a third-party plugin of the project, with its settings; or nothing, having said why
-using ThirdParty = std::function<te::Plugin::Ptr (const nlohmann::json& plugin, const nlohmann::json& track)>;
+// What stands on a track for a third-party plugin: nothing, or the plugin between its two marks
+using ThirdParty = std::function<std::vector<te::Plugin::Ptr> (const nlohmann::json& plugin, const nlohmann::json& track)>;
 
 static void addEffects (te::Edit& edit, te::PluginList& list, int at, const nlohmann::json& track, const Timeline& timeline, std::vector<std::string>& problems, std::vector<Listening>& listening,
                         const ThirdParty& thirdParty, std::map<std::string, EffectPlugin*>* made_ = nullptr)
@@ -1850,7 +1970,7 @@ static void addEffects (te::Edit& edit, te::PluginList& list, int at, const nloh
 
         if (type == "vst3")
         {
-            if (auto outside = thirdParty (plugin, track))
+            for (auto& outside : thirdParty (plugin, track))
                 list.insertPlugin (outside, at++, nullptr);
 
             continue;
@@ -1914,7 +2034,7 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
         }
     } letGo { kept };
 
-    const ThirdParty thirdParty = [&] (const json& plugin, const json& track) -> te::Plugin::Ptr
+    const ThirdParty thirdParty = [&] (const json& plugin, const json& track) -> std::vector<te::Plugin::Ptr>
     {
         const auto id = plugin.at ("id").get<std::string>();
         const auto& which = plugin.at ("plugin");
@@ -1927,14 +2047,21 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
             one->why = why;
             problems.push_back (why + " The sound passes it unchanged.");
             kept.outside[id] = std::move (one);
-            return te::Plugin::Ptr();
+            return std::vector<te::Plugin::Ptr>();
         };
+
+        if (leftOut.count (id) != 0)
+            return placeholder ("The plugin \"" + name + "\", which is on \"" + on + "\", stopped the engine the last time it ran. It is left out until it is switched on again.");
 
         const auto description = knownPlugin (which);
 
         if (! description)
             return placeholder ("The plugin \"" + name + "\" by " + which.at ("maker").get<std::string>() + ", which is on \"" + on + "\", is not among the plugins found on this computer.");
 
+        // From here on the marks say when the engine is inside it: here, on its own thread, and around every block
+        // of sound, by a mark before it and one behind it
+        one->mark = marks.of (id);
+        const Inside inside (one->mark);
         auto made = built->getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, *description);
         auto* external = dynamic_cast<te::ExternalPlugin*> (made.get());
         auto* instance = external != nullptr ? external->getAudioPluginInstance() : nullptr;
@@ -1959,8 +2086,23 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
         if (into != nullptr)
             one->watch (*instance);
 
+        std::vector<te::Plugin::Ptr> standing;
+        const auto marked = [&] (unsigned char says)
+        {
+            auto mark = built->getPluginCache().createNewPlugin (MarkPlugin::xmlTypeName, {});
+
+            if (auto* own = dynamic_cast<MarkPlugin*> (mark.get()); own != nullptr && one->mark != nullptr)
+            {
+                own->mark (one->mark, says);
+                standing.push_back (mark);
+            }
+        };
+
+        marked (1);
+        standing.push_back (made);
+        marked (0);
         kept.outside[id] = std::move (one);
-        return made;
+        return standing;
     };
 
     // Tempo and time signature, for what follows them: plugins and, later, the metronome. Clips are placed in
@@ -2496,6 +2638,7 @@ Result Host::showProject (const nlohmann::json& project, const std::filesystem::
     try
     {
         auto structure = structureOf (project);
+        structure["leftOut"] = impl->leftOut;   // a plugin that is left out, or no longer, is another song to build
 
         // The same song with other values: changed where it stands, while it plays
         if (how == Show::asNeeded && impl->edit != nullptr && impl->live.shown && impl->live.folder == fileOf (folder) && impl->live.structure == structure
@@ -3143,6 +3286,23 @@ Result Host::scanPlugins (const std::filesystem::path& path, const std::filesyst
 //==============================================================================
 // Third-party plugins in a project
 
+void Host::dieQuietly()
+{
+   #if JUCE_WINDOWS
+    SetErrorMode (0x0001 | 0x0002 | 0x8000);   // SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX
+   #endif
+}
+
+Result Host::usePluginMarks (const std::filesystem::path& file)
+{
+    return impl->marks.open (fileOf (file)) ? Result() : Result::failed ("The file that says which plugin the engine is inside could not be made.");
+}
+
+void Host::leaveOut (std::set<std::string> pluginIds)
+{
+    impl->leftOut = std::move (pluginIds);
+}
+
 Result Host::usePluginLibrary (const std::filesystem::path& file)
 {
     impl->library = PluginLibrary (file);
@@ -3266,10 +3426,14 @@ Result Host::showPluginWindow (const std::string& pluginId, bool show, PluginWin
 
     auto& state = *one.plugin->windowState;
 
-    if (show)
-        state.showWindowExplicitly();
-    else
-        state.closeWindowExplicitly();
+    {
+        const Impl::Inside inside (one.mark);
+
+        if (show)
+            state.showWindowExplicitly();
+        else
+            state.closeWindowExplicitly();
+    }
 
     if (auto* window = state.pluginWindow.get())
     {
@@ -3343,6 +3507,8 @@ Result Host::pluginValues (const std::string& pluginId, std::vector<PluginValue>
     if (instance == nullptr)
         return Result::failed (found->second->why);
 
+    const Impl::Inside inside (found->second->mark);
+
     for (auto* parameter : instance->getParameters())
         into.push_back ({ profileIdOf (*parameter), static_cast<double> (parameter->getValue()), shownAt (*parameter, parameter->getValue()).toStdString() });
 
@@ -3377,6 +3543,7 @@ Result Host::setPluginValues (const std::string& pluginId, const nlohmann::json&
     };
 
     std::vector<Move> moves;
+    const Impl::Inside inside (one.mark);
 
     // All of them, or none: nothing is moved before each is known to have a place
     for (const auto& [id, value] : wanted.items())

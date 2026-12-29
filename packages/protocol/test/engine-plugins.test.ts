@@ -112,7 +112,11 @@ describe.skipIf(!engineProgram || !testPluginFolder)('a plugin in the engine', (
       // The answer to "play" may or may not arrive before the engine is gone. If it doesn't, the call fails with
       // "the engine went away" instead of hanging.
       await link.call('probe.play').catch((error: unknown) => expect(String(error)).toMatch(/went away|did not start playing/));
-      expect(await doomed.exited).toBe(71);
+      // The plugin writes where nothing is: the engine ends as after any crash, with the system's code for it, or
+      // on a signal, which leaves no code at all. Never with 0, and not by the plugin asking to end (71).
+      const code = await doomed.exited;
+      expect(code).not.toBe(0);
+      expect(code).not.toBe(71);
       await closed;
       expect(link.connected).toBe(false);
     } finally {

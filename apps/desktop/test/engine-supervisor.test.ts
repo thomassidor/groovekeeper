@@ -1,9 +1,11 @@
 // The supervisor with the real engine program, under Node: no Electron needed for this part.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeAll, afterAll, describe, expect, test } from 'vitest';
 import type { EngineEvent, Meta } from '../../../packages/protocol/src/index.ts';
+import { readPluginMarks, pluginMarksFile } from '../../../packages/protocol/src/index.ts';
+import { testPluginFolder } from '../../../packages/protocol/test/find-engine.ts';
 import { writeTone } from '../../../packages/protocol/test/tone.ts';
 import { EngineSupervisor, type EngineState } from '../src/engine-supervisor.ts';
 import { engineProgram } from './find-engine.ts';
@@ -48,7 +50,7 @@ describe.skipIf(!engineProgram)('the engine supervisor', () => {
     return { folder: made, trackId: track.id };
   };
 
-  const make = (options: { maxOutagesPerMinute?: number } = {}): EngineSupervisor => {
+  const make = (options: { maxOutagesPerMinute?: number; settings?: string } = {}): EngineSupervisor => {
     states = [];
     events = [];
     onState = null;
@@ -182,6 +184,67 @@ describe.skipIf(!engineProgram)('the engine supervisor', () => {
     expect(s.state.message).toContain('keeps stopping');
     await expect(s.command('transport.get', { meta: user })).rejects.toThrow('not running');
   });
+
+  // The check of step E9. "GK Falls" is the test plugin under another name: by that name it writes where nothing is
+  // in its hundredth block of sound, as a plugin with a fault does, and the engine that runs it goes with it.
+  test.skipIf(!testPluginFolder)(
+    'a plugin that crashes takes the engine down: it is back within ten seconds with the project open, and the plugin is switched off and named',
+    async () => {
+      const plugins = join(folder, 'plugins');
+      const copy = join(plugins, 'GK Falls.vst3');
+      cpSync(join(testPluginFolder!, 'GK Test Gain.vst3'), copy, { recursive: true });
+      rmSync(join(copy, 'Contents', 'Resources', 'moduleinfo.json'), { force: true }); // so that a scan runs the plugin's own code
+      if (process.platform !== 'darwin') {
+        // On Windows and Linux the file inside is called what the bundle is called
+        for (const entry of readdirSync(join(copy, 'Contents'), { recursive: true, withFileTypes: true })) {
+          if (entry.isFile() && entry.name.startsWith('GK Test Gain.')) renameSync(join(entry.parentPath, entry.name), join(entry.parentPath, entry.name.replace('GK Test Gain', 'GK Falls')));
+        }
+      }
+
+      const settings = join(folder, 'settings');
+      const s = make({ settings });
+      await s.start();
+      const { job } = await s.command('plugin.scan', { meta: user, folders: [plugins] });
+      await until('the scan to end', () => events.some((event) => event.name === 'job.progress' && event.params.job.id === job.id && event.params.job.stage !== 'running'), 60000);
+      const listed = await s.command('plugin.list', { meta: user });
+      expect(listed.plugins).toHaveLength(1); // a scan makes the plugin, and plays nothing through it: it is found well
+      expect(readPluginMarks(join(settings, pluginMarksFile))).toEqual([]);
+
+      const made = await song(s);
+      const first = s.state.pid!;
+      const { plugin } = await s.command('plugin.insert', { meta: user, trackId: made.trackId, type: 'vst3', plugin: listed.plugins[0]!.id });
+      await s.command('transport.play', { meta: user }).catch(() => undefined); // the engine may be gone before it answers
+
+      await until('the engine to be back', () => s.state.phase === 'ready' && s.state.restarts === 1, 30000);
+      const state = s.state;
+      console.log(`a plugin that crashes: the engine was back, with the project open, after ${state.lastOutageMs} ms`);
+      expect(state.pid).not.toBe(first);
+      expect(state.lastOutageMs).toBeLessThan(10000);
+      expect(state.projectFolder).toBe(made.folder);
+      expect(state.fell).toEqual([{ pluginId: plugin.id, name: 'GK Test Gain', track: 'Tone' }]);
+      expect(state.message).toBe('The engine stopped while it was running "GK Test Gain" on "Tone". It was started again, and that plugin is switched off.');
+
+      // The project is as it was, but for the plugin: switched off, by a command of the user that says why
+      const { project } = await s.command('project.getState', { meta: user, detail: 'full' });
+      expect(project!.tracks[0]!.plugins[0]).toMatchObject({ id: plugin.id, type: 'vst3', bypass: true });
+      expect(project!.tracks[0]!.clips).toHaveLength(1);
+      const { warnings } = await s.command('transport.get', { meta: user });
+      expect(warnings.join(' ')).toContain('stopped the engine the last time it ran');
+
+      // It plays without it, well past where it fell, and an agent does not switch it on again
+      await s.command('transport.play', { meta: user });
+      await sleep(2000);
+      expect(s.state).toMatchObject({ phase: 'ready', restarts: 1 });
+      await expect(s.command('plugin.bypass', { meta: { source: 'agent', runId: 'run_0123456789ab' }, pluginId: plugin.id, bypass: false })).rejects.toMatchObject({ reason: 'UNSUPPORTED' });
+
+      // Undone by the user, it is switched on, is tried again, falls again, and is switched off again
+      await s.command('plugin.bypass', { meta: user, pluginId: plugin.id, bypass: false }).catch(() => undefined);
+      await until('the engine to be back a second time', () => s.state.phase === 'ready' && s.state.restarts === 2, 30000);
+      expect(s.state.fell).toEqual([{ pluginId: plugin.id, name: 'GK Test Gain', track: 'Tone' }]);
+      expect((await s.command('project.getState', { meta: user, detail: 'full' })).project!.tracks[0]!.plugins[0]!.bypass).toBe(true);
+    },
+    90000,
+  );
 
   test('shutdown stops the engine and nothing starts it again', async () => {
     const s = make();

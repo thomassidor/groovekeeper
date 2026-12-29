@@ -2822,3 +2822,44 @@ TEST_CASE ("how long a stretch takes")
     std::cout << "stretch: one minute of stereo took " << first << " s the first time (" << 60.0 / first << " times as fast as playing it), " << second * 1000.0 << " ms from the cache\n";
     CHECK (second < first);
 }
+
+// A look at how a change of level arrives: not a check, a printout. Run by name: gk_engine_tests "[.probe]"
+TEST_CASE ("probe: the way a track's level takes from one value to the next", "[.probe]")
+{
+    Playing song;
+    REQUIRE (song.host.play (0.0).ok);
+    REQUIRE (song.untilLevel (-6.02) >= 0);
+
+    for (int round = 0; round < 6; ++round)
+    {
+        song.host.pump (300);
+        song.run ("track.setVolume", { { "trackId", song.track }, { "volumeDb", round % 2 == 0 ? -12 : 0 } });
+        song.show();
+        song.host.pump (400);
+        const auto played = song.host.playedLately (0.6);
+        float biggest = 0;
+        std::size_t first = 0, last = 0;
+        int steps = 0;
+
+        for (std::size_t i = 1; i < played.size(); ++i)
+        {
+            const auto step = std::abs (played[i] - played[i - 1]);
+
+            if (step > 1.0e-7f)
+            {
+                first = first == 0 ? i : first;
+                last = i;
+                ++steps;
+            }
+
+            biggest = std::max (biggest, step);
+        }
+
+        std::cout << "round " << round << ": " << steps << " samples differed from the one before, over " << (last - first + 1) << " samples; the biggest step " << biggest << "\n  ";
+
+        for (std::size_t i = first; i < first + 40 && i < played.size(); ++i)
+            std::cout << played[i] << " ";
+
+        std::cout << std::endl;
+    }
+}

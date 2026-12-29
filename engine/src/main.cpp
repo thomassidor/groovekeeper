@@ -72,10 +72,15 @@ namespace
             return 2;
         }
 
+        // A plugin that crashes takes this program with it. That is to end quietly: the app starts it again
+        gk::Host::dieQuietly();
         gk::Host host (device);
 
         if (! settings.empty())
+        {
             host.usePluginLibrary (settings / "plugins.json");
+            host.usePluginMarks (settings / "running-plugins.bin");
+        }
 
         gk::Rpc rpc (host, gk::Host::programPath());
 

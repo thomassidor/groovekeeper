@@ -73,6 +73,10 @@ private:
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);
     // Solo and mute for listening only: laid over the project for what is played, and nowhere else
     std::set<std::string> listenSolo, listenMute;
+    // Third-party plugins of a project, by their ids in it, that stopped the engine the run before, as the app
+    // told it. They are switched off when their project is opened, and not made while they stay switched off.
+    std::set<std::string> fell;
+    void switchOffFallen();
 
     // The jobs: the one that runs and the last few that are over
     std::deque<nlohmann::json> jobs;

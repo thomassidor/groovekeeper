@@ -386,6 +386,25 @@ void Rpc::show (Show way)
 
     // What a hand changed in a plugin's window a moment ago goes into the project first
     host.savePluginStates();
+
+    // A plugin that stopped the engine is not made while it stays switched off. Switched on again, it is tried anew.
+    if (! fell.empty())
+    {
+        std::set<std::string> out;
+
+        for (const auto& track : project.state()["tracks"])
+            for (const auto& plugin : track["plugins"])
+                if (const auto id = plugin["id"].get<std::string>(); fell.count (id) != 0)
+                {
+                    if (plugin["bypass"] == true)
+                        out.insert (id);
+                    else
+                        fell.erase (id);
+                }
+
+        host.leaveOut (std::move (out));
+    }
+
     const auto before = host.transport();
     warnings.clear();
     Shown how;
@@ -438,6 +457,34 @@ json* Rpc::job (const std::string& id)
             return &j;
 
     return nullptr;
+}
+
+// The project that was just opened: the plugins of it that stopped the engine the run before are switched off, as
+// the user's command with the reason, before the song is made
+void Rpc::switchOffFallen()
+{
+    if (fell.empty() || ! project.isOpen())
+        return;
+
+    std::vector<std::string> on;
+
+    for (const auto& track : project.state()["tracks"])
+        for (const auto& plugin : track["plugins"])
+            if (fell.count (plugin["id"].get<std::string>()) != 0 && plugin["bypass"] == false)
+                on.push_back (plugin["id"].get<std::string>());
+
+    for (const auto& id : on)
+    {
+        try
+        {
+            project.execute ("plugin.bypass", { { "meta", { { "source", "user" }, { "reason", "The engine stopped while it was running this plugin. It was switched off so that the project can be opened." } } },
+                                                { "pluginId", id }, { "bypass", true } });
+        }
+        catch (const CommandError&)
+        {
+            // It stays on, and is tried again: nothing else refuses the user this command
+        }
+    }
 }
 
 // true for plugin.getParameters and plugin.setParameters on a third-party plugin: its parameters are in the plugin
@@ -983,6 +1030,12 @@ std::string Rpc::handle (const std::string& message)
 
         try
         {
+            // A plugin that stopped the engine is switched on again by the user, not by an agent
+            if (method == "plugin.bypass" && params.is_object() && params.value ("bypass", json()) == false && params.contains ("pluginId") && params["pluginId"].is_string()
+                && fell.count (params["pluginId"].get<std::string>()) != 0 && params.contains ("meta") && params["meta"].is_object()
+                && (params["meta"].value ("source", json()) == "agent" || params["meta"].value ("source", json()) == "mcp"))
+                refuse ("UNSUPPORTED", "This plugin stopped the engine and was switched off for that. Whether to try it again is the user's to say.", { { "at", "/pluginId" } });
+
             if (isEngineCommand (method) || forThirdParty (method, params))
             {
                 const json result = engineCommand (method, params);
@@ -998,6 +1051,7 @@ std::string Rpc::handle (const std::string& message)
                 listenMute.clear();
                 host.clearLoop();
                 host.cancelStretching();
+                switchOffFallen();
             }
 
             if (outcome.opened || outcome.changed)
@@ -1019,6 +1073,21 @@ std::string Rpc::handle (const std::string& message)
                                    { "error", { { "code", refusal.code == "INVALID" ? invalidParams : refused }, { "message", refusal.message }, { "data", data } } } })
                          : std::string();
         }
+    }
+
+    // The app, after an engine went away by itself: the plugins the marks said it was inside
+    if (method == "engine.fell")
+    {
+        if (! params.is_object() || ! params.contains ("plugins") || ! params["plugins"].is_array())
+            return hasId ? error (id, invalidParams, "plugins is a list of plugin ids.") : std::string();
+
+        fell.clear();
+
+        for (const auto& one : params["plugins"])
+            if (one.is_string())
+                fell.insert (one.get<std::string>());
+
+        return hasId ? text ({ { "jsonrpc", "2.0" }, { "id", id }, { "result", { { "plugins", fell } } } }) : std::string();
     }
 
     try
