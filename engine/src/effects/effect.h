@@ -53,6 +53,11 @@ public:
     /// Changes `frames` samples of each channel in place. Called on the audio thread: no memory is taken, nothing waits.
     virtual void process (float* const* channels, int count, int frames) = 0;
 
+    /// true for an effect that can listen to another sound than the one it changes (a sidechain).
+    virtual bool listens() const { return false; }
+    /// Like process(), with the sound to listen to given apart. It is only read.
+    virtual void processListeningTo (float* const* channels, int count, const float* const* /*heard*/, int /*heardCount*/, int frames) { process (channels, count, frames); }
+
     /// How much later the sound comes out than it went in.
     virtual int latencyFrames() const { return 0; }
     /// What it does to the level of a steady tone, in dB, for an effect that has such a curve.

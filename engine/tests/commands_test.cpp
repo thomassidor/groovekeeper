@@ -1067,3 +1067,147 @@ TEST_CASE ("effects on a track: where they go, what their parameters take, and w
         CHECK (refusal ([&] { song.run ("plugin.insert", { { "trackId", T2 }, { "type", "eq" }, { "id", E1 } }); }).code == "EXISTS");
     }
 }
+
+TEST_CASE ("an effect that listens to another track: which ones it can, and what follows from it")
+{
+    Song song;
+    const std::string at = "/parameters/sidechainTrackId";
+    const auto made = song.run ("plugin.insert", { { "trackId", T1 }, { "type", "compressor" }, { "parameters", { { "sidechainTrackId", T2 }, { "ratio", 8 } } } }).result["plugin"];
+    const auto id = made["id"].get<std::string>();
+    CHECK (made["parameters"].size() == 8);
+    CHECK (made["parameters"]["sidechainTrackId"] == T2);
+    CHECK (made["parameters"]["ratio"] == 8);
+    CHECK (made["parameters"]["thresholdDb"] == -18);
+
+    const auto listenTo = [&] (const std::string& pluginId, json value) { return song.run ("plugin.setParameters", { { "pluginId", pluginId }, { "parameters", { { "sidechainTrackId", std::move (value) } } } }); };
+    const auto refused = [&] (const std::string& pluginId, json value) { return refusal ([&] { listenTo (pluginId, std::move (value)); }); };
+    const auto names = [] (const json& options)
+    {
+        std::set<std::string> all;
+
+        for (const auto& option : options)
+            all.insert (option["name"].get<std::string>());
+
+        return all;
+    };
+
+    SECTION ("a new one listens to none; none, a bus and a return can be named")
+    {
+        const auto plain = song.run ("plugin.insert", { { "trackId", T2 }, { "type", "compressor" } }).result["plugin"];
+        CHECK (plain["parameters"]["sidechainTrackId"].is_null());
+
+        CHECK (listenTo (id, nullptr).result["plugin"]["parameters"]["sidechainTrackId"].is_null());
+        CHECK (listenTo (id, B1).result["plugin"]["parameters"]["sidechainTrackId"] == B1);
+        CHECK (listenTo (id, R1).result["plugin"]["parameters"]["sidechainTrackId"] == R1);
+        // The other values stay as they were
+        CHECK (song.track (T1)["plugins"][2]["parameters"]["ratio"] == 8);
+
+        // What the table says of it
+        const auto asked = song.run ("plugin.getParameters", { { "pluginId", id } }).result;
+        CHECK (asked["parameters"].back() == json ({ { "id", "sidechainTrackId" }, { "name", "Sidechain" }, { "kind", "track" }, { "default", nullptr } }));
+    }
+
+    SECTION ("what it can't be: its own track, a track that is not there, something that is no id")
+    {
+        const auto own = refused (id, T1);
+        CHECK (own.code == "INVALID");
+        CHECK (own.data["at"] == at);
+        CHECK (names (own.data["options"]) == std::set<std::string> { "Shaker", "Rhythm", "Room" });
+
+        const auto gone = refused (id, "trk_zzzzzzzzzzzz");
+        CHECK (gone.code == "NOT_FOUND");
+        CHECK (gone.data["at"] == at);
+
+        CHECK (refused (id, 3).code == "INVALID");
+        CHECK (refused (id, true).data["at"] == at);
+        CHECK (song.track (T1)["plugins"][2]["parameters"]["sidechainTrackId"] == T2);
+
+        // On insert the same holds, and nothing is put on the track
+        const auto onInsert = refusal ([&] { song.run ("plugin.insert", { { "trackId", T2 }, { "type", "compressor" }, { "parameters", { { "sidechainTrackId", T2 } } } }); });
+        CHECK (onInsert.data["at"] == at);
+        CHECK (song.track (T2)["plugins"].empty());
+
+        // An effect that listens to nothing has no such parameter
+        CHECK (refusal ([&] { song.run ("plugin.setParameters", { { "pluginId", E1 }, { "parameters", { { "sidechainTrackId", T2 } } } }); }).data["options"].size() == 47);
+    }
+
+    SECTION ("the sound must not come back to where it started")
+    {
+        // The Bass listens to the Shaker: the Shaker can't listen to the Bass, nor to anything the Bass gets to
+        const auto back = refusal ([&] { song.run ("plugin.insert", { { "trackId", T2 }, { "type", "compressor" }, { "parameters", { { "sidechainTrackId", T1 } } } }); });
+        CHECK (back.code == "INVALID");
+        CHECK (back.message.find ("loop") != std::string::npos);
+        CHECK (back.message.find ("Bass") != std::string::npos);
+        // What the Shaker could listen to: what it does not get to. It gets to the Bass, and through it to the master.
+        CHECK (names (back.data["options"]) == std::set<std::string> { "Rhythm", "Room" });
+
+        song.run ("track.routeTo", { { "trackId", T1 }, { "outputTrackId", B1 } });
+        song.run ("track.setSend", { { "trackId", T1 }, { "toTrackId", R1 }, { "levelDb", -6 } });
+        const auto onShaker = song.run ("plugin.insert", { { "trackId", T2 }, { "type", "compressor" } }).result["plugin"]["id"].get<std::string>();
+        CHECK (refused (onShaker, B1).message.find ("Rhythm") != std::string::npos);
+        CHECK (refused (onShaker, R1).message.find ("Room") != std::string::npos);
+        // Everything gets to the master: nothing listens to it
+        CHECK (refused (onShaker, song.master).message.find ("loop") != std::string::npos);
+        CHECK (refused (id, song.master).message.find ("loop") != std::string::npos);
+
+        // The master can listen to anything
+        const auto onMaster = song.run ("plugin.insert", { { "trackId", song.master }, { "type", "compressor" }, { "parameters", { { "sidechainTrackId", T2 } } } }).result["plugin"];
+        CHECK (onMaster["parameters"]["sidechainTrackId"] == T2);
+        CHECK (names (refused (onMaster["id"].get<std::string>(), song.master).data["options"]) == std::set<std::string> { "Bass", "Shaker", "Rhythm", "Room" });
+    }
+
+    SECTION ("a route or a send that would close a loop through a listening effect is refused")
+    {
+        // A second bus listens to the first: the second can't play into the first, which it would then hear itself in
+        song.run ("track.create", { { "kind", "bus" }, { "name", "All drums" }, { "id", "trk_cccccccccccc" } });
+        song.run ("plugin.insert", { { "trackId", "trk_cccccccccccc" }, { "type", "compressor" }, { "parameters", { { "sidechainTrackId", B1 } } } });
+        const auto route = refusal ([&] { song.run ("track.routeTo", { { "trackId", "trk_cccccccccccc" }, { "outputTrackId", B1 } }); });
+        CHECK (route.code == "INVALID");
+        CHECK (route.data["at"] == "/outputTrackId");
+        CHECK (route.message.find ("loop") != std::string::npos);
+        CHECK (route.message.find ("Rhythm") != std::string::npos);
+        // The other way round there is none: the first plays into the second, which listens to it as well
+        CHECK_NOTHROW (song.run ("track.routeTo", { { "trackId", B1 }, { "outputTrackId", "trk_cccccccccccc" } }));
+
+        // The Bass listens to the return: it can't send to it
+        listenTo (id, R1);
+        const auto send = refusal ([&] { song.run ("track.setSend", { { "trackId", T1 }, { "toTrackId", R1 }, { "levelDb", -6 } }); });
+        CHECK (send.code == "INVALID");
+        CHECK (send.data["at"] == "/toTrackId");
+        CHECK (send.message.find ("Room") != std::string::npos);
+        CHECK (song.track (T1)["sends"].empty());
+        // The Shaker can
+        CHECK_NOTHROW (song.run ("track.setSend", { { "trackId", T2 }, { "toTrackId", R1 }, { "levelDb", -6 } }));
+        // A send that is there already can be changed and taken away
+        CHECK_NOTHROW (song.run ("track.setSend", { { "trackId", T2 }, { "toTrackId", R1 }, { "levelDb", -3 } }));
+        CHECK_NOTHROW (song.run ("track.setSend", { { "trackId", T2 }, { "toTrackId", R1 }, { "levelDb", nullptr } }));
+    }
+
+    SECTION ("a bus that sends to a return which plays back into the bus is a loop too")
+    {
+        song.run ("track.setSend", { { "trackId", B1 }, { "toTrackId", R1 }, { "levelDb", -6 } });
+        CHECK (refusal ([&] { song.run ("track.routeTo", { { "trackId", R1 }, { "outputTrackId", B1 } }); }).message.find ("loop") != std::string::npos);
+        song.run ("track.setSend", { { "trackId", B1 }, { "toTrackId", R1 }, { "levelDb", nullptr } });
+        song.run ("track.routeTo", { { "trackId", R1 }, { "outputTrackId", B1 } });
+        CHECK (refusal ([&] { song.run ("track.setSend", { { "trackId", B1 }, { "toTrackId", R1 }, { "levelDb", -6 } }); }).message.find ("loop") != std::string::npos);
+    }
+
+    SECTION ("the track it listens to is removed: it listens to none, and undo brings both back")
+    {
+        song.run ("track.delete", { { "trackId", T2 } });
+        CHECK (song.track (T1)["plugins"][2]["parameters"]["sidechainTrackId"].is_null());
+        CHECK (song.track (T1)["plugins"][2]["parameters"]["ratio"] == 8);
+        song.run ("history.undo", json::object());
+        CHECK (song.track (T1)["plugins"][2]["parameters"]["sidechainTrackId"] == T2);
+        CHECK (song.track (T2)["name"] == "Shaker");
+    }
+
+    SECTION ("removing a track that a track marked \"leave as is\" listens to is not the agent's to do")
+    {
+        song.run ("track.setLocked", { { "trackId", T1 }, { "locked", true } });
+        const auto locked = refusal ([&] { song.run ("track.delete", { { "trackId", T2 } }, agent); });
+        CHECK (locked.code == "LOCKED");
+        CHECK (locked.data["name"] == "Bass");
+        CHECK_NOTHROW (song.run ("track.delete", { { "trackId", T2 } }));
+    }
+}

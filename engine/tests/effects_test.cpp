@@ -1,5 +1,6 @@
 // The bundled effects on their own, without the rest of the engine: what each does to sound, measured.
 // (SPEC section 16: measured response against its curve, silence, extreme settings, no NaN or infinity.)
+#include "effects/compressor.h"
 #include "effects/effect.h"
 #include "project_commands.h"
 
@@ -155,8 +156,10 @@ TEST_CASE ("every bundled effect of the protocol can be made, and reads each of 
 
         std::set<std::string> all;
 
+        // Which track it listens to is not the effect's to know: it is handed that track's sound
         for (const auto& row : table["parameters"])
-            all.insert (row["id"].get<std::string>());
+            if (row["kind"] != "track")
+                all.insert (row["id"].get<std::string>());
 
         CHECK (parameters.asked() == all);
     }
@@ -486,5 +489,385 @@ TEST_CASE ("something that is no number, coming in, does not stay in the EQ")
         play (*eq, next, 2048);
         play (*effect ("eq", set, 48000), fresh, 2048);
         CHECK (next == fresh);
+    }
+}
+
+//==============================================================================
+// What holds for every bundled effect, whatever it is
+
+namespace
+{
+    // Every parameter at one end of what it takes, or somewhere in between
+    json settingsAt (const json& table, int which, std::mt19937& random)
+    {
+        json values = json::object();
+
+        for (const auto& row : table["parameters"])
+        {
+            const auto id = row["id"].get<std::string>();
+            const auto kind = row["kind"].get<std::string>();
+            const auto pick = [&] (const json& list) { return which == 0 ? list.front() : which == 1 ? list.back() : list[random() % list.size()]; };
+
+            if (kind == "track")
+                values[id] = nullptr;
+            else if (kind == "toggle")
+                values[id] = which < 2 ? true : random() % 2 == 0;
+            else if (kind == "choice")
+                values[id] = pick (row["choices"]);
+            else if (row.contains ("values"))
+                values[id] = pick (row["values"]);
+            else
+            {
+                const auto min = row["min"].get<double>(), max = row["max"].get<double>();
+                values[id] = which == 0 ? min : which == 1 ? max : min + (max - min) * static_cast<double> (random() % 10001) / 10000.0;
+            }
+        }
+
+        return values;
+    }
+}
+
+TEST_CASE ("every bundled effect: silence stays silence, and the ends of every range give numbers")
+{
+    std::mt19937 random (11);
+
+    for (const auto& table : gk::bundledEffects())
+    {
+        const auto type = table["type"].get<std::string>();
+
+        // 0: every parameter at its lowest, 1: at its highest, from 2 on: anywhere
+        for (int which = 0; which < 14; ++which)
+        {
+            const auto settings = settingsAt (table, which, random);
+            INFO (type << ": " << settings.dump());
+
+            for (const double rate : { 44100.0, 96000.0 })
+            {
+                auto made = gk::makeEffect (type);
+                made->set (gk::Parameters (table, settings));
+                made->prepare (rate, 2);
+
+                // Silence
+                std::vector<float> left (static_cast<std::size_t> (rate / 4), 0.0f), right = left;
+                float* both[] = { left.data(), right.data() };
+                made->process (both, 2, static_cast<int> (left.size()));
+                CHECK (peakOf (left) == 0.0);
+                CHECK (peakOf (right) == 0.0);
+
+                // Full scale, a click on top, then nothing
+                left = noise (static_cast<int> (rate / 2), 20 + static_cast<unsigned> (which), 1.0f);
+                right = noise (static_cast<int> (rate / 2), 40 + static_cast<unsigned> (which), 1.0f);
+                left[50] = 1.0f;
+                right[50] = -1.0f;
+                std::fill (left.begin() + static_cast<std::ptrdiff_t> (left.size() / 2), left.end(), 0.0f);
+                std::fill (right.begin() + static_cast<std::ptrdiff_t> (right.size() / 2), right.end(), 0.0f);
+
+                for (std::size_t at = 0; at < left.size(); at += 480)
+                {
+                    float* block[] = { left.data() + at, right.data() + at };
+                    made->process (block, 2, static_cast<int> (std::min<std::size_t> (480, left.size() - at)));
+                }
+
+                CHECK (allFinite (left));
+                CHECK (allFinite (right));
+                CHECK (made->latencyFrames() >= 0);
+            }
+        }
+    }
+}
+
+TEST_CASE ("every bundled effect gives the same sound however it is cut into blocks, and forgets on reset")
+{
+    std::mt19937 random (12);
+
+    for (const auto& table : gk::bundledEffects())
+    {
+        const auto type = table["type"].get<std::string>();
+        const auto settings = settingsAt (table, 5, random);
+        INFO (type << ": " << settings.dump());
+        const auto source = noise (9000, 13);
+
+        const auto played = [&] (int block)
+        {
+            auto made = gk::makeEffect (type);
+            made->set (gk::Parameters (table, settings));
+            made->prepare (48000, 1);
+            auto heard = source;
+            play (*made, heard, block);
+            return heard;
+        };
+
+        const auto whole = played (9000);
+        CHECK (played (1) == whole);
+        CHECK (played (64) == whole);
+        CHECK (played (1000) == whole);
+
+        auto made = gk::makeEffect (type);
+        made->set (gk::Parameters (table, settings));
+        made->prepare (48000, 1);
+        auto first = source, again = source;
+        play (*made, first);
+        made->reset();
+        play (*made, again);
+        CHECK (again == whole);
+    }
+}
+
+TEST_CASE ("every bundled effect: something that is no number, coming in, does not stay")
+{
+    std::mt19937 random (14);
+
+    for (const auto& table : gk::bundledEffects())
+    {
+        const auto type = table["type"].get<std::string>();
+        const auto settings = settingsAt (table, 3, random);
+        INFO (type << ": " << settings.dump());
+
+        for (const float bad : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity() })
+        {
+            auto made = gk::makeEffect (type);
+            made->set (gk::Parameters (table, settings));
+            made->prepare (48000, 1);
+
+            auto first = noise (2048, 15);
+            first[700] = bad;
+            play (*made, first, 2048);
+            CHECK (allFinite (first));
+
+            // A second of ordinary sound later, nothing of it is left: what comes out is numbers again
+            auto later = noise (48000, 16);
+            play (*made, later);
+            CHECK (allFinite (later));
+        }
+    }
+}
+
+//==============================================================================
+// The compressor
+
+namespace
+{
+    // A steady tone that peaks at `levelDb`
+    std::vector<float> toneAt (double levelDb, double hz, double seconds, double rate)
+    {
+        std::vector<float> all (static_cast<std::size_t> (seconds * rate));
+
+        for (std::size_t i = 0; i < all.size(); ++i)
+            all[i] = static_cast<float> (std::pow (10.0, levelDb / 20.0) * std::sin (2.0 * pi * hz * static_cast<double> (i) / rate));
+
+        return all;
+    }
+
+    double peakDb (const std::vector<float>& samples, std::size_t from)
+    {
+        return 20.0 * std::log10 (std::max (peakOf (samples, from), 1.0e-12));
+    }
+
+    // What the static curve says, written out once more, apart from the compressor's own code
+    double curveDb (double levelDb, double thresholdDb, double ratio, double kneeDb)
+    {
+        const auto over = levelDb - thresholdDb;
+
+        if (over <= -kneeDb / 2)
+            return levelDb;
+
+        if (over >= kneeDb / 2)
+            return thresholdDb + over / ratio;
+
+        return levelDb + (1.0 / ratio - 1.0) * (over + kneeDb / 2) * (over + kneeDb / 2) / (2 * kneeDb);
+    }
+}
+
+TEST_CASE ("a compressor that has nothing to do leaves the sound exactly as it is")
+{
+    const auto source = noise (4800, 21);
+
+    for (const json& set : { json ({ { "ratio", 1 } }), json ({ { "mixPercent", 0 }, { "thresholdDb", -60 }, { "makeupGainDb", 12 } }), json ({ { "thresholdDb", 0 }, { "kneeDb", 0 } }) })
+    {
+        auto heard = source;
+        play (*effect ("compressor", set, 48000), heard);
+        INFO (set.dump());
+        CHECK (heard == source);
+    }
+}
+
+TEST_CASE ("a steady tone through the compressor comes out at the level its curve says")
+{
+    const double rate = 48000;
+
+    for (const double ratio : { 2.0, 4.0, 20.0 })
+        for (const double knee : { 0.0, 6.0, 18.0 })
+            for (double level = -48; level <= 0; level += 4)
+            {
+                auto made = effect ("compressor", { { "thresholdDb", -24 }, { "ratio", ratio }, { "kneeDb", knee }, { "attackMs", 5 }, { "releaseMs", 100 } }, rate);
+                auto heard = toneAt (level, 1000, 1.0, rate);
+                play (*made, heard);
+                INFO ("ratio " << ratio << ", knee " << knee << " dB, a tone at " << level << " dB");
+                // The gain is let go a little between one wave's peak and the next: at most a twentieth of a dB here
+                CHECK (peakDb (heard, heard.size() / 2) == Approx (curveDb (level, -24, ratio, knee)).margin (0.05));
+            }
+
+    // The places that say what the three numbers mean
+    auto made = effect ("compressor", { { "thresholdDb", -20 }, { "ratio", 4 }, { "kneeDb", 0 } }, rate);
+    const auto& compressor = dynamic_cast<gk::Compressor&> (*made);
+    CHECK (compressor.reductionDb (-30) == 0.0);
+    CHECK (compressor.reductionDb (-20) == 0.0);
+    CHECK (compressor.reductionDb (-8) == Approx (-9));    // 12 dB over come out as 3 over
+    CHECK (compressor.reductionDb (0) == Approx (-15));
+
+    auto soft = effect ("compressor", { { "thresholdDb", -20 }, { "ratio", 4 }, { "kneeDb", 12 } }, rate);
+    const auto& bent = dynamic_cast<gk::Compressor&> (*soft);
+    CHECK (bent.reductionDb (-26) == 0.0);                 // where the knee begins
+    CHECK (bent.reductionDb (-14) == Approx (-4.5));       // where it ends: the same as without a knee
+    CHECK (bent.reductionDb (-20) == Approx (-1.125));     // at the threshold: a quarter of that
+    CHECK (bent.reductionDb (-20) > bent.reductionDb (-19.9));
+}
+
+TEST_CASE ("the compressor's attack and release take the time they say")
+{
+    const double rate = 48000;
+    // A level that does not move: half of full scale, then a thousandth
+    const double loud = 0.5, quiet = 0.001;
+    const double fullReduction = (20.0 * std::log10 (loud) + 30.0) * (1.0 - 1.0 / 20.0);
+
+    const auto reductionAt = [] (const std::vector<float>& heard, std::size_t i, double in) { return -20.0 * std::log10 (static_cast<double> (heard[i]) / in); };
+
+    SECTION ("attack: after that time, 63 % of the way down")
+    {
+        for (const double attackMs : { 1.0, 10.0, 100.0 })
+        {
+            auto made = effect ("compressor", { { "thresholdDb", -30 }, { "ratio", 20 }, { "kneeDb", 0 }, { "attackMs", attackMs }, { "releaseMs", 500 } }, rate);
+            std::vector<float> heard (static_cast<std::size_t> (rate), static_cast<float> (loud));
+            play (*made, heard);
+
+            std::size_t reached = 0;
+
+            while (reached < heard.size() && reductionAt (heard, reached, loud) < fullReduction * (1.0 - std::exp (-1.0)))
+                ++reached;
+
+            INFO ("attack " << attackMs << " ms");
+            CHECK (static_cast<double> (reached) / rate * 1000.0 == Approx (attackMs).epsilon (0.02).margin (0.05));
+            CHECK (reductionAt (heard, heard.size() - 1, loud) == Approx (fullReduction).margin (0.01));
+        }
+    }
+
+    SECTION ("release: the fall takes the release time and the attack time together")
+    {
+        for (const double releaseMs : { 50.0, 200.0, 1000.0 })
+        {
+            const double attackMs = 5;
+            auto made = effect ("compressor", { { "thresholdDb", -30 }, { "ratio", 20 }, { "kneeDb", 0 }, { "attackMs", attackMs }, { "releaseMs", releaseMs } }, rate);
+            std::vector<float> heard (static_cast<std::size_t> (rate), static_cast<float> (loud));
+            heard.resize (static_cast<std::size_t> (rate * 6), static_cast<float> (quiet));
+            play (*made, heard);
+
+            auto let = static_cast<std::size_t> (rate);
+
+            while (let < heard.size() && reductionAt (heard, let, quiet) > fullReduction * std::exp (-1.0))
+                ++let;
+
+            INFO ("release " << releaseMs << " ms");
+            CHECK ((static_cast<double> (let) / rate - 1.0) * 1000.0 == Approx (releaseMs + attackMs).epsilon (0.03));
+            // Five seconds on, what is left is what that time leaves of it
+            CHECK (reductionAt (heard, heard.size() - 1, quiet) == Approx (fullReduction * std::exp (-5000.0 / releaseMs)).margin (0.02));
+        }
+    }
+}
+
+TEST_CASE ("the compressor turns both sides down by the same amount, adds its make-up gain and mixes")
+{
+    const double rate = 48000;
+
+    SECTION ("the louder side decides for both")
+    {
+        auto made = effect ("compressor", { { "thresholdDb", -24 }, { "ratio", 4 }, { "kneeDb", 0 } }, rate, 2);
+        auto left = toneAt (-6, 1000, 1.0, rate), right = toneAt (-30, 1000, 1.0, rate);
+        float* both[] = { left.data(), right.data() };
+        made->process (both, 2, static_cast<int> (left.size()));
+        // 18 dB over the threshold come out as 4.5 over: 13.5 dB down, on both sides
+        CHECK (peakDb (left, left.size() / 2) == Approx (-19.5).margin (0.05));
+        CHECK (peakDb (right, right.size() / 2) == Approx (-43.5).margin (0.05));
+    }
+
+    SECTION ("make-up gain comes after, and is not what the threshold sees")
+    {
+        auto made = effect ("compressor", { { "thresholdDb", -24 }, { "ratio", 4 }, { "kneeDb", 0 }, { "makeupGainDb", 9 } }, rate);
+        auto heard = toneAt (-6, 1000, 1.0, rate);
+        play (*made, heard);
+        CHECK (peakDb (heard, heard.size() / 2) == Approx (-10.5).margin (0.05));
+
+        auto below = toneAt (-40, 1000, 1.0, rate);
+        play (*made, below);
+        CHECK (peakDb (below, below.size() / 2) == Approx (-31).margin (0.05));
+    }
+
+    SECTION ("the mix adds the untouched sound to the compressed one")
+    {
+        auto made = effect ("compressor", { { "thresholdDb", -24 }, { "ratio", 4 }, { "kneeDb", 0 }, { "makeupGainDb", 6 }, { "mixPercent", 25 } }, rate);
+        auto heard = toneAt (-6, 1000, 1.0, rate);
+        play (*made, heard);
+        // A quarter of the compressed sound (13.5 dB down, 6 up) and three quarters of what came in
+        const auto expected = 0.25 * std::pow (10.0, (-6 - 13.5 + 6) / 20.0) + 0.75 * std::pow (10.0, -6 / 20.0);
+        CHECK (peakDb (heard, heard.size() / 2) == Approx (20.0 * std::log10 (expected)).margin (0.05));
+    }
+}
+
+TEST_CASE ("the compressor can listen to another sound than the one it turns down")
+{
+    const double rate = 48000;
+    const json set = { { "thresholdDb", -24 }, { "ratio", 4 }, { "kneeDb", 0 } };
+    auto made = effect ("compressor", set, rate, 2);
+    CHECK (made->listens());
+    CHECK_FALSE (effect ("eq", json::object(), rate)->listens());
+
+    auto left = toneAt (-40, 1000, 1.0, rate), right = toneAt (-46, 1000, 1.0, rate);
+    const auto heardLeft = toneAt (-12, 80, 1.0, rate), heardRight = toneAt (-30, 80, 1.0, rate);
+    const auto kept = heardLeft;
+    float* both[] = { left.data(), right.data() };
+    const float* heard[] = { heardLeft.data(), heardRight.data() };
+
+    SECTION ("the louder side of what it hears decides, and what it hears is left alone")
+    {
+        made->processListeningTo (both, 2, heard, 2, static_cast<int> (left.size()));
+        // Far below the threshold themselves, and turned down by the 9 dB that 12 dB over come to
+        CHECK (peakDb (left, left.size() / 2) == Approx (-49).margin (0.3));
+        CHECK (peakDb (right, right.size() / 2) == Approx (-55).margin (0.3));
+        CHECK (heardLeft == kept);
+    }
+
+    SECTION ("one side to hear is enough, and none is silence")
+    {
+        made->processListeningTo (both, 2, heard + 1, 1, static_cast<int> (left.size()));
+        CHECK (peakDb (left, left.size() / 2) == Approx (-40).margin (0.01));   // 30 dB under full scale is below the threshold
+
+        made->reset();
+        auto loud = toneAt (-3, 1000, 0.5, rate);
+        const auto before = loud;
+        float* one[] = { loud.data() };
+        made->processListeningTo (one, 1, nullptr, 0, static_cast<int> (loud.size()));
+        CHECK (loud == before);
+    }
+
+    SECTION ("without another sound it hears its own, the same as before")
+    {
+        auto own = toneAt (-6, 1000, 0.5, rate), again = own;
+        float* a[] = { own.data() };
+        float* b[] = { again.data() };
+        const float* self[] = { again.data() };
+        made->process (a, 1, static_cast<int> (own.size()));
+        made->reset();
+        made->processListeningTo (b, 1, self, 1, static_cast<int> (again.size()));
+        CHECK (own == again);
+    }
+
+    SECTION ("something that is no number in what it hears counts as silence there")
+    {
+        auto bad = heardLeft;
+        bad[100] = std::numeric_limits<float>::quiet_NaN();
+        bad[200] = std::numeric_limits<float>::infinity();
+        const float* odd[] = { bad.data() };
+        made->processListeningTo (both, 1, odd, 1, static_cast<int> (left.size()));
+        CHECK (allFinite (left));
+        CHECK (peakDb (left, left.size() / 2) == Approx (-49).margin (0.3));
     }
 }
