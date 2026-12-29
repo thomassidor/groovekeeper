@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace gk
 {
@@ -53,8 +54,8 @@ namespace
 struct WeightedPower::Impl
 {
     std::vector<Biquad> first, second;
-    std::vector<double> tenths;
-    long long tenth = 4800, inTenth = 0;
+    std::vector<double> tenths, hundredths;
+    long long hundredth = 480, inHundredth = 0;
     double sum = 0;
 };
 
@@ -64,7 +65,7 @@ WeightedPower::WeightedPower (int channels, double sampleRate) : impl (std::make
     const auto rate = sampleRate > 0 ? sampleRate : 48000.0;
     impl->first.assign (count, shelf (rate));
     impl->second.assign (count, highPass (rate));
-    impl->tenth = std::max (1LL, static_cast<long long> (std::llround (rate / 10.0)));
+    impl->hundredth = std::max (1LL, static_cast<long long> (std::llround (rate / 100.0)));
 }
 
 WeightedPower::~WeightedPower() = default;
@@ -81,11 +82,22 @@ void WeightedPower::add (const float* const* channels, int frames)
             s.sum += weighted * weighted;
         }
 
-        if (++s.inTenth == s.tenth)
+        if (++s.inHundredth == s.hundredth)
         {
-            s.tenths.push_back (s.sum / static_cast<double> (s.tenth));
+            s.hundredths.push_back (s.sum / static_cast<double> (s.hundredth));
             s.sum = 0;
-            s.inTenth = 0;
+            s.inHundredth = 0;
+
+            // A tenth is ten of them
+            if (const auto n = s.hundredths.size(); n % 10 == 0)
+            {
+                double ten = 0;
+
+                for (auto i = n - 10; i < n; ++i)
+                    ten += s.hundredths[i];
+
+                s.tenths.push_back (ten / 10.0);
+            }
         }
     }
 }
@@ -93,6 +105,108 @@ void WeightedPower::add (const float* const* channels, int frames)
 const std::vector<double>& WeightedPower::tenths() const
 {
     return impl->tenths;
+}
+
+const std::vector<double>& WeightedPower::hundredths() const
+{
+    return impl->hundredths;
+}
+
+std::optional<double> loudestWindow (const std::vector<double>& hundredths, double seconds, std::size_t first, std::size_t count)
+{
+    const auto wide = static_cast<std::size_t> (std::max (1.0, std::round (seconds * 100.0)));
+
+    if (first >= hundredths.size())
+        return {};
+
+    const auto end = first + std::min (count, hundredths.size() - first);
+
+    if (end - first < wide)
+        return {};
+
+    double sum = 0, most = 0;
+
+    for (auto i = first; i < end; ++i)
+    {
+        sum += hundredths[i];
+
+        if (i >= first + wide)
+            sum -= hundredths[i - wide];
+
+        if (i + 1 >= first + wide)
+            most = std::max (most, sum);
+    }
+
+    // A running sum drifts a little; what is left of it over silence is not a loudness
+    const auto power = most / static_cast<double> (wide);
+    return power > 1.0e-12 ? std::optional<double> (lufs (power)) : std::nullopt;
+}
+
+std::vector<double> loudnessOverTime (const std::vector<double>& tenths, std::size_t tenthsWide, std::size_t first, std::size_t count)
+{
+    std::vector<double> out;
+
+    if (first >= tenths.size() || tenthsWide == 0)
+        return out;
+
+    const auto end = first + std::min (count, tenths.size() - first);
+
+    for (auto i = first; i + tenthsWide <= end; ++i)
+    {
+        double sum = 0;
+
+        for (std::size_t k = 0; k < tenthsWide; ++k)
+            sum += tenths[i + k];
+
+        const auto power = sum / static_cast<double> (tenthsWide);
+        out.push_back (power > 0 ? lufs (power) : -std::numeric_limits<double>::infinity());
+    }
+
+    return out;
+}
+
+std::optional<double> loudnessRange (const std::vector<double>& tenths, std::size_t first, std::size_t count)
+{
+    if (first >= tenths.size())
+        return {};
+
+    const auto end = first + std::min (count, tenths.size() - first);
+
+    // The power of each stretch of 3 seconds, one for every tenth of a second
+    std::vector<double> powers;
+
+    for (auto i = first; i + 30 <= end; ++i)
+    {
+        double sum = 0;
+
+        for (std::size_t k = 0; k < 30; ++k)
+            sum += tenths[i + k];
+
+        if (const auto power = sum / 30.0; power > 0 && lufs (power) > -70.0)
+            powers.push_back (power);
+    }
+
+    if (powers.empty())
+        return {};
+
+    double total = 0;
+
+    for (const auto power : powers)
+        total += power;
+
+    const auto gate = lufs (total / static_cast<double> (powers.size())) - 20.0;
+    std::vector<double> kept;
+
+    for (const auto power : powers)
+        if (lufs (power) >= gate)
+            kept.push_back (lufs (power));
+
+    if (kept.empty())
+        return {};
+
+    std::sort (kept.begin(), kept.end());
+    const auto at = [&] (double part) { return kept[static_cast<std::size_t> (std::llround (part * static_cast<double> (kept.size() - 1)))]; };
+    return at (0.95) - at (0.10);
 }
 
 std::optional<double> loudnessOf (const std::vector<double>& tenths, std::size_t first, std::size_t count)
