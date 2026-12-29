@@ -1,11 +1,12 @@
 // The app's frame: one window, four panels, always in the same places (docs/design.md, section 5): the top bar, the
 // timeline with the track names on its left, the detail panel under it, and the agent panel on the right.
 //
-// The frame, the top bar and the timeline are the drawn ones (packages/design). The other two panels still say
-// what the engine has in plain words: the track detail and the activity list come in the steps after this one.
+// The frame, the top bar, the timeline and the detail panel are the drawn ones (packages/design). The agent panel
+// still says what the engine has in plain words: the activity list comes in the step after this one.
 import { useEffect } from 'react';
 import { Toast } from '../../../../packages/design/src/index.ts';
 import type { EngineState } from './bridge.ts';
+import { TrackDetail } from './detail/Detail.tsx';
 import { Timeline } from './timeline/Timeline.tsx';
 import { TopBar } from './TopBar.tsx';
 import { theStore, useStore } from './use-store.ts';
@@ -69,9 +70,7 @@ export function App() {
       <Timeline>
         <Refused />
       </Timeline>
-      <section className="w-detail" aria-label="Detail">
-        <p className="quiet">Nothing is selected.</p>
-      </section>
+      <TrackDetail />
       <AgentPanel />
     </div>
   );

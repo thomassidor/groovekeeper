@@ -51,16 +51,14 @@ if (!hasElectron && process.env.GK_ENGINE_REQUIRED === '1') throw new Error('Ele
 const idOf = (name: string): string => `c-${name.toLowerCase().replace(/[^a-z]+/g, '-')}`;
 const escape = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 
-// Which cells have no React component yet: taken from the React gallery's own page, below
-let later: Array<Set<number>> = [];
 // Which groups have a cell that is painted on a canvas where the drawing is SVG
 let painted: boolean[] = [];
 
 // The drawn gallery as a page: the drawings' own markup, in the same frame and with the same styles as the React one
 function drawnPage(groups: DrawnGroup[], styles: string[]): string {
   const body = groups
-    .map((group, g) => {
-      const cells = group.cells.map((cell, c) => `<div class="doc-cell"${cell.style ? ` style="${cell.style}"` : ''}>${later[g]!.has(c) ? '' : cell.html}<span class="lab">${escape(cell.label)}</span></div>`).join('');
+    .map((group) => {
+      const cells = group.cells.map((cell) => `<div class="doc-cell"${cell.style ? ` style="${cell.style}"` : ''}>${cell.html}<span class="lab">${escape(cell.label)}</span></div>`).join('');
       return `<div class="doc-comp ${group.top ? 'is-top' : ''}" id="${idOf(group.name)}"><div class="doc-comp-head"><b>${escape(group.name)}</b><span class="mut">${escape(group.why)}</span></div><div class="doc-comp-body gk">${cells}</div></div>`;
     })
     .join('');
@@ -107,7 +105,6 @@ describe.skipIf(!hasElectron)('the gallery page, in the browser the app has', ()
     await page.locator('#live').waitFor();
     expect(await page.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual([1280, 800]);
 
-    later = (await page.evaluate(() => [...document.querySelectorAll('.doc-comp:not(.doc-live)')].map((group) => [...group.querySelectorAll('.doc-cell')].flatMap((cell, i) => (cell.hasAttribute('data-later') ? [i] : []))))).map((cells) => new Set(cells));
     painted = await page.evaluate(() => [...document.querySelectorAll('.doc-comp:not(.doc-live)')].map((group) => group.querySelector('[data-canvas]') !== null));
     react.push(...(await shots()));
 

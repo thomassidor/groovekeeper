@@ -219,7 +219,8 @@ if(GK_BUILD_TESTS)
         target_compile_options(gk_project_tests PRIVATE /utf-8)
     endif()
     target_compile_definitions(gk_project_tests PRIVATE
-        GK_PROTOCOL_EXAMPLES="${CMAKE_CURRENT_SOURCE_DIR}/../packages/protocol/schema/examples.json")
+        GK_PROTOCOL_EXAMPLES="${CMAKE_CURRENT_SOURCE_DIR}/../packages/protocol/schema/examples.json"
+        GK_EQ_CURVES="${CMAKE_CURRENT_SOURCE_DIR}/tests/eq_curves.json")
 
     # The plugin tests need the test plugin, and the engine program as the scanner
     add_subdirectory(tests/test_plugin)

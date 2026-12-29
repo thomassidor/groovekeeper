@@ -2,7 +2,8 @@
 // waiting for approval, A/B, a plugin crash, and a plan limit reached.
 import { smallMarkSvg } from '../brand/art.mjs';
 import { activity, banner, button, card, f, input, kv, lab, link, message, meter, num, say, seg, sign, stages, stateBlock, tag, tk, toast, toggle, tooltip, trackHeader, v, STATES } from './kit.mjs';
-import { SONG, levelAt, rng, tracks } from './song.mjs';
+import { eqDemo, eqHz, spectrumDemo, spectrumHz } from './curves.mjs';
+import { SONG, levelAt, tracks } from './song.mjs';
 import { layout, timeline } from './timeline.mjs';
 
 const M = '\u2212'; // a real minus sign
@@ -13,15 +14,12 @@ const mark = (size, working) => smallMarkSvg(size, { line: v('text'), point: v(w
 
 const AXIS = [[100, '100'], [1000, '1k'], [10000, '10k']];
 const fx = (hz, w) => (Math.log10(hz / 20) / 3) * w;
-const bell = (hz, f0, gain, widthOct) => gain * Math.exp(-(Math.log2(hz / f0) ** 2) / (2 * widthOct ** 2));
-const highPass = (hz, f0) => -10 * Math.log10(1 + (f0 / hz) ** 4);
 
 // mode: now (the AI is changing it), done (a finished change), plain (no change to show)
 export function eqGraph(w, h, { mode = 'now', cut = true, hp = 80 } = {}) {
   const y = (db) => f(h / 2 - (db / 12) * (h / 2 - 6));
-  const freqs = Array.from({ length: 121 }, (_, i) => 20 * 10 ** ((i / 120) * 3));
-  const before = freqs.map((hz) => Math.max(-12.5, highPass(hz, hp)));
-  const after = freqs.map((hz, i) => Math.max(-12.5, before[i] + (cut ? bell(hz, 3100, -3, 0.55) : 0)));
+  const freqs = eqHz;
+  const { before, after } = eqDemo({ cut, hp });
   const path = (vals) => vals.map((db, i) => `${i ? 'L' : 'M'}${f(fx(freqs[i], w))} ${y(db)}`).join('');
   let o = '';
   for (const [hz, label] of AXIS) o += `<path class="g-line" stroke-dasharray="1 4" d="M${f(fx(hz, w))} 0V${h}"/><text x="${f(fx(hz, w) + 4)}" y="${h - 4}">${label}</text>`;
@@ -34,10 +32,8 @@ export function eqGraph(w, h, { mode = 'now', cut = true, hp = 80 } = {}) {
 }
 
 export function spectrumGraph(w, h, { mode = 'now', band = '11', both = true, seed = 99 } = {}) {
-  const bands = Array.from({ length: 31 }, (_, i) => 20 * 2 ** (i / 3));
-  const rand = rng(seed);
-  const before = bands.map((hz) => -20 - 13 * Math.log10(hz / 650) ** 2 + (rand() - 0.5) * 3 + bell(hz, 2900, 4, 0.7));
-  const after = bands.map((hz, i) => before[i] + bell(hz, 3100, -3, 0.55));
+  const bands = spectrumHz;
+  const { before, after } = spectrumDemo(seed);
   const y = (db) => f(8 + ((-14 - db) / 34) * (h - 24));
   const path = (vals) => vals.map((db, i) => (i ? `H${f(fx(bands[i], w))}V${y(db)}` : `M0 ${y(db)}`)).join('') + `H${w}`;
   let o = '';
@@ -95,7 +91,7 @@ function agent(L, s) {
   </aside>`;
 }
 
-function detail(L, s) {
+export function detail(L, s) {
   const d = s.detail;
   return `<section class="w-detail" aria-label="${d.label ?? 'Selected track'}">
     <div class="dt-head">${d.head}</div>

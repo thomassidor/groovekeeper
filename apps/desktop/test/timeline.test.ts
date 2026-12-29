@@ -189,7 +189,8 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
 
     app = await electron.launch({
       executablePath: electronProgram(),
-      args: [appFolder, '--force-device-scale-factor=1', '--disable-lcd-text'],
+      // What the app keeps of its own goes to a folder of the test's, not to the person's
+      args: [appFolder, `--user-data-dir=${join(folder, 'user')}`, '--force-device-scale-factor=1', '--disable-lcd-text'],
       env: { ...(process.env as Record<string, string>), GK_ENGINE: engineProgram!, GK_ENGINE_DEVICE: 'clock', GK_OPEN_PROJECT: project },
     });
     page = await app.firstWindow();
@@ -422,6 +423,49 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     expect(await picked('Organ')).toBe(false);
     await header('Piano').locator('.c-tr-name').click();
     await until('none picked', () => picked('Piano'), (is) => !is);
+  });
+
+  test('with the timeline in focus, Up and Down pick the track above or below and bring it into the picture; Escape picks none', async () => {
+    const pickedName = async (): Promise<string | null> => {
+      const one = page.locator('.w-tl-rows .c-tr.is-selected .c-tr-name');
+      return (await one.count()) ? one.textContent() : null;
+    };
+    const inView = async (name: string): Promise<boolean> => {
+      const [row, lanes] = [(await header(name).boundingBox())!, await box()];
+      return row.y >= lanes.y + 44 - 0.5 && row.y + row.height <= lanes.y + lanes.height + 0.5;
+    };
+    await page.mouse.move(400, 300);
+    await page.mouse.wheel(0, -5000);
+    await until('the first tracks in view', () => number('scroll-y'), (y) => y === 0);
+    await canvas().focus();
+    expect(await pickedName()).toBeNull();
+
+    // Down, with none picked: the first. Then on, past the foot of what is in view
+    await page.keyboard.press('ArrowDown');
+    await until('the first track picked', pickedName, (name) => name === 'Kick');
+    for (let i = 0; i < 15; i++) await page.keyboard.press('ArrowDown');
+    await until('the sixteenth track picked', pickedName, (name) => name === 'Guitars');
+    // Sixteen rows of 33 pixels, in lanes that are 468 pixels high under the ruler
+    await until('it brought into view', () => number('scroll-y'), (y) => y === 16 * 33 - 468);
+    expect(await inView('Guitars')).toBe(true);
+
+    // Up again, to the first and no further
+    for (let i = 0; i < 17; i++) await page.keyboard.press('ArrowUp');
+    await until('the first track again', pickedName, (name) => name === 'Kick');
+    await until('and in view', () => number('scroll-y'), (y) => y === 0);
+
+    await page.keyboard.press('Escape');
+    await until('none picked', pickedName, (name) => name === null);
+    // Up, with none picked: the last
+    await page.keyboard.press('ArrowUp');
+    await until('the last track picked', pickedName, (name) => name === 'Master');
+    expect(await inView('Master')).toBe(true);
+    await page.keyboard.press('ArrowDown');
+    expect(await pickedName()).toBe('Master');
+
+    await page.keyboard.press('Escape');
+    await page.mouse.wheel(0, -5000);
+    await until('the first tracks in view again', () => number('scroll-y'), (y) => y === 0);
   });
 
   test('while it plays the playhead moves with every picture, and takes the picture along when it leaves it', async () => {

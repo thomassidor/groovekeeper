@@ -125,7 +125,8 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     app = await electron.launch({
       executablePath: electronProgram(),
       // One page pixel is one picture pixel, and letters are smoothed in grey: the same picture on every screen
-      args: [appFolder, '--force-device-scale-factor=1', '--disable-lcd-text'],
+      // What the app keeps of its own goes to a folder of the test's, not to the person's
+      args: [appFolder, `--user-data-dir=${join(folder, 'user')}`, '--force-device-scale-factor=1', '--disable-lcd-text'],
       env: {
         ...(process.env as Record<string, string>),
         GK_ENGINE: engineProgram!,

@@ -36,19 +36,16 @@ describe('the gallery of React components is the gallery of the drawings', () =>
   for (const [i, group] of gallery.entries()) {
     // A cell that is painted on a canvas has no markup to hold against the drawing's: its picture is held
     // against the drawing's picture, in gallery-page.test.ts
-    const cells = group.cells.map((cell, j) => ({ cell, drawing: drawn[i]?.cells[j] })).filter(({ cell }) => cell.body !== null && !cell.canvas);
+    const cells = group.cells.map((cell, j) => ({ cell, drawing: drawn[i]?.cells[j] })).filter(({ cell }) => !cell.canvas);
     if (cells.length === 0) continue;
     test.each(cells.map(({ cell, drawing }) => [cell.label, cell, drawing] as const))(`${group.name}: %s`, (_label, cell, drawing) => {
       expect(lines(renderToStaticMarkup(cell.body), added)).toEqual(lines(drawing!.html, added));
     });
   }
 
-  test('what is not a React component is named, with the step that draws it', () => {
-    const later = gallery.flatMap((group) => group.cells.filter((cell) => cell.body === null).map((cell) => `${group.name} / ${cell.label}: ${cell.later}`));
-    expect(later).toEqual([
-      'Device card / The AI is changing it: W5',
-      'Device card / Graph card: W5',
-    ]);
+  test('every cell of the drawn gallery is a React component here', () => {
+    const empty = gallery.flatMap((group) => group.cells.filter((cell) => cell.body === null || cell.body === undefined).map((cell) => `${group.name} / ${cell.label}`));
+    expect(empty).toEqual([]);
   });
 
   test('the clips and the timeline are painted on a canvas, of the size their drawings have', () => {

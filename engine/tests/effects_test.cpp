@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <random>
@@ -249,6 +250,31 @@ TEST_CASE ("what the EQ does to a tone is what its curve says")
             INFO ("settings " << s << " at " << rate << " Hz");
             CHECK (furthest < 0.01);
         }
+}
+
+// The window draws the EQ's curve from the EQ's values by itself (apps/desktop/src/window/detail/eq.ts), and
+// writes this table from it. That the engine's curve is the same one, here; that the engine's curve is what is
+// heard, in the test above.
+TEST_CASE ("the EQ's curve is the one the window draws: the table of curves")
+{
+    std::ifstream file (GK_EQ_CURVES);
+    REQUIRE (file.good());
+    const auto table = json::parse (file);
+    REQUIRE (table.at ("cases").size() >= 10);
+
+    for (const auto& one : table.at ("cases"))
+    {
+        INFO (one.at ("name").get<std::string>());
+        const auto eq = effect ("eq", one.at ("parameters"), one.at ("rate").get<double>());
+        REQUIRE (one.at ("curve").size() == 25);
+
+        for (const auto& place : one.at ("curve"))
+        {
+            const auto hz = place.at (0).get<double>();
+            INFO (hz << " Hz");
+            CHECK (curve (*eq, hz) == Approx (place.at (1).get<double>()).margin (1.0e-6));
+        }
+    }
 }
 
 TEST_CASE ("the EQ's curves are the ones their names promise")

@@ -1,7 +1,6 @@
 // Every component in every state, on a page of its own: the same gallery as section 6 of docs/identity.html, cell
 // for cell and in the same order, made from the React components. packages/design/test holds the two against each
-// other. A cell without a body is one whose part is not a React component: the timeline and its clips are drawn on
-// a canvas (step W4), and the graphs in a device card come with the track detail (step W5).
+// other. The timeline and its clips are drawn on a canvas, by the painter the app uses.
 import type { CSSProperties, ReactNode } from 'react';
 import {
   Action,
@@ -39,7 +38,9 @@ import {
   type ActivityProps,
   type TrackHeaderProps,
 } from './components.tsx';
+import { eqDemo, spectrumDemo } from '../../../scripts/identity/curves.mjs';
 import tokens from '../tokens.json' with { type: 'json' };
+import { EqGraph, SpectrumGraph } from './graphs.tsx';
 import { stateWords } from './icons.ts';
 import { clipScene, songScene } from './timeline/song.ts';
 import { TimelineCanvas } from './timeline/Timeline.tsx';
@@ -49,9 +50,7 @@ export interface GalleryCell {
   label: string;
   /** As the drawing has it: "width:220px". */
   style?: string;
-  /** null: not a React component. `later` says which step draws it. */
-  body: ReactNode | null;
-  later?: 'W5';
+  body: ReactNode;
   /** Painted on a canvas, where the drawing is SVG: alike to the eye, not pixel for pixel. */
   canvas?: boolean;
 }
@@ -302,7 +301,23 @@ export const gallery: GalleryGroup[] = [
     why: 'A device on the selected track. Values are text: the AI sets them, the user reads them. A third-party plugin can open its own window.',
     top: true,
     cells: [
-      { label: 'The AI is changing it', body: null, later: 'W5' },
+      {
+        label: 'The AI is changing it',
+        body: (
+          <Card n={1} title="EQ" note="band 4 of 8" state="now" fixed>
+            <EqGraph
+              width={266}
+              height={104}
+              curve={eqDemo().after}
+              before={eqDemo().before}
+              now
+              tag={{ hz: 3100, db: -3, text: '3.1 kHz' }}
+              label="EQ curve: a 3 dB cut at 3.1 kHz is being made; the dashed line is the curve before."
+            />
+            <KeyValue name="Cut at 3.1 kHz" value={`${M}3.0 dB`} was="0.0" />
+          </Card>
+        ),
+      },
       { label: 'Normal', style: `width:200px;${column}`, body: <Card n={2} title="Bus compressor"><KeyValue name="Ratio" value="2 : 1" /><KeyValue name="Threshold" value={`${M}16.0 dB`} /></Card> },
       { label: 'Bypassed', style: `width:220px;${column}`, body: <Card n={3} title="EQ" state="bypassed"><p>Bypassed by you. The AI leaves it alone.</p></Card> },
       { label: 'Missing', style: `width:240px;${column}`, body: <Card n={4} title="Wide Boy" maker="VST3" state="missing"><p>Its settings are kept until it is installed.</p></Card> },
@@ -318,7 +333,21 @@ export const gallery: GalleryGroup[] = [
           </Card>
         ),
       },
-      { label: 'Graph card', body: null, later: 'W5' },
+      {
+        label: 'Graph card',
+        body: (
+          <Card title="Before and after" note="spectrum" wide>
+            <SpectrumGraph
+              width={234}
+              height={104}
+              levels={spectrumDemo().after}
+              before={spectrumDemo().before}
+              band={{ colour: '11', fromHz: 2000, toHz: 4000 }}
+              label={'Spectrum before (dashed) and after, with the lead vocal\u2019s band from 2 to 4 kHz marked.'}
+            />
+          </Card>
+        ),
+      },
     ],
   },
   {
@@ -440,7 +469,7 @@ export function Gallery() {
           </div>
           <div className="doc-comp-body gk">
             {group.cells.map((cell, i) => (
-              <div key={i} className="doc-cell" style={styleOf(cell.style)} data-later={cell.later} data-canvas={cell.canvas ? '' : undefined}>
+              <div key={i} className="doc-cell" style={styleOf(cell.style)} data-canvas={cell.canvas ? '' : undefined}>
                 {cell.body}
                 <span className="lab">{cell.label}</span>
               </div>
