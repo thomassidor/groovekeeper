@@ -573,17 +573,17 @@ TEST_CASE ("an EQ on a bus, a return or the master is heard on what passes throu
 
 namespace
 {
-    // What a compressor makes of `sound` while it listens to `heard`, run here by hand
-    gk::AudioData compressedByHand (const gk::AudioData& sound, const gk::AudioData& heard, const json& set, double heardGain = 1.0)
+    // What an effect makes of `sound` while it listens to `heard`, run here by hand
+    gk::AudioData byHand (const std::string& type, const gk::AudioData& sound, const gk::AudioData& heard, const json& set, double heardGain = 1.0)
     {
-        const auto* table = gk::bundledEffect ("compressor");
+        const auto* table = gk::bundledEffect (type);
         REQUIRE (table != nullptr);
         json values = json::object();
 
         for (const auto& row : (*table)["parameters"])
             values[row["id"].get<std::string>()] = set.value (row["id"].get<std::string>(), row["default"]);
 
-        auto made = gk::makeEffect ("compressor");
+        auto made = gk::makeEffect (type);
         made->set (gk::Parameters (*table, values));
         made->prepare (sound.sampleRate, 2);
 
@@ -619,12 +619,21 @@ namespace
 
     gk::AudioData compressedByHandHeard (const gk::AudioData& sound, const gk::AudioData& heard, const json& set, double heardGain = 1.0)
     {
-        return compressedByHand (sound, heard, set, heardGain);
+        return byHand ("compressor", sound, heard, set, heardGain);
     }
 
     gk::AudioData compressedByHandOwn (const gk::AudioData& sound, const json& set)
     {
-        return compressedByHand (sound, sound, set);
+        return byHand ("compressor", sound, sound, set);
+    }
+
+    // Two sounds added up, the second from a place on
+    gk::AudioData sumOf (gk::AudioData first, const gk::AudioData& second)
+    {
+        for (std::size_t i = 0; i < first.samples.size() && i < second.samples.size(); ++i)
+            first.samples[i] += second.samples[i];
+
+        return first;
     }
 
     // Silence, then a tone
@@ -855,6 +864,66 @@ TEST_CASE ("a compressor that listens to another track turns its own down by wha
         REQUIRE (song.host.readAudio (file, heard).ok);
         const auto byHand7 = compressedByHandOwn (pad, set);
         CHECK (worst (heard, { { &byHand7 } }) < exact);
+    }
+}
+
+TEST_CASE ("a gate, a de-esser and a bus compressor in a project sound as they do by hand")
+{
+    Song song;
+    // Something for each of them: a quiet hum all through, a loud low tone that comes in late, and a burst of top
+    const auto sound = sumOf (sumOf (tone (120, 1.5, 0.002), late (220, 0.4, 1.5, 0.4)), late (9000, 0.9, 1.5, 0.2));
+    const auto track = song.track ("Voice");
+    song.clip (track, song.asset ("voice", sound));
+
+    const json gate = { { "thresholdDb", -30 }, { "ratio", 20 }, { "rangeDb", 30 }, { "holdMs", 20 } };
+    const json deEsser = { { "frequencyHz", 5000 }, { "thresholdDb", -30 }, { "maxReductionDb", 12 } };
+    const json bus = { { "thresholdDb", -20 }, { "ratio", 4 }, { "makeupGainDb", 3 } };
+
+    SECTION ("the gate: the hum is down by its range until the tone opens it")
+    {
+        song.run ("plugin.insert", { { "trackId", track }, { "type", "gate" }, { "parameters", gate } });
+        const auto got = song.render();
+        CHECK (song.lastProblems.empty());
+        CHECK (levelDb (got, 0, 0.1, 0.35) == Approx (levelDb (sound, 0, 0.1, 0.35) - 30).margin (0.05));
+        CHECK (levelDb (got, 0, 0.5, 0.85) == Approx (levelDb (sound, 0, 0.5, 0.85)).margin (0.01));
+        const auto expected = byHand ("gate", sound, sound, gate);
+        CHECK (worst (got, { { &expected } }) < exact);
+    }
+
+    SECTION ("the de-esser: nothing happens until the top comes in")
+    {
+        song.run ("plugin.insert", { { "trackId", track }, { "type", "deEsser" }, { "parameters", deEsser } });
+        const auto got = song.render();
+        CHECK (levelDb (got, 0, 0.1, 0.85) == Approx (levelDb (sound, 0, 0.1, 0.85)).margin (0.001));
+        CHECK (levelDb (got, 0, 1.0, 1.5) < levelDb (sound, 0, 1.0, 1.5) - 0.5);
+        const auto expected = byHand ("deEsser", sound, sound, deEsser);
+        CHECK (worst (got, { { &expected } }) < exact);
+    }
+
+    SECTION ("the bus compressor on a bus holds what plays into it")
+    {
+        const auto group = song.track ("Group", "bus");
+        const auto second = song.track ("Second voice");
+        song.clip (second, song.asset ("second", sound));
+        song.run ("track.routeTo", { { "trackId", track }, { "outputTrackId", group } });
+        song.run ("track.routeTo", { { "trackId", second }, { "outputTrackId", group } });
+        song.run ("plugin.insert", { { "trackId", group }, { "type", "busCompressor" }, { "parameters", bus } });
+        const auto both = sumOf (sound, sound);
+        const auto got = song.render();
+        CHECK (levelDb (got, 0, 1.0, 1.5) < levelDb (both, 0, 1.0, 1.5) - 3);
+        const auto expected = byHand ("busCompressor", both, both, bus);
+        CHECK (worst (got, { { &expected } }) < exact * 2);
+    }
+
+    SECTION ("all three in a row, in their order")
+    {
+        song.run ("plugin.insert", { { "trackId", track }, { "type", "gate" }, { "parameters", gate } });
+        song.run ("plugin.insert", { { "trackId", track }, { "type", "deEsser" }, { "parameters", deEsser } });
+        song.run ("plugin.insert", { { "trackId", track }, { "type", "busCompressor" }, { "parameters", bus } });
+        const auto gated = byHand ("gate", sound, sound, gate);
+        const auto deEssed = byHand ("deEsser", gated, gated, deEsser);
+        const auto expected = byHand ("busCompressor", deEssed, deEssed, bus);
+        CHECK (worst (song.render(), { { &expected } }) < exact * 2);
     }
 }
 

@@ -146,9 +146,49 @@ SPEC section 7 asks for a compressor "with sidechain input". SPEC section 6 list
 | What comes after | A second compressor and an EQ after the listening one; two listening ones in a row | they get this track's sound, and nothing of the other track's |
 | Commands | Its own track, a missing track, the master, a loop through a route, a send or a second sidechain; removal; undo; "leave as is" | each refused or carried out as described above |
 
-## 9. What is not done, and what needs a person
+## 9. The gate, the de-esser and the bus compressor
+
+Step E2, second part. Each has its table in the protocol file and is plain C++ like the others. None of the three can listen to another track.
+
+**The gate** (`gate`): threshold (−80 to 0 dB, default −40), ratio (1 to 20, default 10), range (0 to 80 dB, default 40), attack (0.1 to 100 ms), hold (0 to 1000 ms), release (5 to 2500 ms).
+
+- What is under the threshold by x dB comes out under it by x times the ratio, and never more than the range down. A high ratio shuts (a gate), a low one turns down gently (an expander). One effect, because the two differ by one number.
+- It opens with the attack, stays as open as it was for the hold, and closes with the release. A hold longer than half a wave of the lowest note keeps it from closing between one wave's peak and the next.
+- **It starts closed.** A sound that begins on the first sample is let in over the attack time, as it is anywhere else in the song.
+- Levels are peak levels, as in the compressor. Fully open, the sound passes untouched, to the last bit.
+
+**The de-esser** (`deEsser`): frequency (2000 to 12000 Hz, default 6000), threshold (−60 to 0 dB, default −30), the most it takes away (0 to 24 dB, default 8).
+
+- It listens to what a 12 dB high-pass at its frequency lets through and measures how loud that is, as the mean of its square over 2 ms. What is over the threshold there, up to the most, is how far a high shelf at the same frequency is turned down: far above the frequency by all of it, at the frequency by half of it in dB, below it by nothing.
+- **Two things were tried first and dropped, because the measurements said so.** Splitting the sound in two at the frequency and turning down the upper part: the two parts are shifted against each other by the filter, so a tone six times above the frequency came down by 11 dB where 15 were asked for, and around the frequency the parts add up to more than came in. And taking the level from single samples: a tone at a quarter of the sample rate can sit between the samples, and read up to 3 dB low.
+- It reacts within a few milliseconds and lets go over 80 ms. Those are not settings.
+
+**The bus compressor** (`busCompressor`): threshold (−40 to 0 dB, default −12), ratio (1 to 10, default 2), attack (1 to 100 ms, default 10), release (50 to 2000 ms, default 300), "reacts above" (20 to 300 Hz, default 20), make-up gain, mix.
+
+- **It measures loudness, not peaks:** the mean of the squared sound over 10 ms. A square wave and a tone with the same peak are 3 dB apart to it. One sample at full scale passes untouched. Because of those 10 ms it can't react faster than that, which is why its attack starts at 1 ms and not at 0.1.
+- **What it measures passes a 12 dB high-pass first** ("reacts above"), so that a bass drum need not make the whole mix duck. The sound itself does not pass that filter.
+- The knee is always 6 dB wide.
+- Levels are those of a steady tone, with full scale at 0 dB: the same sound reads the same on the compressor and the bus compressor if it is a tone, and lower on the bus compressor the more its peaks stand out.
+
+| What | How | Result |
+|---|---|---|
+| Gate: level against the curve | A steady tone from −70 to −10 dB, ratios 2, 4, 20, ranges 20 and 80 dB | within 0.05 dB |
+| Gate: times | A level that jumps up at attacks of 1, 10, 50 ms; one that drops at holds of 0 and 100 ms and releases of 50 and 200 ms | 63 % open after the attack, within 2 %; untouched through the hold; 63 % closed after hold, release and attack together, within 3 % |
+| De-esser: a tone far above the frequency | At −25, −15, −5 dB with a threshold of −20 | brought down to the threshold, or by the most it may take, within 0.15 dB |
+| De-esser: its shelf | At 44.1 and 96 kHz | half at the frequency, nothing a decade below, never above 0 dB anywhere |
+| De-esser: any tone | At 3, 5, 8 and 15 kHz with the frequency at 5 kHz | what its shelf says for what it hears, within 0.15 dB |
+| De-esser: a low tone with a high one | 200 Hz and 10 kHz together | the low one within 0.02 dB of what it was, the high one down by 12 dB within 0.5 |
+| Bus compressor: level against the curve | A steady tone from −36 to 0 dB, ratios 2, 4, 10 | within 0.1 dB |
+| Bus compressor: "reacts above" | A loud tone at 50 Hz, with the setting at 20 and at 300 Hz | turned down, and passed bit for bit |
+| Nothing to do | Each of the three with nothing over (or under) its threshold | the same samples, bit for bit |
+| In a project | A gate, a de-esser, a bus compressor on a bus, and all three in a row | to the sample what they make of the file when run by hand |
+
+**How low tones read.** The compressor, the gate and the bus compressor let go a little between one wave's peak and the next. For a tone at 1 kHz that is less than 0.1 dB. For the bus compressor at 50 Hz it is up to 0.7 dB, because there the loudness itself moves with each wave. The tests say which margin they use and why.
+
+## 10. What is not done, and what needs a person
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
 - **The compressor has no filter on what it listens to**, and only the compressor can listen to another track. The gate and the de-esser listen to their own.
+- **None of the dynamics effects looks ahead.** The first wave of a sudden sound gets through a compressor before it has reacted, and a gate lets a sound in over its attack time. Looking ahead costs a delay that every other track must be given too; the limiter (step E3) is where that is built.
 - **A change while the project plays leaves a short gap** (section 5), until step E6.
 - macOS and Linux run the same tests in CI. Nobody has heard either.

@@ -154,7 +154,7 @@ add_custom_command(
     COMMENT "Building the protocol into the engine"
     VERBATIM)
 add_library(gk_protocol STATIC src/schemas.cpp src/schemas.h src/statediff.cpp src/statediff.h src/project.cpp src/project.h src/project_commands.cpp src/project_commands.h
-    src/effects/effect.h src/effects/effects.cpp src/effects/eq.h src/effects/eq.cpp src/effects/compressor.h src/effects/compressor.cpp "${GK_PROTOCOL_CPP}")
+    src/effects/effect.h src/effects/effects.cpp src/effects/eq.h src/effects/eq.cpp src/effects/compressor.h src/effects/compressor.cpp src/effects/dynamics.h src/effects/gate.h src/effects/gate.cpp src/effects/de_esser.h src/effects/de_esser.cpp src/effects/bus_compressor.h src/effects/bus_compressor.cpp "${GK_PROTOCOL_CPP}")
 target_compile_features(gk_protocol PUBLIC cxx_std_20)
 target_include_directories(gk_protocol PUBLIC src)
 target_link_libraries(gk_protocol PUBLIC nlohmann_json::nlohmann_json PRIVATE nlohmann_json_schema_validator)
