@@ -107,16 +107,19 @@ namespace
 
     json summaryOf (const json& s)
     {
-        long long clips = 0;
+        long long clips = 0, plugins = 0;
 
         for (const auto& track : s["tracks"])
+        {
             clips += static_cast<long long> (track["clips"].size());
+            plugins += static_cast<long long> (track["plugins"].size());
+        }
 
         return { { "id", s["id"] }, { "name", s["name"] }, { "revision", s["revision"] }, { "sampleRate", s["sampleRate"] },
                  { "tempoMap", s["tempoMap"] }, { "timeSignature", s["timeSignature"] }, { "key", s["key"] }, { "brief", s["brief"] },
                  { "source", s["source"] },
                  { "counts", { { "assets", s["assets"].size() }, { "parts", s["parts"].size() }, { "sections", s["sections"].size() },
-                               { "tracks", s["tracks"].size() }, { "clips", clips }, { "checkpoints", s["checkpoints"].size() } } } };
+                               { "tracks", s["tracks"].size() }, { "clips", clips }, { "plugins", plugins }, { "checkpoints", s["checkpoints"].size() } } } };
     }
 }
 
@@ -861,6 +864,13 @@ Outcome ProjectHost::execute (const std::string& command, const json& params)
 
     if (command.rfind ("history.", 0) == 0)
         return impl->history (command, params);
+
+    // What the effects are does not depend on a project
+    if (command == "plugin.list")
+    {
+        const auto revision = impl->open ? impl->state["revision"].get<long long>() : 0;
+        return { { { "effects", bundledEffects() } }, false, false, revision, revision, json::array() };
+    }
 
     if (! impl->schemas.changesProject (command))
     {

@@ -39,6 +39,32 @@ for (const [code, meaning] of Object.entries(protocol.errors)) {
   if (!/^[A-Z][A-Z_]*$/.test(code) || typeof meaning !== 'string') problems.push(`${code}: an error code is capitals with a meaning`);
 }
 
+// The bundled effects: every parameter has an id of its own and a default it could be set to
+const seenTypes = new Set();
+for (const effect of protocol.effects?.list ?? []) {
+  if (seenTypes.has(effect.type)) problems.push(`the effect ${effect.type} is there twice`);
+  seenTypes.add(effect.type);
+  const ids = new Set();
+  for (const parameter of effect.parameters) {
+    const where = `${effect.type}: ${parameter.id}`;
+    if (ids.has(parameter.id)) problems.push(`${where} is there twice`);
+    ids.add(parameter.id);
+    const value = parameter.default;
+    if (parameter.kind === 'toggle') {
+      if (typeof value !== 'boolean') problems.push(`${where}: a toggle starts at true or false`);
+    } else if (parameter.kind === 'choice') {
+      if (!Array.isArray(parameter.choices) || !parameter.choices.includes(value)) problems.push(`${where}: a choice starts at one of its choices`);
+    } else if (parameter.kind === 'number') {
+      if (typeof value !== 'number') problems.push(`${where}: a number starts at a number`);
+      else if (Array.isArray(parameter.values)) {
+        if (!parameter.values.includes(value)) problems.push(`${where}: starts at a value it does not take`);
+      } else if (typeof parameter.min !== 'number' || typeof parameter.max !== 'number' || parameter.min >= parameter.max) problems.push(`${where}: a number has a min below its max, or a list of values`);
+      else if (value < parameter.min || value > parameter.max) problems.push(`${where}: starts outside its range`);
+    } else problems.push(`${where}: a kind nobody knows`);
+  }
+}
+if (!protocol.effects?.list?.length) problems.push('there are no bundled effects');
+
 let generated = '';
 try {
   generated = generate(protocol);
@@ -67,5 +93,5 @@ if (problems.length) {
 }
 console.log(
   `ok protocol: version ${protocol.protocol}, ${Object.keys(protocol.commands).length} commands, ${Object.keys(protocol.events).length} events, ` +
-    `${Object.keys(protocol.definitions).length} definitions, ${Object.keys(protocol.errors).length} error codes; the generated types are up to date.`,
+    `${Object.keys(protocol.definitions).length} definitions, ${Object.keys(protocol.errors).length} error codes, ${protocol.effects.list.length} bundled effects; the generated types are up to date.`,
 );

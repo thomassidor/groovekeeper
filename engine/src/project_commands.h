@@ -51,6 +51,11 @@ const std::map<std::string, Handler>& commandHandlers();
 /// The commands that only answer, by name.
 const std::map<std::string, Query>& queryHandlers();
 
+/// The bundled effects with their parameters, as the protocol file lists them and plugin.list hands them out.
+const nlohmann::json& bundledEffects();
+/// One of them, or nullptr.
+const nlohmann::json* bundledEffect (const std::string& type);
+
 //==============================================================================
 /// Beats and seconds, through a project's tempo map. Beats are quarter notes.
 class Timeline

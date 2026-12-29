@@ -317,9 +317,15 @@ namespace
                     return true;
 
         for (const auto& track : state.at ("tracks"))
+        {
             for (const auto& clip : track["clips"])
                 if (clip["id"] == id)
                     return true;
+
+            for (const auto& plugin : track["plugins"])
+                if (plugin["id"] == id)
+                    return true;
+        }
 
         for (const auto& part : state.at ("parts"))
             for (const auto& variant : part["variants"])
@@ -1277,6 +1283,214 @@ namespace
         return { { "clip", clip }, { "playedSeconds", time.played() } };
     }
 
+    //==============================================================================
+    // Effects
+
+    const int mostEffectsOnATrack = 16;
+
+    const json& effectNamed (const std::string& type)
+    {
+        if (const auto* effect = bundledEffect (type))
+            return *effect;
+
+        json options = json::array();
+
+        for (const auto& effect : bundledEffects())
+            options.push_back ({ { "type", effect["type"] }, { "name", effect["name"] } });
+
+        refuse ("INVALID", "There is no effect \"" + type + "\".", { { "at", "/type" }, { "options", options } });
+    }
+
+    std::string plain (double number)
+    {
+        auto text = json (number).dump();
+        return text.size() > 2 && text.compare (text.size() - 2, 2, ".0") == 0 ? text.substr (0, text.size() - 2) : text;
+    }
+
+    // One value against its row of the effect's table. Refuses with what it can be instead.
+    void checkValue (const json& effect, const json& row, const json& value)
+    {
+        const auto id = row["id"].get<std::string>();
+        const auto at = "/parameters/" + id;
+        const auto named = "\"" + row["name"].get<std::string>() + "\" (" + id + ") of the " + effect["name"].get<std::string>();
+        const auto kind = row["kind"].get<std::string>();
+        const auto unit = row.contains ("unit") ? " " + row["unit"].get<std::string>() : std::string();
+
+        if (kind == "toggle")
+        {
+            if (! value.is_boolean())
+                refuse ("INVALID", named + " is true or false.", { { "at", at }, { "options", { true, false } } });
+        }
+        else if (kind == "choice")
+        {
+            if (! value.is_string() || std::find (row["choices"].begin(), row["choices"].end(), value) == row["choices"].end())
+                refuse ("INVALID", named + " is one of its choices.", { { "at", at }, { "options", row["choices"] } });
+        }
+        else if (! value.is_number())
+        {
+            refuse ("INVALID", named + " is a number" + (unit.empty() ? std::string() : " in" + unit) + ".", { { "at", at } });
+        }
+        else if (row.contains ("values"))
+        {
+            if (std::find (row["values"].begin(), row["values"].end(), value) == row["values"].end())
+                refuse ("INVALID", named + " takes only some values.", { { "at", at }, { "options", row["values"] } });
+        }
+        else if (const auto number = value.get<double>(), min = row["min"].get<double>(), max = row["max"].get<double>(); number < min || number > max)
+        {
+            refuse ("INVALID", named + " goes from " + plain (min) + " to " + plain (max) + unit + ".",
+                    { { "at", at }, { "range", { { "min", row["min"] }, { "max", row["max"] } } } });
+        }
+    }
+
+    // `given` checked against the effect's table and laid over `values`
+    void setValues (const json& effect, json& values, const json& given)
+    {
+        for (const auto& [id, value] : given.items())
+        {
+            const auto& rows = effect["parameters"];
+            const auto row = std::find_if (rows.begin(), rows.end(), [&] (const json& r) { return r["id"] == id; });
+
+            if (row == rows.end())
+            {
+                json options = json::array();
+
+                for (const auto& r : rows)
+                    options.push_back (r["id"]);
+
+                refuse ("INVALID", "The " + effect["name"].get<std::string>() + " has no parameter \"" + id + "\".", { { "at", "/parameters/" + id }, { "options", options } });
+            }
+
+            checkValue (effect, *row, value);
+            values[id] = value;
+        }
+    }
+
+    json defaultsOf (const json& effect)
+    {
+        json values = json::object();
+
+        for (const auto& row : effect["parameters"])
+            values[row["id"].get<std::string>()] = row["default"];
+
+        return values;
+    }
+
+    struct FoundPlugin
+    {
+        json* track;
+        std::size_t index;
+        json& plugin() const { return (*track)["plugins"][index]; }
+    };
+
+    FoundPlugin pluginOf (json& state, const std::string& id)
+    {
+        for (auto& track : listOf (state, "tracks"))
+        {
+            auto& plugins = track["plugins"];
+
+            for (std::size_t i = 0; i < plugins.size(); ++i)
+                if (plugins[i]["id"] == id)
+                    return { &track, i };
+        }
+
+        json options = json::array();
+
+        for (const auto& track : state.at ("tracks"))
+            for (const auto& plugin : track["plugins"])
+                options.push_back ({ { "id", plugin["id"] }, { "type", plugin["type"] }, { "trackId", track["id"] }, { "track", track["name"] } });
+
+        refuse ("NOT_FOUND", "There is no effect " + id + ".", { { "at", "/pluginId" }, { "options", options } });
+    }
+
+    FoundPlugin pluginToChange (json& state, Context& c)
+    {
+        const auto id = c.params["pluginId"].get<std::string>();
+        const auto found = pluginOf (state, id);
+        leaveAsIs (*found.track, c);
+        c.basedOn (id, found.plugin());
+        return found;
+    }
+
+    json insertPlugin (json& state, Context& c)
+    {
+        auto& track = trackToChange (state, c, c.params["trackId"].get<std::string>());
+        const auto& effect = effectNamed (c.params["type"].get<std::string>());
+        auto& plugins = track["plugins"];
+        const auto count = static_cast<int> (plugins.size());
+
+        if (count >= mostEffectsOnATrack)
+            refuse ("INVALID", "A track holds up to " + std::to_string (mostEffectsOnATrack) + " effects. \"" + track["name"].get<std::string>() + "\" has that many.",
+                    { { "at", "/trackId" }, { "range", { { "min", 0 }, { "max", mostEffectsOnATrack } } } });
+
+        const auto index = c.params.value ("index", count);
+
+        if (index > count)
+            refuse ("INVALID", "The track has " + std::to_string (count) + " effects: a new one can be at 0 to " + std::to_string (count) + ".",
+                    { { "at", "/index" }, { "range", { { "min", 0 }, { "max", count } } } });
+
+        auto values = defaultsOf (effect);
+        setValues (effect, values, c.params.value ("parameters", json::object()));
+
+        const json plugin = { { "id", idFor (state, c, "id", "plg") }, { "type", effect["type"] }, { "bypass", c.params.value ("bypass", false) },
+                              { "parameters", std::move (values) }, { "state", nullptr } };
+        plugins.insert (plugins.begin() + index, plugin);
+        return { { "plugin", plugin } };
+    }
+
+    json removePlugin (json& state, Context& c)
+    {
+        const auto found = pluginToChange (state, c);
+        auto& plugins = (*found.track)["plugins"];
+        plugins.erase (plugins.begin() + static_cast<std::ptrdiff_t> (found.index));
+        return json::object();
+    }
+
+    json reorderPlugin (json& state, Context& c)
+    {
+        const auto found = pluginToChange (state, c);
+        // The order is the track's: a change of it behind the sender's back counts too
+        trackToChange (state, c, (*found.track)["id"].get<std::string>());
+        auto& plugins = (*found.track)["plugins"];
+        const auto index = c.params["index"].get<int>(), last = static_cast<int> (plugins.size()) - 1;
+
+        if (index > last)
+            refuse ("INVALID", "The track has " + std::to_string (last + 1) + " effects: this one can be at 0 to " + std::to_string (last) + ".",
+                    { { "at", "/index" }, { "range", { { "min", 0 }, { "max", last } } } });
+
+        const json plugin = found.plugin();
+        plugins.erase (plugins.begin() + static_cast<std::ptrdiff_t> (found.index));
+        plugins.insert (plugins.begin() + index, plugin);
+        return json::object();
+    }
+
+    json bypassPlugin (json& state, Context& c)
+    {
+        pluginToChange (state, c).plugin()["bypass"] = c.params["bypass"];
+        return json::object();
+    }
+
+    json setPluginParameters (json& state, Context& c)
+    {
+        auto& plugin = pluginToChange (state, c).plugin();
+        const auto* effect = bundledEffect (plugin["type"].get<std::string>());
+
+        if (effect == nullptr)
+            refuse ("UNSUPPORTED", "This build does not have the effect \"" + plugin["type"].get<std::string>() + "\".", { { "at", "/pluginId" } });
+
+        if (c.params["parameters"].empty())
+            refuse ("INVALID", "Give at least one parameter.", { { "at", "/parameters" } });
+
+        setValues (*effect, plugin["parameters"], c.params["parameters"]);
+        return { { "plugin", plugin } };
+    }
+
+    json getPluginParameters (const json& state, const json& params)
+    {
+        const auto found = pluginOf (const_cast<json&> (state), params["pluginId"].get<std::string>());
+        const auto* effect = bundledEffect (found.plugin()["type"].get<std::string>());
+        return { { "trackId", (*found.track)["id"] }, { "plugin", found.plugin() }, { "parameters", effect != nullptr ? (*effect)["parameters"] : json::array() } };
+    }
+
     json findClip (const json& state, const json& params)
     {
         // Looking does not change anything: the cast only lets the one lookup serve both
@@ -1319,6 +1533,11 @@ const std::map<std::string, Handler>& commandHandlers()
         { "clip.setGain", setClipGain },
         { "clip.setFades", setClipFades },
         { "clip.setStretch", setClipStretch },
+        { "plugin.insert", insertPlugin },
+        { "plugin.remove", removePlugin },
+        { "plugin.reorder", reorderPlugin },
+        { "plugin.bypass", bypassPlugin },
+        { "plugin.setParameters", setPluginParameters },
     };
 
     return all;
@@ -1329,9 +1548,25 @@ const std::map<std::string, Query>& queryHandlers()
     static const std::map<std::string, Query> all {
         { "asset.list", listAssets },
         { "clip.find", findClip },
+        { "plugin.getParameters", getPluginParameters },
     };
 
     return all;
+}
+
+const json& bundledEffects()
+{
+    static const json all = json::parse (Schemas::source()).at ("effects").at ("list");
+    return all;
+}
+
+const json* bundledEffect (const std::string& type)
+{
+    for (const auto& effect : bundledEffects())
+        if (effect["type"] == type)
+            return &effect;
+
+    return nullptr;
 }
 
 } // namespace gk
