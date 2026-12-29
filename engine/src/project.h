@@ -75,6 +75,10 @@ public:
     const nlohmann::json& state() const;
     std::filesystem::path folder() const;
 
+    /// The whole project as it stood at one of its checkpoints, worked out from the command log. Nothing is changed.
+    /// Throws CommandError: NOT_FOUND with the checkpoints there are, INTERNAL if the log can't be followed.
+    nlohmann::json stateAt (const std::string& checkpointId) const;
+
     /// The short form of the open project, as project.getState gives it.
     nlohmann::json summary() const;
 

@@ -464,6 +464,32 @@ export interface Listening {
   mute: Array<TrackId>;
 }
 
+/** One side of a comparison. */
+export interface ComparedSide {
+  /** The checkpoint this side is, or null: the project as it was when the comparison was started. */
+  checkpoint: null | Checkpoint;
+  /** Its integrated loudness (ITU-R BS.1770) over the stretch that was measured. null until it is rendered, and if it is silent there. */
+  loudnessLufs: null | number;
+  /** What it is turned down by while it is heard, so that both sides are equally loud. 0 for the quieter side, and for both if one could not be measured. */
+  gainDb: number;
+}
+
+/** A/B: two states of the project, each rendered once as an export would be, and then played side by side from those renders with one of them heard. Switching sides is a short crossfade while it plays, without a gap. The louder side is turned down to the loudness of the other, so that louder does not pass for better. It is not part of the project: nothing here is saved or logged. A change to the project ends it. */
+export interface Comparing {
+  a: ComparedSide;
+  b: ComparedSide;
+  /** The side that is heard once the comparison is ready. */
+  hearing: "a" | "b";
+  /** false while the two sides are being rendered: the project itself is played until then. */
+  ready: boolean;
+  /** The job that renders the two sides, while it runs. */
+  jobId: null | JobId;
+  /** true if both sides could be measured and the louder one is turned down to the other. */
+  matched: boolean;
+  /** The stretch the loudness was measured over: the loop, or null for the whole length. */
+  over: null | LoopRange;
+}
+
 /** Where playback stands. It is not part of the project: nothing here is saved or logged. */
 export interface Transport {
   playing: boolean;
@@ -475,14 +501,16 @@ export interface Transport {
   /** The stretch that is played round and round, or null. */
   loop: null | LoopRange;
   listening: Listening;
+  /** The comparison that is on, or null. While one is ready, what plays is its two renders: lengthSeconds is the length of the longer one, and listening is kept but not heard. */
+  comparing: null | Comparing;
   /** What could not be made to sound, such as a clip whose audio file is missing. */
   warnings: Array<string>;
 }
 
-/** Work that takes a while. It runs beside the commands and reports how far it is with the event job.progress. A render is started with render.export and can be cancelled. A scan for plugins is started with plugin.scan and can be cancelled: what it found up to then is kept. Stretched audio (kind stretch) is made by the engine itself when a clip needs it: until it is done that clip is silent, which the transport's warnings say, and a render is refused with BUSY and the id of the job. It ends by itself if the stretch is taken back. */
+/** Work that takes a while. It runs beside the commands and reports how far it is with the event job.progress. A render is started with render.export and can be cancelled. The two renders of a comparison (kind compare) are started with transport.compare and can be cancelled, which ends the comparison. A scan for plugins is started with plugin.scan and can be cancelled: what it found up to then is kept. Stretched audio (kind stretch) is made by the engine itself when a clip needs it: until it is done that clip is silent, which the transport's warnings say, and a render is refused with BUSY and the id of the job. It ends by itself if the stretch is taken back. */
 export interface Job {
   id: JobId;
-  kind: "render" | "stretch" | "scan";
+  kind: "render" | "stretch" | "scan" | "compare";
   stage: "running" | "done" | "cancelled" | "failed";
   /** From 0 to 1. */
   progress: number;
@@ -1223,6 +1251,28 @@ export interface Commands {
     };
     result: Transport;
   };
+  /** Starts a comparison of two states of the project (A/B): each a checkpoint, or with null the project as it is now. Both are rendered, as a job; a render or the making of stretched audio that runs is waited for first (BUSY). When the job is done the two renders are played in place of the project, from where playback stands, with side a heard: transport.changed says so. transport.hear switches sides and ends it. A comparison that is on is replaced. */
+  "transport.compare": {
+    params: {
+      meta: Meta;
+      /** null: the project as it is now. */
+      a: null | CheckpointId;
+      /** null: the project as it is now. */
+      b: null | CheckpointId;
+    };
+    result: {
+      job: Job;
+      transport: Transport;
+    };
+  };
+  /** Which side of the comparison is heard: a or b, switched with a short crossfade while it plays, without a gap. With project the comparison ends and the project itself is played again. */
+  "transport.hear": {
+    params: {
+      meta: Meta;
+      side: "a" | "b" | "project";
+    };
+    result: Transport;
+  };
   /** Where playback stands. */
   "transport.get": {
     params: {
@@ -1259,7 +1309,7 @@ export interface Commands {
       job: Job;
     };
   };
-  /** Stops a render or a scan for plugins. What a render had written is removed; what a scan had found is kept. A job that is over stays as it ended. The making of stretched audio is not stopped this way: take the stretch back, and it ends. */
+  /** Stops a render, the renders of a comparison or a scan for plugins. What a render had written is removed; what a scan had found is kept. A job that is over stays as it ended. The making of stretched audio is not stopped this way: take the stretch back, and it ends. */
   "job.cancel": {
     params: {
       meta: Meta;
@@ -1335,6 +1385,8 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "transport.seek": { changes: false },
   "transport.setLoop": { changes: false },
   "transport.setListening": { changes: false },
+  "transport.compare": { changes: false },
+  "transport.hear": { changes: false },
   "transport.get": { changes: false },
   "render.export": { changes: false },
   "job.status": { changes: false },
@@ -2256,7 +2308,7 @@ export interface Events {
   "job.progress": {
     job: Job;
   };
-  /** Sent to every client when playback starts, stops or jumps. While it plays, the meter frames carry the place. */
+  /** Sent to every client when playback starts, stops or jumps, and when a comparison starts, is ready, switches sides or ends. While it plays, the meter frames carry the place. */
   "transport.changed": {
     transport: Transport;
   };

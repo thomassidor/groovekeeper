@@ -833,6 +833,27 @@ fs::path ProjectHost::folder() const                { return impl->folder; }
 void ProjectHost::close()                           { impl->closeProject(); }
 json ProjectHost::summary() const                   { return summaryOf (impl->state); }
 
+json ProjectHost::stateAt (const std::string& checkpointId) const
+{
+    if (! impl->open)
+        refuse ("NO_PROJECT", "No project is open.");
+
+    const auto& checkpoints = impl->state["checkpoints"];
+    const auto found = std::find_if (checkpoints.begin(), checkpoints.end(), [&] (const json& c) { return c["id"] == checkpointId; });
+
+    if (found == checkpoints.end())
+        refuse ("NOT_FOUND", "There is no checkpoint " + checkpointId + ".", { { "options", checkpoints } });
+
+    try
+    {
+        return impl->replay (static_cast<std::size_t> ((*found)["seq"].get<long long>()));
+    }
+    catch (const json::exception&)
+    {
+        refuse ("INTERNAL", "The command log could not be followed back to that checkpoint.");
+    }
+}
+
 void ProjectHost::save()
 {
     if (impl->open)

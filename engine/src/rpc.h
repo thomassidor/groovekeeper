@@ -33,6 +33,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -78,9 +79,40 @@ private:
     std::set<std::string> fell;
     void switchOffFallen();
 
+    // A/B: two states of the project, each rendered once and then played side by side from those renders, with one
+    // of them heard. While it is ready, what the host is shown is those two files, not the project.
+    struct Compared
+    {
+        struct Side
+        {
+            nlohmann::json checkpoint;    // the checkpoint, or null for the project as it was when this began
+            nlohmann::json state;         // the whole project of that side, until it is rendered
+            std::filesystem::path file;   // its render
+            std::string inProject;        // the same, as a path inside the project folder
+            double seconds = 0;
+            std::vector<double> power;    // K-weighted, a tenth of a second each: see loudness.h
+            std::optional<double> lufs;
+            double gainDb = 0;
+        };
+
+        Side sides[2];
+        std::string job;          // the job that renders them
+        bool ready = false;
+        int hearing = 0;
+        long long revision = 0;   // of the project when it began: a change to the project ends it
+        nlohmann::json over;      // the loop the loudness was measured over, or null
+    };
+
+    std::unique_ptr<Compared> compared;
+    void renderCompared (int side);
+    void matchCompared();
+    void endCompared (const std::string& stage, const std::string& why, bool showProject);
+    nlohmann::json comparedProject() const;
+    nlohmann::json comparingNow() const;
+
     // The jobs: the one that runs and the last few that are over
     std::deque<nlohmann::json> jobs;
-    std::string runningJob;   // the render
+    std::string runningJob;   // the render, or the renders of a comparison
     std::string stretchJob;   // the making of stretched audio
     std::string scanJob;      // the scan for plugins
 

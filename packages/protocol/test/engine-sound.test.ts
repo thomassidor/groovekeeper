@@ -136,7 +136,7 @@ describe.skipIf(!engineProgram)('sound from a project, over the WebSocket', () =
   });
 
   test('an empty project has nothing to play or render, and says so', async () => {
-    expect(await client.command('transport.get', { meta: user })).toEqual({ playing: false, seconds: 0, beats: 0, lengthSeconds: 0, loop: null, listening: { solo: [], mute: [] }, warnings: [] });
+    expect(await client.command('transport.get', { meta: user })).toEqual({ playing: false, seconds: 0, beats: 0, lengthSeconds: 0, loop: null, listening: { solo: [], mute: [] }, comparing: null, warnings: [] });
     expect((await refusal(client.command('transport.play', { meta: user }))).message).toContain('no clips');
     expect((await refusal(client.command('render.export', { meta: user }))).message).toContain('no clips');
   });
@@ -572,5 +572,84 @@ describe.skipIf(!engineProgram)('listening without changing the project, over th
     await client.command('transport.setLoop', { meta: user, loop: { from: { bar: 1 }, to: { bar: 3 } } });
     await client.command('project.create', { meta: user, folder: join(scratch, 'Another'), name: 'Another' });
     expect(await client.command('transport.get', { meta: user })).toMatchObject({ loop: null, listening: { solo: [], mute: [] } });
+  });
+});
+
+describe.skipIf(!engineProgram)('A/B between two states of the project, over the WebSocket', () => {
+  let engine: RunningEngine;
+  let client: EngineClient;
+  let scratch: string;
+  let quietCheckpoint: string;
+  const events: EngineEvent[] = [];
+  const meters: Meter[] = [];
+
+  // One tone. At the checkpoint its track is 20 dB down; as the project is now, it is at its full level
+  const loudDb = 20 * Math.log10(0.5);
+  const quietDb = loudDb - 20;
+  const shows = (db: number) => (): boolean => meters.length >= 3 && meters.slice(-3).every((meter) => Math.abs(meter.peakDb[0] - db) < 0.3);
+
+  beforeAll(async () => {
+    scratch = mkdtempSync(join(tmpdir(), 'gk-compare-'));
+    engine = await startEngine({ program: engineProgram!, device: 'clock' });
+    client = await EngineClient.connect(engine.port, engine.token);
+    client.onEvent((event) => events.push(event));
+    client.onMeter((meter) => meters.push(meter));
+
+    await client.command('project.create', { meta: user, folder: join(scratch, 'Song'), name: 'Song' });
+    const tone = join(scratch, 'tone.wav');
+    writeTone(tone, 10);
+    const { asset } = await client.command('asset.import', { meta: user, path: tone });
+    const { track } = await client.command('track.create', { meta: user, kind: 'audio', name: 'Tone' });
+    await client.command('clip.add', { meta: user, trackId: track.id, assetId: asset.id, at: { seconds: 0 } });
+    await client.command('track.setVolume', { meta: user, trackId: track.id, volumeDb: -20 });
+    quietCheckpoint = (await client.command('history.checkpoint', { meta: user, name: 'Quiet' })).checkpoint.id;
+    await client.command('track.setVolume', { meta: user, trackId: track.id, volumeDb: 0 });
+  });
+
+  afterAll(async () => {
+    client?.close();
+    await engine?.stop();
+    rmSync(scratch, { recursive: true, force: true });
+  });
+
+  test('the two sides are rendered as a job, played equally loud, switched while playing, and ended', async () => {
+    await client.command('transport.setLoop', { meta: user, loop: { from: { seconds: 1 }, to: { seconds: 9 } } });
+    await client.command('transport.play', { meta: user, at: { seconds: 1 } });
+    await until('the project, at its full level', shows(loudDb));
+
+    events.length = 0;
+    const { job, transport } = await client.command('transport.compare', { meta: user, a: quietCheckpoint, b: null });
+    expect(job).toMatchObject({ kind: 'compare', stage: 'running' });
+    expect(transport.comparing).toMatchObject({ ready: false, hearing: 'a', jobId: job.id, a: { checkpoint: { name: 'Quiet' }, loudnessLufs: null }, b: { checkpoint: null } });
+
+    await until('the comparison to be ready', () => events.some((event) => event.name === 'transport.changed' && event.params.transport.comparing?.ready === true));
+    const last = events.flatMap((event) => (event.name === 'job.progress' && event.params.job.id === job.id ? [event.params.job] : [])).at(-1);
+    expect(last).toMatchObject({ kind: 'compare', stage: 'done', progress: 1 });
+
+    const ready = (await client.command('transport.get', { meta: user })).comparing!;
+    expect(ready).toMatchObject({ ready: true, jobId: null, matched: true, hearing: 'a', over: { fromSeconds: 1, toSeconds: 9 } });
+    expect(ready.b.loudnessLufs! - ready.a.loudnessLufs!).toBeCloseTo(20, 1);
+    expect(ready.a.gainDb).toBe(0);
+    expect(ready.b.gainDb).toBeCloseTo(-20, 1);
+
+    // Both sides are played at the level of the quieter one, and it plays on through the switch
+    meters.length = 0;
+    await until('side a, at the quiet level', shows(quietDb));
+    const heard = await client.command('transport.hear', { meta: user, side: 'b' });
+    expect(heard).toMatchObject({ playing: true, comparing: { hearing: 'b' } });
+    await sleep(200);
+    meters.length = 0;
+    await until('side b, at the same level', shows(quietDb));
+
+    // Ended, the project is what plays: at its full level
+    const ended = await client.command('transport.hear', { meta: user, side: 'project' });
+    expect(ended).toMatchObject({ playing: true, comparing: null });
+    meters.length = 0;
+    await until('the project again, at its full level', shows(loudDb));
+
+    const none = await refusal(client.command('transport.hear', { meta: user, side: 'b' }));
+    expect(none).toMatchObject({ reason: 'INVALID', data: { at: '/side' } });
+    const same = await refusal(client.command('transport.compare', { meta: user, a: null, b: null }));
+    expect(same).toMatchObject({ reason: 'INVALID', data: { at: '/b' } });
   });
 });
