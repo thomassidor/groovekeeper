@@ -265,7 +265,9 @@ describe.skipIf(!engineProgram)('sound from a project, over the WebSocket', () =
     await client.command('clip.add', { meta: user, trackId: second, assetId: kept.id, at: { beats: 0 } });
 
     const lost = (await client.command('asset.list', { meta: user })).assets.find((asset) => asset.id === assetId)!;
-    rmSync(join(folder, lost.file), { force: true });
+    // On Windows a file can't go while it is mapped into memory, and the render that just ended lets go of it a
+    // moment later. Tried again until it can.
+    rmSync(join(folder, lost.file), { force: true, maxRetries: 40, retryDelay: 50 });
 
     // The engine builds what is heard anew after a change: 601 clips play the lost file, and it is named once
     await client.command('track.setPan', { meta: user, trackId, pan: 0.1 });

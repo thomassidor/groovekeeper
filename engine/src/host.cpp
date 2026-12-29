@@ -10,8 +10,11 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <functional>
 #include <iostream>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <thread>
@@ -266,6 +269,65 @@ struct Clock
     std::thread thread;
 };
 
+// Asks for something to be posted to the message loop, from a thread of its own.
+//
+// A long piece of work on the message thread is done in slices, each posting the next. Posted straight from the
+// slice, the next one is already waiting when the slice returns, and the loop never finds its queue empty: on Linux
+// JUCE then stays inside one call until the whole work is done, and on Windows posted messages come before painting
+// and input, so a plugin's window would stand still. Posted from here, the next slice arrives a moment after the
+// last one returned, and whatever else is waiting gets its turn in between.
+class PostFromOutside
+{
+public:
+    explicit PostFromOutside (std::function<void()> whatToPost) : post (std::move (whatToPost)), thread ([this] { run(); }) {}
+
+    ~PostFromOutside()
+    {
+        {
+            const std::lock_guard<std::mutex> lock (mutex);
+            over = true;
+        }
+
+        wake.notify_one();
+        thread.join();
+    }
+
+    void ask()
+    {
+        {
+            const std::lock_guard<std::mutex> lock (mutex);
+            asked = true;
+        }
+
+        wake.notify_one();
+    }
+
+private:
+    void run()
+    {
+        std::unique_lock<std::mutex> lock (mutex);
+
+        for (;;)
+        {
+            wake.wait (lock, [this] { return asked || over; });
+
+            if (over)
+                return;
+
+            asked = false;
+            lock.unlock();
+            post();
+            lock.lock();
+        }
+    }
+
+    std::function<void()> post;
+    std::mutex mutex;
+    std::condition_variable wake;
+    bool asked = false, over = false;
+    std::thread thread;   // last: it uses the others
+};
+
 struct Host::Impl : private juce::Timer
 {
     explicit Impl (Device d)
@@ -283,6 +345,7 @@ struct Host::Impl : private juce::Timer
 
     ~Impl() override
     {
+        nextSlice.reset();   // its thread first: it posts to this
         stopTimer();
 
         if (rendering != nullptr)
@@ -392,6 +455,8 @@ struct Host::Impl : private juce::Timer
     std::unique_ptr<Rendering> rendering;
     RenderState lastRender;
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);
+    /// Posts the next slice of a render. Made with the first render; goes before everything above it.
+    std::unique_ptr<PostFromOutside> nextSlice;
 
     void renderSlice();
     void endRender (RenderState::Stage, std::string error);
@@ -1323,7 +1388,13 @@ void Host::Impl::renderSlice()
         rendering->changed (lastRender);
     }
 
-    juce::MessageManager::callAsync ([this, stillAlive = std::weak_ptr<bool> (alive)] { if (! stillAlive.expired()) renderSlice(); });
+    if (nextSlice == nullptr)
+        nextSlice = std::make_unique<PostFromOutside> ([this, stillAlive = std::weak_ptr<bool> (alive)]
+        {
+            juce::MessageManager::callAsync ([this, stillAlive] { if (! stillAlive.expired()) renderSlice(); });
+        });
+
+    nextSlice->ask();
 }
 
 void Host::Impl::endRender (RenderState::Stage stage, std::string error)
