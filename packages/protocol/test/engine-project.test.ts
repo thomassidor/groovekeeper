@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { COMMANDS, EngineClient, EngineError, PROTOCOL, ProjectMirror, startEngine, type EngineEvent, type Meta, type RunningEngine } from '../src/index.ts';
+import { COMMANDS, EFFECTS, EngineClient, EngineError, PROTOCOL, ProjectMirror, startEngine, type EngineEvent, type Meta, type RunningEngine } from '../src/index.ts';
 import { engineProgram } from './find-engine.ts';
 
 const user: Meta = { source: 'user' };
@@ -48,6 +48,12 @@ describe.skipIf(!engineProgram)('the command layer over the WebSocket', () => {
   test('without a project, commands say so', async () => {
     const error = await refusal(client.command('project.getState', { meta: user }));
     expect(error.reason).toBe('NO_PROJECT');
+  });
+
+  test('the bundled effects are listed without a project, and are the ones the types hold', async () => {
+    const { effects } = await client.command('plugin.list', { meta: user });
+    expect(effects).toEqual(EFFECTS);
+    expect(effects.map((effect) => effect.type)).toContain('eq');
   });
 
   test('a refused command says why and where', async () => {

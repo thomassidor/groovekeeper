@@ -433,7 +433,7 @@ namespace
     // fit its file, the master asked to move. A refusal changes nothing and is part of the test.
     void randomCommand (gk::ProjectHost& host, std::mt19937& random, const fs::path& files)
     {
-        const auto pick = random() % 50;
+        const auto pick = random() % 56;
         const auto number = std::to_string (random() % 1000);
         const auto& state = host.state();
         const auto tracks = ids (state, "tracks"), clips = ids (state, "clips"), assets = ids (state, "assets"), parts = ids (state, "parts");
@@ -458,7 +458,27 @@ namespace
 
         try
         {
-            if (pick < 3)        brief (host, "brief " + number);
+            if (pick >= 50)
+            {
+                std::vector<std::string> plugins;
+
+                for (const auto& track : state["tracks"])
+                    for (const auto& plugin : track["plugins"])
+                        plugins.push_back (plugin["id"].get<std::string>());
+
+                const auto one = plugins.empty() ? std::string ("plg_000000000000") : plugins[random() % plugins.size()];
+                const auto band = "band" + std::to_string (1 + random() % 8);
+
+                if (pick < 52 || plugins.empty())
+                    run ("plugin.insert", { { "trackId", any (tracks) }, { "type", "eq" }, { "index", static_cast<int> (random() % 3) },
+                                            { "parameters", { { band + ".on", true }, { band + ".gainDb", amount (-12, 12) } } } });
+                else if (pick < 53)  run ("plugin.remove", { { "pluginId", one } });
+                else if (pick < 54)  run ("plugin.reorder", { { "pluginId", one }, { "index", static_cast<int> (random() % 3) } });
+                else if (pick < 55)  run ("plugin.bypass", { { "pluginId", one }, { "bypass", random() % 2 == 0 } });
+                else                 run ("plugin.setParameters", { { "pluginId", one }, { "parameters", { { band + ".frequencyHz", amount (20, 20000) }, { band + ".shape", random() % 2 == 0 ? "bell" : "highShelf" },
+                                                                                                         { "highPass.on", random() % 2 == 0 }, { "outputGainDb", amount (-30, 24) } } } });
+            }
+            else if (pick < 3)   brief (host, "brief " + number);
             else if (pick < 5)   run ("project.setTempo", { { "bpm", 60 + static_cast<int> (random() % 120) } });
             else if (pick < 6)   run ("project.setTempo", { { "tempoMap", json::array ({ { { "beat", 0 }, { "bpm", 100 } }, { { "beat", 16 + static_cast<int> (random() % 16) }, { "bpm", 80 + static_cast<int> (random() % 60) } } }) } });
             else if (pick < 7)   run ("project.setKey", { { "key", random() % 2 == 0 ? json (nullptr) : json ({ { "tonic", "G" }, { "mode", random() % 2 == 0 ? "major" : "minor" } }) } });

@@ -474,6 +474,160 @@
         }
       }
     },
+    "PluginId": {
+      "type": "string",
+      "pattern": "^plg_[0-9a-z]{12}$"
+    },
+    "EffectType": {
+      "description": "Which effect a plugin is: one of the names plugin.list gives, such as \"eq\".",
+      "type": "string",
+      "pattern": "^[a-z][A-Za-z0-9]{1,30}$"
+    },
+    "ParameterValue": {
+      "description": "A number in the unit its parameter names, true or false for a switch, or one of the words a choice offers.",
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        }
+      ]
+    },
+    "ParameterValues": {
+      "description": "Values by parameter id, such as { \"band3.gainDb\": -2.5 }.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/ParameterValue"
+      },
+      "maxProperties": 400
+    },
+    "Plugin": {
+      "description": "An effect on a track. Its parameters are all there, each in its real unit, also the ones nobody has set.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "type",
+        "bypass",
+        "parameters",
+        "state"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/PluginId"
+        },
+        "type": {
+          "$ref": "#/definitions/EffectType"
+        },
+        "bypass": {
+          "description": "true: the sound passes through unchanged.",
+          "type": "boolean"
+        },
+        "parameters": {
+          "$ref": "#/definitions/ParameterValues"
+        },
+        "state": {
+          "description": "What a third-party plugin keeps of itself. null for a bundled effect.",
+          "type": "null"
+        }
+      }
+    },
+    "ParameterInfo": {
+      "description": "One parameter of an effect: what it is called, its unit and what it can be set to.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "default"
+      ],
+      "properties": {
+        "id": {
+          "description": "Never changes. The unit is part of it: \"band3.gainDb\".",
+          "type": "string",
+          "pattern": "^[a-z][A-Za-z0-9]*(\\.[a-z][A-Za-z0-9]*)*$",
+          "maxLength": 60
+        },
+        "name": {
+          "$ref": "#/definitions/Name"
+        },
+        "kind": {
+          "description": "number: a value from min to max, or one of values. toggle: true or false. choice: one of choices.",
+          "enum": [
+            "number",
+            "toggle",
+            "choice"
+          ]
+        },
+        "unit": {
+          "description": "Hz, dB, ms, and so on. Left out where there is none.",
+          "type": "string",
+          "maxLength": 20
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "values": {
+          "description": "The only numbers it takes, where it does not take every number from min to max.",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 1
+        },
+        "choices": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "minItems": 1
+        },
+        "default": {
+          "$ref": "#/definitions/ParameterValue"
+        }
+      }
+    },
+    "EffectInfo": {
+      "description": "A bundled effect and its parameters.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "name",
+        "summary",
+        "parameters"
+      ],
+      "properties": {
+        "type": {
+          "$ref": "#/definitions/EffectType"
+        },
+        "name": {
+          "$ref": "#/definitions/Name"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ParameterInfo"
+          }
+        }
+      }
+    },
     "Track": {
       "type": "object",
       "additionalProperties": false,
@@ -563,9 +717,12 @@
           }
         },
         "plugins": {
-          "description": "Filled in from M4 on.",
+          "description": "The effects on the track, in the order the sound passes through them. They come before the track's volume and pan.",
           "type": "array",
-          "maxItems": 0
+          "items": {
+            "$ref": "#/definitions/Plugin"
+          },
+          "maxItems": 16
         },
         "automation": {
           "description": "Filled in from M4 on.",
@@ -846,6 +1003,7 @@
             "sections",
             "tracks",
             "clips",
+            "plugins",
             "checkpoints"
           ],
           "properties": {
@@ -862,6 +1020,9 @@
               "type": "integer"
             },
             "clips": {
+              "type": "integer"
+            },
+            "plugins": {
               "type": "integer"
             },
             "checkpoints": {
@@ -1140,6 +1301,423 @@
         }
       }
     }
+  },
+  "effects": {
+    "description": "The bundled effects. Each has a table of parameters with ids that never change, real units and ranges. The engine checks values against it, and plugin.list hands it out.",
+    "list": [
+      {
+        "type": "eq",
+        "name": "EQ",
+        "summary": "Parametric equaliser: a high-pass, eight bands that are each a bell or a shelf, and a low-pass.",
+        "parameters": [
+          {
+            "id": "highPass.on",
+            "name": "High-pass on",
+            "kind": "toggle",
+            "default": false
+          },
+          {
+            "id": "highPass.frequencyHz",
+            "name": "High-pass frequency",
+            "kind": "number",
+            "unit": "Hz",
+            "min": 20,
+            "max": 2000,
+            "default": 80
+          },
+          {
+            "id": "highPass.slopeDbPerOctave",
+            "name": "High-pass slope",
+            "kind": "number",
+            "unit": "dB/oct",
+            "values": [
+              12,
+              24
+            ],
+            "default": 12
+          },
+          {
+            "id": "band1.on",
+            "name": "Band 1 on",
+            "kind": "toggle",
+            "default": false
+          },
+          {
+            "id": "band1.shape",
+            "name": "Band 1 shape",
+            "kind": "choice",
+            "choices": [
+              "bell",
+              "lowShelf",
+              "highShelf"
+            ],
+            "default": "bell"
+          },
+          {
+            "id": "band1.frequencyHz",
+            "name": "Band 1 frequency",
+            "kind": "number",
+            "unit": "Hz",
+            "min": 20,
+            "max": 20000,
+            "default": 60
+          },
+          {
+            "id": "band1.gainDb",
+            "name": "Band 1 gain",
+            "kind": "number",
+            "unit": "dB",
+            "min": -24,
+            "max": 24,
+            "default": 0
+          },
+          {
+            "id": "band1.q",
+            "name": "Band 1 Q",
+            "kind": "number",
+            "min": 0.1,
+            "max": 18,
+            "default": 0.71
+          },
+          {
+            "id": "band2.on",
+            "name": "Band 2 on",
+            "kind": "toggle",
+            "default": false
+          },
+          {
+            "id": "band2.shape",
+            "name": "Band 2 shape",
+            "kind": "choice",
+            "choices": [
+              "bell",
+              "lowShelf",
+              "highShelf"
+            ],
+            "default": "bell"
+          },
+          {
+            "id": "band2.frequencyHz",
+            "name": "Band 2 frequency",
+            "kind": "number",
+            "unit": "Hz",
+            "min": 20,
+            "max": 20000,
+            "default": 150
+          },
+          {
+            "id": "band2.gainDb",
+            "name": "Band 2 gain",
+            "kind": "number",
+            "unit": "dB",
+            "min": -24,
+            "max": 24,
+            "default": 0
+          },
+          {
+            "id": "band2.q",
+            "name": "Band 2 Q",
+            "kind": "number",
+            "min": 0.1,
+            "max": 18,
+            "default": 0.71
+          },
+          {
+            "id": "band3.on",
+            "name": "Band 3 on",
+            "kind": "toggle",
+            "default": false
+          },
+          {
+            "id": "band3.shape",
+            "name": "Band 3 shape",
+            "kind": "choice",
+            "choices": [
+              "bell",
+              "lowShelf",
+              "highShelf"
+            ],
+            "default": "bell"
+          },
+          {
+            "id": "band3.frequencyHz",
+            "name": "Band 3 frequency",
+            "kind": "number",
+            "unit": "Hz",
+            "min": 20,
+            "max": 20000,
+            "default": 400
+          },
+          {
+            "id": "band3.gainDb",
+            "name": "Band 3 gain",
+            "kind": "number",
+            "unit": "dB",
+            "min": -24,
+            "max": 24,
+            "default": 0
+          },
+          {
+            "id": "band3.q",
+            "name": "Band 3 Q",
+            "kind": "number",
+            "min": 0.1,
+            "max": 18,
+            "default": 0.71
+          },
+          {
+            "id": "band4.on",
+            "name": "Band 4 on",
+            "kind": "toggle",
+            "default": false
+          },
+          {
+            "id": "band4.shape",
+            "name": "Band 4 shape",
+            "kind": "choice",
+            "choices": [
+              "bell",
+              "lowShelf",
+              "highShelf"
+            ],
+            "default": "bell"
+          },
+          {
+            "id": "band4.frequencyHz",
+            "name": "Band 4 frequency",
+            "kind": "number",
+            "unit": "Hz",
+            "min": 20,
+            "max": 20000,
+            "default": 1000
+          },
+          {
+            "id": "band4.gainDb",
+            "name": "Band 4 gain",
+            "kind": "number",
+            "unit": "dB",
+            "min": -24,
+            "max": 24,
+            "default": 0
+          },
+          {
+            "id": "band4.q",
+            "name": "Band 4 Q",
+            "kind": "number",
+            "min": 0.1,
+            "max": 18,
+            "default": 0.71
+          },
+          {
+            "id": "band5.on",
+            "name": "Band 5 on",
+            "kind": "toggle",
+            "default": false
+          },
+          {
+            "id": "band5.shape",
+            "name": "Band 5 shape",
+            "kind": "choice",
+            "choices": [
+              "bell",
+              "lowShelf",
+              "highShelf"
+            ],
+            "default": "bell"
+          },
+          {
+            "id": "band5.frequencyHz",
+            "name": "Band 5 frequency",
+            "kind": "number",
+            "unit": "Hz",
+            "min": 20,
+            "max": 20000,
+            "default": 2500
+          },
+          {
+            "id": "band5.gainDb",
+            "name": "Band 5 gain",
+            "kind": "number",
+            "unit": "dB",
+            "min": -24,
+            "max": 24,
+            "default": 0
+          },
+          {
+            "id": "band5.q",
+            "name": "Band 5 Q",
+            "kind": "number",
+            "min": 0.1,
+            "max": 18,
+            "default": 0.71
+          },
+          {
+            "id": "band6.on",
+            "name": "Band 6 on",
+            "kind": "toggle",
+            "default": false
+          },
+          {
+            "id": "band6.shape",
+            "name": "Band 6 shape",
+            "kind": "choice",
+            "choices": [
+              "bell",
+              "lowShelf",
+              "highShelf"
+            ],
+            "default": "bell"
+          },
+          {
+            "id": "band6.frequencyHz",
+            "name": "Band 6 frequency",
+            "kind": "number",
+            "unit": "Hz",
+            "min": 20,
+            "max": 20000,
+            "default": 5000
+          },
+          {
+            "id": "band6.gainDb",
+            "name": "Band 6 gain",
+            "kind": "number",
+            "unit": "dB",
+            "min": -24,
+            "max": 24,
+            "default": 0
+          },
+          {
+            "id": "band6.q",
+            "name": "Band 6 Q",
+            "kind": "number",
+            "min": 0.1,
+            "max": 18,
+            "default": 0.71
+          },
+          {
+            "id": "band7.on",
+            "name": "Band 7 on",
+            "kind": "toggle",
+            "default": false
+          },
+          {
+            "id": "band7.shape",
+            "name": "Band 7 shape",
+            "kind": "choice",
+            "choices": [
+              "bell",
+              "lowShelf",
+              "highShelf"
+            ],
+            "default": "bell"
+          },
+          {
+            "id": "band7.frequencyHz",
+            "name": "Band 7 frequency",
+            "kind": "number",
+            "unit": "Hz",
+            "min": 20,
+            "max": 20000,
+            "default": 8000
+          },
+          {
+            "id": "band7.gainDb",
+            "name": "Band 7 gain",
+            "kind": "number",
+            "unit": "dB",
+            "min": -24,
+            "max": 24,
+            "default": 0
+          },
+          {
+            "id": "band7.q",
+            "name": "Band 7 Q",
+            "kind": "number",
+            "min": 0.1,
+            "max": 18,
+            "default": 0.71
+          },
+          {
+            "id": "band8.on",
+            "name": "Band 8 on",
+            "kind": "toggle",
+            "default": false
+          },
+          {
+            "id": "band8.shape",
+            "name": "Band 8 shape",
+            "kind": "choice",
+            "choices": [
+              "bell",
+              "lowShelf",
+              "highShelf"
+            ],
+            "default": "bell"
+          },
+          {
+            "id": "band8.frequencyHz",
+            "name": "Band 8 frequency",
+            "kind": "number",
+            "unit": "Hz",
+            "min": 20,
+            "max": 20000,
+            "default": 12000
+          },
+          {
+            "id": "band8.gainDb",
+            "name": "Band 8 gain",
+            "kind": "number",
+            "unit": "dB",
+            "min": -24,
+            "max": 24,
+            "default": 0
+          },
+          {
+            "id": "band8.q",
+            "name": "Band 8 Q",
+            "kind": "number",
+            "min": 0.1,
+            "max": 18,
+            "default": 0.71
+          },
+          {
+            "id": "lowPass.on",
+            "name": "Low-pass on",
+            "kind": "toggle",
+            "default": false
+          },
+          {
+            "id": "lowPass.frequencyHz",
+            "name": "Low-pass frequency",
+            "kind": "number",
+            "unit": "Hz",
+            "min": 200,
+            "max": 20000,
+            "default": 12000
+          },
+          {
+            "id": "lowPass.slopeDbPerOctave",
+            "name": "Low-pass slope",
+            "kind": "number",
+            "unit": "dB/oct",
+            "values": [
+              12,
+              24
+            ],
+            "default": 12
+          },
+          {
+            "id": "outputGainDb",
+            "name": "Output gain",
+            "kind": "number",
+            "unit": "dB",
+            "min": -24,
+            "max": 24,
+            "default": 0
+          }
+        ]
+      }
+    ]
   },
   "errors": {
     "INVALID": "The command does not fit its schema, or a value is out of range. The data says where, and the valid range or options where there are any.",
@@ -2711,6 +3289,253 @@
       },
       "result": {
         "$ref": "#/definitions/ClipOnTrack"
+      }
+    },
+    "plugin.list": {
+      "summary": "The bundled effects, each with its parameters, units and ranges. Needs no project.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "effects"
+        ],
+        "properties": {
+          "effects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/EffectInfo"
+            }
+          }
+        }
+      }
+    },
+    "plugin.insert": {
+      "summary": "Puts an effect on a track. Parameters that are not given start at their defaults.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "trackId",
+          "type"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "trackId": {
+            "$ref": "#/definitions/TrackId"
+          },
+          "type": {
+            "$ref": "#/definitions/EffectType"
+          },
+          "index": {
+            "description": "Its place among the track's effects, from 0. Last if left out.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "parameters": {
+            "$ref": "#/definitions/ParameterValues"
+          },
+          "bypass": {
+            "type": "boolean"
+          },
+          "id": {
+            "$ref": "#/definitions/PluginId"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "plugin"
+        ],
+        "properties": {
+          "revision": {
+            "$ref": "#/definitions/Revision"
+          },
+          "plugin": {
+            "$ref": "#/definitions/Plugin"
+          }
+        }
+      }
+    },
+    "plugin.remove": {
+      "summary": "Takes an effect off its track.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "pluginId"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "pluginId": {
+            "$ref": "#/definitions/PluginId"
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Changed"
+      }
+    },
+    "plugin.reorder": {
+      "summary": "Moves an effect to another place among the effects of its track.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "pluginId",
+          "index"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "pluginId": {
+            "$ref": "#/definitions/PluginId"
+          },
+          "index": {
+            "description": "From 0.",
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Changed"
+      }
+    },
+    "plugin.bypass": {
+      "summary": "Switches an effect off without taking it away, or on again.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "pluginId",
+          "bypass"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "pluginId": {
+            "$ref": "#/definitions/PluginId"
+          },
+          "bypass": {
+            "type": "boolean"
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Changed"
+      }
+    },
+    "plugin.setParameters": {
+      "summary": "Sets some of an effect's parameters. The others stay as they are. All of them, or none.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "pluginId",
+          "parameters"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "pluginId": {
+            "$ref": "#/definitions/PluginId"
+          },
+          "parameters": {
+            "$ref": "#/definitions/ParameterValues"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "plugin"
+        ],
+        "properties": {
+          "revision": {
+            "$ref": "#/definitions/Revision"
+          },
+          "plugin": {
+            "$ref": "#/definitions/Plugin"
+          }
+        }
+      }
+    },
+    "plugin.getParameters": {
+      "summary": "An effect with its values, and what each parameter can be set to.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "pluginId"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "pluginId": {
+            "$ref": "#/definitions/PluginId"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "trackId",
+          "plugin",
+          "parameters"
+        ],
+        "properties": {
+          "trackId": {
+            "$ref": "#/definitions/TrackId"
+          },
+          "plugin": {
+            "$ref": "#/definitions/Plugin"
+          },
+          "parameters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/ParameterInfo"
+            }
+          }
+        }
       }
     },
     "transport.play": {

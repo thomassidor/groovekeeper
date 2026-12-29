@@ -48,6 +48,29 @@ function wavFacts(file: string): { format: number; channels: number; sampleRate:
   throw new Error(`${file} has no data`);
 }
 
+/** How loud the left side of a 24-bit render is, in dB against full scale. */
+function levelDb(file: string): number {
+  const bytes = readFileSync(file);
+  let at = 12;
+  let channels = 2;
+  while (at + 8 <= bytes.length) {
+    const name = bytes.toString('latin1', at, at + 4);
+    const size = bytes.readUInt32LE(at + 4);
+    if (name === 'fmt ') channels = bytes.readUInt16LE(at + 10);
+    if (name === 'data') {
+      let sum = 0;
+      const frames = Math.floor(size / (channels * 3));
+      for (let f = 0; f < frames; f++) {
+        const sample = bytes.readIntLE(at + 8 + f * channels * 3, 3) / 8388608;
+        sum += sample * sample;
+      }
+      return 10 * Math.log10(sum / frames);
+    }
+    at += 8 + size + (size % 2);
+  }
+  throw new Error(`${file} has no data`);
+}
+
 describe.skipIf(!engineProgram)('sound from a project, over the WebSocket', () => {
   let engine: RunningEngine;
   let client: EngineClient;
@@ -318,5 +341,42 @@ describe.skipIf(!engineProgram)('sound from a project, over the WebSocket', () =
 
     await client.command('clip.setStretch', { meta: user, clipId: clip.id, stretch: null });
     expect((await client.command('transport.get', { meta: user })).lengthSeconds).toBe(1.5);
+  });
+
+  test('an EQ on the master is heard in the render, by as much as it was asked for', async () => {
+    const render = async (): Promise<number> => {
+      const { job } = await client.command('render.export', { meta: user });
+      await until('the render to end', () => lastOf(job.id) !== undefined && lastOf(job.id)!.stage !== 'running');
+      expect(lastOf(job.id)).toMatchObject({ stage: 'done' });
+      return levelDb(lastOf(job.id)!.result!.path);
+    };
+    const before = await render();
+
+    // Everything in this project is the test tone, at 440 Hz
+    const master = (await client.command('project.getState', { meta: user, detail: 'full' })).project!.tracks.at(-1)!;
+    seenByOther.length = 0;
+    const { plugin } = await client.command('plugin.insert', {
+      meta: user,
+      trackId: master.id,
+      type: 'eq',
+      parameters: { 'band1.on': true, 'band1.frequencyHz': 440, 'band1.gainDb': -6, 'band1.q': 1 },
+    });
+    expect(plugin.parameters['band1.gainDb']).toBe(-6);
+    expect(plugin.parameters['band2.gainDb']).toBe(0); // the ones not given are there too
+    await until('the other client to hear of it', () => seenByOther.some((event) => event.name === 'project.changed'));
+    expect(await render()).toBeCloseTo(before - 6, 1);
+
+    const asked = await client.command('plugin.getParameters', { meta: user, pluginId: plugin.id });
+    expect(asked.trackId).toBe(master.id);
+    expect(asked.parameters.find((parameter) => parameter.id === 'band1.gainDb')).toMatchObject({ unit: 'dB', min: -24, max: 24 });
+
+    const refused = await refusal(client.command('plugin.setParameters', { meta: user, pluginId: plugin.id, parameters: { 'band1.gainDb': -60 } }));
+    expect(refused.reason).toBe('INVALID');
+    expect(refused.data).toMatchObject({ at: '/parameters/band1.gainDb', range: { min: -24, max: 24 } });
+
+    await client.command('plugin.bypass', { meta: user, pluginId: plugin.id, bypass: true });
+    expect(await render()).toBeCloseTo(before, 2);
+    await client.command('plugin.remove', { meta: user, pluginId: plugin.id });
+    expect(await render()).toBeCloseTo(before, 2);
   });
 });

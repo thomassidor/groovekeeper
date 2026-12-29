@@ -15,11 +15,13 @@ namespace
     // Ids the tests choose themselves, so the cases below can name them
     const std::string A = "ast_aaaaaaaaaaaa", M = "ast_mmmmmmmmmmmm", T1 = "trk_111111111111", T2 = "trk_222222222222",
                       B1 = "trk_bbbbbbbbbbbb", R1 = "trk_rrrrrrrrrrrr", C1 = "clp_111111111111", C2 = "clp_222222222222",
-                      P1 = "prt_111111111111", P2 = "prt_222222222222", V1 = "var_111111111111", V2 = "var_222222222222", S1 = "sec_111111111111";
+                      P1 = "prt_111111111111", P2 = "prt_222222222222", V1 = "var_111111111111", V2 = "var_222222222222", S1 = "sec_111111111111",
+                      E1 = "plg_111111111111", E2 = "plg_222222222222";
 
     // A small project: a 12.5 second stereo file and a 3 second mono one; two audio tracks, a bus and a return.
     // On the first track one clip, from 4 to 8 seconds (beat 8 to 16 at 120 bpm), which starts 1 second into its file.
     // Two parts with one variant each: "Bass" of the first file, and "Shaker" of the second, which the second track belongs to.
+    // Two EQs on the first track, the second with one band switched on.
     struct Song
     {
         Song() : host (schemas, withProbe())
@@ -38,6 +40,8 @@ namespace
             run ("part.assignVariant", { { "partId", P1 }, { "assetId", A }, { "id", V1 } });
             run ("part.assignVariant", { { "partId", P2 }, { "assetId", M }, { "id", V2 } });
             run ("track.update", { { "trackId", T2 }, { "partId", P2 } });
+            run ("plugin.insert", { { "trackId", T1 }, { "type", "eq" }, { "id", E1 } });
+            run ("plugin.insert", { { "trackId", T1 }, { "type", "eq" }, { "parameters", { { "band1.on", true }, { "band1.gainDb", 3 } } }, { "id", E2 } });
             master = host.state()["tracks"].back()["id"].get<std::string>();
         }
 
@@ -83,7 +87,8 @@ namespace
 
     std::vector<Case> cases (const Song& song)
     {
-        const json volume = { { "trackId", T1 }, { "volumeDb", -3 } }, gain = { { "clipId", C1 }, { "gainDb", -2 } };
+        const json volume = { { "trackId", T1 }, { "volumeDb", -3 } }, gain = { { "clipId", C1 }, { "gainDb", -2 } },
+                   band = { { "pluginId", E1 }, { "parameters", { { "band5.gainDb", -2 } } } };
         const auto file = text (song.scratch.path / "in" / "bass take.wav");
 
         return {
@@ -123,6 +128,13 @@ namespace
             { "clip.setStretch", { { "clipId", C1 }, { "stretch", { { "timeRatio", 1.5 } } } },
               { { "clipId", C1 }, { "stretch", { { "timeRatio", 1.5 }, { "markers", json::array ({ { { "seconds", 0 }, { "beats", 0 } }, { { "seconds", 1 }, { "beats", 2 } } }) } } } }, "/stretch", T1,
               "clip.setGain", gain },
+            { "plugin.insert", { { "trackId", T1 }, { "type", "eq" }, { "parameters", { { "band3.on", true }, { "band3.gainDb", -4 } } } },
+              { { "trackId", T1 }, { "type", "eq" }, { "parameters", { { "band3.gainDb", 40 } } } }, "/parameters/band3.gainDb", T1, "track.setVolume", volume },
+            { "plugin.remove", { { "pluginId", E1 } }, { { "pluginId", "plg_000000000000" } }, "/pluginId", T1, "plugin.setParameters", band },
+            { "plugin.reorder", { { "pluginId", E1 }, { "index", 1 } }, { { "pluginId", E1 }, { "index", 2 } }, "/index", T1, "plugin.bypass", { { "pluginId", E1 }, { "bypass", true } } },
+            { "plugin.bypass", { { "pluginId", E1 }, { "bypass", true } }, { { "pluginId", "plg_000000000000" }, { "bypass", true } }, "/pluginId", T1, "plugin.setParameters", band },
+            { "plugin.setParameters", { { "pluginId", E1 }, { "parameters", { { "band2.on", true }, { "band2.frequencyHz", 220 } } } },
+              { { "pluginId", E1 }, { "parameters", { { "band2.frequencyHz", 5 } } } }, "/parameters/band2.frequencyHz", T1, "plugin.setParameters", band },
         };
     }
 }
@@ -887,5 +899,171 @@ TEST_CASE ("variants of different parts are linked into a set, and a set of one 
         song.run ("part.linkVariantSet", { { "variantIds", { V1 } }, { "variantSetId", nullptr } });
         CHECK (refusal ([&] { song.run ("part.linkVariantSet", { { "variantIds", { V1 } }, { "variantSetId", "set_bbbbbbbbbbbb" } }); }).code == "INVALID");
         CHECK (refusal ([&] { song.run ("part.linkVariantSet", { { "variantIds", { V1, V2 } }, { "variantSetId", T1 } }); }).code == "INVALID");   // the schema: not a set id
+    }
+}
+
+TEST_CASE ("effects on a track: where they go, what their parameters take, and what comes back")
+{
+    Song song;
+
+    const auto ids = [&] (const std::string& trackId)
+    {
+        std::vector<std::string> all;
+
+        for (const auto& plugin : song.track (trackId)["plugins"])
+            all.push_back (plugin["id"].get<std::string>());
+
+        return all;
+    };
+
+    SECTION ("the list of effects needs no project, and every effect's table fits the protocol")
+    {
+        gk::ProjectHost empty (song.schemas);
+        const auto list = empty.execute ("plugin.list", with (json::object(), user)).result;
+        CHECK_FALSE (song.schemas.checkResult ("plugin.list", list).has_value());
+        REQUIRE (list["effects"].size() >= 1);
+
+        const auto& eq = list["effects"][0];
+        CHECK (eq["type"] == "eq");
+        CHECK (eq["parameters"].size() == 47);   // a high-pass and a low-pass of 3, eight bands of 5, and the output gain
+        CHECK (song.run ("plugin.list", json::object()).result == list);
+    }
+
+    SECTION ("a new effect has every parameter, the given ones as given and the others at their defaults")
+    {
+        const auto made = song.run ("plugin.insert", { { "trackId", T2 }, { "type", "eq" }, { "parameters", { { "highPass.on", true }, { "highPass.frequencyHz", 120.5 }, { "band4.shape", "highShelf" } } } }).result["plugin"];
+        CHECK (made["parameters"].size() == 47);
+        CHECK (made["parameters"]["highPass.on"] == true);
+        CHECK (made["parameters"]["highPass.frequencyHz"] == 120.5);
+        CHECK (made["parameters"]["highPass.slopeDbPerOctave"] == 12);
+        CHECK (made["parameters"]["band4.shape"] == "highShelf");
+        CHECK (made["parameters"]["band4.gainDb"] == 0);
+        CHECK (made["bypass"] == false);
+        CHECK (made["state"].is_null());
+        CHECK (song.track (T2)["plugins"][0] == made);
+
+        const auto asked = song.run ("plugin.getParameters", { { "pluginId", made["id"] } }).result;
+        CHECK (asked["trackId"] == T2);
+        CHECK (asked["plugin"] == made);
+        CHECK (asked["parameters"].size() == 47);
+        CHECK (song.host.summary()["counts"]["plugins"] == 3);
+    }
+
+    SECTION ("an effect goes where it is asked to, and moves")
+    {
+        const auto first = song.run ("plugin.insert", { { "trackId", T1 }, { "type", "eq" }, { "index", 0 } }).result["plugin"]["id"].get<std::string>();
+        const auto middle = song.run ("plugin.insert", { { "trackId", T1 }, { "type", "eq" }, { "index", 2 }, { "bypass", true } }).result["plugin"]["id"].get<std::string>();
+        CHECK (ids (T1) == std::vector<std::string> { first, E1, middle, E2 });
+        CHECK (song.track (T1)["plugins"][2]["bypass"] == true);
+
+        song.run ("plugin.reorder", { { "pluginId", E2 }, { "index", 0 } });
+        CHECK (ids (T1) == std::vector<std::string> { E2, first, E1, middle });
+        song.run ("plugin.reorder", { { "pluginId", E2 }, { "index", 3 } });
+        CHECK (ids (T1) == std::vector<std::string> { first, E1, middle, E2 });
+        CHECK_FALSE (song.run ("plugin.reorder", { { "pluginId", E2 }, { "index", 3 } }).changed);
+
+        const auto beyond = refusal ([&] { song.run ("plugin.insert", { { "trackId", T1 }, { "type", "eq" }, { "index", 5 } }); });
+        CHECK (beyond.data["range"] == json ({ { "min", 0 }, { "max", 4 } }));
+
+        song.run ("plugin.remove", { { "pluginId", E1 } });
+        CHECK (ids (T1) == std::vector<std::string> { first, middle, E2 });
+        song.run ("history.undo", json::object());
+        CHECK (ids (T1) == std::vector<std::string> { first, E1, middle, E2 });
+    }
+
+    SECTION ("every kind of track takes effects, up to sixteen")
+    {
+        for (const auto& id : { T2, B1, R1, song.master })
+            CHECK_NOTHROW (song.run ("plugin.insert", { { "trackId", id }, { "type", "eq" } }));
+
+        for (int i = 1; i < 16; ++i)
+            song.run ("plugin.insert", { { "trackId", T2 }, { "type", "eq" } });
+
+        const auto full = refusal ([&] { song.run ("plugin.insert", { { "trackId", T2 }, { "type", "eq" } }); });
+        CHECK (full.code == "INVALID");
+        CHECK (full.data["at"] == "/trackId");
+        CHECK (song.track (T2)["plugins"].size() == 16);
+    }
+
+    SECTION ("a value that does not fit is refused with what fits")
+    {
+        const auto set = [&] (json parameters) { return refusal ([&] { song.run ("plugin.setParameters", { { "pluginId", E1 }, { "parameters", std::move (parameters) } }); }); };
+
+        const auto unknownEffect = refusal ([&] { song.run ("plugin.insert", { { "trackId", T1 }, { "type", "flanger" } }); });
+        CHECK (unknownEffect.code == "INVALID");
+        CHECK (unknownEffect.data["at"] == "/type");
+        CHECK (unknownEffect.data["options"][0]["type"] == "eq");
+
+        const auto unknown = set ({ { "band9.gainDb", 1 } });
+        CHECK (unknown.data["at"] == "/parameters/band9.gainDb");
+        CHECK (unknown.data["options"].size() == 47);
+
+        const auto high = set ({ { "band1.gainDb", 24.5 } });
+        CHECK (high.data["range"] == json ({ { "min", -24 }, { "max", 24 } }));
+        CHECK (high.message.find ("-24 to 24 dB") != std::string::npos);
+        CHECK (set ({ { "band1.q", 0.05 } }).data["range"]["min"] == 0.1);
+
+        CHECK (set ({ { "band1.on", 1 } }).data["options"] == json ({ true, false }));
+        CHECK (set ({ { "band1.gainDb", "loud" } }).data["at"] == "/parameters/band1.gainDb");
+        CHECK (set ({ { "band1.gainDb", true } }).code == "INVALID");
+        CHECK (set ({ { "band1.shape", "notch" } }).data["options"] == json ({ "bell", "lowShelf", "highShelf" }));
+        CHECK (set ({ { "band1.shape", 2 } }).code == "INVALID");
+        CHECK (set ({ { "highPass.slopeDbPerOctave", 18 } }).data["options"] == json ({ 12, 24 }));
+        CHECK (set (json::object()).data["at"] == "/parameters");
+
+        // All of them, or none
+        const auto before = song.host.state();
+        CHECK (set ({ { "band1.gainDb", 2 }, { "band2.gainDb", 99 } }).data["at"] == "/parameters/band2.gainDb");
+        CHECK (song.host.state() == before);
+
+        // The ends of a range are inside it
+        const auto ends = song.run ("plugin.setParameters", { { "pluginId", E1 }, { "parameters", { { "band1.gainDb", -24 }, { "band1.frequencyHz", 20000 }, { "lowPass.slopeDbPerOctave", 24 } } } }).result["plugin"];
+        CHECK (ends["parameters"]["band1.gainDb"] == -24);
+        CHECK (ends["parameters"]["band2.gainDb"] == 0);
+    }
+
+    SECTION ("the user's hand on one effect does not hold the agent back from another, nor from the track")
+    {
+        json based = agent;
+        based["baseRevision"] = song.revision();
+        song.run ("plugin.setParameters", { { "pluginId", E1 }, { "parameters", { { "band1.gainDb", 2 } } } });
+
+        CHECK_NOTHROW (song.run ("plugin.setParameters", { { "pluginId", E2 }, { "parameters", { { "band1.gainDb", -2 } } } }, based));
+        CHECK_NOTHROW (song.run ("track.setVolume", { { "trackId", T1 }, { "volumeDb", -4 } }, based));
+
+        const auto same = refusal ([&] { song.run ("plugin.setParameters", { { "pluginId", E1 }, { "parameters", { { "band1.gainDb", 5 } } } }, based); });
+        CHECK (same.code == "CONFLICT");
+        CHECK (same.data["current"]["parameters"]["band1.gainDb"] == 2);
+    }
+
+    SECTION ("a batch puts an effect on a track it has just made, and is taken back as one step")
+    {
+        const auto before = song.host.state();
+        const std::string track = "trk_cccccccccccc", eq = "plg_cccccccccccc";
+        song.run ("batch.apply", { { "commands", json::array ({
+            { { "command", "track.create" }, { "params", { { "kind", "bus" }, { "name", "Drums" }, { "id", track } } } },
+            { { "command", "plugin.insert" }, { "params", { { "trackId", track }, { "type", "eq" }, { "id", eq } } } },
+            { { "command", "plugin.setParameters" }, { "params", { { "pluginId", eq }, { "parameters", { { "highPass.on", true }, { "highPass.frequencyHz", 35 } } } } } } }) } });
+        CHECK (song.track (track)["plugins"][0]["parameters"]["highPass.frequencyHz"] == 35);
+
+        // One bad value in a batch, and none of it happens
+        const auto bad = refusal ([&] { song.run ("batch.apply", { { "commands", json::array ({
+            { { "command", "plugin.bypass" }, { "params", { { "pluginId", eq }, { "bypass", true } } } },
+            { { "command", "plugin.setParameters" }, { "params", { { "pluginId", eq }, { "parameters", { { "highPass.frequencyHz", 5 } } } } } } }) } }); });
+        CHECK (bad.code == "INVALID");
+        CHECK (song.track (track)["plugins"][0]["bypass"] == false);
+
+        song.run ("history.undo", json::object());
+        CHECK (body (song.host.state()) == body (before));
+    }
+
+    SECTION ("an effect goes with its track, and comes back with it")
+    {
+        const auto before = song.host.state();
+        song.run ("track.delete", { { "trackId", T1 } });
+        CHECK (refusal ([&] { song.run ("plugin.bypass", { { "pluginId", E1 }, { "bypass", true } }); }).code == "NOT_FOUND");
+        song.run ("history.undo", json::object());
+        CHECK (body (song.host.state()) == body (before));
+        CHECK (refusal ([&] { song.run ("plugin.insert", { { "trackId", T2 }, { "type", "eq" }, { "id", E1 } }); }).code == "EXISTS");
     }
 }
