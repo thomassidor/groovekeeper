@@ -47,7 +47,9 @@ add_subdirectory(${TE}/modules EXCLUDE_FROM_ALL)
 # Its headers use only the standard library. JUCE and Tracktion Engine stay inside.
 add_library(gk_engine STATIC
     src/host.cpp
-    src/host.h)
+    src/host.h
+    src/stretch.cpp
+    src/stretch.h)
 target_include_directories(gk_engine PUBLIC src)
 target_compile_definitions(gk_engine PRIVATE
     GK_TRACKTION_VERSION="${GK_TRACKTION_VERSION}"
@@ -58,7 +60,8 @@ target_compile_definitions(gk_engine PRIVATE
     JUCE_STRICT_REFCOUNTEDPOINTER=1
     JUCE_MODAL_LOOPS_PERMITTED=1
     TRACKTION_LOG_DEVICES=0
-    # No time stretch yet: which library to use is M3's choice. Elastique is proprietary and stays off.
+    # Tracktion's own time stretch stays off: the engine stretches with Rubber Band itself (src/stretch.cpp), ahead
+    # of playing, so that playback and a render get the same samples. Elastique is proprietary and stays off.
     TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=0
     TRACKTION_ENABLE_TIMESTRETCH_RUBBERBAND=0
     TRACKTION_ENABLE_TIMESTRETCH_ELASTIQUE=0)
@@ -109,6 +112,27 @@ set(JSON_VALIDATOR_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(JSON_VALIDATOR_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(JSON_VALIDATOR_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(json_schema_validator)
+
+# Rubber Band Library 4.0.0 for time stretch, pinned by the commit of its tag v4.0.0. GPL-2.0-or-later. Built from
+# its single source file, which brings its own FFT and resampler: nothing else is linked, and its own build is not run.
+FetchContent_Declare(rubberband
+    GIT_REPOSITORY https://github.com/breakfastquay/rubberband.git
+    GIT_TAG 1d95888bec3ae0a17c0c4af791810d5a63f6bc35
+    GIT_SHALLOW FALSE
+    SOURCE_SUBDIR no-such-folder)
+FetchContent_MakeAvailable(rubberband)
+add_library(gk_rubberband STATIC "${rubberband_SOURCE_DIR}/single/RubberBandSingle.cpp")
+target_include_directories(gk_rubberband SYSTEM PUBLIC "${rubberband_SOURCE_DIR}")
+set_target_properties(gk_rubberband PROPERTIES FOLDER "third party")
+# The same code on all three systems: its own FFT on macOS too, where it would otherwise take Apple's
+target_compile_definitions(gk_rubberband PRIVATE ALREADY_CONFIGURED USE_BQRESAMPLER=1 USE_BUILTIN_FFT=1 NO_TIMING=1 NO_THREADING=1 NO_THREAD_CHECKS=1)
+target_link_libraries(gk_engine PRIVATE gk_rubberband)
+if(MSVC)
+    target_compile_options(gk_rubberband PRIVATE /w)
+    target_compile_definitions(gk_rubberband PRIVATE NOMINMAX _USE_MATH_DEFINES)
+else()
+    target_compile_options(gk_rubberband PRIVATE -w)
+endif()
 
 # The protocol: the schema source of packages/protocol, built into the engine as it is. No JUCE in this library.
 set(GK_PROTOCOL_JSON "${CMAKE_CURRENT_SOURCE_DIR}/../packages/protocol/schema/protocol.json")

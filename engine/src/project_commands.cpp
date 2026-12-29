@@ -71,6 +71,123 @@ json Timeline::place (double beats) const
     return { { "beats", beats }, { "seconds", secondsAt (beats) }, { "bar", static_cast<long long> (bar) + 1 }, { "beat", (beats - bar * beatsPerBar) / beatLength + 1.0 } };
 }
 
+std::vector<double> Timeline::changes() const
+{
+    std::vector<double> beats;
+
+    for (const auto& point : points)
+        beats.push_back (point.beat);
+
+    return beats;
+}
+
+//==============================================================================
+ClipTime::ClipTime (const json& clip, const Timeline& t)
+    : timeline (t), startBeats (clip.at ("startBeats").get<double>()), offset (clip.at ("offsetSeconds").get<double>()),
+      length (clip.at ("lengthSeconds").get<double>())
+{
+    startSeconds = timeline.secondsAt (startBeats);
+    const auto& stretch = clip.at ("stretch");
+
+    if (! stretch.is_object())
+        return;
+
+    pitch = stretch.value ("pitchSemitones", 0.0);
+
+    if (stretch.contains ("markers"))
+    {
+        for (const auto& marker : stretch["markers"])
+            markers.emplace_back (marker.at ("seconds").get<double>(), marker.at ("beats").get<double>());
+
+        if (markers.size() >= 2)
+        {
+            kind = Kind::markers;
+            beatAtOffset = audioBeatAt (offset);
+        }
+    }
+    else if (const auto r = stretch.value ("timeRatio", 1.0); r != 1.0)
+    {
+        kind = Kind::ratio;
+        ratio = r;
+    }
+}
+
+// The two markers a place lies between: the nearest two when it lies outside them all
+double ClipTime::audioBeatAt (double seconds) const
+{
+    size_t i = 1;
+
+    while (i + 1 < markers.size() && markers[i].first < seconds)
+        ++i;
+
+    const auto& a = markers[i - 1];
+    const auto& b = markers[i];
+    return a.second + (seconds - a.first) * (b.second - a.second) / (b.first - a.first);
+}
+
+double ClipTime::sourceAtAudioBeat (double beat) const
+{
+    size_t i = 1;
+
+    while (i + 1 < markers.size() && markers[i].second < beat)
+        ++i;
+
+    const auto& a = markers[i - 1];
+    const auto& b = markers[i];
+    return a.first + (beat - a.second) * (b.first - a.first) / (b.second - a.second);
+}
+
+double ClipTime::timelineAt (double sourceSeconds) const
+{
+    switch (kind)
+    {
+        case Kind::ratio:   return startSeconds + (sourceSeconds - offset) * ratio;
+        case Kind::markers: return timeline.secondsAt (startBeats + audioBeatAt (sourceSeconds) - beatAtOffset);
+        case Kind::plain:   break;
+    }
+
+    return startSeconds + (sourceSeconds - offset);
+}
+
+double ClipTime::sourceAt (double timelineSeconds) const
+{
+    switch (kind)
+    {
+        case Kind::ratio:   return offset + (timelineSeconds - startSeconds) / ratio;
+        case Kind::markers: return sourceAtAudioBeat (timeline.beatsAt (timelineSeconds) - startBeats + beatAtOffset);
+        case Kind::plain:   break;
+    }
+
+    return offset + (timelineSeconds - startSeconds);
+}
+
+std::vector<std::pair<double, double>> ClipTime::corners() const
+{
+    const auto last = offset + length;
+    std::vector<std::pair<double, double>> all { { offset, start() } };
+
+    if (kind == Kind::markers)
+    {
+        std::vector<double> inside;
+
+        for (const auto& marker : markers)
+            inside.push_back (marker.first);
+
+        // A change of tempo is a change of speed too
+        for (const auto beat : timeline.changes())
+            inside.push_back (sourceAt (timeline.secondsAt (beat)));
+
+        std::sort (inside.begin(), inside.end());
+
+        for (const auto seconds : inside)
+            if (seconds > all.back().first + 1.0e-6 && seconds < last - 1.0e-6)
+                all.emplace_back (seconds, timelineAt (seconds));
+    }
+
+    all.emplace_back (last, end());
+    return all;
+}
+
 namespace
 {
     // Two times count as the same when they are closer than this: far below one sample at any rate
@@ -854,9 +971,9 @@ namespace
     }
 
     // Fades that no longer fit a clip are shortened: the fade in first, then what is left for the fade out
-    void fitFades (json& clip)
+    void fitFades (json& clip, const Timeline& timeline)
     {
-        const auto length = clip["lengthSeconds"].get<double>();
+        const auto length = ClipTime (clip, timeline).played();
         const auto in = std::min (clip["fadeInSeconds"].get<double>(), length);
         clip["fadeInSeconds"] = in;
         clip["fadeOutSeconds"] = std::min (clip["fadeOutSeconds"].get<double>(), length - in);
@@ -929,13 +1046,14 @@ namespace
         const auto whole = assetOf (state, clip["assetId"].get<std::string>())["lengthSeconds"].get<double>();
         const auto offset = clip["offsetSeconds"].get<double>(), length = clip["lengthSeconds"].get<double>();
         const auto startBeats = clip["startBeats"].get<double>();
-        const auto start = timeline.secondsAt (startBeats);
+        const ClipTime now (clip, timeline);
+        const auto start = now.start();
 
         // Where the file itself begins and ends on the timeline: the clip's edges stay inside that
-        const auto fileStart = start - offset, fileEnd = start - offset + whole;
+        const auto fileStart = now.timelineAt (0.0), fileEnd = now.timelineAt (whole);
         const auto newStartBeats = c.params.contains ("start") ? timeline.beatsOf (c.params["start"]) : startBeats;
         const auto newStart = c.params.contains ("start") ? timeline.secondsAt (newStartBeats) : start;
-        const auto newEnd = c.params.contains ("end") ? timeline.secondsAt (timeline.beatsOf (c.params["end"])) : start + length;
+        const auto newEnd = c.params.contains ("end") ? timeline.secondsAt (timeline.beatsOf (c.params["end"])) : now.end();
         const json range = { { "earliestStart", timeline.place (timeline.beatsAt (std::max (0.0, fileStart))) }, { "latestEnd", timeline.place (timeline.beatsAt (fileEnd)) },
                              { "shortestSeconds", shortest } };
 
@@ -948,10 +1066,13 @@ namespace
         if (newEnd - newStart < shortest)
             refuse ("INVALID", "The end has to come after the start.", { { "at", c.params.contains ("end") ? "/end" : "/start" }, { "range", range } });
 
+        // What the new edges are in the file. An edge that did not move keeps its exact place.
+        const auto newOffset = c.params.contains ("start") ? std::clamp (now.sourceAt (newStart), 0.0, whole - shortest) : offset;
+        const auto newLast = c.params.contains ("end") ? std::min (now.sourceAt (newEnd), whole) : offset + length;
         clip["startBeats"] = newStartBeats;
-        clip["offsetSeconds"] = std::max (0.0, newStart - fileStart);
-        clip["lengthSeconds"] = std::min (newEnd - newStart, whole - clip["offsetSeconds"].get<double>());
-        fitFades (clip);
+        clip["offsetSeconds"] = newOffset;
+        clip["lengthSeconds"] = std::min (newLast - newOffset, whole - newOffset);
+        fitFades (clip, timeline);
         const json result = { { "clip", clip } };
         sortClips (*found.track);
         return result;
@@ -962,7 +1083,8 @@ namespace
         const auto found = clipToChange (state, c);
         const Timeline timeline (state);
         json left = found.clip();
-        const auto start = timeline.secondsAt (left["startBeats"].get<double>()), length = left["lengthSeconds"].get<double>();
+        const ClipTime now (left, timeline);
+        const auto start = now.start(), length = now.played();
         const auto atBeats = timeline.beatsOf (c.params["at"]);
         const auto at = timeline.secondsAt (atBeats);
 
@@ -973,13 +1095,15 @@ namespace
         json right = left;
         right["id"] = idFor (state, c, "newId", "clp");
         right["startBeats"] = atBeats;
-        right["offsetSeconds"] = left["offsetSeconds"].get<double>() + (at - start);
-        right["lengthSeconds"] = start + length - at;
+        // The cut, in the file: both halves keep the stretch, and together they play what the one did
+        const auto offset = left["offsetSeconds"].get<double>(), cut = now.sourceAt (at);
+        right["offsetSeconds"] = cut;
+        right["lengthSeconds"] = offset + left["lengthSeconds"].get<double>() - cut;
         right["fadeInSeconds"] = 0.0;
-        left["lengthSeconds"] = at - start;
+        left["lengthSeconds"] = cut - offset;
         left["fadeOutSeconds"] = 0.0;
-        fitFades (left);
-        fitFades (right);
+        fitFades (left, timeline);
+        fitFades (right, timeline);
 
         found.clip() = left;
         (*found.track)["clips"].push_back (right);
@@ -1007,7 +1131,7 @@ namespace
             refuse ("INVALID", "Give a fade in, a fade out, or both.", { { "at", "" } });
 
         auto& clip = clipToChange (state, c).clip();
-        const auto length = clip["lengthSeconds"].get<double>();
+        const auto length = ClipTime (clip, Timeline (state)).played();
         const auto in = c.params.value ("fadeInSeconds", clip["fadeInSeconds"].get<double>());
         const auto out = c.params.value ("fadeOutSeconds", clip["fadeOutSeconds"].get<double>());
 
@@ -1022,6 +1146,71 @@ namespace
         clip["fadeInSeconds"] = in;
         clip["fadeOutSeconds"] = std::min (out, length - in);
         return json::object();
+    }
+
+    json setClipStretch (json& state, Context& c)
+    {
+        auto& clip = clipToChange (state, c).clip();
+        const auto& asked = c.params["stretch"];
+        const Timeline timeline (state);
+        json stretch = nullptr;
+
+        if (asked.is_object())
+        {
+            if (asked.contains ("timeRatio") && asked.contains ("markers"))
+                refuse ("INVALID", "A stretch is either one rate (timeRatio) or markers, not both.", { { "at", "/stretch" } });
+
+            const auto pitch = asked.value ("pitchSemitones", 0.0);
+
+            if (asked.contains ("markers"))
+            {
+                const auto whole = assetOf (state, clip["assetId"].get<std::string>())["lengthSeconds"].get<double>();
+                const auto& markers = asked["markers"];
+
+                for (size_t i = 0; i < markers.size(); ++i)
+                {
+                    const auto at = "/stretch/markers/" + std::to_string (i);
+                    const auto seconds = markers[i]["seconds"].get<double>();
+
+                    if (seconds > whole + tiny)
+                        refuse ("INVALID", "The file is " + std::to_string (whole) + " seconds long: a marker can't be at " + std::to_string (seconds) + ".",
+                                { { "at", at + "/seconds" }, { "range", { { "min", 0 }, { "max", whole } } } });
+
+                    if (i > 0 && seconds < markers[i - 1]["seconds"].get<double>() + shortest)
+                        refuse ("INVALID", "Each marker has to be later in the file than the one before it.", { { "at", at + "/seconds" } });
+
+                    if (i > 0 && markers[i]["beats"].get<double>() < markers[i - 1]["beats"].get<double>() + shortest)
+                        refuse ("INVALID", "Each marker has to be on a later beat than the one before it.", { { "at", at + "/beats" } });
+                }
+
+                stretch = { { "markers", markers }, { "pitchSemitones", pitch } };
+            }
+            else if (const auto ratio = asked.value ("timeRatio", 1.0); ratio != 1.0 || pitch != 0.0)
+            {
+                stretch = { { "timeRatio", ratio }, { "pitchSemitones", pitch } };
+            }
+        }
+
+        json changed = clip;
+        changed["stretch"] = stretch;
+        const ClipTime time (changed, timeline);
+
+        // Markers can ask for any speed. What the stretcher is asked for stays within what a time ratio may be.
+        const auto corners = time.corners();
+
+        for (size_t i = 1; i < corners.size(); ++i)
+        {
+            const auto rate = (corners[i].second - corners[i - 1].second) / (corners[i].first - corners[i - 1].first);
+
+            if (rate < 0.25 - tiny || rate > 4.0 + tiny)
+                refuse ("INVALID", "From " + std::to_string (corners[i - 1].first) + " to " + std::to_string (corners[i].first) + " seconds of the file the audio would play "
+                                   + std::to_string (rate) + " times as long as recorded. Between a quarter and four times is possible.",
+                        { { "at", "/stretch/markers" }, { "range", { { "min", 0.25 }, { "max", 4 } } } });
+        }
+
+        clip = changed;
+        fitFades (clip, timeline);
+        return { { "clip", clip }, { "playedSeconds", time.played() } };
     }
 
     json findClip (const json& state, const json& params)
@@ -1062,6 +1251,7 @@ const std::map<std::string, Handler>& commandHandlers()
         { "clip.delete", deleteClip },
         { "clip.setGain", setClipGain },
         { "clip.setFades", setClipFades },
+        { "clip.setStretch", setClipStretch },
     };
 
     return all;

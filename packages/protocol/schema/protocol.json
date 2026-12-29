@@ -349,7 +349,7 @@
       }
     },
     "Clip": {
-      "description": "A stretch of an asset on a track. Where it sits is in beats, so it stays on its bar when the tempo changes. What it plays of its file is in seconds.",
+      "description": "A stretch of an asset on a track. Where it sits is in beats, so it stays on its bar when the tempo changes. What it plays of its file is in seconds of the file. How long it plays for follows from that and from its stretch.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -380,7 +380,7 @@
           "minimum": 0
         },
         "lengthSeconds": {
-          "description": "How much of the file it plays.",
+          "description": "How much of the file it plays, in seconds of the file. Without a stretch that is also how long it plays.",
           "type": "number",
           "exclusiveMinimum": 0
         },
@@ -391,15 +391,70 @@
         },
         "fadeInSeconds": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "description": "In seconds as played."
         },
         "fadeOutSeconds": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "description": "In seconds as played."
         },
         "stretch": {
-          "description": "null: the file plays at its own speed. Filled in from the time stretch step of M3 on.",
-          "type": "null"
+          "description": "null: the file plays at its own speed and pitch.",
+          "oneOf": [
+            {
+              "$ref": "#/definitions/Stretch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "WarpMarker": {
+      "description": "This second of the file is on this beat of the audio's own count.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seconds",
+        "beats"
+      ],
+      "properties": {
+        "seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "beats": {
+          "type": "number"
+        }
+      }
+    },
+    "Stretch": {
+      "description": "How a clip's audio is stretched in time, and shifted in pitch. Either at one rate (timeRatio), or through markers that tie seconds of the file to beats, so that the audio follows the tempo. Not both.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "timeRatio": {
+          "description": "How long it plays, compared to the audio as recorded: 2 is twice as long, at half the speed. The pitch stays.",
+          "type": "number",
+          "minimum": 0.25,
+          "maximum": 4
+        },
+        "markers": {
+          "description": "Two or more, later ones later in both seconds and beats. Between two markers the audio runs evenly; before the first and after the last it goes on as between the nearest two. The beats count from wherever is handy: only the distances matter.",
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2000,
+          "items": {
+            "$ref": "#/definitions/WarpMarker"
+          }
+        },
+        "pitchSemitones": {
+          "description": "Up or down, without changing the length. 0 if left out.",
+          "type": "number",
+          "minimum": -24,
+          "maximum": 24
         }
       }
     },
@@ -2472,6 +2527,59 @@
       },
       "result": {
         "$ref": "#/definitions/Changed"
+      }
+    },
+    "clip.setStretch": {
+      "summary": "Stretches a clip's audio in time, shifts its pitch, or takes both away again. The clip keeps its start and what it plays of its file: it gets longer or shorter. Fades that no longer fit are shortened.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "clipId",
+          "stretch"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "clipId": {
+            "$ref": "#/definitions/ClipId"
+          },
+          "stretch": {
+            "description": "null takes the stretch away. So does one that changes nothing.",
+            "oneOf": [
+              {
+                "$ref": "#/definitions/Stretch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "clip",
+          "playedSeconds"
+        ],
+        "properties": {
+          "revision": {
+            "$ref": "#/definitions/Revision"
+          },
+          "clip": {
+            "$ref": "#/definitions/Clip"
+          },
+          "playedSeconds": {
+            "description": "How long the clip plays for now.",
+            "type": "number"
+          }
+        }
       }
     },
     "clip.find": {

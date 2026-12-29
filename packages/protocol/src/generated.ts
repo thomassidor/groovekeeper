@@ -109,20 +109,38 @@ export interface Section {
   }>;
 }
 
-/** A stretch of an asset on a track. Where it sits is in beats, so it stays on its bar when the tempo changes. What it plays of its file is in seconds. */
+/** A stretch of an asset on a track. Where it sits is in beats, so it stays on its bar when the tempo changes. What it plays of its file is in seconds of the file. How long it plays for follows from that and from its stretch. */
 export interface Clip {
   id: ClipId;
   assetId: AssetId;
   startBeats: number;
   /** Where in the file the clip begins. */
   offsetSeconds: number;
-  /** How much of the file it plays. */
+  /** How much of the file it plays, in seconds of the file. Without a stretch that is also how long it plays. */
   lengthSeconds: number;
   gainDb: number;
+  /** In seconds as played. */
   fadeInSeconds: number;
+  /** In seconds as played. */
   fadeOutSeconds: number;
-  /** null: the file plays at its own speed. Filled in from the time stretch step of M3 on. */
-  stretch: null;
+  /** null: the file plays at its own speed and pitch. */
+  stretch: Stretch | null;
+}
+
+/** This second of the file is on this beat of the audio's own count. */
+export interface WarpMarker {
+  seconds: number;
+  beats: number;
+}
+
+/** How a clip's audio is stretched in time, and shifted in pitch. Either at one rate (timeRatio), or through markers that tie seconds of the file to beats, so that the audio follows the tempo. Not both. */
+export interface Stretch {
+  /** How long it plays, compared to the audio as recorded: 2 is twice as long, at half the speed. The pitch stays. */
+  timeRatio?: number;
+  /** Two or more, later ones later in both seconds and beats. Between two markers the audio runs evenly; before the first and after the last it goes on as between the nearest two. The beats count from wherever is handy: only the distances matter. */
+  markers?: Array<WarpMarker>;
+  /** Up or down, without changing the length. 0 if left out. */
+  pitchSemitones?: number;
 }
 
 export interface Send {
@@ -736,6 +754,21 @@ export interface Commands {
     };
     result: Changed;
   };
+  /** Stretches a clip's audio in time, shifts its pitch, or takes both away again. The clip keeps its start and what it plays of its file: it gets longer or shorter. Fades that no longer fit are shortened. */
+  "clip.setStretch": {
+    params: {
+      meta: Meta;
+      clipId: ClipId;
+      /** null takes the stretch away. So does one that changes nothing. */
+      stretch: Stretch | null;
+    };
+    result: {
+      revision: Revision;
+      clip: Clip;
+      /** How long the clip plays for now. */
+      playedSeconds: number;
+    };
+  };
   /** Where a clip is. */
   "clip.find": {
     params: {
@@ -854,6 +887,7 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "clip.delete": { changes: true },
   "clip.setGain": { changes: true },
   "clip.setFades": { changes: true },
+  "clip.setStretch": { changes: true },
   "clip.find": { changes: false },
   "transport.play": { changes: false },
   "transport.stop": { changes: false },

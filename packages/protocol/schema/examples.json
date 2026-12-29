@@ -40,6 +40,12 @@
     { "command": "part.linkVariantSet", "fits": true, "value": { "meta": { "source": "user" }, "variantIds": ["var_0123456789ab", "var_0123456789ac", "var_0123456789ad"] } },
     { "command": "part.linkVariantSet", "fits": true, "value": { "meta": { "source": "user" }, "variantIds": ["var_0123456789ab"], "variantSetId": null } },
     { "command": "part.linkVariantSet", "fits": false, "at": "/variantIds", "why": "the same variant twice", "value": { "meta": { "source": "user" }, "variantIds": ["var_0123456789ab", "var_0123456789ab"] } },
+    { "command": "clip.setStretch", "fits": true, "value": { "meta": { "source": "user" }, "clipId": "clp_0123456789ab", "stretch": { "timeRatio": 1.04, "pitchSemitones": -1 } } },
+    { "command": "clip.setStretch", "fits": true, "value": { "meta": { "source": "user" }, "clipId": "clp_0123456789ab", "stretch": { "markers": [{ "seconds": 0, "beats": 0 }, { "seconds": 2, "beats": 4 }] } } },
+    { "command": "clip.setStretch", "fits": true, "value": { "meta": { "source": "user" }, "clipId": "clp_0123456789ab", "stretch": null } },
+    { "command": "clip.setStretch", "fits": false, "at": "/stretch", "why": "ten times as long", "value": { "meta": { "source": "user" }, "clipId": "clp_0123456789ab", "stretch": { "timeRatio": 10 } } },
+    { "command": "clip.setStretch", "fits": false, "at": "/stretch", "why": "one marker says nothing", "value": { "meta": { "source": "user" }, "clipId": "clp_0123456789ab", "stretch": { "markers": [{ "seconds": 0, "beats": 0 }] } } },
+    { "command": "clip.setStretch", "fits": false, "at": "", "why": "nothing about the stretch", "value": { "meta": { "source": "user" }, "clipId": "clp_0123456789ab" } },
     { "command": "transport.play", "fits": true, "value": { "meta": { "source": "user" } } },
     { "command": "transport.play", "fits": true, "value": { "meta": { "source": "user" }, "at": { "bar": 9 } } },
     { "command": "transport.play", "fits": false, "at": "/at", "why": "a place without a unit", "value": { "meta": { "source": "user" }, "at": 12 } },
@@ -107,6 +113,7 @@
     { "why": "an asset path with a drive letter", "at": "/assets/0/file", "set": "/assets/0/file", "to": "audio/C:/x.wav" },
     { "why": "a track id of the wrong kind", "at": "/tracks/0/id", "set": "/tracks/0/id", "to": "clp_0123456789ab" },
     { "why": "three channels", "at": "/assets/0/channels", "set": "/assets/0/channels", "to": 3 },
-    { "why": "a field nobody knows on a track", "at": "/tracks/0", "set": "/tracks/0/fader", "to": 1 }
+    { "why": "a field nobody knows on a track", "at": "/tracks/0", "set": "/tracks/0/fader", "to": 1 },
+    { "why": "a clip stretched to ten times its length", "at": "/tracks/0/clips/0/stretch", "set": "/tracks/0/clips/0/stretch", "to": { "timeRatio": 10 } }
   ]
 }

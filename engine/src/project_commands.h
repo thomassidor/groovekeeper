@@ -64,11 +64,49 @@ public:
     double beatsOf (const nlohmann::json& position) const;
     /// A place in both units, for answers and errors.
     nlohmann::json place (double beats) const;
+    /// The beats at which the tempo changes.
+    std::vector<double> changes() const;
 
 private:
     struct Point { double beat, bpm, seconds; };
     std::vector<Point> points;
     double beatsPerBar = 4, beatLength = 1;
+};
+
+//==============================================================================
+/// Where a clip's audio sounds: from seconds of its file to seconds on the timeline, and back. The one place that
+/// knows what a stretch does to a clip's time, for the commands and for the engine that plays the clip.
+///
+/// Without a stretch a second of the file is a second on the timeline. With a time ratio it is that many seconds.
+/// With markers the file's seconds are tied to beats, and the beats go through the tempo map.
+class ClipTime
+{
+public:
+    ClipTime (const nlohmann::json& clip, const Timeline& timeline);
+
+    double start() const            { return startSeconds; }
+    double end() const              { return timelineAt (offset + length); }
+    /// How long the clip plays for.
+    double played() const           { return end() - start(); }
+    double timelineAt (double sourceSeconds) const;
+    double sourceAt (double timelineSeconds) const;
+
+    /// Whether the audio has to go through the stretcher: a stretch in time, a shift in pitch, or both.
+    bool stretched() const          { return kind != Kind::plain || pitch != 0.0; }
+    double pitchSemitones() const   { return pitch; }
+    /// The places inside the clip where its speed changes, as (seconds of the file, seconds on the timeline), in
+    /// order. The clip's two ends are always the first and the last.
+    std::vector<std::pair<double, double>> corners() const;
+
+private:
+    enum class Kind { plain, ratio, markers };
+    double audioBeatAt (double sourceSeconds) const;
+    double sourceAtAudioBeat (double beat) const;
+
+    Timeline timeline;
+    Kind kind = Kind::plain;
+    double startBeats = 0, startSeconds = 0, offset = 0, length = 0, ratio = 1, pitch = 0, beatAtOffset = 0;
+    std::vector<std::pair<double, double>> markers;   // seconds of the file, beat of the audio
 };
 
 } // namespace gk

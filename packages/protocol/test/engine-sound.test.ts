@@ -280,4 +280,36 @@ describe.skipIf(!engineProgram)('sound from a project, over the WebSocket', () =
     await until('the render to end', () => lastOf(job.id) !== undefined && lastOf(job.id)!.stage !== 'running');
     expect(lastOf(job.id)).toMatchObject({ stage: 'done', result: { seconds: 1 } });
   });
+
+  test('a stretched clip is longer, plays and renders as that, and its audio is kept in the cache', async () => {
+    const half = join(scratch, 'half.wav');
+    writeTone(half, 1.5);
+    const asset = (await client.command('asset.import', { meta: user, path: half })).asset;
+    const track = (await client.command('track.create', { meta: user, kind: 'audio', name: 'Stretched' })).track.id;
+    const clip = (await client.command('clip.add', { meta: user, trackId: track, assetId: asset.id, at: { beats: 0 } })).clip;
+
+    const answer = await client.command('clip.setStretch', { meta: user, clipId: clip.id, stretch: { timeRatio: 2 } });
+    expect(answer.playedSeconds).toBe(3);
+    expect(answer.clip.stretch).toEqual({ timeRatio: 2, pitchSemitones: 0 });
+    expect(answer.clip.lengthSeconds).toBe(1.5); // of the file
+    const state = await client.command('transport.get', { meta: user });
+    expect(state.lengthSeconds).toBe(3);
+    expect(state.warnings.filter((warning) => warning.includes('stretch'))).toEqual([]);
+    expect(readdirSync(join(folder, 'cache', 'stretched')).filter((name) => name.endsWith('.wav'))).toHaveLength(1);
+
+    const { job } = await client.command('render.export', { meta: user });
+    await until('the render to end', () => lastOf(job.id) !== undefined && lastOf(job.id)!.stage !== 'running');
+    expect(lastOf(job.id)).toMatchObject({ stage: 'done', result: { seconds: 3 } });
+
+    // Through markers: the file's 1.5 seconds are 2 beats, which is 1 second at 120 beats a minute
+    const warped = await client.command('clip.setStretch', { meta: user, clipId: clip.id, stretch: { markers: [{ seconds: 0, beats: 0 }, { seconds: 1.5, beats: 2 }] } });
+    expect(warped.playedSeconds).toBeCloseTo(1, 9);
+
+    const refused = await refusal(client.command('clip.setStretch', { meta: user, clipId: clip.id, stretch: { timeRatio: 2, markers: [{ seconds: 0, beats: 0 }, { seconds: 1.5, beats: 2 }] } }));
+    expect(refused.reason).toBe('INVALID');
+    expect(refused.data.at).toBe('/stretch');
+
+    await client.command('clip.setStretch', { meta: user, clipId: clip.id, stretch: null });
+    expect((await client.command('transport.get', { meta: user })).lengthSeconds).toBe(1.5);
+  });
 });

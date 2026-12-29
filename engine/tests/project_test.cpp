@@ -486,7 +486,17 @@ namespace
 
                 run ("track.routeTo", { { "trackId", any (tracks) }, { "outputTrackId", random() % 4 == 0 ? json (nullptr) : json (any (random() % 4 == 0 ? tracks : buses)) } });
             }
-            else if (pick < 22)  run ("track.setSend", { { "trackId", any (tracks) }, { "toTrackId", any (tracks) }, { "levelDb", random() % 4 == 0 ? json (nullptr) : json (amount (-40, 0)) } });
+            else if (pick < 22)
+            {
+                // Mostly to a return, so that some sends go through
+                std::vector<std::string> returns;
+
+                for (const auto& track : host.state()["tracks"])
+                    if (track["kind"] == "return")
+                        returns.push_back (track["id"].get<std::string>());
+
+                run ("track.setSend", { { "trackId", any (tracks) }, { "toTrackId", any (random() % 4 == 0 ? tracks : returns) }, { "levelDb", random() % 4 == 0 ? json (nullptr) : json (amount (-40, 0)) } });
+            }
             else if (pick < 27)  run ("clip.add", { { "trackId", any (tracks) }, { "assetId", any (assets) }, { "at", place() }, { "offsetSeconds", amount (0, 3) } });
             else if (pick < 29)  run ("clip.move", { { "clipId", any (clips) }, { "at", place() }, { "trackId", any (tracks) } });
             else if (pick < 31)  run ("clip.trim", { { "clipId", any (clips) }, { random() % 2 == 0 ? "start" : "end", place() } });
@@ -503,7 +513,16 @@ namespace
             }
             else if (pick < 34)  run ("clip.delete", { { "clipId", any (clips) } });
             else if (pick < 35)  run ("clip.setGain", { { "clipId", any (clips) }, { "gainDb", amount (-20, 6) } });
-            else if (pick < 36)  run ("clip.setFades", { { "clipId", any (clips) }, { "fadeInSeconds", amount (0, 1) }, { "fadeOutSeconds", amount (0, 1) } });
+            else if (pick < 36)
+            {
+                if (random() % 3 == 0)
+                    run ("clip.setStretch", { { "clipId", any (clips) }, { "stretch", random() % 4 == 0 ? json (nullptr)
+                                                  : random() % 2 == 0 ? json ({ { "timeRatio", amount (0.5, 2.0) }, { "pitchSemitones", amount (-3, 3) } })
+                                                                      : json ({ { "markers", json::array ({ { { "seconds", 0 }, { "beats", 0 } }, { { "seconds", amount (0.4, 0.6) }, { "beats", 1 } },
+                                                                                                             { { "seconds", amount (0.9, 1.3) }, { "beats", 2 } } }) } }) } });
+                else
+                    run ("clip.setFades", { { "clipId", any (clips) }, { "fadeInSeconds", amount (0, 1) }, { "fadeOutSeconds", amount (0, 1) } });
+            }
             else if (pick < 37)  run ("batch.apply", { { "commands", json::array ({ { { "command", "track.create" }, { "params", { { "kind", "audio" }, { "name", "Batch " + number } } } },
                                                                                      { { "command", "project.setBrief" }, { "params", { { "brief", "batch " + number } } } },
                                                                                      { { "command", "track.setVolume" }, { "params", { { "trackId", any (tracks) }, { "volumeDb", amount (-12, 0) } } } } }) } });

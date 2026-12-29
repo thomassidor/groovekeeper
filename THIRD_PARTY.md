@@ -28,6 +28,7 @@ Built into the engine program. Licences were read in each project's own files at
 | Boost (Beast and Asio, and the Boost headers they use) | 1.93.0 | fetched by CMake as `boost_headers`, checksum pinned; headers only, built into the program | BSL-1.0 |
 | JSON for Modern C++ (nlohmann) | 3.12.0 | fetched by CMake as `nlohmann_json`, checksum pinned; built into the program | MIT |
 | JSON schema validator (pboettch) | 2.4.1, commit `9abddfa` | fetched by CMake as `json_schema_validator`, pinned by its commit; built into the program | MIT |
+| Rubber Band Library (Particular Programs) | 4.0.0, commit `1d95888` | fetched by CMake as `rubberband`, pinned by the commit of its tag v4.0.0; built into the program from its single source file | GPL-2.0-or-later |
 | Catch2 | 3.16.1 | fetched by CMake as `Catch2` when the tests are built; not in the program | BSL-1.0 |
 
 AGPL-3.0 section 13 allows combining with GPL-3.0 code, so the three fit the project's licence.
@@ -84,7 +85,10 @@ All of the licences in the "Yes" rows can be combined with AGPL-3.0. Three thing
 - JUCE's own MP3 decoder and its LAME writer are switched off by default and stay off.
 - MP3 files are read by the decoder that Windows (Windows Media) and macOS (Core Audio) bring along. Nothing of it is bundled. On Linux, and on a Windows "N" edition without the media pack, MP3 files are refused.
 
-Time stretch is off in this build (`TRACKTION_ENABLE_TIMESTRETCH_*=0`). Elastique is proprietary and stays off; which open library to use is decided in M3.
+Time stretch is done with the Rubber Band Library, called by the engine itself (`engine/src/stretch.cpp`). Tracktion's own time stretch stays off in this build (`TRACKTION_ENABLE_TIMESTRETCH_*=0`), and Elastique, which is proprietary, with it.
+
+- Rubber Band is under GPL-2.0-or-later, which can be combined with AGPL-3.0. Its makers also sell it under a commercial licence, and say that it may not go through an Apple App Store without one. Groovekeeper uses the GPL, and is not planned for an app store.
+- It is built from `single/RubberBandSingle.cpp` with its own FFT and its own resampler, on all three systems alike. The code it carries from others (KissFFT, Speex, the Pommier maths functions, getopt) is not built, and neither are the libraries it can be linked to (FFTW, libsamplerate, Intel IPP, vDSP).
 
 ## Fonts
 

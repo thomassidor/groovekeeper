@@ -1,6 +1,7 @@
 #include "host.h"
 
 #include "project_commands.h"
+#include "stretch.h"
 
 #include <nlohmann/json.hpp>
 #include <tracktion_engine/tracktion_engine.h>
@@ -9,6 +10,7 @@
 #include <chrono>
 #include <iostream>
 #include <map>
+#include <set>
 #include <thread>
 #include <utility>
 
@@ -392,6 +394,8 @@ struct Host::Impl : private juce::Timer
     void endRender (RenderState::Stage, std::string error);
     std::unique_ptr<te::Edit> build (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems);
     juce::File playable (const juce::File& original, const juce::File& projectFolder, const std::string& assetId);
+    juce::File stretched (const juce::File& source, const ClipTime& time, const nlohmann::json& clip, const juce::File& projectFolder);
+    std::set<juce::String> stretchedInUse;   // the stretched files the last build plays
 
     std::function<void()> stoppedAtEnd;
 
@@ -703,8 +707,139 @@ juce::File Host::Impl::playable (const juce::File& original, const juce::File& p
     return decoded;
 }
 
+// The file a stretched clip plays: the stretch of the clip's own piece of its asset, made once and kept in the
+// project's cache folder under a name that says everything it was made from. Playing and rendering then read the same
+// samples, and a clip that is cut or copied finds its file again. The cache can be deleted.
+juce::File Host::Impl::stretched (const juce::File& source, const ClipTime& time, const nlohmann::json& clip, const juce::File& projectFolder)
+{
+    auto& formats = engine.getAudioFileFormatManager().readFormatManager;
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (source));
+
+    if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels == 0)
+        return {};
+
+    const auto rate = reader->sampleRate;
+    const auto offset = clip.at ("offsetSeconds").get<double>();
+    const auto first = std::min (static_cast<juce::int64> (std::llround (offset * rate)), reader->lengthInSamples - 1);
+    const auto inFrames = std::min (static_cast<juce::int64> (std::llround (clip.at ("lengthSeconds").get<double>() * rate)), reader->lengthInSamples - first);
+    const auto outFrames = static_cast<juce::int64> (std::llround (time.played() * rate));
+
+    if (inFrames < 2 || outFrames < 2 || inFrames > 0x7fffffff || outFrames > 0x7fffffff)
+        return {};
+
+    StretchJob job;
+    job.sampleRate = rate;
+    job.outFrames = static_cast<std::size_t> (outFrames);
+    job.pitchSemitones = time.pitchSemitones();
+
+    // The places where the speed changes, as frames of what goes in and of what comes out
+    const auto corners = time.corners();
+
+    for (std::size_t i = 1; i + 1 < corners.size(); ++i)
+    {
+        const auto in = std::llround ((corners[i].first - offset) * rate), out = std::llround ((corners[i].second - time.start()) * rate);
+        const auto lastIn = job.keyFrames.empty() ? 0 : static_cast<juce::int64> (job.keyFrames.back().first);
+        const auto lastOut = job.keyFrames.empty() ? 0 : static_cast<juce::int64> (job.keyFrames.back().second);
+
+        if (in > lastIn && out > lastOut && in < inFrames && out < outFrames)
+            job.keyFrames.emplace_back (static_cast<std::size_t> (in), static_cast<std::size_t> (out));
+    }
+
+    // Everything the result depends on, as text, and two sums over it as the file's name
+    std::string made = stretcherName() + "|" + source.getFileName().toStdString() + "|" + std::to_string (source.getSize()) + "|" + std::to_string (rate) + "|"
+                       + std::to_string (reader->numChannels) + "|" + std::to_string (first) + "+" + std::to_string (inFrames) + ">" + std::to_string (outFrames) + "|"
+                       + std::to_string (std::llround (job.pitchSemitones * 1.0e6));
+
+    for (const auto& [in, out] : job.keyFrames)
+        made += "|" + std::to_string (in) + ">" + std::to_string (out);
+
+    const auto sum = [&made] (std::uint64_t seed)
+    {
+        auto hash = seed;
+
+        for (const unsigned char c : made)
+            hash = (hash ^ c) * 1099511628211ull;   // FNV-1a
+
+        return juce::String::toHexString (static_cast<juce::int64> (hash)).paddedLeft ('0', 16);
+    };
+
+    const auto file = projectFolder.getChildFile ("cache").getChildFile ("stretched").getChildFile (sum (14695981039346656037ull) + sum (0x9e3779b97f4a7c15ull) + ".wav");
+    stretchedInUse.insert (file.getFileName());
+
+    if (file.existsAsFile())
+    {
+        std::unique_ptr<juce::AudioFormatReader> there (formats.createReaderFor (file));
+
+        if (there != nullptr && there->lengthInSamples == outFrames && there->numChannels == reader->numChannels && there->sampleRate == rate)
+            return file;
+    }
+
+    if (! file.getParentDirectory().createDirectory())
+        return {};
+
+    juce::AudioBuffer<float> in (static_cast<int> (reader->numChannels), static_cast<int> (inFrames));
+
+    if (! reader->read (&in, 0, static_cast<int> (inFrames), first, true, true))
+        return {};
+
+    for (int c = 0; c < in.getNumChannels(); ++c)
+        job.input.emplace_back (in.getReadPointer (c), in.getReadPointer (c) + inFrames);
+
+    in.setSize (0, 0);
+    std::vector<std::vector<float>> out;
+
+    try
+    {
+        out = stretch (job);
+    }
+    catch (const std::exception&)
+    {
+        return {};
+    }
+
+    // Written beside its place and moved there when it is whole
+    const auto writing = file.getSiblingFile (file.getFileName() + ".part");
+    writing.deleteFile();
+    {
+        auto stream = writing.createOutputStream();
+
+        if (stream == nullptr)
+            return {};
+
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), rate, static_cast<unsigned int> (out.size()), 32, {}, 0));
+
+        if (writer == nullptr)
+            return {};
+
+        stream.release();   // the writer owns it now
+        std::vector<const float*> channels;
+
+        for (const auto& channel : out)
+            channels.push_back (channel.data());
+
+        if (! writer->writeFromFloatArrays (channels.data(), static_cast<int> (channels.size()), static_cast<int> (outFrames)))
+        {
+            writer.reset();
+            writing.deleteFile();
+            return {};
+        }
+    }
+
+    file.deleteFile();
+
+    if (! writing.moveFileTo (file))
+    {
+        writing.deleteFile();
+        return {};
+    }
+
+    return file;
+}
+
 std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems)
 {
+    stretchedInUse.clear();
     using json = nlohmann::json;
     const Timeline timeline (project);
     const auto& tracks = project.at ("tracks");
@@ -859,10 +994,26 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
             if (! looked->second)
                 continue;
 
-            const auto start = timeline.secondsAt (clip.at ("startBeats").get<double>());
-            const te::ClipPosition position { { te::TimePosition::fromSeconds (start), te::TimeDuration::fromSeconds (clip.at ("lengthSeconds").get<double>()) },
-                                              te::TimeDuration::fromSeconds (clip.at ("offsetSeconds").get<double>()) };
-            auto wave = track->insertWaveClip (juce::String::fromUTF8 (asset.at ("name").get<std::string>().c_str()), playing[looked->first], position, false);
+            // A stretched clip plays a file of its own, made ahead: what it plays of its asset, stretched. It starts
+            // at that file's start and is as long as it.
+            const ClipTime time (clip, timeline);
+            auto source = playing[looked->first];
+            te::ClipPosition position { { te::TimePosition::fromSeconds (time.start()), te::TimeDuration::fromSeconds (time.played()) },
+                                        te::TimeDuration::fromSeconds (clip.at ("offsetSeconds").get<double>()) };
+
+            if (time.stretched())
+            {
+                source = stretched (source, time, clip, fileOf (folder));
+                position.offset = {};
+
+                if (! source.existsAsFile())
+                {
+                    problems.push_back ("The clip " + clip.at ("id").get<std::string>() + " of \"" + asset.at ("name").get<std::string>() + "\" could not be stretched. It is silent.");
+                    continue;
+                }
+            }
+
+            auto wave = track->insertWaveClip (juce::String::fromUTF8 (asset.at ("name").get<std::string>().c_str()), source, position, false);
 
             if (wave == nullptr)
             {
@@ -874,8 +1025,10 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
             wave->setGainDB (static_cast<float> (clip.at ("gainDb").get<double>()));
             wave->setFadeInType (te::AudioFadeCurve::linear);
             wave->setFadeOutType (te::AudioFadeCurve::linear);
-            wave->setFadeIn (te::TimeDuration::fromSeconds (clip.at ("fadeInSeconds").get<double>()));
-            wave->setFadeOut (te::TimeDuration::fromSeconds (clip.at ("fadeOutSeconds").get<double>()));
+            // A change of tempo can leave a clip shorter than its fades were made for
+            const auto fadeIn = std::min (clip.at ("fadeInSeconds").get<double>(), time.played());
+            wave->setFadeIn (te::TimeDuration::fromSeconds (fadeIn));
+            wave->setFadeOut (te::TimeDuration::fromSeconds (std::min (clip.at ("fadeOutSeconds").get<double>(), time.played() - fadeIn)));
         }
     }
 
@@ -932,6 +1085,11 @@ Result Host::showProject (const nlohmann::json& project, const std::filesystem::
     {
         auto edit = impl->build (project, folder, problems);
         impl->unload();
+
+        // Stretched files that nothing plays any more are kept for a day, in case an undo wants them back
+        for (const auto& old : fileOf (folder).getChildFile ("cache").getChildFile ("stretched").findChildFiles (juce::File::findFiles, false, "*.wav"))
+            if (impl->stretchedInUse.count (old.getFileName()) == 0 && old.getLastModificationTime() < juce::Time::getCurrentTime() - juce::RelativeTime::days (1))
+                old.deleteFile();
 
         if (auto plugin = edit->getPluginCache().createNewPlugin (te::LevelMeterPlugin::xmlTypeName, {}))
         {

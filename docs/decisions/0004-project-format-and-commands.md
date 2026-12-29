@@ -228,4 +228,46 @@ The plan then makes, for every part: the part, an asset and a variant for each f
 
 To decide with the interface (M6): whether the user corrects the table before anything is made (the functions are split so that this is possible: propose, change, plan), and whether an import into a project that already holds tracks is offered.
 
-Sections to come: time stretch, the import report.
+## 20. Time stretch
+
+**The library is Rubber Band 4.0.0**, as the M3 plan proposed: GPL-2.0-or-later, built into the engine from its single source file, the same code on all three systems. It built on the first try. SoundTouch, the fallback, was not needed.
+
+**The engine calls it itself, ahead of playing.** Tracktion Engine can stretch while it plays, and that is left off. A stretched clip's audio is made once, from the clip's own piece of its file, and kept as `cache/stretched/<sum>.wav`. The Tracktion edit then holds an ordinary clip that plays that file.
+
+- Playing and rendering read the same samples, and the same stretch gives the same file every time.
+- The library runs "offline": it sees the whole piece before it gives anything back, which sounds better than stretching while playing, and it keeps to the length it is given. A clip is as long as its stretch says, to the sample.
+- The file's name is a sum over everything the result depends on: the library and how it is called, the file, the piece of it, the lengths, the pitch and the fixed places. A clip that is cut, copied or undone finds its file again. The cache can be deleted.
+- Files that nothing plays any more are removed after a day.
+- **The price:** the stretch is worked out when the project is built for playing, on the engine's own thread. Measured on the development PC: one minute of stereo in 5 to 6 seconds, ten times as fast as playing it. A change of tempo makes every clip with markers be stretched again. Until that work is moved to a job with its progress shown, the engine does not answer while it stretches. **To do before the arrangement work of M5**, which stretches many clips.
+
+**What a stretch is** (`Stretch` in the protocol), one of two, with a pitch shift beside either:
+
+| | Says | Follows the tempo |
+|---|---|---|
+| `timeRatio` | How long the audio plays, compared to as recorded. 0.25 to 4. | No: the same number of seconds at any tempo |
+| `markers` | Pairs of a second of the file and a beat. Between two markers the audio runs evenly. | Yes: the clip is as many beats long at any tempo |
+| `pitchSemitones` | Up or down, without changing the length. -24 to 24. | |
+
+- A clip still says what it plays of its file in seconds of the file (`offsetSeconds`, `lengthSeconds`). How long it plays for follows from that and the stretch. Fades are in seconds as played.
+- **Markers belong to the audio, not to where the clip sits.** Their beats are the audio's own count, as in Live. The clip's start is the second of the file it begins at, so moving, trimming and cutting a clip leave its markers alone, and both halves of a cut clip keep the same list.
+- One place in the code (`ClipTime`) turns seconds of the file into seconds on the timeline and back. The commands (trim, split, fades) and the engine that plays the clip both use it.
+- A stretch that asks for less than a quarter or more than four times the length, anywhere along the clip, is refused. A later change of tempo is not checked against this.
+- `clip.setStretch` with `null`, or with a stretch that changes nothing, takes the stretch away, and the clip plays its file exactly again.
+
+**Two of the library's engines are used.** Its finer one ("R3") for one even rate. With markers it changed speed when it had read past a marker, not when it played it: bursts landed more than 100 ms from their place. Its faster one ("R2") plans the whole stretch from the fixed places first and keeps them, so that one is used when there are markers or a change of tempo inside a clip.
+
+Measured by `engine/tests/project_sound_test.cpp`:
+
+| What | Result |
+|---|---|
+| A 440 Hz tone at 1.25 and 0.8 times its length | 440.0 Hz, level within 3 percent, length exact to the sample |
+| The same an octave up | 880 Hz within 1, length unchanged |
+| Bursts through three markers at three speeds | each within 7.7 ms of its beat |
+| Bursts through a change of tempo inside the clip | within 4.4 ms |
+| A clip with markers, trimmed and cut in two | within 6.9 ms |
+
+That is M3's "a stretched tone keeps its pitch and lands on its markers". How it sounds is not something a test says: listening to a stretched clip is a check by hand, and which engine to use for what material may change after it.
+
+Not yet: stretching the variants of a set together (the commands for choosing variants are M5), and a choice of character for the stretch (drums, voice, whole mix).
+
+Sections to come: the import report.

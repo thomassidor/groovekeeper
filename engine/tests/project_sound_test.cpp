@@ -804,3 +804,289 @@ TEST_CASE ("an MP3 is taken where the system can read it, and refused with the r
     std::cout << "the made-up MP3 was read as " << asset["lengthSeconds"].get<double>() << " seconds (" << 200 * 1152 / 44100.0 << " as written)\n";
    #endif
 }
+
+//==============================================================================
+// Time stretch. What a stretcher gives back is not the input sample by sample, so these hold what can be measured:
+// how long it is, what pitch it has, how loud it is, and where its events land.
+namespace
+{
+    gk::AudioData toneOf (double seconds, double hertz, float level = 0.5f)
+    {
+        gk::AudioData audio;
+        audio.sampleRate = rate;
+        audio.channels = 2;
+        const auto frames = std::llround (seconds * rate);
+
+        for (long long f = 0; f < frames; ++f)
+        {
+            const auto v = level * static_cast<float> (std::sin (2.0 * 3.14159265358979323846 * hertz * static_cast<double> (f) / rate));
+            audio.samples.push_back (v);
+            audio.samples.push_back (v);
+        }
+
+        return audio;
+    }
+
+    // The pitch of the left side between two times, from how often it goes up through zero
+    double hertzOf (const gk::AudioData& audio, double from, double to)
+    {
+        const auto first = std::llround (from * audio.sampleRate), last = std::llround (to * audio.sampleRate);
+        double firstCrossing = -1, lastCrossing = -1;
+        int crossings = 0;
+
+        for (long long f = first + 1; f < last && f < audio.frames(); ++f)
+        {
+            const double a = audio.samples[static_cast<std::size_t> (f - 1) * 2], b = audio.samples[static_cast<std::size_t> (f) * 2];
+
+            if (a < 0 && b >= 0)
+            {
+                const auto at = static_cast<double> (f - 1) + a / (a - b);
+                if (crossings++ == 0) firstCrossing = at;
+                lastCrossing = at;
+            }
+        }
+
+        return crossings > 1 ? (crossings - 1) * audio.sampleRate / (lastCrossing - firstCrossing) : 0.0;
+    }
+
+    double rmsOf (const gk::AudioData& audio, double from, double to)
+    {
+        double sum = 0;
+        long long count = 0;
+
+        for (auto f = std::llround (from * audio.sampleRate); f < std::llround (to * audio.sampleRate) && f < audio.frames(); ++f, ++count)
+            sum += static_cast<double> (audio.samples[static_cast<std::size_t> (f) * 2]) * audio.samples[static_cast<std::size_t> (f) * 2];
+
+        return count > 0 ? std::sqrt (sum / static_cast<double> (count)) : 0.0;
+    }
+
+    // Silence with short bursts of a 1 kHz tone that begin at the given seconds: something whose place can be found
+    gk::AudioData bursts (double seconds, const std::vector<double>& at)
+    {
+        auto audio = steady (seconds, 0.0f);
+
+        for (const auto start : at)
+            for (long long f = 0; f < 1440; ++f)   // 30 ms
+            {
+                const auto frame = std::llround (start * rate) + f;
+
+                if (frame >= audio.frames())
+                    break;
+
+                const auto v = 0.5f * static_cast<float> (std::sin (2.0 * 3.14159265358979323846 * 1000.0 * static_cast<double> (f) / rate));
+                audio.samples[static_cast<std::size_t> (frame) * 2] = v;
+                audio.samples[static_cast<std::size_t> (frame) * 2 + 1] = v;
+            }
+
+        return audio;
+    }
+
+    // Where the burst expected near a time begins: the first sample at half of the loudest one around it
+    double onsetNear (const gk::AudioData& audio, double expected, double around = 0.12)
+    {
+        const auto first = std::max (0LL, static_cast<long long> (std::llround ((expected - around) * audio.sampleRate)));
+        const auto last = std::min (audio.frames(), static_cast<long long> (std::llround ((expected + around) * audio.sampleRate)));
+        float peak = 0;
+
+        for (auto f = first; f < last; ++f)
+            peak = std::max (peak, std::abs (audio.samples[static_cast<std::size_t> (f) * 2]));
+
+        for (auto f = first; f < last; ++f)
+            if (std::abs (audio.samples[static_cast<std::size_t> (f) * 2]) >= 0.5f * peak)
+                return static_cast<double> (f) / audio.sampleRate;
+
+        return -1.0;
+    }
+
+    json marker (double seconds, double beats) { return { { "seconds", seconds }, { "beats", beats } }; }
+}
+
+TEST_CASE ("a stretched tone keeps its pitch, and is as long as the stretch says")
+{
+    Song song;
+    const auto source = toneOf (4.0, 440.0);
+    const auto clip = song.clip (song.track ("Tone"), song.asset ("tone", source));
+
+    SECTION ("longer")
+    {
+        song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "timeRatio", 1.25 } } } });
+        const auto got = song.render();
+        CHECK (got.frames() == 240000);   // 5 seconds, to the sample
+        CHECK (hertzOf (got, 0.5, 4.5) == Approx (440.0).margin (0.5));
+        CHECK (rmsOf (got, 0.5, 4.5) == Approx (0.5 / std::sqrt (2.0)).epsilon (0.03));
+        CHECK (song.lastProblems.empty());
+        std::cout << "stretch to 1.25 times: " << hertzOf (got, 0.5, 4.5) << " Hz for 440, level " << rmsOf (got, 0.5, 4.5) * std::sqrt (2.0) << " for 0.5\n";
+    }
+
+    SECTION ("shorter")
+    {
+        song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "timeRatio", 0.8 } } } });
+        const auto got = song.render();
+        CHECK (got.frames() == 153600);   // 3.2 seconds
+        CHECK (hertzOf (got, 0.5, 2.7) == Approx (440.0).margin (0.5));
+        CHECK (rmsOf (got, 0.5, 2.7) == Approx (0.5 / std::sqrt (2.0)).epsilon (0.03));
+    }
+
+    SECTION ("an octave up, and no longer or shorter")
+    {
+        song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "pitchSemitones", 12 } } } });
+        const auto got = song.render();
+        CHECK (got.frames() == 192000);
+        CHECK (hertzOf (got, 0.5, 3.5) == Approx (880.0).margin (1.0));
+        CHECK (rmsOf (got, 0.5, 3.5) == Approx (0.5 / std::sqrt (2.0)).epsilon (0.05));
+    }
+
+    SECTION ("both at once, and the rest of the clip still counts: where it starts, its gain, its fades")
+    {
+        song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "timeRatio", 0.5 }, { "pitchSemitones", -12 } } } });
+        song.run ("clip.move", { { "clipId", clip }, { "at", { { "seconds", 1 } } } });
+        song.run ("clip.setGain", { { "clipId", clip }, { "gainDb", -6.0206 } });
+        song.run ("clip.setFades", { { "clipId", clip }, { "fadeInSeconds", 0.5 } });
+        const auto got = song.render();
+        CHECK (got.frames() == 144000);   // 1 second of nothing, then 2 of the 4
+        CHECK (rmsOf (got, 0.0, 0.99) < 1.0e-6);
+        CHECK (hertzOf (got, 1.6, 2.9) == Approx (220.0).margin (0.5));
+        CHECK (rmsOf (got, 1.6, 2.9) == Approx (0.25 / std::sqrt (2.0)).epsilon (0.05));
+        CHECK (rmsOf (got, 1.0, 1.1) < 0.2 * rmsOf (got, 1.6, 2.9));   // the fade in
+    }
+
+    SECTION ("taking the stretch away gives the file back as it is")
+    {
+        song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "timeRatio", 1.25 } } } });
+        song.render();
+        song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", nullptr } });
+        CHECK (worst (song.render(), { { &source } }) < exact);
+    }
+}
+
+TEST_CASE ("a stretch through markers puts each marked place of the file on its beat")
+{
+    Song song;   // 120 beats a minute: a beat is half a second
+    const std::vector<double> starts { 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5 };
+    const auto source = bursts (4.0, starts);
+    const auto clip = song.clip (song.track ("Bursts"), song.asset ("bursts", source));
+    double furthest = 0;
+
+    const auto held = [&] (const gk::AudioData& got, const std::vector<double>& expected, double within)
+    {
+        for (const auto at : expected)
+        {
+            const auto found = onsetNear (got, at);
+            CAPTURE (at, found);
+            CHECK (std::abs (found - at) < within);
+            furthest = std::max (furthest, std::abs (found - at));
+        }
+    };
+
+    SECTION ("the file as it is: the measuring itself")
+    {
+        held (song.render(), starts, 0.0005);
+    }
+
+    SECTION ("three stretches of the file at three speeds")
+    {
+        // The first second as recorded, the next in one and a half, the last two in one and a half
+        song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "markers", json::array ({ marker (0, 0), marker (1, 2), marker (2, 5), marker (4, 8) }) } } } });
+        const auto got = song.render();
+        CHECK (got.frames() == 192000);   // 8 beats
+        held (got, { 0.5, 1.0, 1.75, 2.5, 2.875, 3.25, 3.625 }, 0.010);
+        std::cout << "markers: the furthest a burst landed from its place was " << furthest * 1000.0 << " ms\n";
+    }
+
+    SECTION ("the audio follows the tempo: half the tempo from the third bar on")
+    {
+        // Marked as recorded at 120: with the tempo at 120 nothing would change
+        song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "markers", json::array ({ marker (0, 0), marker (4, 8) }) } } } });
+        song.run ("project.setTempo", { { "tempoMap", json::array ({ { { "beat", 0 }, { "bpm", 120 } }, { { "beat", 4 }, { "bpm", 60 } } }) } });
+        const auto got = song.render();
+        CHECK (got.frames() == 288000);   // 4 beats in 2 seconds, 4 more in 4
+        held (got, { 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0 }, 0.010);
+        std::cout << "markers and a change of tempo: the furthest was " << furthest * 1000.0 << " ms\n";
+    }
+
+    SECTION ("a clip that begins inside the file, cut in two: each half still lands")
+    {
+        song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "markers", json::array ({ marker (0, 0), marker (4, 16) }) } } } });   // twice as long
+        song.run ("clip.trim", { { "clipId", clip }, { "start", { { "beats", 3 } } } });     // 0.75 seconds into the file
+        song.run ("clip.move", { { "clipId", clip }, { "at", { { "beats", 0 } } } });
+        song.run ("clip.split", { { "clipId", clip }, { "at", { { "beats", 6.5 } } } });     // between two bursts
+        const auto got = song.render();
+        CHECK (got.frames() == 312000);   // 13 beats, 6.5 seconds: 3.25 seconds of the file, twice as long
+        // A burst at s seconds of the file is at (s - 0.75) * 2 seconds
+        held (got, { 0.5, 1.5, 2.5, 3.5, 4.5, 5.5 }, 0.010);
+        CHECK (song.lastProblems.empty());
+        std::cout << "markers, trimmed and cut: the furthest was " << furthest * 1000.0 << " ms\n";
+    }
+}
+
+TEST_CASE ("stretched audio is made once, kept in the project's cache, and the same every time")
+{
+    Song song;
+    const auto source = noise (2.0, 2);
+    const auto clip = song.clip (song.track ("Noise"), song.asset ("noise", source));
+    song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "timeRatio", 1.1 } } } });
+    const auto cache = song.project.folder() / "cache" / "stretched";
+
+    const auto files = [&]
+    {
+        std::vector<fs::path> all;
+
+        if (fs::exists (cache))
+            for (const auto& entry : fs::directory_iterator (cache))
+                all.push_back (entry.path());
+
+        return all;
+    };
+
+    const auto first = song.render();
+    REQUIRE (files().size() == 1);
+    const auto file = files().front();
+    const auto written = fs::last_write_time (file);
+
+    // Again: the file is used, not made again
+    const auto second = song.render();
+    CHECK (second.samples == first.samples);
+    CHECK (fs::last_write_time (file) == written);
+
+    // A copy of the clip elsewhere plays the same file
+    song.clip (song.track ("Copy"), song.project.state()["assets"][0]["id"].get<std::string>(), { { "seconds", 5 } });
+    const auto copy = song.project.state()["tracks"][1]["clips"][0]["id"].get<std::string>();
+    song.run ("clip.setStretch", { { "clipId", copy }, { "stretch", { { "timeRatio", 1.1 } } } });
+    const auto both = song.render();
+    CHECK (files().size() == 1);
+    CHECK (std::equal (first.samples.begin(), first.samples.end(), both.samples.begin()));
+    CHECK (std::equal (first.samples.begin(), first.samples.end(), both.samples.begin() + 5 * 48000 * 2));
+
+    // The cache can go: the same samples come back
+    fs::remove_all (song.project.folder() / "cache");
+    CHECK (song.render().samples == both.samples);
+    CHECK (files().size() == 1);
+
+    // Half a file is not used
+    fs::resize_file (files().front(), fs::file_size (files().front()) / 2);
+    CHECK (song.render().samples == both.samples);
+
+    // Another stretch is another file. The old one stays for now: an undo may want it.
+    song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "timeRatio", 1.2 } } } });
+    song.render();
+    CHECK (files().size() == 2);
+    CHECK (song.lastProblems.empty());
+}
+
+TEST_CASE ("how long a stretch takes")
+{
+    Song song;
+    const auto source = noise (60.0, 2);
+    const auto clip = song.clip (song.track ("Noise"), song.asset ("minute", source));
+    song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "timeRatio", 1.05 } } } });
+    std::vector<std::string> problems;
+    const auto before = std::chrono::steady_clock::now();
+    REQUIRE (song.host.showProject (song.project.state(), song.project.folder(), problems).ok);
+    const auto first = std::chrono::duration<double> (std::chrono::steady_clock::now() - before).count();
+    const auto again = std::chrono::steady_clock::now();
+    REQUIRE (song.host.showProject (song.project.state(), song.project.folder(), problems).ok);
+    const auto second = std::chrono::duration<double> (std::chrono::steady_clock::now() - again).count();
+    CHECK (problems.empty());
+    std::cout << "stretch: one minute of stereo took " << first << " s the first time (" << 60.0 / first << " times as fast as playing it), " << second * 1000.0 << " ms from the cache\n";
+    CHECK (second < first);
+}

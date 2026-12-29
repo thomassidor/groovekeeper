@@ -114,6 +114,9 @@ namespace
             { "clip.delete", { { "clipId", C1 } }, { { "clipId", "clp_000000000000" } }, "/clipId", T1, "clip.setGain", gain },
             { "clip.setGain", { { "clipId", C1 }, { "gainDb", -3 } }, { { "clipId", C1 }, { "gainDb", 99 } }, "/gainDb", T1, "clip.setGain", gain },
             { "clip.setFades", { { "clipId", C1 }, { "fadeInSeconds", 0.5 }, { "fadeOutSeconds", 1 } }, { { "clipId", C1 }, { "fadeInSeconds", 100 } }, "/fadeInSeconds", T1, "clip.setGain", gain },
+            { "clip.setStretch", { { "clipId", C1 }, { "stretch", { { "timeRatio", 1.5 } } } },
+              { { "clipId", C1 }, { "stretch", { { "timeRatio", 1.5 }, { "markers", json::array ({ { { "seconds", 0 }, { "beats", 0 } }, { { "seconds", 1 }, { "beats", 2 } } }) } } } }, "/stretch", T1,
+              "clip.setGain", gain },
         };
     }
 }
@@ -569,6 +572,88 @@ TEST_CASE ("clips: add, move, trim, split, fades")
         song.run ("clip.trim", { { "clipId", C1 }, { "end", { { "seconds", 6 } } } });
         CHECK (song.clip (C1)["fadeInSeconds"] == 1.5);
         CHECK (song.clip (C1)["fadeOutSeconds"] == Approx (0.5));
+    }
+
+    SECTION ("a stretch at one rate makes the clip longer or shorter, and its edges still trim and cut in the right place")
+    {
+        // The clip starts at 4 seconds, 1 second into its file, and plays 4 seconds of it
+        auto answer = song.run ("clip.setStretch", { { "clipId", C1 }, { "stretch", { { "timeRatio", 1.5 } } } }).result;
+        CHECK (answer["playedSeconds"] == Approx (6.0));
+        CHECK (answer["clip"]["stretch"] == json ({ { "timeRatio", 1.5 }, { "pitchSemitones", 0.0 } }));
+        CHECK (answer["clip"]["startBeats"] == 8.0);
+        CHECK (answer["clip"]["offsetSeconds"] == 1.0);
+        CHECK (answer["clip"]["lengthSeconds"] == 4.0);   // of the file: that did not change
+
+        // Fades are in seconds as played: 6 of them now
+        song.run ("clip.setFades", { { "clipId", C1 }, { "fadeInSeconds", 2 }, { "fadeOutSeconds", 4 } });
+        CHECK (refusal ([&] { song.run ("clip.setFades", { { "clipId", C1 }, { "fadeInSeconds", 2.5 } }); }).data["range"]["max"] == Approx (2.0));
+
+        // The file lies from 2.5 to 21.25 seconds on the timeline now. Trimming the start to 5.5 is 1 second of the file later
+        auto trimmed = song.run ("clip.trim", { { "clipId", C1 }, { "start", { { "seconds", 5.5 } } } }).result["clip"];
+        CHECK (trimmed["startBeats"] == Approx (11.0));
+        CHECK (trimmed["offsetSeconds"] == Approx (2.0));
+        CHECK (trimmed["lengthSeconds"] == Approx (3.0));
+        CHECK (trimmed["fadeInSeconds"] == Approx (2.0));
+        CHECK (trimmed["fadeOutSeconds"] == Approx (2.5));   // 4.5 seconds are played now
+        const auto early = refusal ([&] { song.run ("clip.trim", { { "clipId", C1 }, { "start", { { "seconds", 2 } } } }); });
+        CHECK (early.data["range"]["earliestStart"]["seconds"] == Approx (2.5));
+        CHECK (early.data["range"]["latestEnd"]["seconds"] == Approx (21.25));
+
+        // A cut at 7 seconds is 1.5 seconds into what is played, which is 1 second of the file
+        const auto parts = song.run ("clip.split", { { "clipId", C1 }, { "at", { { "seconds", 7 } } }, { "newId", C2 } }).result["clips"];
+        CHECK (parts[0]["lengthSeconds"] == Approx (1.0));
+        CHECK (parts[1]["offsetSeconds"] == Approx (3.0));
+        CHECK (parts[1]["lengthSeconds"] == Approx (2.0));
+        CHECK (parts[1]["startBeats"] == Approx (14.0));
+        CHECK (parts[1]["stretch"] == parts[0]["stretch"]);
+
+        // Taking the stretch away: null, or a stretch that changes nothing
+        CHECK (song.run ("clip.setStretch", { { "clipId", C1 }, { "stretch", nullptr } }).result["clip"]["stretch"].is_null());
+        CHECK (song.run ("clip.setStretch", { { "clipId", C2 }, { "stretch", { { "timeRatio", 1 }, { "pitchSemitones", 0 } } } }).result["clip"]["stretch"].is_null());
+        // The fade out of the second half no longer fits its 2 seconds whole... it does: 2.5 became what is left
+        CHECK (song.clip (C2)["fadeOutSeconds"].get<double>() <= 2.0);
+
+        // Only the pitch: the length stays
+        answer = song.run ("clip.setStretch", { { "clipId", C1 }, { "stretch", { { "pitchSemitones", -2 } } } }).result;
+        CHECK (answer["clip"]["stretch"] == json ({ { "timeRatio", 1.0 }, { "pitchSemitones", -2.0 } }));
+        CHECK (answer["playedSeconds"] == Approx (1.0));
+    }
+
+    SECTION ("a stretch through markers ties the file to beats, and follows the tempo")
+    {
+        // 120 beats a minute. The file was played at 100: its beats are 0.6 seconds apart. Marked at its beats 0 and 10.
+        const json markers = json::array ({ { { "seconds", 0 }, { "beats", 0 } }, { { "seconds", 6 }, { "beats", 10 } } });
+        auto answer = song.run ("clip.setStretch", { { "clipId", C1 }, { "stretch", { { "markers", markers } } } }).result;
+        CHECK (answer["clip"]["stretch"] == json ({ { "markers", markers }, { "pitchSemitones", 0.0 } }));
+        // 4 seconds of the file are 6.67 of its beats, which take 3.33 seconds at 120
+        CHECK (answer["playedSeconds"] == Approx (4.0 * 100.0 / 120.0));
+
+        // A cut on a beat of the timeline falls on a beat of the file: 2 beats in, 1.2 seconds of the file
+        const auto parts = song.run ("clip.split", { { "clipId", C1 }, { "at", { { "beats", 10 } } }, { "newId", C2 } }).result["clips"];
+        CHECK (parts[0]["lengthSeconds"] == Approx (1.2));
+        CHECK (parts[1]["offsetSeconds"] == Approx (2.2));
+        CHECK (parts[1]["lengthSeconds"] == Approx (2.8));
+        CHECK (parts[1]["stretch"]["markers"] == markers);   // the markers belong to the audio, not to the clip's place
+
+        // Trimming the start back by a beat is 0.6 seconds of the file earlier
+        const auto trimmed = song.run ("clip.trim", { { "clipId", C2 }, { "start", { { "beats", 9 } } } }).result["clip"];
+        CHECK (trimmed["offsetSeconds"] == Approx (1.6));
+        CHECK (trimmed["lengthSeconds"] == Approx (3.4));
+
+        // At another tempo the clip is as many beats long as before, and so another number of seconds
+        song.run ("project.setTempo", { { "bpm", 100 } });
+        const auto same = song.run ("clip.setStretch", { { "clipId", C2 }, { "stretch", { { "markers", markers } } } }).result;
+        CHECK (same["playedSeconds"] == Approx (3.4));   // at the file's own tempo it plays as recorded
+
+        // Markers have to go forward in both, and stay inside the file
+        const auto bad = [&] (json list) { return refusal ([&] { song.run ("clip.setStretch", { { "clipId", C1 }, { "stretch", { { "markers", list } } } }); }); };
+        CHECK (bad (json::array ({ { { "seconds", 0 }, { "beats", 0 } }, { { "seconds", 2 }, { "beats", 4 } }, { { "seconds", 1 }, { "beats", 8 } } })).data["at"] == "/stretch/markers/2/seconds");
+        CHECK (bad (json::array ({ { { "seconds", 0 }, { "beats", 4 } }, { { "seconds", 2 }, { "beats", 4 } } })).data["at"] == "/stretch/markers/1/beats");
+        CHECK (bad (json::array ({ { { "seconds", 0 }, { "beats", 0 } }, { { "seconds", 13 }, { "beats", 4 } } })).data["at"] == "/stretch/markers/1/seconds");
+        // And not ask for more than the stretcher is given: here 20 times as long
+        const auto far = bad (json::array ({ { { "seconds", 0 }, { "beats", 0 } }, { { "seconds", 1 }, { "beats", 40 } } }));
+        CHECK (far.data["at"] == "/stretch/markers");
+        CHECK (far.data["range"]["max"] == 4);
     }
 
     SECTION ("a split gives two clips that play exactly what the one did")
