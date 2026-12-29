@@ -2290,6 +2290,12 @@ TEST_CASE ("a loop is played round and round, and kept when the song is changed"
     {
         REQUIRE (song.host.setLoop (3.0, 3.3).ok);
         REQUIRE (song.host.seek (3.0).ok);
+
+        // Where it is, is for the audio thread to say: it has the new place with one of its next blocks. On a slow
+        // machine that was seen to take longer than the first look at it.
+        for (int i = 0; i < 100 && song.host.transport().seconds < 2.9; ++i)
+            song.host.pump (10);
+
         staysInside (3.0, 3.3, 900);
 
         song.host.clearLoop();
