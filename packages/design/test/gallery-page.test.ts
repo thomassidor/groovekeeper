@@ -34,15 +34,17 @@ const update = process.env.GK_UPDATE_SHOTS === '1';
 
 // The electron package's main export is the path of the program it downloaded
 const electronProgram = (): string => createRequire(import.meta.url)('electron') as unknown as string;
+// A window needs a screen to open on: Linux without one (a build machine, outside xvfb-run) has none
+const hasScreen = process.platform !== 'linux' || !!process.env.DISPLAY || !!process.env.WAYLAND_DISPLAY;
 const hasElectron = ((): boolean => {
   try {
-    return existsSync(electronProgram());
+    return hasScreen && existsSync(electronProgram());
   } catch {
     return false;
   }
 })();
 // Where the engine must be there, the browser must be too: a skipped test is then a failure
-if (!hasElectron && process.env.GK_ENGINE_REQUIRED === '1') throw new Error('Electron is not installed, and the tests of the gallery page need it.');
+if (!hasElectron && process.env.GK_ENGINE_REQUIRED === '1') throw new Error('Electron is not installed or has no screen, and the tests of the gallery page need it.');
 
 const idOf = (name: string): string => `c-${name.toLowerCase().replace(/[^a-z]+/g, '-')}`;
 const escape = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -85,7 +87,11 @@ describe.skipIf(!hasElectron)('the gallery page, in the browser the app has', ()
     page.on('console', (message) => {
       if (message.type() === 'error') pageErrors.push(message.text());
     });
+    // The page is as wide as the design's small window whatever screen there is: a build machine's is smaller,
+    // and a window can't be larger than its screen
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.locator('#live').waitFor();
+    expect(await page.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual([1280, 800]);
 
     later = (await page.evaluate(() => [...document.querySelectorAll('.doc-comp:not(.doc-live)')].map((group) => [...group.querySelectorAll('.doc-cell')].flatMap((cell, i) => (cell.hasAttribute('data-later') ? [i] : []))))).map((cells) => new Set(cells));
     react.push(...(await shots()));
