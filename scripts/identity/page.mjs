@@ -175,9 +175,27 @@ function layoutSection() {
 
 // ---------------------------------------------------------------- 6. components
 
+// The gallery as it was last drawn: each component with its cells, in the order of the page. The React components
+// of packages/design are held against these, cell by cell (packages/design/test).
+let drawnGroups = [];
+export function componentGallery() {
+  componentSection();
+  return drawnGroups;
+}
+
 function componentSection() {
-  const g = (name, why, body, cls = '') => `<div class="doc-comp ${cls}" id="c-${name.toLowerCase().replace(/[^a-z]+/g, '-')}"><div class="doc-comp-head"><b>${name}</b><span class="mut">${why}</span></div><div class="doc-comp-body gk">${body}</div></div>`;
-  const cell = (body, label, style = '') => `<div class="doc-cell"${style ? ` style="${style}"` : ''}>${body}<span class="lab">${label}</span></div>`;
+  drawnGroups = [];
+  let cells = [];
+  // A group's cells are drawn before the group is: they are its arguments
+  const g = (name, why, body, cls = '') => {
+    drawnGroups.push({ name, why, top: cls === 'is-top', cells });
+    cells = [];
+    return `<div class="doc-comp ${cls}" id="c-${name.toLowerCase().replace(/[^a-z]+/g, '-')}"><div class="doc-comp-head"><b>${name}</b><span class="mut">${why}</span></div><div class="doc-comp-body gk">${body}</div></div>`;
+  };
+  const cell = (body, label, style = '') => {
+    cells.push({ html: body, label, style });
+    return `<div class="doc-cell"${style ? ` style="${style}"` : ''}>${body}<span class="lab">${label}</span></div>`;
+  };
   const tr = (extra) => k.trackHeader({ name: 'Guitars', kind: 'bus', colour: '08', ...extra });
   const tra = (extra, opt) => k.trackHeader({ name: 'Lead vocal', kind: 'audio', colour: '11', ...extra }, opt);
   const t5 = tracks[5];

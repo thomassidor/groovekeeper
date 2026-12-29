@@ -85,3 +85,12 @@ jobs:
         run: npm test
         env:
           GK_ENGINE_REQUIRED: 1
+      # The components as this system draws them: where no screenshots are kept for it yet, or where they no
+      # longer match the kept ones, the new ones are here to be looked at.
+      - name: Keep the screenshots of the components
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: component-screenshots-${{ matrix.os }}
+          path: packages/design/dist/shots
+          if-no-files-found: ignore

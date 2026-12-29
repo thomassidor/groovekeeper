@@ -6,7 +6,8 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { colours, list } from '../packages/design/build.mjs';
-import { FONT_DIR, OUT, build } from './identity/build.mjs';
+import { COMPONENTS_CSS, FONT_DIR, ICONS_TS, OUT, build, componentsCss, iconsModule } from './identity/build.mjs';
+import { componentGallery } from './identity/page.mjs';
 import { usedIcons } from './identity/kit.mjs';
 import { iconsInUse } from './identity/page.mjs';
 
@@ -17,6 +18,10 @@ const lf = (s) => s.replace(/\r\n/g, '\n');
 const want = build();
 if (!existsSync(OUT) || lf(readFileSync(OUT, 'utf8')) !== want) problems.push('docs/identity.html is stale: run npm run build:identity');
 const html = want;
+
+// What the app takes over from the drawings is as the drawings are now
+for (const [file, text] of [[COMPONENTS_CSS, componentsCss()], [ICONS_TS, iconsModule()]])
+  if (!existsSync(file) || lf(readFileSync(file, 'utf8')) !== text) problems.push(`${file.slice(root.length + 1).replace(/\\/g, '/')} is stale: run npm run build:identity`);
 
 // Without the embedded fonts and pictures, which are long runs of base64.
 const lean = html.replace(/base64,[A-Za-z0-9+/=]+/g, 'base64,');
@@ -94,6 +99,32 @@ const bundled = readdirSync(iconDir);
 if (!bundled.includes('LICENSE')) problems.push('packages/design/icons/lucide has no LICENSE');
 if (!/lucide-static/.test(readFileSync(join(root, 'THIRD_PARTY.md'), 'utf8'))) problems.push('THIRD_PARTY.md does not list the icon set');
 for (const name of usedIcons) if (!bundled.includes(`${name}.svg`)) problems.push(`icon ${name} is used but not bundled`);
+
+// 9. The React components and their page: no colour and no size but the tokens. The components get every one
+// from the generated style sheet; a size written in them is a mistake. The page around them lays its cells out
+// with the widths the drawn gallery has, and with nothing else.
+const design = join(root, 'packages/design');
+const COLOUR = /#[0-9a-fA-F]{3,8}\b|\b(?:rgb|hsl|oklch|lab)a?\(/g;
+const LENGTH = /\b\d*\.?\d+(?:px|rem|em|pt|vh|vw)\b/g;
+const code = (file) => readFileSync(join(design, file), 'utf8').replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
+for (const file of ['src/components.tsx', 'src/gallery.tsx', 'gallery/live.tsx', 'gallery/main.tsx', 'gallery/gallery.css']) {
+  for (const hit of code(file).match(COLOUR) ?? []) problems.push(`packages/design/${file} has the colour ${hit}, which is not from a token`);
+}
+for (const file of ['src/components.tsx', 'gallery/gallery.css', 'gallery/main.tsx']) {
+  for (const hit of code(file).match(LENGTH) ?? []) problems.push(`packages/design/${file} has the size ${hit}, which is not from a token`);
+}
+// In the gallery, a cell's width, or a table's column, is the one its drawing has (the tests hold the two against
+// each other); under "Try them", the same few widths again
+const drawnWidths = new Set(componentGallery().flatMap((group) => group.cells.flatMap((cell) => [cell.style, ...(cell.html.match(/style="[^"]*"/g) ?? [])].flatMap((style) => style.match(LENGTH) ?? []))));
+for (const file of ['src/gallery.tsx', 'gallery/live.tsx']) {
+  for (const hit of code(file).match(LENGTH) ?? []) if (!drawnWidths.has(hit)) problems.push(`packages/design/${file} has the size ${hit}, which no cell of the drawn gallery has`);
+}
+// The window's colour before its page is there is the ground colour
+const ground = list.find((t) => t.path === 'color.ground.base').value;
+for (const file of ['packages/design/gallery/electron-main.cjs', 'apps/desktop/src/main.ts']) {
+  const colours = readFileSync(join(root, file), 'utf8').match(COLOUR) ?? [];
+  if (colours.length !== 1 || colours[0].toLowerCase() !== ground.toLowerCase()) problems.push(`${file} should name one colour, the ground colour ${ground}, and names ${colours.join(', ') || 'none'}`);
+}
 
 for (const p of [...new Set(problems)].slice(0, 40)) console.log(`FAIL ${p}`);
 console.log(`${problems.length ? 'FAIL' : 'ok'} identity page: up to date, loads nothing, ${allowed.size} token colours and ${list.filter((t) => t.path.startsWith('font.size')).length} font sizes only, ${SCREENS.length} screens at 2 sizes, ${used.size} components and states all in the gallery, ${iconsInUse} of ${bundled.length - 1} icons in use.`);
