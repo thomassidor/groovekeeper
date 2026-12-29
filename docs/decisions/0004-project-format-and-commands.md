@@ -379,3 +379,20 @@ A file that is 30 ms off is reported as 30 ms off at every start.
 **What this does not show** is that Live reads its numbers as assumed here. For that the owner has to run the two commands on a Set of their own with only audio tracks and no devices, and Live's export of it from the start of the song. **That is the open by-hand check of M3.**
 
 **Long warped clips take a while.** Two of the owner's Sets hold clips of 14 minutes at 96 kHz, each warped with about 900 markers. In one Set those markers sit within a few thousandths of a percent of the song's tempo, in the other 1.3% off it: both are real stretches. All of a project's clips are stretched together (section 20), which for eight such clips should come to about a minute on the development PC, and the engine does not answer meanwhile. The render in the import command waits for it.
+
+## 24. Where M3 has run
+
+| System | How | Result on 2026-12-29 |
+|---|---|---|
+| Windows 11 | By hand and by the tests, on the development PC | Passes |
+| Windows Server 2022 | CI | Passes |
+| Ubuntu 24.04 | CI | Passes |
+| macOS 15 on Apple Silicon, the pinned image | CI | **Not run.** Its job was cancelled before it started, all night, for lack of machines (decision record 3) |
+| macOS 15 on Intel | CI, once, from a branch made for it and not merged | Passes: the engine's tests and all 210 tests with the real engine |
+
+What the first runs away from the development PC found:
+
+- **Linux:** a render never let go of the message loop (section 18).
+- **Windows Server 2022:** a file that the engine has mapped into memory can't be deleted there, where Windows 11 lets it go. Only a test relied on it. For the product it means that an audio file of an open project can't vanish under the engine on every Windows, which is no loss.
+- **macOS:** Rubber Band, built with its own FFT so that all three systems run the same code, reached for a function that only GNU's library has (`sincosf`); its switch for systems without it is now set on Apple. And one test did not compile.
+- Nobody has heard or seen any of it on a Mac or on Linux.
