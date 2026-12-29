@@ -1,9 +1,9 @@
 // Sound from a project, with the real engine program over its WebSocket: files brought in, playback that follows the
 // project, and a render that runs as a job. The engine's own tests hold the rendered samples against what they should
 // be; here it is the commands, the events and the files.
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { EngineClient, EngineError, startEngine, type EngineEvent, type Job, type Meta, type Meter, type RunningEngine } from '../src/index.ts';
 import { engineProgram } from './find-engine.ts';
@@ -265,9 +265,14 @@ describe.skipIf(!engineProgram)('sound from a project, over the WebSocket', () =
     await client.command('clip.add', { meta: user, trackId: second, assetId: kept.id, at: { beats: 0 } });
 
     const lost = (await client.command('asset.list', { meta: user })).assets.find((asset) => asset.id === assetId)!;
-    // On Windows a file can't go while it is mapped into memory, and the render that just ended lets go of it a
-    // moment later. Tried again until it can.
-    rmSync(join(folder, lost.file), { force: true, maxRetries: 40, retryDelay: 50 });
+    // The file goes missing. A file the engine has in use can't be deleted on every Windows: it is mapped into
+    // memory, and Windows Server 2022 refuses where Windows 11 lets it go. So the project is copied without the
+    // file and the copy is opened, as a project that comes back from a backup with one file short.
+    const copy = join(scratch, 'Song with a file short');
+    const left = [resolve(folder, lost.file), resolve(folder, 'cache'), resolve(folder, 'exports')];
+    cpSync(folder, copy, { recursive: true, filter: (source) => !left.includes(resolve(source)) });
+    await client.command('project.open', { meta: user, folder: copy });
+    folder = copy;
 
     // The engine builds what is heard anew after a change: 601 clips play the lost file, and it is named once
     await client.command('track.setPan', { meta: user, trackId, pan: 0.1 });
