@@ -1,12 +1,40 @@
 // The parts of the main window against their drawings: the scenes of docs/identity.html, each at both sizes.
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, test } from 'vitest';
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { eqDemo, spectrumDemo } from '../../../scripts/identity/curves.mjs';
-import { detail, scenes, topBar, trackArea, type Layout, type Scene } from '../../../scripts/identity/main.mjs';
+import { agent, detail, scenes, topBar, trackArea, type Layout, type Scene } from '../../../scripts/identity/main.mjs';
 import { SONG, levelAt, tracks } from '../../../scripts/identity/song.mjs';
 import { layout } from '../../../scripts/identity/timeline.mjs';
-import { Button, Card, Detail, DetailState, DetailTitle, EqGraph, KeyValue, Meter, Num, SpectrumGraph, StateBlock, TopBar, TrackArea, TrackHeader, Mark, type TopBarProps } from '../src/index.ts';
+import {
+  Activity,
+  Agent,
+  Banner,
+  Button,
+  Card,
+  Detail,
+  DetailSpace,
+  DetailState,
+  DetailTitle,
+  EqGraph,
+  Input,
+  KeyValue,
+  Link,
+  Mark,
+  Message,
+  Meter,
+  Num,
+  Say,
+  Segments,
+  SpectrumGraph,
+  StateBlock,
+  Tag,
+  Tooltip,
+  TopBar,
+  TrackArea,
+  TrackHeader,
+  type TopBarProps,
+} from '../src/index.ts';
 import { lines } from './markup.ts';
 
 const minus = '\u2212';
@@ -123,8 +151,8 @@ describe('what the top bar adds to its drawing', () => {
   });
 });
 
-// The detail panel of each drawn scene with a track picked, put together from the components as the app does it.
-// (The scene "ab" has the comparison there, which comes with the activity list.)
+// The detail panel of each drawn scene, put together from the components as the app does it: a track that is
+// picked, and in the scene "ab" the comparison of two versions.
 describe('the detail panel is its drawing', () => {
   const G = (L: Layout) => (L.size === 'wide' ? { eqW: 330, spW: 310, h: 150 } : { eqW: 266, spW: 234, h: 104 });
   const cut = { now: 'EQ curve: a 3 dB cut at 3.1 kHz is being made; the dashed line is the curve before.', done: 'EQ curve: a 3 dB cut at 3.1 kHz; the dashed line is the curve before.' };
@@ -160,7 +188,7 @@ describe('the detail panel is its drawing', () => {
   );
   const guitars = 'bus \u00b7 Guitar L, Guitar R';
 
-  const made: Record<Exclude<keyof typeof scenes, 'ab'>, (L: Layout) => ReactNode> = {
+  const made: Record<keyof typeof scenes, (L: Layout) => ReactNode> = {
     idle: (L) => (
       <Detail head={<DetailTitle name="Lead vocal" kind={'audio \u00b7 4 takes, take 2 chosen'} />}>
         <Card title="Clip gain" fixed>
@@ -219,6 +247,45 @@ describe('the detail panel is its drawing', () => {
         <Card title="Before and after" note="spectrum" wide>
           <SpectrumGraph width={G(L).spW} height={G(L).h} levels={spectrumDemo().after} before={spectrumDemo().before} band={vocalBand} label={banded} />
           {overlap('0.41')}
+        </Card>
+      </Detail>
+    ),
+    ab: (L) => (
+      <Detail
+        label="Compare"
+        head={
+          <>
+            <span className="dt-title">Compare</span>
+            <Segments items={['A', 'B']} on="B" />
+            <Tag icon="gauge">{'Matched loudness \u00b7 B played 3.7 dB quieter'}</Tag>
+            <DetailSpace />
+            <Button small icon="x">
+              Close
+            </Button>
+          </>
+        }
+      >
+        <Card title="A" note="checkpoint" fixed>
+          <Input kind="select" value={'Before mix \u00b7 14:02'} />
+          <KeyValue name="Integrated" value={`${minus}19.8 LUFS`} />
+          <KeyValue name="Range" value="9.1 LU" />
+          <KeyValue name="True peak" value={`${minus}7.1 dBTP`} />
+        </Card>
+        <Card title="B" note={'checkpoint \u00b7 playing'} fixed>
+          <Input kind="select" value={'Mix \u00b7 now'} />
+          <KeyValue name="Integrated" value={`${minus}16.1 LUFS`} />
+          <KeyValue name="Range" value="6.4 LU" />
+          <KeyValue name="True peak" value={`${minus}3.2 dBTP`} />
+        </Card>
+        <Card title="What changed">
+          <KeyValue name="Tracks changed" value="6 of 14" />
+          <KeyValue name="Edits kept" value="19" />
+          <KeyValue name="Vocal overlap" value="0.41" was="0.62" />
+          <KeyValue name="Low end range" value="4.1 LU" was="7.2" />
+          <p>Press A or B, or the A and B keys, while it plays. There is no gap.</p>
+        </Card>
+        <Card title="Spectrum" note={'A dashed \u00b7 B solid \u00b7 master'} wide>
+          <SpectrumGraph width={G(L).spW} height={G(L).h} levels={spectrumDemo(12).after} before={spectrumDemo(12).before} label="Spectrum before (dashed) and after." />
         </Card>
       </Detail>
     ),
@@ -292,4 +359,217 @@ describe('the detail panel is its drawing', () => {
     expect(Math.min(...ys)).toBeGreaterThanOrEqual(0);
     expect(Math.max(...ys)).toBeLessThanOrEqual(104);
   });
+});
+
+// The agent panel of each drawn scene: the brief, a banner when the work stopped, the stream, and the foot.
+describe('the agent panel is its drawing', () => {
+  const links = [{ label: 'Show' }, { label: 'Undo' }];
+  const acts = {
+    gain: <Activity state="kept" what={'All tracks \u00b7 gain'} reason={`Clip gain set so peaks sit near ${minus}12 dB, leaving room for the mix.`} measured={`Highest peak ${minus}2.1 to ${minus}11.6 dB`} time="13:41" links={links} />,
+    align: <Activity state="kept" what={'Bass \u00b7 timing'} reason="Moved 4 ms earlier, so it lines up with the kick." measured="Correlation with kick 0.71 to 0.88" time="13:43" links={links} />,
+    fades: <Activity state="kept" what={'Lead vocal \u00b7 fades'} reason="14 short fades at clip edges, so the cuts do not click." measured="Clicks found 6 to 0" time="13:44" links={links} />,
+    bass: <Activity state="kept" what={'Bass \u00b7 compressor'} reason="Ratio 3 : 1 with a slow attack, so the low end is even between verse and chorus." measured="Loudness range 7.2 to 4.1 LU" time="14:18" links={links} />,
+    vox: <Activity state="kept" what={'Lead vocal \u00b7 level'} reason="Rides of up to 1.5 dB, so quiet words in the verses stay in front." measured="Loudness range 9.1 to 6.4 LU" time="14:21" links={links} />,
+    oh: <Activity state="reverted" what={'Overheads \u00b7 EQ'} reason="A 2 dB shelf above 10 kHz for air. It covered more of the vocal, so it was put back." measured="Overlap 0.48 to 0.55" time="14:24" />,
+    gtrsDone: <Activity state="kept" what={'Guitars \u00b7 EQ'} reason="Cut 3 dB at 3.1 kHz, so the vocal is clear in the chorus." measured={'Overlap 2\u20134 kHz 0.62 to 0.41'} time="14:31" links={links} />,
+    drums: <Activity state="kept" what={'Drums \u00b7 bus compressor'} reason="Ratio 2 : 1, about 2 dB of reduction, so kick and snare sit together." measured="Crest factor 14.2 to 11.9 dB" time="14:36" links={links} />,
+    verb: <Activity state="kept" what={'Lead vocal \u00b7 reverb send'} reason={`Send raised to ${minus}14 dB in the choruses only, for lift without washing out the verses.`} measured="Vocal level against the band unchanged" time="14:44" links={links} />,
+  };
+  type Act = keyof typeof acts;
+  const brief = (
+    <>
+      <p>Warm indie rock, about 3:30, vocals up front.</p>
+      <p className="mut small">{`Staged \u00b7 arrangement kept \u00b7 master at ${minus}14 LUFS`}</p>
+    </>
+  );
+  const write = (placeholder = 'Say what to change, or click something in the timeline'): ReactNode => <Input kind="area" placeholder={placeholder} />;
+  // The wide window has room for older actions above the ones the compact one shows
+  const stream = (L: Layout, older: Act[], newer: Act[], rest?: ReactNode): ReactNode => (
+    <>
+      {(L.size === 'wide' ? [...older, ...newer] : newer).map((name) => (
+        <Fragment key={name}>{acts[name]}</Fragment>
+      ))}
+      {rest}
+    </>
+  );
+  const waitingStream = (L: Layout): ReactNode =>
+    stream(
+      L,
+      ['bass', 'vox', 'oh'],
+      ['gtrsDone', 'verb'],
+      <>
+        <Activity state="waiting" what={'Mix \u00b7 23 edits'} reason="19 kept, 4 reverted. Measured against the start of the stage, at matched loudness:" measured={`Loudness ${minus}19.8 to ${minus}16.1 LUFS \u00b7 vocal overlap in choruses 0.62 to 0.41`} time="14:52" />
+        <Say label="Needs your ear">
+          <p>Two things a measurement cannot settle:</p>
+          <ul>
+            <li>
+              <span>The snare reverb in the bridge</span>
+              <Link>Play</Link>
+            </li>
+            <li>
+              <span>Whether the vocal is far enough forward in verse 2</span>
+              <Link>Play</Link>
+            </li>
+          </ul>
+        </Say>
+      </>,
+    );
+  const approve = (
+    <Button kind="primary" icon="check">
+      Approve mix
+    </Button>
+  );
+
+  const made: Record<keyof typeof scenes, (L: Layout) => ReactNode> = {
+    idle: (L) => (
+      <Agent
+        brief={brief}
+        status={'Ready \u00b7 Prepare took 9 turns \u00b7 14,300 tokens'}
+        input={write()}
+        buttons={
+          <>
+            <Button>Change brief</Button>
+            <Button kind="primary">Start mix</Button>
+          </>
+        }
+      >
+        {stream(
+          L,
+          ['gain'],
+          ['align', 'fades'],
+          <Say>
+            <p>
+              Prepare is approved. Arrange was skipped, because you chose to keep the arrangement. <b>Mix is next.</b>
+            </p>
+          </Say>,
+        )}
+      </Agent>
+    ),
+    working: (L) => (
+      <Agent
+        brief={brief}
+        status={'Mix \u00b7 turn 23 of 80 \u00b7 41,200 tokens'}
+        input={write()}
+        buttons={
+          <>
+            <Button kind="primary" icon="square">
+              Stop
+            </Button>
+            <Button disabled>Approve mix</Button>
+          </>
+        }
+      >
+        {stream(
+          L,
+          ['gain', 'align', 'bass'],
+          ['vox', 'oh'],
+          <>
+            <Message context={['Chorus 1 \u00b7 bars 25\u201332']}>The guitars bury the vocal here.</Message>
+            <Activity state="now" what={'Guitars \u00b7 EQ'} reason="Cutting 3 dB at 3.1 kHz, so the vocal is clear in the chorus." measured={'Overlap 2\u20134 kHz: 0.62 before \u00b7 measuring bars 25\u201332\u2026'} time="0:08" />
+          </>,
+        )}
+      </Agent>
+    ),
+    waiting: (L) => (
+      <Agent
+        brief={brief}
+        status={'Mix \u00b7 finished in 61 turns \u00b7 118,900 tokens'}
+        input={write('Say what to change, or approve the mix')}
+        buttons={
+          <>
+            <Button icon="headphones">Compare A/B</Button>
+            {approve}
+          </>
+        }
+      >
+        {waitingStream(L)}
+      </Agent>
+    ),
+    ab: (L) => (
+      <Agent
+        brief={brief}
+        status={'Mix \u00b7 finished in 61 turns \u00b7 118,900 tokens'}
+        input={write('Say what to change, or approve the mix')}
+        buttons={
+          <>
+            <Button icon="headphones" on>
+              Compare A/B
+            </Button>
+            {approve}
+          </>
+        }
+      >
+        {waitingStream(L)}
+      </Agent>
+    ),
+    crash: (L) => (
+      <Agent
+        brief={brief}
+        banner={
+          <Banner
+            kind="danger"
+            title="A plugin stopped working"
+            buttons={
+              <>
+                <Button icon="refresh-cw">Try it again</Button>
+                <Button>Keep it bypassed</Button>
+              </>
+            }
+          >
+            Tape Deck 2 on Guitars. The engine restarted and your project is as it was. The plugin is bypassed, so the guitars sound different until it is back.
+          </Banner>
+        }
+        status={'Mix \u00b7 paused at edit 6 of 40 \u00b7 41,200 tokens'}
+        input={write()}
+        buttons={
+          <>
+            <Button>Stop here</Button>
+            <Button kind="primary" icon="play">
+              Resume mix
+            </Button>
+          </>
+        }
+      >
+        {stream(
+          L,
+          ['gain', 'align'],
+          ['bass', 'vox'],
+          <Activity state="failed" what={'Guitars \u00b7 EQ'} reason="The cut at 3.1 kHz was not finished when the plugin stopped. It has been put back, so nothing is half done." measured={'Edit 6 of 40 \u00b7 not counted'} time="14:31" />,
+        )}
+      </Agent>
+    ),
+    limit: (L) => (
+      <Agent
+        brief={brief}
+        banner={
+          <Banner
+            title="Your Claude plan has reached its limit"
+            buttons={<Button icon="refresh-cw">Try again now</Button>}
+          >
+            The mix is paused after edit 17 of 40. Everything up to the last finished edit is kept. The plan says the limit resets at 16:00.
+          </Banner>
+        }
+        status={'Mix \u00b7 paused \u00b7 turn 52 of 80 \u00b7 96,400 tokens'}
+        input={write()}
+        buttons={
+          <>
+            <Button disabled>Approve mix</Button>
+            <Button kind="primary" icon="play">
+              Resume mix
+            </Button>
+          </>
+        }
+        tip={<Tooltip>The mix has to finish before it can be approved</Tooltip>}
+      >
+        {stream(L, ['bass', 'vox'], ['gtrsDone', 'drums'], <Activity state="paused" what={'Mix \u00b7 edit 18'} reason="Not started. When you resume, the AI gets the project as it is now and the list of what was done." time="14:58" />)}
+      </Agent>
+    ),
+  };
+
+  for (const size of ['compact', 'wide'] as const) {
+    test.each(Object.keys(made) as Array<keyof typeof made>)(`${size}: %s`, (name) => {
+      const L = layout(size);
+      expect(lines(renderToStaticMarkup(made[name](L)))).toEqual(lines(agent(L, scenes[name](L))));
+    });
+  }
 });

@@ -162,3 +162,51 @@ export function DetailState({ state, children }: { state: 'now' | 'changed' | 'f
     </span>
   );
 }
+
+/** What keeps the two ends of the detail's first line apart: what comes after it stands at the right. */
+export function DetailSpace() {
+  return <span className="dt-sp" />;
+}
+
+// ---------------------------------------------------------------- the agent panel
+
+export interface AgentProps {
+  /** The brief in the user's words, and under it what was chosen for the run. */
+  brief: ReactNode;
+  /** Something that stopped the work: a Banner. */
+  banner?: ReactNode;
+  /** What the AI did and says, oldest first: Activity, Message and Say. */
+  children?: ReactNode;
+  /** One line: the stage, the turns, the tokens. */
+  status: ReactNode;
+  /** Where the user writes to the AI. */
+  input?: ReactNode;
+  buttons?: ReactNode;
+  /** A Tooltip over the buttons, when one of them needs a word. */
+  tip?: ReactNode;
+  streamRef?: Ref<HTMLDivElement>;
+}
+
+/** The panel on the right: the brief on top, the stream of what was done, and at the bottom the buttons. */
+export function Agent({ brief, banner, children, status, input, buttons, tip, streamRef }: AgentProps) {
+  return (
+    <aside className="w-agent" aria-label="Agent">
+      <section className="ag-brief">
+        <Lab>Brief</Lab>
+        {brief}
+      </section>
+      {banner}
+      <div className="ag-stream" ref={streamRef}>
+        {children}
+      </div>
+      <div className="ag-foot">
+        <p className="ag-status num">{status}</p>
+        {input}
+        <div className="ag-btns">
+          {buttons}
+          {tip && <div className="ag-tip">{tip}</div>}
+        </div>
+      </div>
+    </aside>
+  );
+}

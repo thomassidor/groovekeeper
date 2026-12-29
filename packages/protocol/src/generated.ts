@@ -420,8 +420,23 @@ export interface LogEntry {
   reason?: string;
   /** When, as UTC. */
   at: string;
-  /** True while an undo has taken this step back and no redo has brought it forward again. */
+  /** True for a step that was taken back and is not in effect: by an undo that no redo has answered. Always false for an undo, a redo and a checkpoint, which are no steps to take back. */
   undone: boolean;
+  /** True while a redo can bring this step forward again. A step that was taken back, and after which something else was done, is undone for good. */
+  redoable: boolean;
+  /** The ids of what the command named or made: tracks, clips, effects, sections, checkpoints. In the order they come in the command, with what it made last. */
+  ids: Array<string>;
+  /** Only for batch.apply: the commands inside it, in order. */
+  commands?: Array<string>;
+  /** Only for history.undo and history.redo: the log entry that was taken back or brought forward. */
+  step?: number;
+  /** Only with detail: what was asked for, without its meta. Left out if it is very long, such as the whole state of a plugin. */
+  params?: Record<string, unknown>;
+  /** Only with detail: the plain values (numbers, words, yes and no) that the step put something else in place of, each with its place in the project as it was then (a JSON pointer). A place without a value was not there before the step. Lists and whole things are left out. At most 200. */
+  was?: Array<{
+    path: string;
+    value?: null | number | string | boolean;
+  }>;
 }
 
 /** What every command that changes the project answers with. */
@@ -685,7 +700,7 @@ export interface Commands {
     };
     result: Changed;
   };
-  /** The newest steps of the command log, newest first. */
+  /** The newest steps of the command log, newest first. With detail each also says what was asked for and what the values were before. */
   "history.list": {
     params: {
       meta: Meta;
@@ -693,6 +708,8 @@ export interface Commands {
       limit?: number;
       /** Only entries before this one. */
       before?: number;
+      /** true: each entry also has params and was. Left out: neither, which keeps the list short. */
+      detail?: boolean;
     };
     result: {
       entries: Array<LogEntry>;

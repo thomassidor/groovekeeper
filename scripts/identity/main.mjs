@@ -77,7 +77,7 @@ export function trackArea(L, s) {
   </section>`;
 }
 
-function agent(L, s) {
+export function agent(L, s) {
   const a = s.agent;
   return `<aside class="w-agent" aria-label="Agent">
     <section class="ag-brief">${lab('Brief')}<p>Warm indie rock, about 3:30, vocals up front.</p><p class="mut small">Staged \u00b7 arrangement kept \u00b7 master at ${M}14 LUFS</p></section>

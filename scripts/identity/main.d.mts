@@ -36,6 +36,8 @@ export function eqGraph(w: number, h: number, options?: { mode?: 'now' | 'done' 
 export function spectrumGraph(w: number, h: number, options?: { mode?: 'now' | 'done'; band?: string; both?: boolean; seed?: number }): string;
 /** The panel under the timeline: what is picked, as cards. */
 export function detail(layout: Layout, scene: Scene): string;
+/** The panel on the right: the brief, what the AI did and says, and the buttons. */
+export function agent(layout: Layout, scene: Scene): string;
 /** The timeline's panel: the track names on the left, the lanes with the drawn timeline on the right. */
 export function trackArea(layout: Layout, scene: Scene): string;
 export const scenes: Record<'idle' | 'working' | 'waiting' | 'ab' | 'crash' | 'limit', (layout: Layout) => Scene>;

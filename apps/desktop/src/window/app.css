@@ -113,20 +113,37 @@ ol {
   gap: var(--gk-space-5);
 }
 
-/* Until the activity list is there: what the engine says, at the foot of the panel */
-.w-agent {
-  justify-content: space-between;
-  gap: var(--gk-space-5);
-  padding: var(--gk-space-5);
+/* The stream of what was done: the newest at the bottom, and it scrolls when there is more than fits */
+.w-agent .ag-stream {
+  justify-content: flex-start;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--gk-color-line-outline) transparent;
 }
 
-.quiet {
-  color: var(--gk-color-text-muted);
+.ag-fill {
+  flex: 1;
 }
 
-.engine {
-  display: grid;
-  gap: var(--gk-space-3);
-  color: var(--gk-color-text-muted);
-  font-size: var(--gk-font-size-small);
+.ag-item {
+  display: contents;
+}
+
+/* A choice of version: the drawn field, with the system's own list of choices laid over it */
+.cmp-pick {
+  position: relative;
+  display: flex;
+}
+
+.cmp-pick > .c-in {
+  flex: 1;
+}
+
+.cmp-pick > select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
 }

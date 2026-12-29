@@ -44,7 +44,7 @@ export async function launch(options: { project: string; userData: string; engin
   const app = await electron.launch({
     executablePath: electronProgram(),
     args: [appFolder, `--user-data-dir=${options.userData}`, '--force-device-scale-factor=1', '--disable-lcd-text'],
-    env: { ...(process.env as Record<string, string>), GK_ENGINE: options.engine, GK_ENGINE_DEVICE: 'clock', GK_OPEN_PROJECT: options.project },
+    env: { ...(process.env as Record<string, string>), GK_ENGINE: options.engine, GK_ENGINE_DEVICE: 'clock', GK_OPEN_PROJECT: options.project, GK_TEST_DOOR: '1' },
   });
   const page = await app.firstWindow();
   const pageErrors: string[] = [];
@@ -68,12 +68,29 @@ export async function done<K extends keyof Commands>(page: Page, name: K, params
   return answer.value;
 }
 
+/** Who the AI of a test is: one run, as the engine's log keeps it. */
+export const testRun = 'run_test00000001';
+
+/**
+ * A command sent as the AI would send one, with its reason: through the app's main process, by the door it opens
+ * for tests. It has to go through.
+ */
+export async function asAi<K extends keyof Commands>(app: ElectronApplication, name: K, params: FromPage<K>, reason: string): Promise<Commands[K]['result']> {
+  const answer = (await app.evaluate(
+    (_electron, [n, p]) => (globalThis as unknown as { gkDoor: (name: string, params: unknown) => Promise<unknown> }).gkDoor(n, p),
+    [name, { ...params, meta: { source: 'agent', runId: testRun, reason } }] as const,
+  )) as Answer<Commands[K]['result']>;
+  if (!answer.ok) throw new Error(`${name} was refused: ${answer.refusal.message}`);
+  return answer.value;
+}
+
 /**
  * Holds a part of the window against its kept picture (apps/desktop/screenshots/<system>). GK_UPDATE_SHOTS=1 keeps
  * the new one. Where none is kept for this system, the new one goes to out/shots to be looked at.
  */
-export async function looksAsKept(page: Page, name: string, selector: string): Promise<void> {
+export async function looksAsKept(page: Page, name: string, selector: string, first?: () => Promise<void>): Promise<void> {
   await page.mouse.move(0, 0);
+  await first?.();
   const shot = await page.locator(selector).screenshot({ animations: 'disabled', caret: 'hide' });
   const file = join(keptShots, `${name}.png`);
   const write = (into: string): void => {
@@ -87,4 +104,40 @@ export async function looksAsKept(page: Page, name: string, selector: string): P
   const same = count <= now.width * now.height * 0.002;
   if (!same) write(newShots);
   expect(same, `${name} no longer looks like its kept picture: ${count} of ${now.width * now.height} pixels differ, ${where}. The new one is in ${newShots}.`).toBe(true);
+}
+
+/** A tone that swells and falls, so many bars long, as a 16-bit WAV. Made up: nothing is recorded. */
+export function writeTone(file: string, bpm: number, bars = 4, hz = 196): void {
+  const sampleRate = 48000;
+  const frames = Math.round(((bars * 4 * 60) / bpm) * sampleRate);
+  const data = Buffer.alloc(frames * 4);
+  for (let f = 0; f < frames; f++) {
+    const value = Math.round(Math.sin((2 * Math.PI * hz * f) / sampleRate) * (0.35 + 0.3 * Math.sin((f / frames) * Math.PI)) * Math.min(1, f / 480, (frames - 1 - f) / 480) * 32767);
+    data.writeInt16LE(value, f * 4);
+    data.writeInt16LE(value, f * 4 + 2);
+  }
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + data.length, 4);
+  header.write('WAVEfmt ', 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(2, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 4, 28);
+  header.writeUInt16LE(4, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(data.length, 40);
+  writeFileSync(file, Buffer.concat([header, data]));
+}
+
+/**
+ * Before a picture is taken: every time of day the window shows is written as one that never changes, so that the
+ * picture is the same whenever the test runs. Only the page as it is drawn now is touched.
+ */
+export async function stillTimes(page: Page, selector: string): Promise<void> {
+  await page.locator(selector).evaluateAll((all) => {
+    for (const one of all) one.textContent = (one.textContent ?? '').replace(/\d\d:\d\d/, '14:31');
+  });
 }

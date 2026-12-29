@@ -1,11 +1,12 @@
 // The app's frame: one window, four panels, always in the same places (docs/design.md, section 5): the top bar, the
 // timeline with the track names on its left, the detail panel under it, and the agent panel on the right.
 //
-// The frame, the top bar, the timeline and the detail panel are the drawn ones (packages/design). The agent panel
-// still says what the engine has in plain words: the activity list comes in the step after this one.
+// All four are the drawn ones (packages/design). The agent panel has the list of what was done to the project; the
+// AI that writes there comes later.
 import { useEffect } from 'react';
 import { Toast } from '../../../../packages/design/src/index.ts';
-import type { EngineState } from './bridge.ts';
+import { AgentPanel } from './activity/Agent.tsx';
+import { Compare } from './compare/Compare.tsx';
 import { TrackDetail } from './detail/Detail.tsx';
 import { Timeline } from './timeline/Timeline.tsx';
 import { TopBar } from './TopBar.tsx';
@@ -30,35 +31,11 @@ function Refused() {
   );
 }
 
-const phases: Record<EngineState['phase'], string> = {
-  starting: 'The engine is starting.',
-  ready: 'The engine is running.',
-  restarting: 'The engine stopped. It is being started again. Your project is as it was at the last change.',
-  failed: 'The engine is not running.',
-  stopped: 'The engine is not running.',
-};
-
-function AgentPanel() {
-  const engine = useStore((view) => view.engine);
-  const warnings = useStore((view) => view.transport?.warnings);
-
-  return (
-    <aside className="w-agent" aria-label="The AI">
-      <p className="quiet">No run yet.</p>
-      <div className="engine" role="status">
-        <p data-gk="engine" data-phase={engine?.phase ?? 'starting'} data-pid={engine?.pid ?? ''} data-restarts={engine?.restarts ?? 0}>
-          {phases[engine?.phase ?? 'starting']}
-        </p>
-        {engine?.message && engine.phase !== 'restarting' && <p data-gk="engine-message">{engine.message}</p>}
-        {engine?.deviceProblem && <p data-gk="device-problem">{engine.deviceProblem}</p>}
-        {warnings?.map((warning) => (
-          <p key={warning} data-gk="warning">
-            {warning}
-          </p>
-        ))}
-      </div>
-    </aside>
-  );
+// Under the timeline: the track that is picked, or the two versions that are being compared
+function Under() {
+  const comparing = useStore((view) => view.transport?.comparing ?? null);
+  const project = useStore((view) => view.project);
+  return comparing && project ? <Compare comparing={comparing} project={project} /> : <TrackDetail />;
 }
 
 export function App() {
@@ -70,7 +47,7 @@ export function App() {
       <Timeline>
         <Refused />
       </Timeline>
-      <TrackDetail />
+      <Under />
       <AgentPanel />
     </div>
   );
