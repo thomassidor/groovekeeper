@@ -158,7 +158,13 @@ describe.skipIf(!engineProgram)('the engine over its WebSocket', () => {
     client.onMeter((meter) => meters.push(meter));
 
     expect(await client.call('probe.play', { from: 0.5 })).toEqual({});
+    // Playing begins a moment after it is asked for, and that moment is longer on a slow computer (about half a
+    // second on the macOS test machines). The second that is counted begins when the first levels have come.
+    for (let waited = 0; meters.length < 2 && waited < 10000; waited += 10) await sleep(10);
+    const before = meters.length;
+    expect(before).toBeGreaterThanOrEqual(2);
     await sleep(1000);
+    const inASecond = meters.length - before;
 
     const during = await client.call<{ seconds: number; playing: boolean }>('probe.position');
     expect(during.playing).toBe(true);
@@ -173,9 +179,9 @@ describe.skipIf(!engineProgram)('the engine over its WebSocket', () => {
     expect(await client.call('probe.position')).toEqual(after);
     expect(after.seconds).toBeGreaterThan(1.0);
 
-    // about 20 a second for about a second
-    expect(meters.length).toBeGreaterThan(10);
-    expect(meters.length).toBeLessThan(40);
+    // about 20 a second
+    expect(inASecond).toBeGreaterThan(10);
+    expect(inASecond).toBeLessThan(40);
     const times = meters.map((meter) => meter.seconds);
     expect([...times].sort((a, b) => a - b)).toEqual(times);
 
