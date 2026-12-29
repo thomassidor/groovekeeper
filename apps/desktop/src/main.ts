@@ -22,7 +22,7 @@ const send = (channel: string, value: unknown): void => {
 };
 
 const noEngine: EngineState = {
-  phase: 'failed', pid: null, device: null, deviceProblem: null, restarts: 0, lastOutageMs: null, projectFolder: null,
+  phase: 'failed', pid: null, device: null, deviceProblem: null, restarts: 0, lastOutageMs: null, projectFolder: null, fell: [],
   message: 'The engine program was not found. Build it first.',
 };
 

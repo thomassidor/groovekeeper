@@ -13,6 +13,7 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <atomic>
 #include <limits>
 
 namespace gk
@@ -134,6 +135,44 @@ private:
     double rate = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (EffectPlugin)
+};
+
+//==============================================================================
+/// Says, in a byte it is given, that the plugin behind it is about to be run, or that the one before it is over.
+/// One stands before and one behind each third-party plugin. The byte is in a file that is mapped into memory, so
+/// what it says is still there when the plugin has taken the engine down with it. One store on the audio thread,
+/// nothing else.
+class MarkPlugin : public tracktion::Plugin
+{
+public:
+    static const char* getPluginName() { return "Groovekeeper mark"; }
+    static const char* xmlTypeName;
+
+    explicit MarkPlugin (tracktion::PluginCreationInfo);
+    ~MarkPlugin() override;
+
+    /// Before the plugin is put on a track. `byte` outlives the plugin.
+    void mark (unsigned char* byte, unsigned char value)        { slot = byte; says = value; }
+
+    juce::String getName() const override                       { return getPluginName(); }
+    juce::String getPluginType() override                       { return xmlTypeName; }
+    juce::String getVendor() override                           { return "Groovekeeper"; }
+    juce::String getSelectableDescription() override            { return getPluginName(); }
+
+    void initialise (const tracktion::PluginInitialisationInfo&) override {}
+    void deinitialise() override                                {}
+
+    void applyToBuffer (const tracktion::PluginRenderContext&) override
+    {
+        if (slot != nullptr)
+            std::atomic_ref<unsigned char> (*slot).store (says, std::memory_order_relaxed);
+    }
+
+private:
+    unsigned char* slot = nullptr;
+    unsigned char says = 0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MarkPlugin)
 };
 
 //==============================================================================

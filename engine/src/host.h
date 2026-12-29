@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -201,6 +202,8 @@ public:
     /// With the clock as the output: the biggest step between two samples that followed each other on the left side,
     /// since this was last asked. A click is a big one. For tests.
     double playedStep();
+    /// With the clock as the output: the left side of the last seconds that were played, four at most. For tests.
+    std::vector<float> playedLately (double seconds);
     /// Called when playback reaches the end and stops by itself.
     void onStoppedAtEnd (std::function<void()>);
 
@@ -275,6 +278,18 @@ public:
     Result showPluginWindow (bool show, PluginWindow& into);
 
     // --- third-party plugins in a project (M4) ---
+
+    /// From now on a crash of this program ends it without the system putting a dialog on the screen (Windows).
+    static void dieQuietly();
+
+    /// Keeps, in this file, which third-party plugins the engine is inside at each moment: one store before and one
+    /// after each of their blocks of sound, and around every call into them on the engine's own thread. A plugin
+    /// that crashes takes the engine with it; the file is what is left to say which one it was. Its layout is with
+    /// the code that writes it, and `readPluginMarks` of the protocol package reads it.
+    Result usePluginMarks (const std::filesystem::path& file);
+    /// Third-party plugins of a project, by their ids in it, that are not made when a project is shown from now on:
+    /// their place is left as for a plugin that is not on this computer, and the warnings say why.
+    void leaveOut (std::set<std::string> pluginIds);
 
     /// Keeps what the scans find, and the blocklist, in this file, and reads what is there. Without it they are
     /// forgotten when the Host ends.

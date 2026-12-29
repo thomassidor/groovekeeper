@@ -97,8 +97,14 @@ public:
 
     void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
     {
-        if (dieOnProcess)
-            std::_Exit (71);
+        // The one that falls does so in its hundredth block, as a plugin with a fault does: by writing where
+        // nothing is. The engine that runs it goes with it.
+        if (dieOnProcess && ++blocks >= 100)
+        {
+            volatile int* nowhere = nullptr;
+            *nowhere = 1;
+            std::_Exit (71);   // should the write have been let through
+        }
 
         buffer.applyGain (gain->get() * juce::Decibels::decibelsToGain (drive->get()) * (invert->get() ? -1.0f : 1.0f));
 
@@ -149,6 +155,7 @@ private:
     juce::AudioParameterChoice* mode = nullptr;
     juce::AudioParameterBool* invert = nullptr;
     bool dieOnProcess = false, late = false;
+    int blocks = 0;
     juce::AudioBuffer<float> held { 2, lateness };
     int at = 0;
 };

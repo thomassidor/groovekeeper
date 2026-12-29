@@ -1,10 +1,13 @@
 // Keeps an engine running. The engine is a separate program so that a crash in it, or in a plugin it hosts, can't
 // take the app down. When the engine goes away, for whatever reason, this starts a new one, opens the project that
 // was open and says so. Nothing in here needs Electron: the tests run it under Node.
-import { EngineClient, startEngine, type Commands, type EngineEvent, type Meter, type RunningEngine } from '../../../packages/protocol/src/index.ts';
-import type { EnginePhase, EngineState } from './engine-state.ts';
+import { join } from 'node:path';
+import {
+  EngineClient, pluginMarksFile, readPluginMarks, startEngine, type Commands, type EngineEvent, type Meter, type RunningEngine,
+} from '../../../packages/protocol/src/index.ts';
+import type { EnginePhase, EngineState, FellPlugin } from './engine-state.ts';
 
-export type { EnginePhase, EngineState };
+export type { EnginePhase, EngineState, FellPlugin };
 
 export interface SupervisorOptions {
   program: string;
@@ -33,8 +36,9 @@ export class EngineSupervisor {
   private generation = 0; // goes up with every engine: late news from an old one is ignored
   private stopping = false;
   private outages: number[] = [];
+  private fellIds: string[] = []; // the plugins the engine that went away was inside, for the next one to switch off
   private current: EngineState = {
-    phase: 'stopped', pid: null, device: null, deviceProblem: null, restarts: 0, lastOutageMs: null, projectFolder: null, message: null,
+    phase: 'stopped', pid: null, device: null, deviceProblem: null, restarts: 0, lastOutageMs: null, projectFolder: null, fell: [], message: null,
   };
 
   constructor(options: SupervisorOptions) {
@@ -113,9 +117,23 @@ export class EngineSupervisor {
     // The engine wrote every confirmed command to the project's log before it answered, so what opens here is the
     // project as it was at the last answer. A project that can't be opened again does not keep the engine from
     // coming back: the engine is there, without a project, and the reason is said.
+    //
+    // A plugin the old engine was inside when it went is told to the new one first: it switches that plugin off as
+    // it opens the project, before any sound is asked of it.
+    const fellIds = this.fellIds;
+    const fell: FellPlugin[] = [];
     if (this.current.projectFolder) {
       try {
+        if (fellIds.length) await client.call('engine.fell', { plugins: fellIds });
         await client.command('project.open', { meta: { source: 'user' }, folder: this.current.projectFolder });
+        if (fellIds.length) {
+          const { project } = await client.command('project.getState', { meta: { source: 'user' }, detail: 'full' });
+          for (const track of project?.tracks ?? []) {
+            for (const plugin of track.plugins) {
+              if (fellIds.includes(plugin.id)) fell.push({ pluginId: plugin.id, name: plugin.plugin?.name ?? plugin.type, track: track.name });
+            }
+          }
+        }
       } catch (error) {
         notOpened = `The project could not be opened again. ${reason(error)}`;
       }
@@ -137,12 +155,14 @@ export class EngineSupervisor {
     void engine.exited.then(gone);
     client.onClose(gone);
 
+    this.fellIds = [];
     this.set({
       phase: 'ready',
       pid: engine.process.pid ?? null,
       device: hello.device,
       deviceProblem: hello.deviceProblem ?? null,
-      message: notOpened,
+      fell,
+      message: notOpened ?? (fell.length ? fellMessage(fell) : null),
       ...(notOpened ? { projectFolder: null } : {}),
     });
   }
@@ -154,7 +174,17 @@ export class EngineSupervisor {
     this.client?.close();
     this.client = null;
     this.engine = null;
+
+    // Did the program end by itself? Then what it left behind says which third-party plugins it was inside. If only
+    // the connection went, the program is still running, and its marks mean nothing: they come and go with every
+    // block of sound.
+    this.fellIds = [];
+    if (old && this.options.settings) {
+      const ended = await Promise.race([old.exited.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 500))]);
+      if (ended) this.fellIds = readPluginMarks(join(this.options.settings, pluginMarksFile));
+    }
     old?.process.kill(); // if only the connection went, the process may still be there
+    if (this.stopping) return;
 
     this.outages = this.outages.filter((time) => wentAt - time < 60_000);
     this.outages.push(wentAt);
@@ -184,6 +214,12 @@ export class EngineSupervisor {
     this.current = { ...this.current, ...change };
     this.options.onState?.(this.state);
   }
+}
+
+function fellMessage(fell: FellPlugin[]): string {
+  const named = fell.map((one) => `"${one.name}" on "${one.track}"`);
+  const list = named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named.at(-1)}` : named[0];
+  return `The engine stopped while it was running ${list}. It was started again, and ${fell.length > 1 ? 'those plugins are' : 'that plugin is'} switched off.`;
 }
 
 function reason(error: unknown): string {

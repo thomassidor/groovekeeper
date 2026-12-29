@@ -12,7 +12,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
+#include <iterator>
 #include <regex>
 #include <string>
 #include <vector>
@@ -1337,4 +1339,136 @@ TEST_CASE ("CHOW Tape Model gets a profile that reads in real units", "[.][chow]
     CHECK_FALSE (no.ok);
     CHECK (change.code == "INVALID");
     CHECK (change.data == json { { "lowest", "20.00 Hz" }, { "highest", "2.00 kHz" } });
+}
+
+//==============================================================================
+// A plugin that crashes takes the engine with it. What the engine leaves behind, and what the next one does with it.
+// The crash itself is in apps/desktop/test/engine-supervisor.test.ts, where there is an app to start the engine again.
+TEST_CASE ("the engine writes down which third-party plugins it holds, and one that fell is left out until it is switched on again")
+{
+    Mix mix (gk::Device::clock);
+    const auto marksFile = mix.scratch.path / "settings" / "running-plugins.bin";
+    REQUIRE (mix.host.usePluginMarks (marksFile).ok);
+    const auto scanned = mix.scan();
+    const auto plugin = mix.insert (scanned);
+    const auto second = mix.insert (scanned);
+    CHECK (worst (mix.render(), mix.sound, 0.25) < 1.0e-4);
+
+    const auto marks = [&]
+    {
+        std::ifstream in (marksFile, std::ios::binary);
+        return std::string ((std::istreambuf_iterator<char> (in)), std::istreambuf_iterator<char>());
+    };
+
+    SECTION ("each plugin has its place in the file, by its id in the project; at rest nothing is marked")
+    {
+        const auto bytes = marks();
+        REQUIRE (bytes.size() == 16 + 256 * 32);
+        CHECK (bytes.substr (0, 8) == "GKMARKS1");
+        CHECK (std::string (bytes.c_str() + 16 + 2) == plugin);
+        CHECK (std::string (bytes.c_str() + 16 + 32 + 2) == second);
+        CHECK (bytes[16 + 64 + 2] == 0);   // no third
+
+        // Rendered, the song is not playing: no mark is left standing
+        CHECK (bytes[16] == 0);
+        CHECK (bytes[16 + 1] == 0);
+        CHECK (bytes[16 + 32] == 0);
+        CHECK (bytes[16 + 32 + 1] == 0);
+
+        // Built again, each keeps its place
+        mix.render (gk::Show::afresh);
+        CHECK (std::string (marks().c_str() + 16 + 2) == plugin);
+        CHECK (std::string (marks().c_str() + 16 + 32 + 2) == second);
+    }
+
+    SECTION ("left out, its place is empty and the warnings say why; taken back in, it plays again")
+    {
+        mix.host.leaveOut ({ plugin });
+        const auto without = mix.render();
+        CHECK (mix.lastShown.rebuilt);
+        CHECK (worst (without, mix.sound, 0.5) < 1.0e-4);   // the other one still halves it
+        REQUIRE (mix.problems.size() == 1);
+        CHECK (contains (mix.problems[0], "\"GK Test Gain\", which is on \"Tone\", stopped the engine the last time it ran. It is left out until it is switched on again."));
+        gk::PluginWindow window;
+        const auto noWindow = mix.host.showPluginWindow (plugin, true, window);
+        CHECK_FALSE (noWindow.ok);
+        CHECK (contains (noWindow.error, "stopped the engine"));
+
+        mix.host.leaveOut ({});
+        CHECK (worst (mix.render(), mix.sound, 0.25) < 1.0e-4);
+        CHECK (mix.lastShown.rebuilt);
+        CHECK (mix.problems.empty());
+    }
+}
+
+TEST_CASE ("told which plugin the engine before it was inside, the engine switches it off as it opens the project, and only the user switches it on again")
+{
+    Link link (gk::Device::clock);
+    link.waitFor (link.ok ("plugin.scan", { { "folders", { text (builtPlugin) } } })["job"]["id"].get<std::string>());
+    const auto scanned = link.ok ("plugin.list")["plugins"][0]["id"].get<std::string>();
+    link.ok ("plugin.setProfile", { { "plugin", scanned }, { "aiMayUse", true } });
+    const auto folder = link.scratch.path / "song";
+    link.ok ("project.create", { { "folder", text (folder) }, { "name", "Song" } });
+    const auto file = link.scratch.path / "tone.wav";
+    REQUIRE (link.host.writeAudio (file, tone()).ok);
+    const auto asset = link.ok ("asset.import", { { "path", text (file) } })["asset"]["id"].get<std::string>();
+    const auto track = link.ok ("track.create", { { "kind", "audio" }, { "name", "Tone" } })["track"]["id"].get<std::string>();
+    link.ok ("clip.add", { { "trackId", track }, { "assetId", asset }, { "at", { { "beats", 0 } } } });
+    const auto fine = link.ok ("plugin.insert", { { "trackId", track }, { "type", "vst3" }, { "plugin", scanned } })["plugin"]["id"].get<std::string>();
+    const auto plugin = link.ok ("plugin.insert", { { "trackId", track }, { "type", "vst3" }, { "plugin", scanned } })["plugin"]["id"].get<std::string>();
+    CHECK (link.ok ("transport.get")["warnings"].empty());
+
+    const auto bypassOf = [&] (const std::string& id)
+    {
+        for (const auto& one : link.rpc.projectHost().state()["tracks"][0]["plugins"])
+            if (one["id"] == id)
+                return one["bypass"].get<bool>();
+
+        return false;
+    };
+
+    // What the app says after an engine went away by itself
+    CHECK (link.call ("engine.fell", { { "plugins", "plg_x" } }).contains ("error"));
+    const auto told = link.call ("engine.fell", { { "plugins", { plugin, "plg_000000000000" } } });
+    REQUIRE (told.contains ("result"));
+    CHECK (told["result"]["plugins"].size() == 2);
+    CHECK_FALSE (bypassOf (plugin));   // nothing happens before its project is opened
+
+    link.ok ("project.open", { { "folder", text (folder) } });
+    CHECK (bypassOf (plugin));
+    CHECK_FALSE (bypassOf (fine));
+    const auto log = gk::ProjectHost::readLog (folder);
+    REQUIRE_FALSE (log.empty());
+    CHECK (log.back()["command"] == "plugin.bypass");
+    CHECK (log.back()["params"]["meta"]["source"] == "user");
+    CHECK (contains (log.back()["params"]["meta"]["reason"].get<std::string>(), "The engine stopped while it was running this plugin"));
+    CHECK (log.back()["params"]["pluginId"] == plugin);
+
+    // It is not made: the song plays without it and says so
+    const auto warnings = link.ok ("transport.get")["warnings"];
+    REQUIRE (warnings.size() == 1);
+    CHECK (contains (warnings[0].get<std::string>(), "stopped the engine the last time it ran"));
+    CHECK (link.refused ("plugin.openWindow", { { "pluginId", plugin } })["code"] == "UNSUPPORTED");
+    CHECK (link.ok ("plugin.openWindow", { { "pluginId", fine } })["window"]["open"] == true);
+    link.ok ("plugin.openWindow", { { "pluginId", fine }, { "open", false } });
+
+    // An agent does not try it again, and may do with the other what it likes
+    const auto notTheirs = link.refused ("plugin.bypass", { { "pluginId", plugin }, { "bypass", false } }, agent);
+    CHECK (notTheirs["code"] == "UNSUPPORTED");
+    CHECK (contains (notTheirs["message"].get<std::string>(), "stopped the engine"));
+    CHECK (bypassOf (plugin));
+    link.ok ("plugin.bypass", { { "pluginId", fine }, { "bypass", true } }, agent);
+    link.ok ("plugin.bypass", { { "pluginId", fine }, { "bypass", false } }, agent);
+    link.ok ("plugin.bypass", { { "pluginId", plugin }, { "bypass", true } }, agent);   // switching it off is nothing new
+
+    // The user does: it is made again, and from then on it is a plugin like the others
+    link.ok ("plugin.bypass", { { "pluginId", plugin }, { "bypass", false } });
+    link.host.pump (50);
+    CHECK (link.ok ("transport.get")["warnings"].empty());
+    CHECK (link.ok ("plugin.openWindow", { { "pluginId", plugin } })["window"]["open"] == true);
+    link.ok ("plugin.openWindow", { { "pluginId", plugin }, { "open", false } });
+    link.ok ("plugin.bypass", { { "pluginId", plugin }, { "bypass", true } }, agent);
+    link.ok ("plugin.bypass", { { "pluginId", plugin }, { "bypass", false } }, agent);
+    link.host.pump (50);
+    CHECK (link.ok ("transport.get")["warnings"].empty());
 }

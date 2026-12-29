@@ -492,7 +492,7 @@ What this leaves:
 - **Nobody has looked at a plugin's window.** The tests read that it is open, its size and its title.
 - **In this step only the test plugin was loaded.** CHOW Tape Model, which the owner chose for trying a real one and which M2 loaded (decision 3), comes back in step E8, where its parameters get a profile. The usual plugin folders of this computer have not been scanned: the tests always name their own folder.
 - **A scan opens every file that is not blocked, each time.** Skipping the ones that were found well and have not changed would make a second scan of many plugins quick. Not done.
-- **A plugin that crashes while it plays takes the engine with it.** That is step E9.
+- **A plugin that crashes while it plays takes the engine with it.** What happens then is step E9, section 20.
 - **A change in a plugin's window that the plugin does not announce** (a few plugins say nothing when a preset is chosen) is seen when the window closes, not before.
 - **M2's probes are still there.** `plugins.scan` and `probe.plugin.*`, which are not in the protocol, scan a path they are given and put one plugin on the probe's one track. They are what M2's tests and its agent run use, and only a client that holds the engine's token reaches them. They go when the agent gets its tools from the protocol (M5); until then the rule about who says where to look holds for the protocol's `plugin.scan` only.
 - **State files are never removed.** Every change by hand leaves one, so that undo finds it. A way to clear out the ones no checkpoint or log line needs is not there yet.
@@ -533,7 +533,37 @@ What this leaves:
 - **The guess is crude.** The first 32 that can be automated is not "the ones that matter". A better guess needs to know plugins; the user's switch is what holds.
 - **Nothing in the window shows a profile yet.** That is the track detail and the settings, steps W5 and later.
 
-## 20. What is not done, and what needs a person
+## 20. A plugin that crashes while it plays
+
+Step E9. SPEC section 7: if a plugin crashes during use, restart the engine, restore the project, bypass that plugin and tell the user which one it was, within 10 seconds. A third-party plugin runs inside the engine, so its crash is the engine's end. The app already starts the engine again and opens the project (M2). What was missing is knowing which plugin it was.
+
+- **The engine writes down which plugin it is inside.** A small file in its settings folder, mapped into memory, has two bytes for each third-party plugin of the song. One is set before each of the plugin's blocks of sound and taken back after it, by a marker that stands before the plugin on its track and one that stands behind it: one store each on the audio thread, no file access, no lock. The other is set around every call into the plugin on the engine's own thread: making it, giving and reading its settings, its window, its parameters. When the engine dies, what was written is still in the file.
+- **The app reads it, and only when the engine went by itself.** While the engine runs, a mark comes and goes a hundred times a second and says nothing. So the app waits up to half a second for the engine's program to have ended; if it has, it reads the marks. If only the connection went and the program is still there, the app ends it and blames nobody.
+- **The new engine is told before it opens the project** (`engine.fell`, a call of the app, not a command of the protocol). As it opens the project it switches those plugins off, as a command of the user with the reason, so it is in the log and in the activity list. That happens before the song is made: no sound is asked of the plugin in between.
+- **Switched off is not enough, so it is left out.** Tracktion still calls a plugin that is switched off (for its bypassed processing), and a plugin with a fault may fall there too. A plugin that fell is not made at all while it stays switched off: its place is empty, as for a plugin that is not on this computer, and the transport's warnings say why.
+- **Switching it on again is the user's.** Then it is made and tried anew; if it falls again, the same happens again, and the app's limit on outages (five in a minute) ends a loop. From an agent, switching such a plugin on is refused.
+- **The app says which one.** Its state names the plugins that fell, with their tracks, and a sentence for the window: `The engine stopped while it was running "X" on "Y". It was started again, and that plugin is switched off.`
+- **The engine ends quietly.** On Windows it asks the system not to put a crash dialog on the screen: nobody is to click it away before the app can start the engine again.
+
+Measured on Windows 11, with the test plugin under the name that makes it write where nothing is in its hundredth block:
+
+| What | Result |
+|---|---|
+| From the engine going away to being ready again with the project open | 415 ms (the target is 10 seconds) |
+| The plugin after that | switched off in the project by a command of the user with the reason; named, with its track, by the app; left out of the song, which plays on |
+| Switched on again by the user | falls again, and is switched off again |
+| Switched on by an agent | refused |
+
+What this leaves:
+
+- **Who is blamed is who the engine was inside, not who was at fault.** A plugin that spoils memory and lets the engine fall later, somewhere else, is not found this way. And if the engine falls for a reason of its own while a plugin's block is running on another thread, that plugin is switched off without having done anything; the sentence says "while it was running", which is what is known.
+- **A fall in the plugin's own window** (a click in it, its timers) comes from the system's message loop, not from a call of ours, and is not marked. The engine comes back and the project opens; the plugin is not switched off and may fall again when its window is opened.
+- **A plugin that hangs, and does not crash, hangs the engine.** Nothing notices that yet. A watchdog on the audio thread is not in SPEC and is not built.
+- **256 plugins have a place in the file** in one run of the engine. Further ones are not marked.
+- **The window does not show any of it yet.** The state carries it, and the frame shows the app's sentence as it shows any other message about the engine. A proper notice is SPEC's main-window state "a plugin crash", for the watching view (W steps).
+- **On macOS and Linux it has not run on a computer of ours.** Linux runs it in CI.
+
+## 21. What is not done, and what needs a person
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
 - **Nobody has listened to a change while the song plays.** The numbers say no gap and no click (section 16). Whether twenty commands in a row sound like a hand on the desk is for the owner's ears.
