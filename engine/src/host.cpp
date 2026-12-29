@@ -3865,7 +3865,7 @@ Result Host::weightedPower (const std::filesystem::path& file, std::vector<doubl
 
     for (juce::int64 at = 0; at < reader->lengthInSamples; at += piece)
     {
-        const auto now = static_cast<int> (juce::jmin<juce::int64> (piece, reader->lengthInSamples - at));
+        const auto now = static_cast<int> (std::min<juce::int64> (piece, reader->lengthInSamples - at));
 
         if (! reader->read (&buffer, 0, now, at, true, channels > 1))
             return Result::failed ("Reading " + in.getFullPathName().toStdString() + " stopped part of the way.");
