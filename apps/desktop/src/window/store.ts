@@ -7,7 +7,7 @@
 import type { LogEntry, Project, Transport } from '../../../../packages/protocol/src/generated.ts';
 import { ProjectMirror, type ProjectSource } from '../../../../packages/protocol/src/mirror.ts';
 import type { Commands } from '../../../../packages/protocol/src/generated.ts';
-import type { Answer, Bridge, EngineEvent, EngineState, FromPage, Meter } from './bridge.ts';
+import type { Answer, Bridge, EngineEvent, EngineState, FlowAction, FlowView, FromPage, Meter } from './bridge.ts';
 
 export interface View {
   engine: EngineState | null;
@@ -25,6 +25,8 @@ export interface View {
   history: LogEntry[] | null;
   /** How far the two renders of a comparison are, from 0 to 1, while they are being made. */
   compareProgress: number | null;
+  /** Which page is shown, and what it holds: the main window, or one of the pages into a project and out of it. null: not told yet. */
+  flow: FlowView | null;
 }
 
 /** How many steps of the log the window keeps to show. */
@@ -48,11 +50,15 @@ export interface Store {
   undoTo(seq: number): Promise<void>;
   /** Brings a step that was taken back forward again, with those taken back before it. */
   redoTo(seq: number): Promise<void>;
+  /** Something the user pressed on a page that is not the main window. What comes of it is told as `flow`. */
+  act(action: FlowAction): void;
+  /** Files the user dropped on the window. */
+  dropped(files: File[]): void;
 }
 
 /** Starts following the engine through the bridge. */
 export function follow(bridge: Bridge): Store {
-  let view: View = { engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null };
+  let view: View = { engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null };
   const listeners = new Set<() => void>();
   const eventListeners: Array<(event: EngineEvent) => void> = [];
 
@@ -141,6 +147,16 @@ export function follow(bridge: Bridge): Store {
   bridge.onMeter((meter) => set({ meter, peakDb: Math.max(view.peakDb ?? -Infinity, meter.peakDb[0], meter.peakDb[1]) }));
   void bridge.engineState().then(engineChanged);
 
+  // What is told goes before what was asked for: an answer that news overtook is old
+  let flowTold = false;
+  bridge.onFlow((flow) => {
+    flowTold = true;
+    set({ flow });
+  });
+  void bridge.flow().then((flow) => {
+    if (!flowTold) set({ flow });
+  });
+
   return {
     get: () => view,
     subscribe(listener) {
@@ -155,6 +171,8 @@ export function follow(bridge: Bridge): Store {
     ask: (name, params) => bridge.command(name, params),
     dismiss: () => set({ refused: null }),
     select: (trackId) => set({ selected: trackId }),
+    act: (action) => void bridge.act(action),
+    dropped: (files) => void bridge.dropped(files),
     async undoTo(seq) {
       // No more steps than there are to take back: the log may have gone on while this was on its way
       for (let left = historyKept; left > 0; left--) {

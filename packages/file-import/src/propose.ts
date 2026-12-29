@@ -60,6 +60,9 @@ const ROLES: Array<[role: string, words: string[]]> = [
   ['synth', ['synth', 'synths', 'pad', 'pads', 'arp', 'pluck', 'lead']],
 ];
 
+/** What a part can be in the song, in the order the table of roles has them. "unknown" is none of them. */
+export const ROLE_NAMES: readonly string[] = ROLES.map(([role]) => role);
+
 // Two words that are one: "bass drum" is a kick, not a bass
 const JOINED: Record<string, string> = { 'bass drum': 'bassdrum', 'hi hat': 'hihat', 'high hat': 'hihat', 'floor tom': 'floortom', 'rack tom': 'racktom', 'over head': 'overhead', 'over heads': 'overheads', 'drum kit': 'drumkit', 'sub bass': 'subbass' };
 

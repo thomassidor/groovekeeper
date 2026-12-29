@@ -39,7 +39,8 @@ ol {
 
 /* The frame is the drawn one, .w-main (packages/design/components.css). It takes its sizes from here: the layout
    tokens, at the size the window has. */
-.w-main {
+.w-main,
+.pg {
   --top: var(--gk-layout-compact-top-bar);
   --agent: var(--gk-layout-compact-agent-panel);
   --head: var(--gk-layout-compact-track-header);
@@ -49,7 +50,8 @@ ol {
 }
 
 @media (min-width: 1920px) and (min-height: 1080px) {
-  .w-main {
+  .w-main,
+  .pg {
     --top: var(--gk-layout-wide-top-bar);
     --agent: var(--gk-layout-wide-agent-panel);
     --head: var(--gk-layout-wide-track-header);
@@ -146,4 +148,36 @@ ol {
   height: 100%;
   opacity: 0;
   cursor: pointer;
+}
+
+/* A page that is not the main window (pages/): the drawn frame, .w-page, filling the window */
+.pg {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+/* A column of a page that holds a list as long as what was found: it scrolls by itself, and the page stays put */
+.pg-scroll {
+  overflow-y: auto;
+}
+
+/* A place on the disk is one long word: it breaks where it has to */
+.pg-path {
+  overflow-wrap: anywhere;
+}
+
+/* The three lists of a report are as long as the import was eventful: the page scrolls them */
+.pg .is-report .w-body {
+  overflow-y: auto;
+}
+
+/* Why something did not happen: over the page, at the bottom, until it is put away */
+.pg-toast {
+  position: absolute;
+  left: 50%;
+  bottom: var(--gk-space-8);
+  transform: translateX(-50%);
+  z-index: 5;
+  max-width: 70%;
 }

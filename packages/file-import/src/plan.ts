@@ -2,7 +2,8 @@
 // it goes through the same log, undo and checks as everything else.
 import { randomInt } from 'node:crypto';
 import { resolve } from 'node:path';
-import type { Commands, EngineClient, Meta } from '../../protocol/src/index.ts';
+import { EngineError } from '../../protocol/src/index.ts';
+import type { Commands, EngineClient, ImportReport, Meta, ReportItem } from '../../protocol/src/index.ts';
 import type { Proposal } from './propose.ts';
 
 type BatchItem = Commands['batch.apply']['params']['commands'][number];
@@ -15,6 +16,8 @@ export interface PlanOptions {
   name: string;
   sampleRate?: Commands['project.create']['params']['sampleRate'];
   bpm?: number;
+  /** Files that are in the project already, each with the id of what it became. They are not brought in again. */
+  imported?: ReadonlyMap<string, string>;
   /** For tests: the ids to hand out instead of random ones. */
   newId?: (kind: 'ast' | 'prt' | 'var' | 'trk' | 'clp' | 'set') => string;
 }
@@ -44,11 +47,11 @@ export function planFileImport(proposal: Proposal, options: PlanOptions): Import
     items.push({ command: 'part.create', params: { name: part.name, role: part.role, id: partId } });
     let first: string | null = null;
     for (const variant of part.variants) {
-      const assetId = newId('ast');
+      const assetId = options.imported?.get(variant.path) ?? newId('ast');
       const variantId = newId('var');
       variantOf.set(variant.path, variantId);
       first ??= assetId;
-      items.push({ command: 'asset.import', params: { path: resolve(options.root, variant.path), id: assetId } });
+      if (!options.imported?.has(variant.path)) items.push({ command: 'asset.import', params: { path: resolve(options.root, variant.path), id: assetId } });
       items.push({ command: 'part.assignVariant', params: { partId, assetId, name: variant.name, id: variantId } });
     }
     if (first) {
@@ -73,8 +76,89 @@ export function planFileImport(proposal: Proposal, options: PlanOptions): Import
 }
 
 /** Makes the project and sends the batches. If one is refused, the error is the engine's and what went before stays. */
-export async function runImport(client: EngineClient, plan: ImportPlan, meta: Meta = { source: 'import', reason: 'Files brought in' }): Promise<{ revision: number }> {
+export async function runImport(client: Pick<EngineClient, 'command'>, plan: ImportPlan, meta: Meta = { source: 'import', reason: 'Files brought in' }): Promise<{ revision: number }> {
   let revision = (await client.command('project.create', { meta, ...plan.create })).revision;
   for (const commands of plan.batches) revision = (await client.command('batch.apply', { meta, commands })).revision;
   return { revision };
+}
+
+const reportItem = (kind: string, name: string, note: string): ReportItem => ({ kind, name: name.slice(0, 300), note: note.slice(0, 600) });
+const plural = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`;
+
+/** How many files are sent to the engine at once. One that it can't take costs that many single tries. */
+const FILES_AT_ONCE = 50;
+
+export interface FileImportResult {
+  revision: number;
+  /** What was carried over and what was left out, as it is kept with the project. */
+  report: ImportReport;
+}
+
+/**
+ * Makes the project from a proposal, and goes on when the engine can't take a file: the files are brought in first,
+ * one that can't be read as audio is left out and listed, and the parts are made from the files that are in. A part
+ * none of whose files could be read is left out as a whole. `said` is told how far the files are.
+ */
+export async function runFileImport(
+  client: Pick<EngineClient, 'command'>, proposal: Proposal, options: PlanOptions, said: (done: number, of: number) => void = () => {}, meta: Meta = { source: 'import', reason: 'Files brought in' },
+): Promise<FileImportResult> {
+  const newId = options.newId ?? randomId;
+  const create: ImportPlan['create'] = { folder: options.projectFolder, name: options.name, source: 'files' };
+  if (options.sampleRate) create.sampleRate = options.sampleRate;
+  if (options.bpm) create.bpm = options.bpm;
+  await client.command('project.create', { meta, ...create });
+
+  // 1. The files. A refusal is an answer; anything else, such as a lost connection, ends the import.
+  const paths = [...new Set(proposal.parts.flatMap((part) => part.variants.map((variant) => variant.path)))];
+  const imported = new Map<string, string>();
+  const unread = new Map<string, string>();
+  const bring = async (some: string[]): Promise<void> => {
+    const ids = some.map(() => newId('ast'));
+    await client.command('batch.apply', { meta, commands: some.map((path, i) => ({ command: 'asset.import', params: { path: resolve(options.root, path), id: ids[i]! } })) });
+    some.forEach((path, i) => imported.set(path, ids[i]!));
+  };
+  const why = (error: unknown): string => {
+    if (error instanceof EngineError && error.reason) return error.message.replace(/^Command \d+ of the batch \([\w.]+\): /, '').replace(/ None of the batch was applied\.$/, '');
+    throw error;
+  };
+  for (let from = 0; from < paths.length; from += FILES_AT_ONCE) {
+    const some = paths.slice(from, from + FILES_AT_ONCE);
+    try {
+      await bring(some);
+    } catch (error) {
+      why(error);
+      for (const path of some) {
+        try {
+          await bring([path]);
+        } catch (one) {
+          unread.set(path, why(one));
+        }
+      }
+    }
+    said(Math.min(paths.length, from + FILES_AT_ONCE), paths.length);
+  }
+
+  // 2. The parts, from the files that are in
+  const parts = proposal.parts.map((part) => ({ ...part, variants: part.variants.filter((variant) => imported.has(variant.path)) }));
+  const kept: Proposal = {
+    ...proposal,
+    parts: parts.filter((part) => part.variants.length > 0),
+    sets: proposal.sets.map((set) => ({ ...set, paths: set.paths.filter((path) => imported.has(path)) })),
+  };
+  const plan = planFileImport(kept, { ...options, imported, newId });
+  let revision = 0;
+  for (const commands of plan.batches) revision = (await client.command('batch.apply', { meta, commands })).revision;
+
+  // 3. The report, kept with the project
+  const carriedOver = kept.parts.map((part) => reportItem('part', part.name, `${part.role === 'unknown' ? 'No role' : part.role}, ${part.variants.length === 1 ? 'one recording' : `${part.variants.length} recordings, the first one is heard`}`));
+  const sets = kept.sets.filter((set) => set.paths.length >= 2);
+  if (sets.length) carriedOver.push(reportItem('sets', '', `${plural(sets.length, 'set')} of recordings that belong together: ${sets.map((set) => set.name).join(', ')}`));
+  const leftOut = [
+    ...[...unread].map(([path, reason]) => reportItem('file', path, reason)),
+    ...parts.filter((part) => part.variants.length === 0).map((part) => reportItem('part', part.name, 'None of its files could be read.')),
+    ...proposal.skipped.map((file) => reportItem('file', file.path, file.why)),
+  ];
+  const report: ImportReport = { carriedOver, changed: [], leftOut: leftOut.slice(0, 5000) };
+  revision = (await client.command('project.setImportReport', { meta, report })).revision;
+  return { revision, report };
 }

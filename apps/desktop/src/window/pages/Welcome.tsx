@@ -1,0 +1,67 @@
+// The page the app starts on: bring an Ableton project or a folder of recordings, or open a project that was open
+// before. Drawn as "welcome" in docs/identity.html. Where a thing is on the disk is asked by the main process with
+// the system's own dialog: a press here only says which dialog.
+import { Action, Button, Drop, Lab, Note, Num, Page, Space, Table } from '../../../../../packages/design/src/index.ts';
+import type { FlowView } from '../bridge.ts';
+import { theStore } from '../use-store.ts';
+import { opened } from './words.ts';
+
+const FROM = { ableton: 'Ableton project', files: 'Audio files' } as const;
+
+export function Welcome({ flow, over }: { flow: FlowView; over: boolean }) {
+  const act = theStore().act;
+  return (
+    <Page
+      kind="welcome"
+      bar={
+        <>
+          <Space />
+          {flow.open && (
+            <Button icon="arrow-left" onPress={() => act({ do: 'back' })}>
+              {`Back to ${flow.open}`}
+            </Button>
+          )}
+        </>
+      }
+      foot={<Lab>{'Groovekeeper 0.1 \u00b7 AGPL-3.0'}</Lab>}
+    >
+      <section className="w-col">
+        <h1 className="w-h1">Start a song</h1>
+        <p className="w-lead">Bring an Ableton project or your recordings. You say what the song should become; the AI prepares, arranges, mixes and masters it, and shows every step.</p>
+        <div className="w-stack">
+          <Action icon="folder-open" title="Open an Ableton project" onPress={() => act({ do: 'pick-set' })}>
+            Pick the project folder. Nothing in it is changed: what is needed is copied.
+          </Action>
+          <Action icon="file-audio" title="Start from audio files" onPress={() => act({ do: 'pick-files' })}>
+            WAV, AIFF, FLAC, MP3 or Ogg. Folders and file names become parts and variants.
+          </Action>
+          <Drop over={over}>Or drop a folder or files anywhere in this window</Drop>
+        </div>
+      </section>
+      <section className="w-col" data-gk="recent">
+        <h2 className="w-h2">Recent</h2>
+        {flow.recent.length ? (
+          <Table
+            head={['Project', 'From', 'Opened']}
+            columns="minmax(0,1.3fr) minmax(0,1fr) 96px"
+            rows={flow.recent.map((one, index) => ({
+              cells: [<b>{one.name}</b>, one.from ? FROM[one.from] : '', <Num>{opened(one.opened)}</Num>],
+              onPress: () => act({ do: 'open-recent', index }),
+            }))}
+          />
+        ) : (
+          <p className="mut">The projects you have had open are listed here.</p>
+        )}
+        <div className="w-row">
+          <Button icon="folder-open" onPress={() => act({ do: 'open-project' })}>
+            Open another project
+          </Button>
+        </div>
+        <Space />
+        <Note icon="lock">
+          <b>Audio never leaves this computer.</b> Only the brief, names, the project{'\u2019'}s structure and measurements go to the model.
+        </Note>
+      </section>
+    </Page>
+  );
+}

@@ -6,7 +6,7 @@ import { SONG } from './song.mjs';
 
 const M = '\u2212';
 const cx = (...n) => n.filter(Boolean).join(' ');
-const lockup = (h = 26) => lockupSvg({ height: h, line: v('text'), point: v('text') });
+export const lockup = (h = 26) => lockupSvg({ height: h, line: v('text'), point: v('text') });
 
 // ---------------------------------------------------------------- pieces used only on these screens
 

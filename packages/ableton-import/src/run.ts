@@ -29,7 +29,7 @@ interface Refused {
  * again one by one: the step that is at fault is left out, the others go through.
  * Calls `done` for each step that went through, with what its commands answered.
  */
-async function send(client: EngineClient, meta: Meta, steps: { commands: BatchItem[] }[], done: (step: number, results: object[]) => void): Promise<{ step: number; why: string }[]> {
+async function send(client: Pick<EngineClient, 'command'>, meta: Meta, steps: { commands: BatchItem[] }[], done: (step: number, results: object[]) => void): Promise<{ step: number; why: string }[]> {
   const refused: { step: number; why: string }[] = [];
   const batch = async (from: number, to: number): Promise<void> => {
     const commands = steps.slice(from, to).flatMap((step) => step.commands);
@@ -93,7 +93,7 @@ export interface LiveSetImportResult {
  * files it is given into the new project.
  */
 export async function runLiveSetImport(
-  client: EngineClient, summary: LiveSetSummary, options: LiveSetPlanOptions, meta: Meta = { source: 'import', reason: 'Live Set brought in' },
+  client: Pick<EngineClient, 'command'>, summary: LiveSetSummary, options: LiveSetPlanOptions, meta: Meta = { source: 'import', reason: 'Live Set brought in' },
 ): Promise<LiveSetImportResult> {
   // 1. The project and its files. Only then is it known how long each file is, and which the engine can't read.
   const first = planLiveSetImport(summary, options);

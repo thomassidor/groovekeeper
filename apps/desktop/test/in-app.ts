@@ -40,11 +40,16 @@ export interface Running {
  * `userData`: where the app keeps what is its own, and its engine the plugins it has found. A folder of the test's,
  * so that nothing of the person's is read or changed.
  */
-export async function launch(options: { project: string; userData: string; engine: string }): Promise<Running> {
+export async function launch(options: { project?: string; userData: string; engine: string; projects?: string }): Promise<Running> {
   const app = await electron.launch({
     executablePath: electronProgram(),
     args: [appFolder, `--user-data-dir=${options.userData}`, '--force-device-scale-factor=1', '--disable-lcd-text'],
-    env: { ...(process.env as Record<string, string>), GK_ENGINE: options.engine, GK_ENGINE_DEVICE: 'clock', GK_OPEN_PROJECT: options.project, GK_TEST_DOOR: '1' },
+    env: {
+      ...(process.env as Record<string, string>), GK_ENGINE: options.engine, GK_ENGINE_DEVICE: 'clock', GK_TEST_DOOR: '1',
+      // Without a project the app starts on its welcome page. New projects go where the test says, never into the person's documents.
+      GK_OPEN_PROJECT: options.project ?? '',
+      GK_PROJECTS_DIR: options.projects ?? join(options.userData, 'projects'),
+    },
   });
   const page = await app.firstWindow();
   const pageErrors: string[] = [];
@@ -66,6 +71,21 @@ export async function done<K extends keyof Commands>(page: Page, name: K, params
   const answer = await command(page, name, params);
   if (!answer.ok) throw new Error(`${name} was refused: ${answer.refusal.message}`);
   return answer.value;
+}
+
+/**
+ * What the system's dialog for a folder answers from now on, in place of the dialog: a test has nobody to pick one.
+ * null: as if it was closed without picking.
+ */
+export async function pickNext(app: ElectronApplication, folder: string | null): Promise<void> {
+  await app.evaluate(({ dialog }, picked) => {
+    dialog.showOpenDialog = (async () => ({ canceled: picked === null, filePaths: picked === null ? [] : [picked] })) as unknown as typeof dialog.showOpenDialog;
+  }, folder);
+}
+
+/** Chooses an item of the app's menu, by the id it has there. */
+export async function menu(app: ElectronApplication, id: string): Promise<void> {
+  await app.evaluate(({ Menu }, item) => Menu.getApplicationMenu()!.getMenuItemById(item)!.click(), id);
 }
 
 /** Who the AI of a test is: one run, as the engine's log keeps it. */
@@ -140,4 +160,17 @@ export async function stillTimes(page: Page, selector: string): Promise<void> {
   await page.locator(selector).evaluateAll((all) => {
     for (const one of all) one.textContent = (one.textContent ?? '').replace(/\d\d:\d\d/, '14:31');
   });
+}
+
+/**
+ * Before a picture is taken: every place on the disk the page shows is written as one that never changes. The
+ * test's folders have a new name each time it runs.
+ */
+export async function stillPaths(page: Page, folder: string, as: string): Promise<void> {
+  // As text, since this file is checked as a program for Node, which knows no page
+  await page.evaluate(`(() => {
+    const [from, to] = ${JSON.stringify([folder, as])};
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) if (node.nodeValue.includes(from)) node.nodeValue = node.nodeValue.split(from).join(to);
+  })()`);
 }

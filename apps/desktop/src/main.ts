@@ -1,11 +1,13 @@
 // The app's main process. It keeps the engine running and is the only one that talks to it: the window asks through
 // a narrow bridge (window/preload.cjs) and is told what the engine says. The page itself gets no Node and no files.
-import { app, BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { COMMANDS, EngineError, type Commands } from '../../../packages/protocol/src/index.ts';
 import { EngineSupervisor, type EngineState } from './engine-supervisor.ts';
 import { findEngine } from './find-engine.ts';
+import { Flow } from './flow.ts';
+import type { FlowView } from './flow-view.ts';
 
 // A key in the environment would take priority over the user's own Claude login and cost them money (SPEC section 9).
 // Gone before anything else runs, so nothing started from here inherits them.
@@ -37,6 +39,26 @@ const supervisor = program
       onEvent: (event) => send('gk:event', event),
     })
   : null;
+
+// The way into a project and out of it: opening, importing, the import report, export. Every place on the disk in
+// it comes from the system's own dialog, shown by this process. New projects are made in a folder of the app's in
+// the person's documents, unless whoever starts the app names another.
+const flow = supervisor
+  ? new Flow({
+      command: (name, params) => supervisor.command(name, params),
+      async pickFolder(title) {
+        if (!window || window.isDestroyed()) return null;
+        // "dialog." each time, and not a name taken from it once: a test puts its own answer there
+        const picked = await dialog.showOpenDialog(window, { title, properties: ['openDirectory'] });
+        return picked.canceled ? null : (picked.filePaths[0] ?? null);
+      },
+      userData: app.getPath('userData'),
+      projects: process.env.GK_PROJECTS_DIR || join(app.getPath('documents'), 'Groovekeeper'),
+      changed: (view) => send('gk:flow', view),
+    })
+  : null;
+
+const noFlow: FlowView = { screen: { at: 'welcome' }, recent: [], problem: noEngine.message, roles: [], open: null };
 
 // Only this app's own page may ask for anything
 function fromOurPage(event: IpcMainInvokeEvent): boolean {
@@ -86,6 +108,24 @@ ipcMain.handle('gk:command', async (event, name: unknown, params: unknown) => {
   }
 });
 
+ipcMain.handle('gk:flow-state', (event) => {
+  if (!fromOurPage(event)) throw new Error('Not allowed.');
+  return flow?.view ?? noFlow;
+});
+
+// What the user pressed on a page that is not the main window. An action names no place on the disk.
+ipcMain.handle('gk:flow-act', async (event, action: unknown) => {
+  if (!fromOurPage(event)) throw new Error('Not allowed.');
+  await flow?.act(action);
+});
+
+// What the user dropped on the window. The paths are read from the dropped files by the preload script, which the
+// page can't reach into: a file the page makes up itself has no path.
+ipcMain.handle('gk:dropped', async (event, paths: unknown) => {
+  if (!fromOurPage(event)) throw new Error('Not allowed.');
+  await flow?.dropped(paths);
+});
+
 // For the app's own tests, and only when whoever starts the app asks for it: a way to send a command as someone
 // other than the user, as the AI will once it is in the app. It is a function in this process. The page cannot
 // reach it; a test reaches it through Playwright, which started the app. Places on the disk are not taken here
@@ -109,12 +149,29 @@ async function startEngine(): Promise<void> {
   if (!supervisor) return;
   try {
     await supervisor.start();
-    // Until the window can open a project itself, one is named when the app is started
+    // Whoever starts the app can name a project to open at once
     const folder = process.env.GK_OPEN_PROJECT;
-    if (folder) await supervisor.command('project.open', { meta: { source: 'user' }, folder });
+    if (folder) await flow?.openFolder(folder);
   } catch {
     // the state already says what went wrong, and the window shows it
   }
+}
+
+// The drawn window has no place for these, so they are in the system's own menu: back to the page where a project
+// is opened or made, the import report of the open project, and the export.
+function menu(): MenuItemConstructorOptions[] {
+  const file: MenuItemConstructorOptions = {
+    label: 'File',
+    submenu: [
+      { id: 'open', label: 'Open or import\u2026', accelerator: 'CmdOrCtrl+O', click: () => void flow?.act({ do: 'welcome' }) },
+      { id: 'report', label: 'Import report', click: () => void flow?.act({ do: 'report' }) },
+      { id: 'export', label: 'Export\u2026', accelerator: 'CmdOrCtrl+E', click: () => void flow?.act({ do: 'export' }) },
+      { type: 'separator' },
+      { role: 'quit' },
+    ],
+  };
+  // On a Mac the first menu is the app's own, and typing in a field needs the menu that holds copy and paste
+  return process.platform === 'darwin' ? [{ role: 'appMenu' }, file, { role: 'editMenu' }] : [file];
 }
 
 app.on('web-contents-created', (_event, contents) => {
@@ -152,7 +209,7 @@ void app.whenReady().then(async () => {
       webSecurity: true,
     },
   });
-  window.setMenu(null);
+  Menu.setApplicationMenu(Menu.buildFromTemplate(menu()));
   await window.loadFile(page);
   void startEngine();
 });
