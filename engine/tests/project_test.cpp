@@ -31,7 +31,7 @@ namespace
 
 TEST_CASE ("a new project is a folder with a project file that fits the schema, and a log with one line")
 {
-    const gk::Schemas schemas;
+    const gk::Schemas& schemas = gkt::sharedSchemas();
     gk::ProjectHost host (schemas);
     Scratch scratch;
 
@@ -62,7 +62,7 @@ TEST_CASE ("a new project is a folder with a project file that fits the schema, 
 
 TEST_CASE ("a project is not made where something already is, nor at half a path")
 {
-    const gk::Schemas schemas;
+    const gk::Schemas& schemas = gkt::sharedSchemas();
     gk::ProjectHost host (schemas);
     Scratch scratch;
     fs::create_directories (scratch.path / "taken");
@@ -82,7 +82,7 @@ TEST_CASE ("a project is not made where something already is, nor at half a path
 
 TEST_CASE ("a command that does not fit its schema is refused with where, and changes nothing")
 {
-    const gk::Schemas schemas;
+    const gk::Schemas& schemas = gkt::sharedSchemas();
     gk::ProjectHost host (schemas);
     Scratch scratch;
     create (host, scratch.path);
@@ -106,7 +106,7 @@ TEST_CASE ("a command that does not fit its schema is refused with where, and ch
 
 TEST_CASE ("each change raises the revision by one and adds one line to the log; no change does neither")
 {
-    const gk::Schemas schemas;
+    const gk::Schemas& schemas = gkt::sharedSchemas();
     gk::ProjectHost host (schemas);
     Scratch scratch;
     create (host, scratch.path);
@@ -138,7 +138,7 @@ TEST_CASE ("each change raises the revision by one and adds one line to the log;
 
 TEST_CASE ("closed and opened again, the project is the same")
 {
-    const gk::Schemas schemas;
+    const gk::Schemas& schemas = gkt::sharedSchemas();
     Scratch scratch;
     json before;
     {
@@ -160,7 +160,7 @@ TEST_CASE ("closed and opened again, the project is the same")
 
 TEST_CASE ("after a crash the project comes back from its file and its log, to the last confirmed command")
 {
-    const gk::Schemas schemas;
+    const gk::Schemas& schemas = gkt::sharedSchemas();
     Scratch scratch, crashed;
     gk::ProjectHost host (schemas, { .snapshotEvery = 1000 });
     create (host, scratch.path);
@@ -244,7 +244,7 @@ TEST_CASE ("after a crash the project comes back from its file and its log, to t
 
 TEST_CASE ("undo takes back the latest step, redo brings it forward, and a new change ends what could be redone")
 {
-    const gk::Schemas schemas;
+    const gk::Schemas& schemas = gkt::sharedSchemas();
     gk::ProjectHost host (schemas);
     Scratch scratch;
     create (host, scratch.path);
@@ -283,7 +283,7 @@ TEST_CASE ("undo takes back the latest step, redo brings it forward, and a new c
 
 TEST_CASE ("what can be undone is still known after the project was closed")
 {
-    const gk::Schemas schemas;
+    const gk::Schemas& schemas = gkt::sharedSchemas();
     Scratch scratch;
     {
         gk::ProjectHost host (schemas);
@@ -305,7 +305,7 @@ TEST_CASE ("what can be undone is still known after the project was closed")
 
 TEST_CASE ("a batch is all or nothing, and one step to undo")
 {
-    const gk::Schemas schemas;
+    const gk::Schemas& schemas = gkt::sharedSchemas();
     gk::ProjectHost host (schemas);
     Scratch scratch;
     create (host, scratch.path);
@@ -342,7 +342,7 @@ TEST_CASE ("a batch is all or nothing, and one step to undo")
 
 TEST_CASE ("a checkpoint names a state to come back to; restoring keeps the checkpoints and can be undone")
 {
-    const gk::Schemas schemas;
+    const gk::Schemas& schemas = gkt::sharedSchemas();
     gk::ProjectHost host (schemas);
     Scratch scratch;
     create (host, scratch.path);
@@ -380,7 +380,7 @@ TEST_CASE ("a checkpoint names a state to come back to; restoring keeps the chec
 
 TEST_CASE ("a command based on an old revision is refused when what it touches has changed since")
 {
-    const gk::Schemas schemas;
+    const gk::Schemas& schemas = gkt::sharedSchemas();
     gk::ProjectHost host (schemas);
     Scratch scratch;
     create (host, scratch.path);
@@ -518,7 +518,7 @@ namespace
 
 TEST_CASE ("replaying a command log recreates the same state")
 {
-    const gk::Schemas schemas;
+    const gk::Schemas& schemas = gkt::sharedSchemas();
 
     for (const unsigned seed : { 1u, 2u, 3u, 4u, 5u })
     {
@@ -598,7 +598,7 @@ TEST_CASE ("replaying a command log recreates the same state")
 
 TEST_CASE ("any sequence of commands, undone step by step, ends where it began")
 {
-    const gk::Schemas schemas;
+    const gk::Schemas& schemas = gkt::sharedSchemas();
 
     for (const unsigned seed : { 11u, 12u, 13u })
     {
@@ -636,7 +636,7 @@ TEST_CASE ("any sequence of commands, undone step by step, ends where it began")
 
 TEST_CASE ("a long log stays quick to write and to open")
 {
-    const gk::Schemas schemas;
+    const gk::Schemas& schemas = gkt::sharedSchemas();
     Scratch scratch;
     const int count = 3000;
     const auto t0 = std::chrono::steady_clock::now();

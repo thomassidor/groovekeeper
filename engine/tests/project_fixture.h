@@ -25,6 +25,13 @@ inline std::string text (const fs::path& path)
 }
 
 /// A folder of its own for each use, gone afterwards.
+/// The protocol's validators, built once for the whole test program: building them takes over a tenth of a second.
+inline const gk::Schemas& sharedSchemas()
+{
+    static const gk::Schemas schemas;
+    return schemas;
+}
+
 struct Scratch
 {
     Scratch()

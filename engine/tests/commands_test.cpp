@@ -55,7 +55,7 @@ namespace
 
         long long revision() const { return host.state()["revision"].get<long long>(); }
 
-        gk::Schemas schemas;
+        const gk::Schemas& schemas = gkt::sharedSchemas();
         Scratch scratch;
         gk::ProjectHost host;
         std::string master;
@@ -121,12 +121,21 @@ TEST_CASE ("every command that changes a project has a valid, an invalid, a lock
         REQUIRE (covered == expected);
     }
 
-    const auto count = [] { Song song; return cases (song).size(); }();
-
-    for (std::size_t i = 0; i < count; ++i)
+    // The names once for each pass through this test case: a project made for every name would cost most of the run
+    const auto names = []
     {
-        Song naming;
-        const auto command = cases (naming)[i].command;
+        Song song;
+        std::vector<std::string> all;
+
+        for (const auto& c : cases (song))
+            all.push_back (c.command);
+
+        return all;
+    }();
+
+    for (std::size_t i = 0; i < names.size(); ++i)
+    {
+        const auto& command = names[i];
 
         DYNAMIC_SECTION (command << ": valid, then undone")
         {

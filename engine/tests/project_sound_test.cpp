@@ -125,7 +125,7 @@ namespace
             return host.startRender (project.state(), project.folder(), request, std::move (changed), lastProblems);
         }
 
-        gk::Schemas schemas;
+        const gk::Schemas& schemas = gkt::sharedSchemas();
         Scratch scratch;
         gk::Host host;
         gk::ProjectHost project;
@@ -626,7 +626,7 @@ TEST_CASE ("a render replaces a file that is in the way only when it is done")
 
 TEST_CASE ("a project plays: the transport moves and the master's meter shows it")
 {
-    gk::Schemas schemas;
+    const gk::Schemas& schemas = gkt::sharedSchemas();
     Scratch scratch;
     gk::Host host (gk::Device::clock);
     gk::ProjectOptions options;
