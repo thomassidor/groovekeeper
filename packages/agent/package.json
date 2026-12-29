@@ -2,7 +2,7 @@
   "name": "@groovekeeper/agent",
   "version": "0.0.0",
   "private": true,
-  "description": "M2's agent probe: one run that measures, changes and measures again, through KeeperKit's tool loop. The agent proper starts in M6.",
+  "description": "The agent: the tools a model works on a project with, the stages and their rules, and one run of a stage through KeeperKit's tool loop.",
   "license": "SEE LICENSE IN ../../LICENSE",
   "type": "module",
   "exports": {

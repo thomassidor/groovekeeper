@@ -1,0 +1,701 @@
+// One stage's work on a project, and the tools a model does it with. Everything that has to hold is checked here and
+// not left to the prompt: which commands a stage may use, the limits, small moves, and that an edit which made its own
+// goal worse is taken back. The same tools serve the built-in agent and, from milestone 8, the MCP server.
+import type { Tool } from 'keeperkit/llm';
+import { EngineError } from '../../protocol/src/client.ts';
+import { EFFECTS, type Commands, type Meta, type Project, type Track } from '../../protocol/src/generated.ts';
+import { commandLine, effectText, shapeLines } from './protocol-text.ts';
+import {
+  goalKey,
+  goalMeasures,
+  goalProblem,
+  goalText,
+  goalValue,
+  goalWords,
+  gotWorse,
+  measureAsset,
+  measureCompared,
+  measureMasking,
+  measureMix,
+  measureTrack,
+  MeasureError,
+  type AgentEngine,
+  type Goal,
+  type Range,
+} from './measure.ts';
+import { analysisText, comparisonText, maskingText, projectText, trackText, type MeasureDetail } from './say.ts';
+import {
+  allowed,
+  editToolDoes,
+  editTools,
+  effectsOf,
+  mixHeadroomDb,
+  presets,
+  shapesOf,
+  smallMoves,
+  stageNames,
+  usualLimits,
+  type EditTool,
+  type Limits,
+  type MasterTarget,
+  type Stage,
+} from './stages.ts';
+
+export interface EditCommand {
+  command: string;
+  params: Record<string, unknown>;
+}
+
+/** One edit that reached the project, with what it did to its goal. */
+export interface Action {
+  /** Counted from 1 through the stage, over every run of it. */
+  n: number;
+  runId: string;
+  tool: EditTool;
+  reason: string;
+  goal: Goal;
+  /** The goal in words. */
+  goalWords: string;
+  commands: EditCommand[];
+  before: number | null;
+  after: number | null;
+  /** kept, or taken back because the goal got worse or could not be measured. */
+  outcome: 'kept' | 'reverted';
+  /** Why it went beyond a small move, where it did. */
+  whyFurther: string | null;
+  /** The project's revision right after the edit was applied: the log's line for it has the same. */
+  step: number;
+  /** The project's revision once the edit, and its taking back, were done. */
+  revision: number;
+  at: string;
+}
+
+export interface Check {
+  what: string;
+  ok: boolean;
+  /** false: said, and does not keep the stage from finishing. */
+  must: boolean;
+  words: string;
+}
+
+export interface ReportedProblem {
+  what: string;
+  fixed: boolean;
+  todo: string | null;
+}
+
+export type Ended =
+  | { how: 'finished'; summary: string; needsEar: string[]; problems: ReportedProblem[]; unfinished: string | null; checks: Check[] }
+  | { how: 'question'; question: string; options: string[] };
+
+/** One call of a tool, as it went to the model. */
+export interface Call {
+  tool: string;
+  input: unknown;
+  text: string;
+  isError: boolean;
+  ms: number;
+}
+
+export interface SessionOptions {
+  engine: AgentEngine;
+  stage: Stage;
+  runId: string;
+  /** Who the commands come from. "mcp": a client from outside. */
+  source?: 'agent' | 'mcp';
+  limits?: Partial<Limits>;
+  /** What the Master stage aims for. */
+  target?: MasterTarget;
+  /** What earlier runs of this stage did: they count towards the limits. */
+  earlier?: Action[];
+  onAction?(action: Action): void;
+  onCall?(call: Call): void;
+  /** Called when an edit is about to change the project, and when it is over: the window shows what the AI is at. */
+  onWorking?(working: { tool: EditTool; reason: string; goal: string; commands: EditCommand[] } | null): void;
+}
+
+/** A tool says no, in words the model can act on. */
+class Refusal extends Error {}
+const refuse = (words: string): never => {
+  throw new Refusal(words);
+};
+
+// About 2,000 tokens
+const mostCharacters = 7000;
+
+const fixed = (value: number | null): string => (value === null ? 'nothing to measure' : (Math.round(value * 100) / 100).toFixed(2));
+
+const object = (properties: Record<string, unknown>, required: string[] = []): Record<string, unknown> => ({ type: 'object', additionalProperties: false, required, properties });
+
+export class Session {
+  readonly stage: Stage;
+  readonly limits: Limits;
+  readonly target: MasterTarget;
+  /** Every edit of this stage that reached the project: the earlier runs' and this one's. */
+  readonly actions: Action[];
+  readonly calls: Call[] = [];
+  ended: Ended | null = null;
+
+  private readonly options: SessionOptions;
+  private readonly engine: AgentEngine;
+  private readonly rounds = new Map<string, number>();
+  private said: string[] = [];
+  private seen: number | null = null;
+  private line: Promise<unknown> = Promise.resolve();
+  private stopped = false;
+
+  constructor(options: SessionOptions) {
+    this.options = options;
+    this.engine = options.engine;
+    this.stage = options.stage;
+    this.limits = { ...usualLimits, ...options.limits };
+    this.target = options.target ?? presets.streaming;
+    this.actions = [...(options.earlier ?? [])];
+    for (const action of this.actions) this.rounds.set(goalKey(action.goal), (this.rounds.get(goalKey(action.goal)) ?? 0) + 1);
+  }
+
+  get meta(): Meta {
+    return { source: this.options.source ?? 'agent', runId: this.options.runId };
+  }
+
+  /** Words of the user for the model: they go out with the next tool result. */
+  say(words: string): void {
+    if (words.trim()) this.said.push(words.trim());
+  }
+
+  /** What the user said that no tool result has carried yet. */
+  get unheard(): string[] {
+    return [...this.said];
+  }
+
+  /** From now on every tool refuses. An edit that is under way is seen through to its end. */
+  stop(): void {
+    this.stopped = true;
+  }
+
+  /** Resolves when no tool is at work. */
+  async idle(): Promise<void> {
+    await this.line.catch(() => undefined);
+  }
+
+  //====================================================================================================================
+  private async project(): Promise<Project> {
+    return (await this.engine.command('project.getState', { meta: this.meta, detail: 'full' })).project!;
+  }
+
+  private rangeOf(project: Project, input: { section_id?: string; from?: unknown; to?: unknown }): Range {
+    if (input.section_id) {
+      const section = project.sections.find((one) => one.id === input.section_id);
+      if (!section) return refuse(`There is no section ${input.section_id}. The sections are: ${project.sections.map((one) => `"${one.name}" (${one.id})`).join(', ') || 'none'}.`);
+      return { from: { bar: section.startBar }, to: { bar: section.startBar + section.lengthBars } };
+    }
+    return { ...(input.from ? { from: input.from as Range['from'] } : {}), ...(input.to ? { to: input.to as Range['to'] } : {}) };
+  }
+
+  private trackOf(project: Project, id: string): Track {
+    return project.tracks.find((track) => track.id === id) ?? refuse(`There is no track ${id}. get_project lists the tracks with their ids.`);
+  }
+
+  /** The track a command changes, or null where it is not about one track. */
+  private touched(project: Project, edit: EditCommand): Track | null {
+    const { params } = edit;
+    const byPlugin = typeof params.pluginId === 'string' ? project.tracks.find((track) => track.plugins.some((plugin) => plugin.id === params.pluginId)) : undefined;
+    const byClip = typeof params.clipId === 'string' ? project.tracks.find((track) => track.clips.some((clip) => clip.id === params.clipId)) : undefined;
+    const byId = typeof params.trackId === 'string' ? project.tracks.find((track) => track.id === params.trackId) : undefined;
+    return byId ?? byPlugin ?? byClip ?? null;
+  }
+
+  /** What a stage does not do, whatever the commands allow. */
+  private rules(project: Project, edits: EditCommand[]): void {
+    const effects = effectsOf[this.stage];
+    for (const edit of edits) {
+      const track = this.touched(project, edit);
+      if (this.stage === 'master' && (!track || track.kind !== 'master')) {
+        const master = project.tracks.find((one) => one.kind === 'master');
+        refuse(`The Master stage works on the master track only (${master?.id}). ${edit.command} would change ${track ? `"${track.name}"` : 'something else'}. If the mix itself needs work, say so in finish_stage: that is the Mix stage's.`);
+      }
+      if (edit.command === 'track.delete' && track && track.kind !== 'bus' && track.kind !== 'return') {
+        refuse(`"${track.name}" holds the user's recordings and is not yours to delete. Only a bus or a return can be deleted. To silence a track, mute it.`);
+      }
+      if (edit.command === 'plugin.insert' && effects && !effects.includes(String(edit.params.type))) {
+        refuse(`The ${stageNames[this.stage]} stage has these effects: ${effects.join(', ') || 'none'}. "${String(edit.params.type)}" belongs to a later stage.`);
+      }
+    }
+  }
+
+  /** The moves of an edit that go beyond small ones, each in a line. */
+  private async bigMoves(project: Project, edits: EditCommand[]): Promise<string[]> {
+    const big: string[] = [];
+    const eqGain = /^band\d+\.gainDb$/;
+    const peaks = new Map<string, number | null>();
+    // The level that reaches a track's devices at its loudest moment: what it puts out, less its fader
+    const peakInto = async (track: Track): Promise<number | null> => {
+      if (!peaks.has(track.id)) {
+        let peak: number | null = null;
+        try {
+          const out = (await measureTrack(this.engine, this.meta, track.id)).peaks.sampleDb;
+          peak = out === null ? null : out - track.volumeDb;
+        } catch (error) {
+          if (!(error instanceof MeasureError)) throw error;
+        }
+        peaks.set(track.id, peak);
+      }
+      return peaks.get(track.id)!;
+    };
+
+    for (const edit of edits) {
+      const { params } = edit;
+      const set = (params.parameters ?? {}) as Record<string, unknown>;
+      const track = this.touched(project, edit);
+      if (edit.command === 'plugin.insert' || edit.command === 'plugin.setParameters') {
+        const device = track?.plugins.find((plugin) => plugin.id === params.pluginId);
+        const type = edit.command === 'plugin.insert' ? String(params.type) : device?.type;
+        if (type === 'eq') {
+          for (const [id, value] of Object.entries(set)) {
+            if (eqGain.test(id) && typeof value === 'number' && Math.abs(value) > smallMoves.eqDb) big.push(`${id} of the EQ on "${track?.name}" at ${value} dB`);
+          }
+        }
+        if ((type === 'compressor' || type === 'busCompressor') && track) {
+          const defaults = Object.fromEntries(EFFECTS.find((effect) => effect.type === type)!.parameters.map((parameter) => [parameter.id, parameter.default]));
+          const now = { ...defaults, ...(device?.parameters ?? {}), ...set } as Record<string, unknown>;
+          const threshold = Number(now.thresholdDb);
+          const ratio = Number(now.ratio);
+          const mix = Number(now.mixPercent ?? 100) / 100;
+          const peak = await peakInto(track);
+          if (peak !== null && Number.isFinite(threshold) && ratio > 1) {
+            const takesOff = Math.max(0, peak - threshold) * (1 - 1 / ratio) * mix;
+            if (takesOff > smallMoves.compressionDb + 0.05) {
+              big.push(`the ${type === 'compressor' ? 'compressor' : 'bus compressor'} on "${track.name}" would take off about ${takesOff.toFixed(1)} dB at the loudest moment (peak ${peak.toFixed(1)} dB, threshold ${threshold} dB, ratio ${ratio}:1)`);
+            }
+          }
+        }
+      }
+      if (edit.command === 'automation.setPoints') {
+        const target = (params.target ?? {}) as { kind?: string; pluginId?: string; parameterId?: string };
+        const device = track?.plugins.find((plugin) => plugin.id === target.pluginId);
+        if (target.kind === 'parameter' && device?.type === 'eq' && eqGain.test(target.parameterId ?? '')) {
+          const most = Math.max(0, ...((params.points ?? []) as Array<{ value?: number }>).map((point) => Math.abs(Number(point.value))));
+          if (most > smallMoves.eqDb) big.push(`${target.parameterId} of the EQ on "${track?.name}" automated to ${most} dB`);
+        }
+      }
+    }
+    return big;
+  }
+
+  /** Takes the latest step back, if it is still the one made here. */
+  private async takeBack(revision: number, why: string): Promise<boolean> {
+    const now = (await this.engine.command('project.getState', { meta: this.meta })).summary!.revision;
+    // Someone changed the project while the edit was measured: an undo would take their change, not this one
+    if (now !== revision) return false;
+    const undone = await this.engine.command('history.undo', { meta: { ...this.meta, reason: why } });
+    this.seen = undone.revision;
+    return true;
+  }
+
+  private async edit(tool: EditTool, input: { reason: string; goal: Record<string, unknown>; commands: EditCommand[]; why_further?: string }): Promise<string> {
+    const { limits } = this;
+    if (this.actions.length >= limits.edits) {
+      refuse(`This stage's limit of ${limits.edits} edits is reached. Call finish_stage now, and say in "unfinished" what is left undone.`);
+    }
+    const mine = allowed[this.stage][tool] ?? [];
+    const edits = input.commands.map((edit) => {
+      if (!mine.includes(edit.command as keyof Commands)) refuse(`"${edit.command}" is not a command of ${tool} in the ${stageNames[this.stage]} stage. It takes: ${mine.join(', ')}.`);
+      // The step's own meta counts for all
+      const { meta: _meta, ...params } = edit.params ?? {};
+      return { command: edit.command, params };
+    });
+
+    const project = await this.project();
+    const raw = input.goal as { measure: Goal['measure']; of: string; by?: string; hz?: number; direction: Goal['direction']; target?: number; section_id?: string; from?: unknown; to?: unknown };
+    const range = this.rangeOf(project, raw);
+    const goal: Goal = {
+      measure: raw.measure,
+      of: raw.of,
+      ...(raw.by !== undefined ? { by: raw.by } : {}),
+      ...(raw.hz !== undefined ? { hz: raw.hz } : {}),
+      direction: raw.direction,
+      ...(raw.target !== undefined ? { target: raw.target } : {}),
+      ...(range.from || range.to ? { range } : {}),
+    };
+    const wrong = goalProblem(goal);
+    if (wrong) refuse(wrong);
+    if (goal.of !== 'mix') this.trackOf(project, goal.of);
+    if (goal.by) this.trackOf(project, goal.by);
+    const inWords = goalText(goal).replace(/trk_[0-9a-z]{12}/g, (id) => `"${project.tracks.find((track) => track.id === id)?.name ?? id}"`);
+
+    const key = goalKey(goal);
+    const tried = this.rounds.get(key) ?? 0;
+    if (tried >= limits.roundsPerGoal) {
+      refuse(`${tried} edits have been made towards this goal (${inWords}), which is the limit. Leave it where it is and go on to another goal, or finish the stage and say what was reached.`);
+    }
+
+    this.rules(project, edits);
+    const big = await this.bigMoves(project, edits);
+    const why = input.why_further?.trim() ?? '';
+    if (big.length && !why) {
+      refuse(`This goes beyond a small move: ${big.join('; ')}. Stay within ${smallMoves.eqDb} dB of EQ and ${smallMoves.compressionDb} dB of compression, or send it again with "why_further" saying why this case needs more.`);
+    }
+
+    const before = await goalValue(this.engine, this.meta, goal);
+    this.options.onWorking?.({ tool, reason: input.reason, goal: inWords, commands: edits });
+    try {
+      const applied = await this.engine.command('batch.apply', {
+        meta: { ...this.meta, reason: input.reason.slice(0, 300), ...(this.seen !== null ? { baseRevision: this.seen } : {}) },
+        commands: edits,
+      });
+      this.seen = applied.revision;
+      this.rounds.set(key, tried + 1);
+
+      let after: number | null = null;
+      let unmeasured: string | null = null;
+      try {
+        after = await goalValue(this.engine, this.meta, goal);
+      } catch (error) {
+        if (!(error instanceof MeasureError)) throw error;
+        unmeasured = error.message;
+      }
+      const worse = unmeasured !== null || (before !== null && after !== null && gotWorse(goal, before, after));
+      const back = worse ? await this.takeBack(applied.revision, unmeasured ? 'Taken back: its effect could not be measured.' : 'Taken back: it made its own goal worse.') : false;
+
+      const action: Action = {
+        n: this.actions.length + 1,
+        runId: this.options.runId,
+        tool,
+        reason: input.reason,
+        goal,
+        goalWords: inWords,
+        commands: edits,
+        before,
+        after,
+        outcome: back ? 'reverted' : 'kept',
+        whyFurther: why || null,
+        step: applied.revision,
+        revision: this.seen ?? applied.revision,
+        at: new Date().toISOString(),
+      };
+      this.actions.push(action);
+      this.options.onAction?.(action);
+
+      const count = `Edit ${this.actions.length} of ${limits.edits} in this stage. Try ${tried + 1} of ${limits.roundsPerGoal} at this goal.`;
+      if (back) {
+        const what = unmeasured ? `its effect could not be measured (${unmeasured})` : `the goal got worse. ${inWords}: ${fixed(before)} before, ${fixed(after)} after`;
+        return `TAKEN BACK: ${what}. The project is as it was before this edit. Try something else, or leave this goal.\n${count}`;
+      }
+      if (worse) {
+        return `The goal got worse (${inWords}: ${fixed(before)} before, ${fixed(after)} after), but the project was changed by someone else meanwhile, so this edit could not be taken back as one step. It stands. Look at the project again and undo it with an edit of your own if it should go.\n${count}`;
+      }
+      // What the edit made, by the names the engine gave
+      const made: string[] = [];
+      applied.results.forEach((result, index) => {
+        for (const kind of ['track', 'plugin', 'clip', 'section'] as const) {
+          const thing = (result as Record<string, { id?: string } | undefined>)[kind];
+          if (thing?.id && /\.(create|insert|add|split)$/.test(edits[index]!.command)) made.push(`${kind} ${thing.id}`);
+        }
+      });
+      const moved = before === null || after === null ? 'there is nothing to compare: one of the two could not be measured' : `${fixed(before)} before, ${fixed(after)} after`;
+      // An edit that left its goal where it was is kept, and said to have done nothing for it
+      const still = before !== null && after !== null && fixed(before) === fixed(after);
+      return [`Kept${still ? ', but the goal did not move' : ''}. ${inWords}: ${moved}.`, ...(made.length ? [`New: ${made.join(', ')}.`] : []), count].join('\n');
+    } finally {
+      this.options.onWorking?.(null);
+    }
+  }
+
+  /** What the stage has to have reached, measured now. */
+  async checks(): Promise<Check[]> {
+    const checks: Check[] = [];
+    let mix;
+    try {
+      mix = await measureMix(this.engine, this.meta);
+    } catch (error) {
+      if (!(error instanceof MeasureError)) throw error;
+      return [{ what: 'the mix can be measured', ok: false, must: true, words: `The mix could not be measured: ${error.message}` }];
+    }
+    const peak = mix.peaks.trueDb;
+    const clipping = mix.problems.find((problem) => problem.kind === 'clipping');
+    checks.push({ what: 'nothing clips', ok: !clipping, must: true, words: clipping ? clipping.words : 'Nothing clips in the mix.' });
+    if (this.stage === 'master') {
+      const lufs = mix.loudness.integratedLufs;
+      const off = lufs === null ? null : lufs - this.target.lufs;
+      checks.push({
+        what: 'loudness on target',
+        ok: off !== null && Math.abs(off) <= 0.5,
+        must: true,
+        words: lufs === null ? 'The mix has no loudness: next to nothing sounds.' : `Integrated loudness ${fixed(lufs)} LUFS; the target is ${this.target.lufs} LUFS, within 0.5.`,
+      });
+      checks.push({
+        what: 'true peak under the ceiling',
+        ok: peak !== null && peak <= this.target.ceilingDb + 0.05,
+        must: true,
+        words: `True peak ${fixed(peak)} dBTP; the ceiling is ${this.target.ceilingDb} dBTP.`,
+      });
+    } else {
+      checks.push({
+        what: 'room left for mastering',
+        ok: peak !== null && peak <= mixHeadroomDb + 0.05,
+        must: true,
+        words: `True peak of the mix ${fixed(peak)} dBTP; it should be at or below ${mixHeadroomDb} dBTP.`,
+      });
+    }
+    if (this.stage !== 'prepare' && mix.channels === 2) {
+      const worst = Math.min(...mix.stereo.monoLossByBand);
+      const at = mix.bandsHz[mix.stereo.monoLossByBand.indexOf(worst)]!;
+      checks.push({ what: 'mono holds up', ok: worst >= -3, must: false, words: `Summed to mono, the most that is lost in any band is ${fixed(worst)} dB, around ${at} Hz. More than 3 dB is too much.` });
+    }
+    return checks;
+  }
+
+  //====================================================================================================================
+  /** The tools of this stage. */
+  tools(): Tool[] {
+    const stage = this.stage;
+    const position = { type: 'object', description: 'A place: {"bar": 9}, {"bar": 9, "beat": 3}, {"beats": 32} or {"seconds": 12.5}.' };
+    const tools: Tool[] = [];
+    const add = (name: string, description: string, input_schema: Record<string, unknown>, run: (input: never) => Promise<string>): void => {
+      tools.push({ name, description, input_schema, run: (input: unknown) => this.inLine(name, input, () => run(input as never)) });
+    };
+
+    add('get_project', 'The project in a screenful: tempo, key, brief, sections, and every track in a line with its id, level, routing and devices. Start here.', object({}), async () => {
+      const project = await this.project();
+      this.seen = project.revision;
+      return projectText(project);
+    });
+
+    add(
+      'get_track',
+      'One track with everything on it: each device with what is set on it, each automation lane, each clip with its id.',
+      object({ track_id: { type: 'string' } }, ['track_id']),
+      async (input: { track_id: string }) => {
+        const project = await this.project();
+        this.seen = project.revision;
+        return trackText(project, input.track_id) ?? refuse(`There is no track ${input.track_id}. get_project lists the tracks with their ids.`);
+      },
+    );
+
+    add(
+      'get_effect',
+      'The bundled effects you can put on a track in this stage. With "type": every parameter of that effect, with its id, its range and its default. With "plugin_id": a device that is on a track, with what each parameter stands at.',
+      object({ type: { type: 'string' }, plugin_id: { type: 'string' } }),
+      async (input: { type?: string; plugin_id?: string }) => {
+        const mine = effectsOf[stage];
+        if (input.plugin_id) {
+          const got = await this.engine.command('plugin.getParameters', { meta: this.meta, pluginId: input.plugin_id });
+          if (got.plugin.type !== 'vst3') {
+            return `${got.plugin.id} on ${got.trackId}${got.plugin.bypass ? ', bypassed' : ''}:\n${effectText(got.plugin.type)}\nSet now: ${JSON.stringify(got.plugin.parameters)}`;
+          }
+          const lines = (got.profile ?? []).slice(0, 80).map((parameter) => `  ${parameter.id}: "${parameter.name}" shows ${JSON.stringify(got.shown?.[parameter.id] ?? '')}`);
+          return `${got.plugin.id} on ${got.trackId}: "${got.plugin.plugin?.name}", a plugin of the user's. Its parameters are set by what the plugin shows, as text:\n${lines.join('\n')}`;
+        }
+        if (input.type) {
+          if (mine && !mine.includes(input.type)) return refuse(`The ${stageNames[stage]} stage has these effects: ${mine.join(', ') || 'none'}.`);
+          return effectText(input.type) ?? refuse(`There is no effect "${input.type}". The effects are: ${EFFECTS.map((effect) => effect.type).join(', ')}.`);
+        }
+        const lines = EFFECTS.filter((effect) => !mine || mine.includes(effect.type)).map((effect) => `${effect.type} - ${effect.name}. ${effect.summary}`);
+        if (!mine) {
+          const { plugins } = await this.engine.command('plugin.list', { meta: this.meta });
+          const usable = plugins.filter((plugin) => plugin.aiMayUse);
+          if (usable.length) lines.push(`Plugins of the user's that you may use (plugin.insert with type "vst3" and "plugin"): ${usable.map((plugin) => `"${plugin.name}" by ${plugin.maker} (${plugin.id})`).join('; ')}`);
+        }
+        return lines.join('\n') || 'This stage puts no effects on tracks.';
+      },
+    );
+
+    add(
+      'measure',
+      [
+        'Measures sound. "what" says of what:',
+        '"mix": the whole mix. "track": one track alone, after its devices and fader (needs track_id). "track_source": the same track before its devices and fader. "masking": which tracks cover which (track_ids: 2 to 8; left out: all that sound). "file": a recording as it was imported, with its tempo and key (needs asset_id). "checkpoint": the mix as it was at a checkpoint (needs checkpoint_id).',
+        'A stretch of the song can be given by section_id, or by from and to.',
+        'The answer has loudness, true peak, crest, the fullest bands, stereo, problems, and each section. "detail" adds more: "spectrum" every third-octave band, "stereo" the width and mono loss of every band, "sections" the fullest bands of each section.',
+      ].join('\n'),
+      object(
+        {
+          what: { enum: ['mix', 'track', 'track_source', 'masking', 'file', 'checkpoint'] },
+          track_id: { type: 'string' },
+          track_ids: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 8 },
+          asset_id: { type: 'string' },
+          checkpoint_id: { type: 'string' },
+          section_id: { type: 'string' },
+          from: position,
+          to: position,
+          detail: { enum: ['summary', 'spectrum', 'stereo', 'sections'] },
+        },
+        ['what'],
+      ),
+      async (input: { what: string; track_id?: string; track_ids?: string[]; asset_id?: string; checkpoint_id?: string; section_id?: string; from?: unknown; to?: unknown; detail?: MeasureDetail }) => {
+        const project = await this.project();
+        const range = this.rangeOf(project, input);
+        const detail = input.detail ?? 'summary';
+        switch (input.what) {
+          case 'mix':
+            return analysisText(await measureMix(this.engine, this.meta, range), 'The whole mix', detail);
+          case 'checkpoint': {
+            const checkpoint = project.checkpoints.find((one) => one.id === input.checkpoint_id) ?? refuse(`There is no checkpoint ${input.checkpoint_id}. get_project lists them.`);
+            return analysisText(await measureMix(this.engine, this.meta, range, checkpoint.id), `The mix as it was at "${checkpoint.name}"`, detail);
+          }
+          case 'track':
+          case 'track_source': {
+            const track = this.trackOf(project, input.track_id ?? refuse(`"${input.what}" needs track_id.`));
+            const source = input.what === 'track_source';
+            return analysisText(await measureTrack(this.engine, this.meta, track.id, source ? 'source' : 'output', range), `"${track.name}" alone, ${source ? 'before its devices and fader' : 'after its devices and fader'}`, detail);
+          }
+          case 'masking':
+            for (const id of input.track_ids ?? []) this.trackOf(project, id);
+            return maskingText(await measureMasking(this.engine, this.meta, input.track_ids ?? null, range), project);
+          default: {
+            const asset = project.assets.find((one) => one.id === input.asset_id) ?? refuse(`There is no file ${input.asset_id ?? '(asset_id is missing)'}. get_track names the file of each clip; its id starts with ast_.`);
+            return analysisText(await measureAsset(this.engine, this.meta, asset.id), `The file "${asset.name}" as it was imported`, detail);
+          }
+        }
+      },
+    );
+
+    add(
+      'compare',
+      'Two states of the mix against each other: a checkpoint by its id, or "now" for the project as it stands. Says how loudness, true peak, dynamics and each band differ. Louder is not better.',
+      object({ a: { type: 'string' }, b: { type: 'string' }, section_id: { type: 'string' }, from: position, to: position }, ['a', 'b']),
+      async (input: { a: string; b: string; section_id?: string; from?: unknown; to?: unknown }) => {
+        const project = await this.project();
+        const side = (id: string): string | null => (id === 'now' ? null : (project.checkpoints.find((one) => one.id === id)?.id ?? refuse(`There is no checkpoint ${id}. Give a checkpoint's id, or "now".`)));
+        return comparisonText(await measureCompared(this.engine, this.meta, side(input.a), side(input.b), this.rangeOf(project, input)));
+      },
+    );
+
+    add('get_actions', 'What has been done in this stage so far: each edit with its reason, its goal and what was measured before and after, kept or taken back.', object({}), async () => {
+      if (!this.actions.length) return 'No edit has been made in this stage yet.';
+      return this.actions.map((action) => `${action.n}. ${action.outcome === 'kept' ? 'Kept' : 'Taken back'}: ${action.reason} Goal: ${action.goalWords}: ${fixed(action.before)} before, ${fixed(action.after)} after.`).join('\n');
+    });
+
+    const goal = object(
+      {
+        measure: { enum: [...goalMeasures], description: goalMeasures.map((measure) => `${measure}: ${goalWords[measure]}`).join('. ') },
+        of: { type: 'string', description: '"mix", or the id of a track that is measured alone. For masking: the track that is covered.' },
+        by: { type: 'string', description: 'For masking: the track that covers.' },
+        hz: { type: 'number', minimum: 20, maximum: 20000, description: 'For band_db: the frequency whose band is meant.' },
+        direction: { enum: ['up', 'down', 'to'], description: 'The way the number should move. "to": nearer to "target".' },
+        target: { type: 'number', description: 'With "to": the value to come nearer to.' },
+        section_id: { type: 'string', description: 'Measure only this section.' },
+        from: position,
+        to: position,
+      },
+      ['measure', 'of', 'direction'],
+    );
+
+    for (const tool of editTools) {
+      const commands = allowed[stage][tool];
+      if (!commands?.length) continue;
+      const shapes = shapeLines(shapesOf[tool]);
+      add(
+        tool,
+        [
+          `${editToolDoes[tool]} The commands are applied as one step, all or none. The goal is measured before and after; if it got worse, the step is taken back and you are told.`,
+          'The commands of this stage, each with its params (a "?" marks what may be left out):',
+          ...commands.map((command) => commandLine(command)),
+          ...(shapes.length ? ['Shapes:', ...shapes] : []),
+        ].join('\n'),
+        object(
+          {
+            reason: { type: 'string', minLength: 8, maxLength: 300, description: 'One plain line for the person watching: what this changes and why.' },
+            goal,
+            commands: {
+              type: 'array',
+              minItems: 1,
+              maxItems: 40,
+              items: object({ command: { enum: commands }, params: { type: 'object' } }, ['command', 'params']),
+            },
+            why_further: { type: 'string', maxLength: 300, description: `Only when the edit goes beyond a small move (EQ beyond ${smallMoves.eqDb} dB, more than ${smallMoves.compressionDb} dB of compression): why this case needs it.` },
+          },
+          ['reason', 'goal', 'commands'],
+        ),
+        (input: { reason: string; goal: Record<string, unknown>; commands: EditCommand[]; why_further?: string }) => this.edit(tool, input),
+      );
+    }
+
+    add(
+      'ask_user',
+      'Puts a question to the user and ends your turn; their answer starts a new one. For what only they can decide: which track is the lead, a choice of taste, a tempo or key the measurement is unsure of. Not for what you can measure.',
+      object({ question: { type: 'string', minLength: 5, maxLength: 500 }, options: { type: 'array', maxItems: 4, items: { type: 'string', maxLength: 80 }, description: 'Answers to choose from, if there are a few clear ones.' } }, ['question']),
+      async (input: { question: string; options?: string[] }) => {
+        this.ended = { how: 'question', question: input.question, options: input.options ?? [] };
+        return 'The question has been put to the user. Your turn ends here.';
+      },
+    );
+
+    add(
+      'finish_stage',
+      `Ends the ${stageNames[stage]} stage. The app measures what the stage has to have reached; if that is not met, it says what is off and the stage is not finished, unless "unfinished" says what could not be done and why.`,
+      object(
+        {
+          summary: { type: 'string', minLength: 20, maxLength: 1200, description: 'For the user, in plain words: what you did and what the numbers are now. Not how it sounds: you have not heard it.' },
+          needs_ear: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', maxLength: 200 }, description: 'What a person has to listen to before trusting this.' },
+          problems: {
+            type: 'array',
+            maxItems: 30,
+            description: 'Problems found in the recordings or the mix, each with whether it is fixed.',
+            items: object({ what: { type: 'string', maxLength: 300 }, fixed: { type: 'boolean' }, todo: { type: 'string', maxLength: 300, description: 'What the user should do about it, if it is not fixed.' } }, ['what', 'fixed']),
+          },
+          unfinished: { type: 'string', maxLength: 600, description: 'Only if a goal of the stage could not be reached: which, and why.' },
+        },
+        ['summary', 'needs_ear'],
+      ),
+      async (input: { summary: string; needs_ear: string[]; problems?: Array<{ what: string; fixed: boolean; todo?: string }>; unfinished?: string }) => {
+        const judged = /\bsounds?\s+(?:\w+\s+)?(good|great|better|best|nice|warm|clear|clean|full|rich|punchy|tight|amazing|perfect|professional|polished)\b/i.exec(input.summary);
+        if (judged) refuse(`The summary says "${judged[0]}". You have not heard it. Say what was measured and which way it moved, and leave how it sounds to the user.`);
+        const checks = await this.checks();
+        const off = checks.filter((check) => check.must && !check.ok);
+        const unfinished = input.unfinished?.trim() || null;
+        if (off.length && !unfinished) {
+          refuse(`Not finished: ${off.map((check) => check.words).join(' ')} Put it right, or call finish_stage again with "unfinished" saying what could not be reached and why.`);
+        }
+        this.ended = {
+          how: 'finished',
+          summary: input.summary,
+          needsEar: input.needs_ear,
+          problems: (input.problems ?? []).map((problem) => ({ what: problem.what, fixed: problem.fixed, todo: problem.todo ?? null })),
+          unfinished,
+          checks,
+        };
+        return `The ${stageNames[stage]} stage is finished. ${checks.map((check) => check.words).join(' ')}`;
+      },
+    );
+
+    return tools;
+  }
+
+  /** Runs one tool at a time, in the order the calls came, and writes each down with what it answered. */
+  private inLine(tool: string, input: unknown, run: () => Promise<string>): Promise<{ text: string; isError: boolean }> {
+    const next = this.line.then(async () => {
+      const started = Date.now();
+      let text: string;
+      let isError = false;
+      if (this.stopped) {
+        text = 'The run has been stopped. Nothing was done.';
+        isError = true;
+      } else {
+        try {
+          text = await run();
+        } catch (error) {
+          isError = true;
+          if (error instanceof Refusal || error instanceof MeasureError) text = error.message;
+          else if (error instanceof EngineError) {
+            const more = ['at', 'range', 'options', 'current'].filter((key) => error.data[key] !== undefined).map((key) => `${key}: ${JSON.stringify(error.data[key])}`);
+            if (error.reason === 'CONFLICT') this.seen = null;
+            text = `${error.reason ?? 'ERROR'}: ${error.message}${more.length ? ` (${more.join(', ')})` : ''} Nothing was changed.`;
+          } else text = `Something went wrong inside the app, not in what you sent: ${error instanceof Error ? error.message : String(error)}`;
+        }
+      }
+      if (text.length > mostCharacters) text = `${text.slice(0, mostCharacters)}\n… cut here. Ask for less at a time: one track, one section, or a narrower detail.`;
+      // What the user said meanwhile goes out with whatever comes next
+      if (this.said.length && !this.stopped) {
+        text += `\n\nMESSAGE FROM THE USER, sent while you worked. It outranks your own goals; act on it first:\n${this.said.map((words) => JSON.stringify(words)).join('\n')}`;
+        this.said = [];
+      }
+      const call: Call = { tool, input, text, isError, ms: Date.now() - started };
+      this.calls.push(call);
+      this.options.onCall?.(call);
+      return { text, isError };
+    });
+    this.line = next.catch(() => undefined);
+    return next;
+  }
+}

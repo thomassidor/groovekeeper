@@ -1,0 +1,165 @@
+// Measuring through the engine: each measurement is a job, and this waits for it. Also what a goal is: one number
+// of what was measured, and which way it should go.
+import { EngineError } from '../../protocol/src/client.ts';
+import type { Analysis, Commands, Comparison, Job, Masking, Meta, Position } from '../../protocol/src/generated.ts';
+
+/** What the tools need of an engine: its commands. An EngineClient is one. */
+export interface AgentEngine {
+  command<K extends keyof Commands>(name: K, params: Commands[K]['params']): Promise<Commands[K]['result']>;
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+export interface Range {
+  from?: Position;
+  to?: Position;
+}
+
+/** Why something could not be measured, in words for the model. */
+export class MeasureError extends Error {}
+
+/**
+ * Starts a job and waits for its end. An engine that is busy with a render or with stretched audio is waited for
+ * and asked again, for up to `patienceMs`.
+ */
+async function jobDone(engine: AgentEngine, meta: Meta, start: () => Promise<{ job: Job }>, patienceMs = 180000): Promise<Job> {
+  const end = Date.now() + patienceMs;
+  for (;;) {
+    let job: Job;
+    try {
+      job = (await start()).job;
+    } catch (error) {
+      if (error instanceof EngineError && error.reason === 'BUSY' && Date.now() < end) {
+        await sleep(150);
+        continue;
+      }
+      if (error instanceof EngineError) throw new MeasureError(error.message);
+      throw error;
+    }
+    while (job.stage === 'running') {
+      await sleep(40);
+      job = (await engine.command('job.status', { meta, jobId: job.id })).job;
+    }
+    if (job.stage === 'done') return job;
+    // Cancelled: someone else needed the engine, or the user stopped it. Once more, while there is patience.
+    if (job.stage === 'cancelled' && Date.now() < end) continue;
+    throw new MeasureError(job.error ?? 'The measurement was stopped before it was done.');
+  }
+}
+
+export async function measureMix(engine: AgentEngine, meta: Meta, range: Range = {}, checkpointId: string | null = null): Promise<Analysis> {
+  return (await jobDone(engine, meta, () => engine.command('analyze.mix', { meta, ...range, ...(checkpointId ? { checkpointId } : {}) }))).analysis!;
+}
+
+export async function measureTrack(engine: AgentEngine, meta: Meta, trackId: string, where: 'output' | 'source' = 'output', range: Range = {}): Promise<Analysis> {
+  return (await jobDone(engine, meta, () => engine.command('analyze.track', { meta, trackId, where, ...range }))).analysis!;
+}
+
+export async function measureMasking(engine: AgentEngine, meta: Meta, trackIds: string[] | null, range: Range = {}): Promise<Masking> {
+  return (await jobDone(engine, meta, () => engine.command('analyze.masking', { meta, ...(trackIds ? { trackIds } : {}), ...range }))).masking!;
+}
+
+export async function measureAsset(engine: AgentEngine, meta: Meta, assetId: string): Promise<Analysis> {
+  return (await jobDone(engine, meta, () => engine.command('asset.analyze', { meta, assetId }))).analysis!;
+}
+
+export async function measureCompared(engine: AgentEngine, meta: Meta, a: string | null, b: string | null, range: Range = {}): Promise<Comparison> {
+  return (await jobDone(engine, meta, () => engine.command('analyze.compare', { meta, a, b, ...range }))).comparison!;
+}
+
+//======================================================================================================================
+export const goalMeasures = ['integrated_lufs', 'short_term_max_lufs', 'range_lu', 'true_peak_db', 'crest_db', 'band_db', 'mono_loss_db', 'correlation', 'masking', 'problems'] as const;
+export type GoalMeasure = (typeof goalMeasures)[number];
+
+/** What an edit is for: one number of what is measured, and which way it should move. */
+export interface Goal {
+  measure: GoalMeasure;
+  /** "mix", or the id of a track that is measured alone. With "masking": the track that is covered. */
+  of: string;
+  /** With "masking": the track that covers. */
+  by?: string;
+  /** With "band_db": the frequency whose third-octave band is meant. */
+  hz?: number;
+  direction: 'up' | 'down' | 'to';
+  /** With "to": the value to come nearer to. */
+  target?: number;
+  range?: Range;
+}
+
+/** What the goal's number means, for the model: said once in the tools' descriptions. */
+export const goalWords: Record<GoalMeasure, string> = {
+  integrated_lufs: 'integrated loudness in LUFS',
+  short_term_max_lufs: 'the loudest 3 seconds in LUFS',
+  range_lu: 'loudness range in LU',
+  true_peak_db: 'true peak in dBTP',
+  crest_db: 'crest factor in dB (peak over RMS): lower is more squashed',
+  band_db: 'the level of one third-octave band in dB; needs hz',
+  mono_loss_db: 'what is lost when summed to mono, in dB: 0 is nothing lost, lower is more lost',
+  correlation: 'correlation of left and right, from -1 to 1',
+  masking: 'how much the track "of" is covered by the track "by", from 0 to 1',
+  problems: 'how many problems are found (clipping, hum, DC offset, silence, polarity)',
+};
+
+/** What is the same goal twice: its rounds are counted by this. */
+export function goalKey(goal: Goal): string {
+  return [goal.measure, goal.of, goal.by ?? '', goal.hz ?? ''].join(':');
+}
+
+/** A goal in words: "true peak of the mix, down". */
+export function goalText(goal: Goal): string {
+  const of = goal.of === 'mix' ? 'the mix' : goal.of;
+  const what =
+    goal.measure === 'masking' ? `how much ${of} is covered by ${goal.by}` : goal.measure === 'band_db' ? `the band around ${goal.hz} Hz of ${of}` : `${goalWords[goal.measure].split(':')[0]!.split(';')[0]} of ${of}`;
+  return `${what}, ${goal.direction === 'to' ? `towards ${goal.target}` : goal.direction}`;
+}
+
+/** What is wrong with a goal as it was given, or null. */
+export function goalProblem(goal: Goal): string | null {
+  if (goal.measure === 'masking' && (!goal.by || goal.of === 'mix')) return 'A masking goal needs two tracks: "of" is the track that is covered, "by" the one that covers it.';
+  if (goal.measure === 'band_db' && typeof goal.hz !== 'number') return 'A band_db goal needs hz: the frequency whose band is meant.';
+  if (goal.direction === 'to' && typeof goal.target !== 'number') return 'With the direction "to", a goal needs its target.';
+  return null;
+}
+
+/** The goal's number as things stand. null: there is no such number (silence has no loudness). */
+export async function goalValue(engine: AgentEngine, meta: Meta, goal: Goal): Promise<number | null> {
+  if (goal.measure === 'masking') {
+    const masking = await measureMasking(engine, meta, [goal.of, goal.by!], goal.range);
+    return masking.pairs.find((pair) => pair.coveredTrackId === goal.of && pair.byTrackId === goal.by)?.score ?? 0;
+  }
+  const analysis = goal.of === 'mix' ? await measureMix(engine, meta, goal.range) : await measureTrack(engine, meta, goal.of, 'output', goal.range);
+  switch (goal.measure) {
+    case 'integrated_lufs':
+      return analysis.loudness.integratedLufs;
+    case 'short_term_max_lufs':
+      return analysis.loudness.shortTermMaxLufs;
+    case 'range_lu':
+      return analysis.loudness.rangeLu;
+    case 'true_peak_db':
+      return analysis.peaks.trueDb;
+    case 'crest_db':
+      return analysis.dynamics.crestDb;
+    case 'mono_loss_db':
+      return analysis.stereo.monoLossDb;
+    case 'correlation':
+      return analysis.stereo.correlation;
+    case 'problems':
+      return analysis.problems.length;
+    case 'band_db': {
+      // The band whose centre is nearest, on a scale of octaves
+      let nearest = 0;
+      analysis.bandsHz.forEach((centre, band) => {
+        if (Math.abs(Math.log2(centre / goal.hz!)) < Math.abs(Math.log2(analysis.bandsHz[nearest]! / goal.hz!))) nearest = band;
+      });
+      return analysis.spectrum[nearest]!;
+    }
+  }
+}
+
+/** Whether the number went the wrong way by more than what a measurement wobbles by. */
+export function gotWorse(goal: Goal, before: number, after: number): boolean {
+  const slack = goal.measure === 'masking' || goal.measure === 'correlation' ? 0.01 : goal.measure === 'problems' ? 0 : 0.05;
+  if (goal.direction === 'up') return after < before - slack;
+  if (goal.direction === 'down') return after > before + slack;
+  return Math.abs(after - goal.target!) > Math.abs(before - goal.target!) + slack;
+}
