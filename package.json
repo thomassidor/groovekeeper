@@ -26,7 +26,8 @@
     "check:protocol": "node scripts/check-protocol.mjs",
     "build:app": "npm run build --workspace apps/desktop",
     "build:gallery": "vite build --config packages/design/gallery/vite.config.ts",
-    "gallery": "npm run build:gallery && electron packages/design/gallery/electron-main.cjs packages/design/dist/gallery/index.html"
+    "gallery": "npm run build:gallery && electron packages/design/gallery/electron-main.cjs packages/design/dist/gallery/index.html",
+    "demo:mix": "node scripts/demo-mix.mjs"
   },
   "workspaces": [
     "packages/*",

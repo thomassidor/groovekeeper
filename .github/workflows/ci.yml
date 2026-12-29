@@ -70,6 +70,10 @@ jobs:
       # the checksums the package carries.
       - name: Fetch Electron
         run: npx --no install-electron
+      # The check of M4 films the app's window. Playwright records with an ffmpeg of its own, which it fetches
+      # and checks itself; no browser is fetched.
+      - name: Fetch the film recorder
+        run: npx --no playwright-core install ffmpeg
       # Ubuntu 24.04 keeps programs without privileges from making their own user namespaces, which Chromium's
       # sandbox needs. Lifting that for the runner keeps the sandbox on, where "--no-sandbox" would turn it off.
       - name: Let Chromium's sandbox work on the Linux runner
@@ -97,4 +101,5 @@ jobs:
             packages/design/dist/shots
             apps/desktop/out/shots
             apps/desktop/out/timeline-frames-*.txt
+            apps/desktop/out/video
           if-no-files-found: ignore
