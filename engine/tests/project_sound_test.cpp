@@ -2296,20 +2296,19 @@ TEST_CASE ("a loop is played round and round, and kept when the song is changed"
         REQUIRE (song.host.setLoop (3.0, 3.3).ok);
         REQUIRE (song.host.seek (3.0).ok);
 
-        // Where it is, is for the audio thread to say: it has the new place with one of its next blocks, and until
-        // then a look can still show the old one. On a shared build machine that was seen, twice. So it is given
-        // up to two seconds to be in the new loop for a tenth of a second on end, and held to it from there.
-        int inside = 0;
-
-        for (int i = 0; i < 200 && inside < 10; ++i)
-        {
-            song.host.pump (10);
-            const auto now = song.host.transport().seconds;
-            inside = now >= 2.95 && now <= 3.35 ? inside + 1 : 0;
-        }
-
-        REQUIRE (inside == 10);
+        // Held to the new loop from the first look on. (Tracktion by itself gives what plays the new loop only
+        // every fifth of a second, and held the seek to the old one until then: the old stretch went on playing,
+        // seen here now and then as a place of 1.19. The engine now hands the loop over itself, at once.)
         staysInside (3.0, 3.3, 900);
+
+        // Without a seek, what plays goes to the start of the new loop by itself. The place that is reported
+        // follows with the next look Tracktion takes at it, 50 times a second
+        REQUIRE (song.host.setLoop (5.0, 5.2).ok);
+        song.host.pump (100);
+        staysInside (5.0, 5.2, 600);
+        REQUIRE (song.host.setLoop (3.0, 3.3).ok);
+        song.host.pump (100);
+        staysInside (3.0, 3.3, 600);
 
         song.host.clearLoop();
         CHECK_FALSE (song.host.transport().looping);
