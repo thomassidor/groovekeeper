@@ -135,6 +135,11 @@ if(MSVC)
 else()
     target_compile_options(gk_rubberband PRIVATE -w)
 endif()
+if(APPLE)
+    # With Apple's FFT the library takes sine and cosine from Apple too. Without it, it reaches for sincosf(),
+    # which is GNU's and not there on macOS. This tells it to call sin() and cos().
+    target_compile_definitions(gk_rubberband PRIVATE LACK_SINCOS)
+endif()
 
 # The protocol: the schema source of packages/protocol, built into the engine as it is. No JUCE in this library.
 set(GK_PROTOCOL_JSON "${CMAKE_CURRENT_SOURCE_DIR}/../packages/protocol/schema/protocol.json")
