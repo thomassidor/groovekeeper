@@ -164,6 +164,9 @@ Commands from the user and from an import go through. The lock is the user's ins
 
 - The name is kept, without characters that some system can't have in a file name. If that name is taken, also in other letter case, a number is added.
 - Mono and stereo files are taken. Others are refused with `UNSUPPORTED`.
+- The kinds of file are a fixed list, by the ending of the name, the same on every system: WAV, AIFF, FLAC, Ogg Vorbis and MP3. The systems' own decoders would read more (M4A on macOS, WMA on Windows), and a project holding such a file would be silent on another system. A file with one of those endings that can't be read is refused with `UNSUPPORTED` too, and the refusal's `options` hold the endings.
+- **MP3 is read by the system's decoder**, not by code in the engine: Windows and macOS have one, Linux does not, and there an MP3 is refused with the reason ("convert it to WAV or FLAC first"). JUCE carries an MP3 decoder of its own, which is off (THIRD_PARTY.md); turning it on would make MP3 work the same everywhere and is the owner's choice. An MP3 is not exact to the sample either: a made-up file of 5.224 seconds was read as 5.212. Good enough to listen to, and a reason to ask for WAV when something has to line up.
+- WAV and AIFF are played as they are. **FLAC, Ogg Vorbis and MP3 are decoded once** into `cache/decoded/<asset id>.wav`, and that copy is played. Tracktion reads compressed files through a buffer that a thread of its own fills, and a render that gets ahead of that thread is handed silence or noise: 8 of 25 renders of one Ogg file came out wrong before this, 25 of 25 alike after. The cache can be deleted: a copy that is missing or not whole is made again the next time the project is shown. The copy is made on the engine's thread when the project is built; a long file holds the engine for that time once. To be moved off that thread when it is felt.
 - If the command, or the batch it is part of, does not go through, the copy is removed again.
 - Undoing an import takes the asset out of the project and leaves the file in `audio/`, so that redo finds it.
 
@@ -196,5 +199,33 @@ These commands are part of the protocol and change nothing in the project: no lo
 - A render is WAV, stereo, at the project's sample rate or one of 44.1, 48, 88.2 and 96 kHz, in 16 or 24 bits or 32-bit floating point. 24 bits if nothing is said. No dither yet on 16 bits: to be decided with the export dialog.
 - Without a path the file goes to the project's `exports` folder as `mix 001.wav`, counting up. With a path it has to be a full path ending in `.wav` whose folder exists.
 - The render runs in slices of about 20 ms on the engine's own thread, between commands, not on a thread of its own. SPEC section 3 asks that rendering stays off the audio thread, and it does. Measured on the development PC: ten minutes of one track to 24 bits in 2.6 seconds, 230 times as fast as playing it (SPEC section 11 asks for 5 times); a command sent while a render ran was answered in 32 ms, three runs alike: one slice of the render and the command itself. A thread of its own is the next step if slices turn out to hold up playback or commands on a large project.
+
+## 19. Parts, variants and plain file import
+
+SPEC section 4 groups what is imported into parts (one musical role), variants (alternative recordings of a part) and variant sets (variants of several parts that were one performance, such as the microphones of a drum take). Section 5 lists the commands for them under the arrangement, which is M5. They are brought forward to M3, because an import that throws the grouping away would have to be done again later.
+
+**Commands:** `part.create`, `part.update`, `part.delete`, `part.assignVariant`, `part.removeVariant`, `part.linkVariantSet`.
+
+- A variant is a stretch of an asset. If nothing is said it is the whole file, and its name is the asset's.
+- A set holds at most one variant of each part, and at least two variants. A set that is left with one is cleared.
+- Deleting a part leaves its tracks, without a part. Tracks that are locked stop an agent from doing it.
+- The same asset can be a variant of two parts. Nothing forbids it, and a room microphone may well be both.
+- What these commands do not do yet: choose which variant plays in which section (`arrangement.chooseVariant`, M5). Until then a part's track holds a clip of its first variant.
+
+**Plain file import** is not a command of its own. It is a proposal made from the files' names, shown to the user as a table, and then ordinary commands with the source `import`. `packages/file-import` holds both halves.
+
+The proposal reads names only, never the files:
+
+1. Files that are not one of the kinds above are listed with the reason. Files nobody put there (`.DS_Store`, `._x`, `.asd`, `Thumbs.db`) are passed over.
+2. Folders that every file shares say nothing and are left out, and so are folders that only hold files: `stems`, `audio`, `bounces`, `exports` and the like.
+3. Folder first: if a folder names a role, the folder is the part and the file is the variant. `drums/verse-tight.wav` is the part "drums", variant "verse-tight".
+4. Then the name: the words up to the last one that names a role are the part, the rest is the variant. `bass_02.wav` is the part "bass", variant "02". A number in front is the order of an export and is dropped.
+5. When a name holds words of two roles, a fixed order decides: "bass guitar" is a bass, "lead vox" a vocal, "bass drum" a kick.
+6. The microphones of a drum kit (kick, snare, hi-hat, toms, overheads, room) are parts of their own. Those that share a folder and a take are proposed as one set.
+7. When neither folder nor name says what it is, the role is `unknown` and a question is put to the user, as the SPEC asks. Nothing is guessed from the sound.
+
+The plan then makes, for every part: the part, an asset and a variant for each file, a track that belongs to the part, and a clip of the first variant at the start. Sets are linked last. The ids are made up by the sender (section 15), so that later commands in the same batch can refer to earlier ones. Up to 500 commands go in one batch. A batch goes through whole or not at all: one unreadable file stops the batch it is in, and the files already copied for that batch are taken away again.
+
+To decide with the interface (M6): whether the user corrects the table before anything is made (the functions are split so that this is possible: propose, change, plan), and whether an import into a project that already holds tracks is offered.
 
 Sections to come: time stretch, the import report.

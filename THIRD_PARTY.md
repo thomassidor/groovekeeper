@@ -82,6 +82,7 @@ All of the licences in the "Yes" rows can be combined with AGPL-3.0. Three thing
 - The app's "about" text and this file have to carry the notices these licences ask for: the copyright lines of the BSD, MIT, ISC, zlib, Apache and BSL libraries, and the sentence the IJG licence asks for.
 - Apache-2.0 code (SheenBidi) fits GPL-3.0 and AGPL-3.0, not GPL-2.0. The project is AGPL-3.0, so that is fine.
 - JUCE's own MP3 decoder and its LAME writer are switched off by default and stay off.
+- MP3 files are read by the decoder that Windows (Windows Media) and macOS (Core Audio) bring along. Nothing of it is bundled. On Linux, and on a Windows "N" edition without the media pack, MP3 files are refused.
 
 Time stretch is off in this build (`TRACKTION_ENABLE_TIMESTRETCH_*=0`). Elastique is proprietary and stays off; which open library to use is decided in M3.
 
