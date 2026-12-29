@@ -474,6 +474,114 @@
         }
       }
     },
+    "AutomationTarget": {
+      "description": "What a lane automates: the track's volume (dB), its pan (-1 to 1), the level of one of its sends (dB), or a number of one of its effects, in that parameter's unit.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "volume"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "pan"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "toTrackId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "send"
+            },
+            "toTrackId": {
+              "$ref": "#/definitions/TrackId"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "pluginId",
+            "parameterId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "parameter"
+            },
+            "pluginId": {
+              "$ref": "#/definitions/PluginId"
+            },
+            "parameterId": {
+              "type": "string",
+              "pattern": "^[a-z][A-Za-z0-9]*(\\.[a-z][A-Za-z0-9]*)*$",
+              "maxLength": 60
+            }
+          }
+        }
+      ]
+    },
+    "AutomationPoint": {
+      "description": "From the point before to this one the value moves in a straight line. Beats are quarter notes counted from the start, the first being 0.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "beat",
+        "value"
+      ],
+      "properties": {
+        "beat": {
+          "type": "number",
+          "minimum": 0
+        },
+        "value": {
+          "type": "number"
+        }
+      }
+    },
+    "AutomationLane": {
+      "description": "One thing on a track that changes over time. Before the first point the value is that point's, after the last one the last's. Two points at the same beat make a jump. While a lane is there, it is what is heard, and the plain value of the same thing is not.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "points"
+      ],
+      "properties": {
+        "target": {
+          "$ref": "#/definitions/AutomationTarget"
+        },
+        "points": {
+          "description": "Beats never go down.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4000,
+          "items": {
+            "$ref": "#/definitions/AutomationPoint"
+          }
+        }
+      }
+    },
     "PluginId": {
       "type": "string",
       "pattern": "^plg_[0-9a-z]{12}$"
@@ -600,6 +708,10 @@
         },
         "default": {
           "$ref": "#/definitions/ParameterValue"
+        },
+        "automatable": {
+          "description": "false for a number that can't be automated. Left out otherwise: a number that takes every value from min to max can be, nothing else can.",
+          "type": "boolean"
         }
       }
     },
@@ -729,9 +841,12 @@
           "maxItems": 16
         },
         "automation": {
-          "description": "Filled in from M4 on.",
+          "description": "What is automated on this track: one lane for each thing.",
           "type": "array",
-          "maxItems": 0
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/definitions/AutomationLane"
+          }
         }
       }
     },
@@ -2070,7 +2185,8 @@
             "unit": "ms",
             "min": 0,
             "max": 250,
-            "default": 20
+            "default": 20,
+            "automatable": false
           },
           {
             "id": "decaySeconds",
@@ -2088,7 +2204,8 @@
             "unit": "%",
             "min": 0,
             "max": 100,
-            "default": 50
+            "default": 50,
+            "automatable": false
           },
           {
             "id": "dampingFrequencyHz",
@@ -4018,6 +4135,112 @@
             "type": "array",
             "items": {
               "$ref": "#/definitions/ParameterInfo"
+            }
+          }
+        }
+      }
+    },
+    "automation.setPoints": {
+      "summary": "Sets all the points of one automation lane: what was there before is replaced. Straight lines between the points, in the unit of what is automated; before the first point and after the last one the value stays. While the lane is there, the plain value of the same thing can't be set.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "trackId",
+          "target",
+          "points"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "trackId": {
+            "$ref": "#/definitions/TrackId"
+          },
+          "target": {
+            "$ref": "#/definitions/AutomationTarget"
+          },
+          "points": {
+            "description": "Beats never go down.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4000,
+            "items": {
+              "$ref": "#/definitions/AutomationPoint"
+            }
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Changed"
+      }
+    },
+    "automation.clear": {
+      "summary": "Takes an automation lane away. The plain value is heard again.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "trackId",
+          "target"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "trackId": {
+            "$ref": "#/definitions/TrackId"
+          },
+          "target": {
+            "$ref": "#/definitions/AutomationTarget"
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Changed"
+      }
+    },
+    "automation.get": {
+      "summary": "The automation lanes of a track, or one of them.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "trackId"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "trackId": {
+            "$ref": "#/definitions/TrackId"
+          },
+          "target": {
+            "$ref": "#/definitions/AutomationTarget"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "trackId",
+          "lanes"
+        ],
+        "properties": {
+          "trackId": {
+            "$ref": "#/definitions/TrackId"
+          },
+          "lanes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/AutomationLane"
             }
           }
         }

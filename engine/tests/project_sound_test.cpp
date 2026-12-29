@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <iostream>
 
 using namespace gkt;
@@ -1117,6 +1118,370 @@ TEST_CASE ("the reverb on a return track: the sound, and the room beside it")
     const auto got = song.render();
     CHECK (song.lastProblems.empty());
     CHECK (worst (got, { { &sound }, { &room } }) < exact);
+}
+
+//==============================================================================
+// Automation
+
+namespace
+{
+    json points (std::initializer_list<std::pair<double, double>> all)
+    {
+        json list = json::array();
+
+        for (const auto& [beat, value] : all)
+            list.push_back ({ { "beat", beat }, { "value", value } });
+
+        return list;
+    }
+
+    // What a volume in dB is as a gain: -100 and below is silence
+    double heardAt (double decibels) { return decibels <= -100.0 ? 0.0 : db (decibels); }
+
+    // The value of a lane at a time, worked out here from its points in beats: found through the tempo map the long
+    // way round, from the time to the beat, and not the way the engine goes, from the beats to times
+    double valueAt (const json& lane, const gk::Timeline& timeline, double seconds)
+    {
+        const auto beat = timeline.beatsAt (seconds);
+
+        // Before the first point. On a point the value is that point's, and of two at one beat the later one's.
+        if (beat < lane.front()["beat"].get<double>())
+            return lane.front()["value"].get<double>();
+
+        for (std::size_t i = lane.size() - 1;; --i)
+        {
+            const auto from = lane[i]["beat"].get<double>(), value = lane[i]["value"].get<double>();
+
+            if (from <= beat)
+            {
+                if (i + 1 == lane.size())
+                    return value;
+
+                const auto to = lane[i + 1]["beat"].get<double>();
+                return value + (lane[i + 1]["value"].get<double>() - value) * (beat - from) / (to - from);
+            }
+
+            if (i == 0)
+                return value;
+        }
+    }
+
+    // `sound` with each side turned by what `gains` gives for a time
+    gk::AudioData shaped (const gk::AudioData& sound, const std::function<std::pair<double, double> (double seconds)>& gains)
+    {
+        auto out = sound;
+
+        for (long long f = 0; f < sound.frames(); ++f)
+        {
+            const auto [left, right] = gains (static_cast<double> (f) / sound.sampleRate);
+            out.samples[static_cast<std::size_t> (f) * 2] = static_cast<float> (sound.samples[static_cast<std::size_t> (f) * 2] * left);
+            out.samples[static_cast<std::size_t> (f) * 2 + 1] = static_cast<float> (sound.samples[static_cast<std::size_t> (f) * 2 + 1] * right);
+        }
+
+        return out;
+    }
+
+    // What an effect makes of `sound` when one of its numbers follows a lane: run here in steps of 64 samples, each
+    // with the lane's value at its start, and all the values handed over anew for every step
+    gk::AudioData byHandAutomated (const std::string& type, const gk::AudioData& sound, json values, const std::string& parameter, const json& lane, const gk::Timeline& timeline)
+    {
+        const auto* table = gk::bundledEffect (type);
+        REQUIRE (table != nullptr);
+        auto made = gk::makeEffect (type);
+        made->set (gk::Parameters (*table, values));
+        made->prepare (sound.sampleRate, 2);
+        const auto frames = sound.frames();
+        std::vector<float> left (static_cast<std::size_t> (frames)), right (static_cast<std::size_t> (frames));
+
+        for (long long f = 0; f < frames; ++f)
+        {
+            left[static_cast<std::size_t> (f)] = sound.samples[static_cast<std::size_t> (f) * 2];
+            right[static_cast<std::size_t> (f)] = sound.samples[static_cast<std::size_t> (f) * 2 + 1];
+        }
+
+        for (long long f = 0; f < frames; f += 64)
+        {
+            values[parameter] = valueAt (lane, timeline, static_cast<double> (f) / sound.sampleRate);
+            made->set (gk::Parameters (*table, values));
+            float* both[] = { left.data() + f, right.data() + f };
+            made->process (both, 2, static_cast<int> (std::min<long long> (64, frames - f)));
+        }
+
+        auto out = sound;
+
+        for (long long f = 0; f < frames; ++f)
+        {
+            out.samples[static_cast<std::size_t> (f) * 2] = left[static_cast<std::size_t> (f)];
+            out.samples[static_cast<std::size_t> (f) * 2 + 1] = right[static_cast<std::size_t> (f)];
+        }
+
+        return out;
+    }
+}
+
+TEST_CASE ("automation of a track's volume and pan is heard to the sample")
+{
+    Song song;
+    const auto sound = noise (3.0, 2, rate, 11);
+    const auto track = song.track ("Lead");
+    song.clip (track, song.asset ("lead", sound));
+    const auto automate = [&] (const std::string& on, const char* kind, const json& lane)
+    {
+        song.run ("automation.setPoints", { { "trackId", on }, { "target", { { "kind", kind } } }, { "points", lane } });
+    };
+    const auto timeline = [&] { return gk::Timeline (song.project.state()); };
+
+    SECTION ("one point is one value: the same as the plain volume, and the plain pan still holds")
+    {
+        song.run ("track.setPan", { { "trackId", track }, { "pan", 0.5 } });
+        automate (track, "volume", points ({ { 4, -6 } }));
+        CHECK (worst (song.render(), { { &sound, 0, 0, -1, db (-6) * 0.5, db (-6) * 1.5 } }) < exact);
+    }
+
+    SECTION ("a rise, a jump, a fall to silence and back: straight lines in dB between the points")
+    {
+        // At 120 bpm a beat is half a second
+        const auto lane = points ({ { 0.5, -12 }, { 2, 0 }, { 2, -20 }, { 3, -100 }, { 3.5, -100 }, { 4.25, 3 } });
+        song.run ("track.setVolume", { { "trackId", track }, { "volumeDb", -30 } });   // not heard while the lane is there
+        automate (track, "volume", lane);
+        const auto expected = shaped (sound, [&, t = timeline()] (double seconds)
+        {
+            const auto gain = heardAt (valueAt (lane, t, seconds));
+            return std::pair { gain, gain };
+        });
+        const auto got = song.render();
+        CHECK (song.lastProblems.empty());
+        CHECK (worst (got, { { &expected } }) < exact);
+
+        // What that was: -12 dB before the first point, silence between beat 3 and 3.5, +3 dB after the last
+        CHECK (got.samples[100 * 2] == Approx (sound.samples[100 * 2] * db (-12)).margin (exact));
+        CHECK (got.samples[78000 * 2] == 0.0f);
+        CHECK (got.samples[120000 * 2] == Approx (sound.samples[120000 * 2] * db (3)).margin (exact));
+        // The jump at beat 2 is between two samples: 0 dB right before it, -20 dB on it
+        CHECK (got.samples[47999 * 2] == Approx (sound.samples[47999 * 2] * db (-12.0 / 36000)).margin (exact));
+        CHECK (got.samples[48000 * 2] == Approx (sound.samples[48000 * 2] * db (-20)).margin (exact));
+
+        // Taken away, the plain volume is back
+        song.run ("automation.clear", { { "trackId", track }, { "target", { { "kind", "volume" } } } });
+        CHECK (worst (song.render(), { { &sound, 0, 0, -1, db (-30), db (-30) } }) < exact);
+    }
+
+    SECTION ("pan, and volume with it")
+    {
+        const auto pan = points ({ { 0, 0 }, { 2, -1 }, { 4, 1 }, { 5, 0.25 } }), volume = points ({ { 1, -6 }, { 5, -18 } });
+        automate (track, "pan", pan);
+
+        const auto onlyPan = shaped (sound, [&, t = timeline()] (double seconds)
+        {
+            const auto where = valueAt (pan, t, seconds);
+            return std::pair { db (-3) * (1 - where), db (-3) * (1 + where) };
+        });
+        song.run ("track.setVolume", { { "trackId", track }, { "volumeDb", -3 } });
+        CHECK (worst (song.render(), { { &onlyPan } }) < exact);
+
+        automate (track, "volume", volume);
+        const auto both = shaped (sound, [&, t = timeline()] (double seconds)
+        {
+            const auto where = valueAt (pan, t, seconds), gain = heardAt (valueAt (volume, t, seconds));
+            return std::pair { gain * (1 - where), gain * (1 + where) };
+        });
+        CHECK (worst (song.render(), { { &both } }) < exact);
+    }
+
+    SECTION ("a line over a change of tempo is straight in beats, not in seconds")
+    {
+        // Beat 2 is at 1 s; from there on a beat takes a second
+        song.run ("project.setTempo", { { "tempoMap", json::array ({ { { "beat", 0 }, { "bpm", 120 } }, { { "beat", 2 }, { "bpm", 60 } } }) } });
+        const auto lane = points ({ { 1, 0 }, { 3, -24 } });
+        automate (track, "volume", lane);
+        const auto expected = shaped (sound, [&, t = timeline()] (double seconds)
+        {
+            const auto gain = heardAt (valueAt (lane, t, seconds));
+            return std::pair { gain, gain };
+        });
+        const auto got = song.render();
+        CHECK (worst (got, { { &expected } }) < exact);
+        // Half way in beats, at beat 2, it is half way down: after a third of the line's time
+        CHECK (got.samples[48000 * 2] == Approx (sound.samples[48000 * 2] * db (-12)).margin (exact));
+        CHECK (got.samples[96000 * 2] == Approx (sound.samples[96000 * 2] * db (-24)).margin (exact));
+    }
+
+    SECTION ("after an effect that is late, the lane is still on the sound")
+    {
+        // The saturation is 76 samples late. At a mix of 0 it changes nothing but that.
+        song.run ("plugin.insert", { { "trackId", track }, { "type", "saturation" }, { "parameters", { { "mixPercent", 0 } } } });
+        const auto lane = points ({ { 1, 0 }, { 1, -100 }, { 2, -100 }, { 2, 0 } });
+        automate (track, "volume", lane);
+        const auto expected = shaped (sound, [&, t = timeline()] (double seconds)
+        {
+            const auto gain = heardAt (valueAt (lane, t, seconds));
+            return std::pair { gain, gain };
+        });
+        CHECK (worst (song.render(), { { &expected } }) < exact);
+    }
+
+    SECTION ("on a bus and on the master")
+    {
+        const auto other = noise (3.0, 2, rate, 12);
+        const auto second = song.track ("Second"), bus = song.track ("Bus", "bus");
+        song.clip (second, song.asset ("second", other));
+        song.run ("track.routeTo", { { "trackId", track }, { "outputTrackId", bus } });
+        const auto onBus = points ({ { 0, -6 }, { 4, 0 } }), onMaster = points ({ { 2, 0 }, { 6, -100 } }), masterPan = points ({ { 0, -0.5 }, { 6, 0.5 } });
+        automate (bus, "volume", onBus);
+        automate (song.master(), "volume", onMaster);
+        automate (song.master(), "pan", masterPan);
+
+        const auto t = timeline();
+        const auto master = [&] (double seconds)
+        {
+            const auto where = valueAt (masterPan, t, seconds), gain = heardAt (valueAt (onMaster, t, seconds));
+            return std::pair { gain * (1 - where), gain * (1 + where) };
+        };
+        const auto first = shaped (sound, [&] (double seconds)
+        {
+            const auto [left, right] = master (seconds);
+            const auto gain = heardAt (valueAt (onBus, t, seconds));
+            return std::pair { gain * left, gain * right };
+        });
+        const auto beside = shaped (other, master);
+        CHECK (worst (song.render(), { { &first }, { &beside } }) < exact * 2);
+
+        // A muted master is silent, lane or not
+        song.run ("track.setMute", { { "trackId", song.master() }, { "mute", true } });
+        CHECK (worst (song.render(), {}) == 0.0);
+    }
+}
+
+TEST_CASE ("automation of a send's level is heard to the sample, on the return track only")
+{
+    Song song;
+    const auto sound = noise (3.0, 2, rate, 21), other = noise (3.0, 2, rate, 22);
+    const auto track = song.track ("Lead"), second = song.track ("Second"), back = song.track ("Room", "return"), far = song.track ("Hall", "return");
+    song.clip (track, song.asset ("lead", sound));
+    song.clip (second, song.asset ("second", other));
+    song.run ("track.setVolume", { { "trackId", track }, { "volumeDb", -6 } });
+    // The return tracks are told apart by their pans: the first is all on the left, the second all on the right
+    song.run ("track.setPan", { { "trackId", back }, { "pan", -1 } });
+    song.run ("track.setPan", { { "trackId", far }, { "pan", 1 } });
+    song.run ("track.setSend", { { "trackId", track }, { "toTrackId", back }, { "levelDb", -40 } });
+    song.run ("track.setSend", { { "trackId", track }, { "toTrackId", far }, { "levelDb", -9 } });
+    song.run ("track.setSend", { { "trackId", second }, { "toTrackId", back }, { "levelDb", -3 } });
+    const auto lane = points ({ { 0, -100 }, { 2, 0 }, { 3, 6 }, { 3, -12 }, { 5, -100 } });
+    song.run ("automation.setPoints", { { "trackId", track }, { "target", { { "kind", "send" }, { "toTrackId", back } } }, { "points", lane } });
+    const gk::Timeline timeline (song.project.state());
+
+    // On the return: the track after its own volume, at the lane's level. The plain level of the send is not heard.
+    const auto sent = shaped (sound, [&] (double seconds) { return std::pair { 2.0 * db (-6) * heardAt (valueAt (lane, timeline, seconds)), 0.0 }; });
+    const std::vector<Layer> rest = { { &sound, 0, 0, -1, db (-6), db (-6) }, { &sound, 0, 0, -1, 0.0, 2.0 * db (-6 - 9) }, { &other }, { &other, 0, 0, -1, 2.0 * db (-3), 0.0 } };
+
+    SECTION ("the level follows the lane; the track's other send and the other track's send are as they were")
+    {
+        auto layers = rest;
+        layers.push_back ({ &sent });
+        const auto got = song.render();
+        CHECK (song.lastProblems.empty());
+        CHECK (worst (got, layers) < exact * 3);
+    }
+
+    SECTION ("a muted track sends nothing, lane or not")
+    {
+        song.run ("track.setMute", { { "trackId", track }, { "mute", true } });
+        CHECK (worst (song.render(), { { &other }, { &other, 0, 0, -1, 2.0 * db (-3), 0.0 } }) < exact * 2);
+    }
+
+    SECTION ("with the lane gone, the plain level is back")
+    {
+        song.run ("automation.clear", { { "trackId", track }, { "target", { { "kind", "send" }, { "toTrackId", back } } } });
+        auto layers = rest;
+        layers.push_back ({ &sound, 0, 0, -1, 2.0 * db (-6 - 40), 0.0 });
+        CHECK (worst (song.render(), layers) < exact * 3);
+    }
+}
+
+TEST_CASE ("automation of a number of an effect is heard in steps of 64 samples, counted from the start")
+{
+    Song song;
+    const auto sound = sumOf (tone (220, 3.0, 0.2), noise (3.0, 2, rate, 31));
+    const auto track = song.track ("Lead");
+    song.clip (track, song.asset ("lead", sound));
+    const auto defaults = [] (const std::string& type, const json& set)
+    {
+        json values = json::object();
+
+        for (const auto& row : (*gk::bundledEffect (type))["parameters"])
+            values[row["id"].get<std::string>()] = set.value (row["id"].get<std::string>(), row["default"]);
+
+        return values;
+    };
+    const auto automate = [&] (const std::string& plugin, const char* parameter, const json& lane)
+    {
+        song.run ("automation.setPoints", { { "trackId", track }, { "target", { { "kind", "parameter" }, { "pluginId", plugin }, { "parameterId", parameter } } }, { "points", lane } });
+    };
+
+    SECTION ("a band of an EQ: its gain through 0 dB, where the band is out of the way, and its frequency")
+    {
+        const json set = { { "band3.on", true }, { "band3.frequencyHz", 400 }, { "band3.gainDb", 9 }, { "band3.q", 2 }, { "highPass.on", true }, { "highPass.frequencyHz", 60 } };
+        const auto id = song.run ("plugin.insert", { { "trackId", track }, { "type", "eq" }, { "parameters", set } })["plugin"]["id"].get<std::string>();
+        // 0 dB is met on a step exactly: beat 2 is sample 48000, a whole number of steps
+        const auto gain = points ({ { 0, -12 }, { 2, 0 }, { 4, 12 } });
+        automate (id, "band3.gainDb", gain);
+        const gk::Timeline timeline (song.project.state());
+        const auto expected = byHandAutomated ("eq", sound, defaults ("eq", set), "band3.gainDb", gain, timeline);
+        const auto got = song.render();
+        CHECK (song.lastProblems.empty());
+        CHECK (worst (got, { { &expected } }) < exact);
+        // It is not what the plain value gives
+        CHECK (worst (got, { { &sound } }) > 0.01);
+
+        // No step is heard as a click: from one sample to the next the difference to the sound stays small
+        double jump = 0;
+
+        for (long long f = 1; f < got.frames(); ++f)
+            jump = std::max (jump, std::abs ((static_cast<double> (got.samples[static_cast<std::size_t> (f) * 2]) - sound.samples[static_cast<std::size_t> (f) * 2])
+                                             - (static_cast<double> (got.samples[static_cast<std::size_t> (f - 1) * 2]) - sound.samples[static_cast<std::size_t> (f - 1) * 2])));
+
+        CHECK (jump < 0.05);
+
+        const auto sweep = points ({ { 0, 100 }, { 6, 8000 } });
+        song.run ("automation.clear", { { "trackId", track }, { "target", { { "kind", "parameter" }, { "pluginId", id }, { "parameterId", "band3.gainDb" } } } });
+        automate (id, "band3.frequencyHz", sweep);
+        const auto swept = byHandAutomated ("eq", sound, defaults ("eq", set), "band3.frequencyHz", sweep, timeline);
+        CHECK (worst (song.render(), { { &swept } }) < exact);
+    }
+
+    SECTION ("an effect that is late: the value is the one for the sound that goes in")
+    {
+        const json set = { { "driveDb", 0 } };
+        const auto id = song.run ("plugin.insert", { { "trackId", track }, { "type", "saturation" }, { "parameters", set } })["plugin"]["id"].get<std::string>();
+        const auto drive = points ({ { 1, 0 }, { 1, 30 }, { 3, 6 } });
+        automate (id, "driveDb", drive);
+        const gk::Timeline timeline (song.project.state());
+        auto padded = sound;
+        padded.samples.resize (padded.samples.size() + 76 * 2, 0.0f);
+        auto expected = byHandAutomated ("saturation", padded, defaults ("saturation", set), "driveDb", drive, timeline);
+        expected.samples.erase (expected.samples.begin(), expected.samples.begin() + 76 * 2);
+        CHECK (worst (song.render(), { { &expected } }) < exact);
+    }
+
+    SECTION ("behind an effect that is late, the steps are still counted from the start of the sound")
+    {
+        song.run ("plugin.insert", { { "trackId", track }, { "type", "saturation" }, { "parameters", { { "mixPercent", 0 } } } });
+        const json set = { { "thresholdDb", -30 }, { "ratio", 4 } };
+        const auto id = song.run ("plugin.insert", { { "trackId", track }, { "type", "compressor" }, { "parameters", set } })["plugin"]["id"].get<std::string>();
+        const auto makeup = points ({ { 0.3, 0 }, { 2.1, 12 }, { 2.1, 3 }, { 5, 0 } });
+        automate (id, "makeupGainDb", makeup);
+        const gk::Timeline timeline (song.project.state());
+        const auto expected = byHandAutomated ("compressor", sound, defaults ("compressor", set), "makeupGainDb", makeup, timeline);
+        CHECK (worst (song.render(), { { &expected } }) < exact);
+    }
+
+    SECTION ("an effect that is switched off passes the sound, lane or not")
+    {
+        const auto id = song.run ("plugin.insert", { { "trackId", track }, { "type", "saturation" } })["plugin"]["id"].get<std::string>();
+        automate (id, "driveDb", points ({ { 0, 0 }, { 4, 30 } }));
+        song.run ("plugin.bypass", { { "pluginId", id }, { "bypass", true } });
+        CHECK (worst (song.render(), { { &sound } }) < exact);
+    }
 }
 
 TEST_CASE ("a file at another sample rate plays at the right speed and place")

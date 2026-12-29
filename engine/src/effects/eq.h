@@ -43,8 +43,14 @@ private:
 
     double rate = 0;
     int prepared = 0;                // channels
-    std::vector<Section> sections;   // the ones that are switched on, in the order the sound passes them
-    std::vector<double> state;       // two numbers for each section of each channel
+    static constexpr std::size_t mostSections = 12;   // two for each of the two filters, one for each band
+
+    // Every filter has a place of its own, and keeps what it has heard there whichever others are on: a band whose
+    // gain is automated through 0 dB leaves the others' sound alone
+    std::array<Section, mostSections> sections;
+    std::array<std::size_t, mostSections> used {};   // the places that are switched on, in the order the sound passes them
+    std::size_t active = 0;                          // how many of them
+    std::vector<double> state;                       // two numbers for each place of each channel
     double gain = 1;
     bool untouched = true;           // nothing is on and the gain is 1
 };

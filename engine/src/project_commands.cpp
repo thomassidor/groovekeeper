@@ -1,7 +1,10 @@
 #include "project_commands.h"
 
+#include "automation.h"
+
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <set>
 
 using json = nlohmann::json;
@@ -955,6 +958,33 @@ namespace
         return false;
     }
 
+    //==============================================================================
+    // Automation
+
+    // The lane of a track that automates `target`, or nullptr
+    json* laneOf (json& track, const json& target)
+    {
+        for (auto& lane : track["automation"])
+            if (lane["target"] == target)
+                return &lane;
+
+        return nullptr;
+    }
+
+    void removeLanes (json& track, const std::function<bool (const json& target)>& which)
+    {
+        auto& lanes = track["automation"];
+        lanes.erase (std::remove_if (lanes.begin(), lanes.end(), [&] (const json& lane) { return which (lane["target"]); }), lanes.end());
+    }
+
+    // The plain value of something that has a lane is not heard, so setting it is refused: with what to do instead
+    [[noreturn]] void refuseAutomated (const std::string& what, const json& track, const json& target, const char* at)
+    {
+        refuse ("INVALID", what + " of \"" + track["name"].get<std::string>() + "\" is automated: it follows its points, and a plain value would not be heard. "
+                           "Change the points with automation.setPoints, or take them away with automation.clear.",
+                { { "at", at }, { "trackId", track["id"] }, { "target", target } });
+    }
+
     json deleteTrack (json& state, Context& c)
     {
         const auto id = c.params["trackId"].get<std::string>();
@@ -983,6 +1013,8 @@ namespace
                 other["outputTrackId"] = nullptr;
 
             sends.erase (std::remove_if (sends.begin(), sends.end(), [&] (const json& send) { return send["toTrackId"] == id; }), sends.end());
+            // And with a send goes what automated it
+            removeLanes (other, [&] (const json& target) { return target["kind"] == "send" && target["toTrackId"] == id; });
 
             // An effect that listened to it listens to its own track again
             for (auto* value : listening)
@@ -1000,6 +1032,12 @@ namespace
 
         if (std::string (field) == "solo" && track["kind"] == "master")
             refuse ("INVALID", "The master track can't be soloed.", { { "at", "/trackId" } });
+
+        if (std::string (field) == "volumeDb" && laneOf (track, { { "kind", "volume" } }) != nullptr)
+            refuseAutomated ("The volume", track, { { "kind", "volume" } }, "/volumeDb");
+
+        if (std::string (field) == "pan" && laneOf (track, { { "kind", "pan" } }) != nullptr)
+            refuseAutomated ("The pan", track, { { "kind", "pan" } }, "/pan");
 
         track[field] = c.params[field];
         return json::object();
@@ -1078,13 +1116,21 @@ namespace
         if (! c.params["levelDb"].is_null() && existing == sends.end() && reaches (state, to, track["id"].get<std::string>()))
             refuse ("INVALID", "That would make a loop: the sound of \"" + target["name"].get<std::string>() + "\" already reaches this track, directly or through others.", { { "at", "/toTrackId" } });
 
+        const json sendTarget = { { "kind", "send" }, { "toTrackId", to } };
+
         if (c.params["levelDb"].is_null())
         {
             if (existing != sends.end())
                 sends.erase (existing);
+
+            // What automated the send goes with it
+            removeLanes (track, [&] (const json& lane) { return lane == sendTarget; });
         }
         else if (existing != sends.end())
         {
+            if (laneOf (track, sendTarget) != nullptr)
+                refuseAutomated ("The level of the send to \"" + target["name"].get<std::string>() + "\"", track, sendTarget, "/levelDb");
+
             (*existing)["levelDb"] = c.params["levelDb"];
         }
         else
@@ -1358,6 +1404,7 @@ namespace
     // Effects
 
     const int mostEffectsOnATrack = 16;
+    const std::size_t mostLanesOnATrack = 200;   // as the protocol says of a track's "automation"
 
     const json& effectNamed (const std::string& type)
     {
@@ -1552,7 +1599,10 @@ namespace
     {
         const auto found = pluginToChange (state, c);
         auto& plugins = (*found.track)["plugins"];
+        const auto id = found.plugin()["id"];
         plugins.erase (plugins.begin() + static_cast<std::ptrdiff_t> (found.index));
+        // What automated its numbers goes with it
+        removeLanes (*found.track, [&] (const json& target) { return target["kind"] == "parameter" && target["pluginId"] == id; });
         return json::object();
     }
 
@@ -1592,6 +1642,14 @@ namespace
         if (c.params["parameters"].empty())
             refuse ("INVALID", "Give at least one parameter.", { { "at", "/parameters" } });
 
+        for (const auto& [parameter, value] : c.params["parameters"].items())
+        {
+            const json target = { { "kind", "parameter" }, { "pluginId", plugin["id"] }, { "parameterId", parameter } };
+
+            if (laneOf (*found.track, target) != nullptr)
+                refuseAutomated ("\"" + parameter + "\" of the effect", *found.track, target, ("/parameters/" + parameter).c_str());
+        }
+
         setValues (*effect, plugin["parameters"], c.params["parameters"]);
         checkListening (state, *found.track, plugin);
         return { { "plugin", plugin } };
@@ -1602,6 +1660,155 @@ namespace
         const auto found = pluginOf (const_cast<json&> (state), params["pluginId"].get<std::string>());
         const auto* effect = bundledEffect (found.plugin()["type"].get<std::string>());
         return { { "trackId", (*found.track)["id"] }, { "plugin", found.plugin() }, { "parameters", effect != nullptr ? (*effect)["parameters"] : json::array() } };
+    }
+
+    // What a lane's values may be, and what the thing is called in a message
+    struct Automated
+    {
+        double min, max;
+        std::string what, unit;
+    };
+
+    Automated automatedBy (json& state, json& track, const json& target)
+    {
+        const auto kind = target["kind"].get<std::string>();
+
+        if (kind == "volume")
+            return { -100.0, 6.0, "The volume", "dB" };
+
+        if (kind == "pan")
+            return { -1.0, 1.0, "The pan", "" };
+
+        if (kind == "send")
+        {
+            const auto to = target["toTrackId"].get<std::string>();
+            json options = json::array();
+
+            for (const auto& send : track["sends"])
+            {
+                if (send["toTrackId"] == to)
+                    return { -100.0, 6.0, "The level of the send", "dB" };
+
+                options.push_back ({ { "kind", "send" }, { "toTrackId", send["toTrackId"] } });
+            }
+
+            refuse ("NOT_FOUND", "\"" + track["name"].get<std::string>() + "\" has no send to the track " + to + ". Make the send first, with track.setSend.",
+                    { { "at", "/target/toTrackId" }, { "options", options } });
+        }
+
+        // A number of an effect, which is on this track
+        const auto pluginId = target["pluginId"].get<std::string>();
+        const auto found = pluginOf (state, pluginId);
+
+        if ((*found.track)["id"] != track["id"])
+            refuse ("INVALID", "The effect " + pluginId + " is on \"" + (*found.track)["name"].get<std::string>() + "\", not on \"" + track["name"].get<std::string>() + "\". A lane is on the track its effect is on.",
+                    { { "at", "/trackId" }, { "trackId", (*found.track)["id"] } });
+
+        const auto type = found.plugin()["type"].get<std::string>();
+        const auto* effect = bundledEffect (type);
+
+        if (effect == nullptr)
+            refuse ("UNSUPPORTED", "This build does not have the effect \"" + type + "\".", { { "at", "/target/pluginId" } });
+
+        const auto parameterId = target["parameterId"].get<std::string>();
+        json options = json::array();
+
+        for (const auto& row : (*effect)["parameters"])
+        {
+            if (! canBeAutomated (row))
+                continue;
+
+            if (row["id"] == parameterId)
+                return { row["min"].get<double>(), row["max"].get<double>(), "\"" + parameterId + "\"", row.value ("unit", std::string()) };
+
+            options.push_back (row["id"]);
+        }
+
+        for (const auto& row : (*effect)["parameters"])
+            if (row["id"] == parameterId)
+                refuse ("INVALID", "\"" + parameterId + "\" of the effect \"" + type + "\" can't be automated: only numbers that take every value from their lowest to their highest can, and not every one of those.",
+                        { { "at", "/target/parameterId" }, { "options", options } });
+
+        refuse ("NOT_FOUND", "The effect \"" + type + "\" has no parameter \"" + parameterId + "\".", { { "at", "/target/parameterId" }, { "options", options } });
+    }
+
+    json setAutomationPoints (json& state, Context& c)
+    {
+        auto& track = trackToChange (state, c, c.params["trackId"].get<std::string>());
+        const auto& target = c.params["target"];
+        const auto& points = c.params["points"];
+        const auto automated = automatedBy (state, track, target);
+        double before = 0;
+        int atThisBeat = 0;
+
+        for (std::size_t i = 0; i < points.size(); ++i)
+        {
+            const auto beat = points[i]["beat"].get<double>(), value = points[i]["value"].get<double>();
+            const auto at = "/points/" + std::to_string (i);
+
+            if (value < automated.min || value > automated.max)
+                refuse ("INVALID", automated.what + " goes from " + plain (automated.min) + " to " + plain (automated.max) + (automated.unit.empty() ? "" : " " + automated.unit) + ". The point at beat " + plain (beat) + " is at " + plain (value) + ".",
+                        { { "at", at + "/value" }, { "range", { { "min", automated.min }, { "max", automated.max } } } });
+
+            if (i > 0 && beat < before)
+                refuse ("INVALID", "The points are in the order of their beats. The point at beat " + plain (beat) + " comes after one at beat " + plain (before) + ".", { { "at", at + "/beat" } });
+
+            atThisBeat = i > 0 && beat == before ? atThisBeat + 1 : 1;
+
+            // Two at one beat are a jump. A third would be between them, where there is no time for it.
+            if (atThisBeat > 2)
+                refuse ("INVALID", "There are more than two points at beat " + plain (beat) + ". Two make a jump: the value before it and the value after it.", { { "at", at + "/beat" } });
+
+            before = beat;
+        }
+
+        if (auto* lane = laneOf (track, target))
+        {
+            (*lane)["points"] = points;
+            return json::object();
+        }
+
+        auto& lanes = track["automation"];
+
+        if (lanes.size() >= mostLanesOnATrack)
+            refuse ("INVALID", "A track holds up to " + std::to_string (mostLanesOnATrack) + " automation lanes. \"" + track["name"].get<std::string>() + "\" has that many.", { { "at", "/trackId" } });
+
+        lanes.push_back ({ { "target", target }, { "points", points } });
+        return json::object();
+    }
+
+    json lanesInBrief (const json& track)
+    {
+        json all = json::array();
+
+        for (const auto& lane : track["automation"])
+            all.push_back (lane["target"]);
+
+        return all;
+    }
+
+    json clearAutomation (json& state, Context& c)
+    {
+        auto& track = trackToChange (state, c, c.params["trackId"].get<std::string>());
+        const auto& target = c.params["target"];
+
+        if (laneOf (track, target) == nullptr)
+            refuse ("NOT_FOUND", "Nothing of that kind is automated on \"" + track["name"].get<std::string>() + "\".", { { "at", "/target" }, { "options", lanesInBrief (track) } });
+
+        removeLanes (track, [&] (const json& lane) { return lane == target; });
+        return json::object();
+    }
+
+    json getAutomation (const json& state, const json& params)
+    {
+        const auto& track = trackOf (const_cast<json&> (state), params["trackId"].get<std::string>());
+        json lanes = json::array();
+
+        for (const auto& lane : track["automation"])
+            if (! params.contains ("target") || lane["target"] == params["target"])
+                lanes.push_back (lane);
+
+        return { { "trackId", track["id"] }, { "lanes", lanes } };
     }
 
     json findClip (const json& state, const json& params)
@@ -1651,6 +1858,8 @@ const std::map<std::string, Handler>& commandHandlers()
         { "plugin.reorder", reorderPlugin },
         { "plugin.bypass", bypassPlugin },
         { "plugin.setParameters", setPluginParameters },
+        { "automation.setPoints", setAutomationPoints },
+        { "automation.clear", clearAutomation },
     };
 
     return all;
@@ -1662,6 +1871,7 @@ const std::map<std::string, Query>& queryHandlers()
         { "asset.list", listAssets },
         { "clip.find", findClip },
         { "plugin.getParameters", getPluginParameters },
+        { "automation.get", getAutomation },
     };
 
     return all;

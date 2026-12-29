@@ -336,6 +336,7 @@ struct Host::Impl : private juce::Timer
           engine (std::make_unique<NoSettings> ("Groovekeeper"), std::make_unique<NoUi>(), std::make_unique<Behaviour> (d))
     {
         engine.getPluginManager().createBuiltInType<EffectPlugin>();
+        engine.getPluginManager().createBuiltInType<RidePlugin>();
 
         if (device == Device::clock)
             clock = std::make_unique<Clock> (engine);
@@ -994,7 +995,39 @@ struct Listening
     std::string toTrackId, onTrack;
 };
 
-static void addEffects (te::Edit& edit, te::PluginList& list, int at, const nlohmann::json& track, std::vector<std::string>& problems, std::vector<Listening>& listening)
+// The lane of a track that automates what `which` picks, in seconds. An empty one if there is none.
+static Lane laneOf (const nlohmann::json& track, const Timeline& timeline, const std::function<bool (const nlohmann::json& target)>& which)
+{
+    if (const auto lanes = track.find ("automation"); lanes != track.end() && lanes->is_array())
+        for (const auto& lane : *lanes)
+            if (which (lane.at ("target")))
+                return Lane (lane.at ("points"), timeline);
+
+    return {};
+}
+
+static Lane laneOf (const nlohmann::json& track, const Timeline& timeline, const char* kind)
+{
+    return laneOf (track, timeline, [kind] (const nlohmann::json& target) { return target.at ("kind") == kind; });
+}
+
+// What plays a track's volume and pan when one of them is automated, or nothing when neither is
+static te::Plugin::Ptr rideOf (te::Edit& edit, const nlohmann::json& track, const Timeline& timeline)
+{
+    auto volume = laneOf (track, timeline, "volume"), pan = laneOf (track, timeline, "pan");
+
+    if (volume.empty() && pan.empty())
+        return {};
+
+    auto made = edit.getPluginCache().createNewPlugin (RidePlugin::xmlTypeName, {});
+
+    if (auto* own = dynamic_cast<RidePlugin*> (made.get()))
+        own->ride (std::move (volume), track.at ("volumeDb").get<double>(), std::move (pan), track.at ("pan").get<double>());
+
+    return made;
+}
+
+static void addEffects (te::Edit& edit, te::PluginList& list, int at, const nlohmann::json& track, const Timeline& timeline, std::vector<std::string>& problems, std::vector<Listening>& listening)
 {
     for (const auto& plugin : track.at ("plugins"))
     {
@@ -1010,8 +1043,26 @@ static void addEffects (te::Edit& edit, te::PluginList& list, int at, const nloh
             continue;
         }
 
-        effect->set (Parameters (*table, plugin.at ("parameters")));
-        own->use (std::move (effect), juce::String::fromUTF8 (table->at ("name").get<std::string>().c_str()));
+        own->use (std::move (effect), juce::String::fromUTF8 (table->at ("name").get<std::string>().c_str()), Parameters (*table, plugin.at ("parameters")));
+
+        // The numbers of it that follow a lane
+        if (const auto lanes = track.find ("automation"); lanes != track.end() && lanes->is_array())
+            for (const auto& lane : *lanes)
+            {
+                const auto& target = lane.at ("target");
+
+                if (target.at ("kind") != "parameter" || target.at ("pluginId") != plugin.at ("id"))
+                    continue;
+
+                const auto id = target.at ("parameterId").get<std::string>();
+                bool can = false;
+
+                for (const auto& row : table->at ("parameters"))
+                    can = can || (row.at ("id") == id && canBeAutomated (row));
+
+                if (! can || ! own->automate (id, Lane (lane.at ("points"), timeline)))
+                    problems.push_back ("\"" + id + "\" of the effect \"" + type + "\" on \"" + track.at ("name").get<std::string>() + "\" can't be automated. It keeps its plain value.");
+            }
         own->setEnabled (! plugin.at ("bypass").get<bool>());
         list.insertPlugin (made, at++, nullptr);
 
@@ -1179,11 +1230,15 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
         auto* track = made[static_cast<int> (i)];
         track->setName (juce::String::fromUTF8 (model.at ("name").get<std::string>().c_str()));
 
+        // With its volume or its pan automated, both are played by a plugin of ours right before Tracktion's, which
+        // is then left at 0 dB and the centre
+        auto ride = rideOf (*built, model, timeline);
+
         if (auto volume = track->getVolumePlugin())
         {
             volume->setPanLaw (te::PanLawLinear);   // named here, so that a change of Tracktion's default changes nothing
-            volume->setVolumeDb (static_cast<float> (model.at ("volumeDb").get<double>()));
-            volume->setPan (static_cast<float> (model.at ("pan").get<double>()));
+            volume->setVolumeDb (ride != nullptr ? 0.0f : static_cast<float> (model.at ("volumeDb").get<double>()));
+            volume->setPan (ride != nullptr ? 0.0f : static_cast<float> (model.at ("pan").get<double>()));
         }
 
         // Solo is worked out here and reaches Tracktion as mute only. Tracktion's own solo silences the bus a
@@ -1205,7 +1260,10 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
         }
 
         // The track's effects, in their order: after what comes in, before the track's own volume and pan
-        addEffects (*built, track->pluginList, effectsFrom, model, problems, listening);
+        addEffects (*built, track->pluginList, effectsFrom, model, timeline, problems, listening);
+
+        if (ride != nullptr)
+            track->pluginList.insertPlugin (ride, juce::jmax (0, track->pluginList.indexOf (track->getVolumePlugin())), nullptr);
 
         for (const auto& clip : model.at ("clips"))
         {
@@ -1262,6 +1320,8 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
     }
 
     // Where each track plays into, and what it sends: once every track is there
+    auto nextBus = static_cast<int> (auxBus.size());   // the buses after the return tracks' own
+
     for (std::size_t i = 0; i < others.size(); ++i)
     {
         const auto& model = *others[i];
@@ -1278,6 +1338,47 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
             if (bus == auxBus.end())
                 continue;
 
+            auto level = laneOf (model, timeline, [&] (const json& target) { return target.at ("kind") == "send" && target.at ("toTrackId") == send.at ("toTrackId"); });
+            auto goesTo = bus->second;
+            auto levelDb = static_cast<float> (send.at ("levelDb").get<double>());
+
+            // A send whose level is automated goes by a track of its own that nobody sees, where the level is played
+            // sample by sample; from there it goes on to the return track. Tracktion reads a send's level once a
+            // block, which would be heard as steps.
+            if (! level.empty())
+            {
+                auto between = built->insertNewAudioTrack (te::TrackInsertPoint (nullptr, te::getAllTracks (*built).getLast()), nullptr);
+                auto receiver = built->getPluginCache().createNewPlugin (te::AuxReturnPlugin::xmlTypeName, {});
+                auto rider = built->getPluginCache().createNewPlugin (RidePlugin::xmlTypeName, {});
+                auto onward = built->getPluginCache().createNewPlugin (te::AuxSendPlugin::xmlTypeName, {});
+                auto* in = dynamic_cast<te::AuxReturnPlugin*> (receiver.get());
+                auto* own = dynamic_cast<RidePlugin*> (rider.get());
+                auto* out = dynamic_cast<te::AuxSendPlugin*> (onward.get());
+
+                if (between == nullptr || in == nullptr || own == nullptr || out == nullptr)
+                {
+                    problems.push_back ("The automation of a send of \"" + model.at ("name").get<std::string>() + "\" could not be set up. The send keeps its plain level.");
+                }
+                else
+                {
+                    between->setName ("(send of " + juce::String::fromUTF8 (model.at ("name").get<std::string>().c_str()) + ")");
+                    in->busNumber = nextBus;
+                    own->ride (std::move (level), 0.0, {}, 0.0);
+                    out->busNumber = bus->second;
+                    out->setGainDb (0.0f);
+                    between->pluginList.insertPlugin (receiver, 0, nullptr);
+                    between->pluginList.insertPlugin (rider, 1, nullptr);
+                    between->pluginList.insertPlugin (onward, 2, nullptr);
+
+                    // Nothing of it is heard but what it sends on
+                    if (auto volume = between->getVolumePlugin())
+                        volume->setVolumeDb (-100.0f);
+
+                    goesTo = nextBus++;
+                    levelDb = 0.0f;
+                }
+            }
+
             if (auto added = built->getPluginCache().createNewPlugin (te::AuxSendPlugin::xmlTypeName, {}))
             {
                 // At the end: after the track's own volume and pan
@@ -1285,8 +1386,8 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
 
                 if (auto* aux = dynamic_cast<te::AuxSendPlugin*> (added.get()))
                 {
-                    aux->busNumber = bus->second;
-                    aux->setGainDb (static_cast<float> (send.at ("levelDb").get<double>()));
+                    aux->busNumber = goesTo;
+                    aux->setGainDb (levelDb);
                 }
             }
         }
@@ -1298,13 +1399,19 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
             continue;
 
         // The master's effects come before its volume: Tracktion plays the master's plugins first
-        addEffects (*built, built->getMasterPluginList(), 0, track, problems, listening);
+        addEffects (*built, built->getMasterPluginList(), 0, track, timeline, problems, listening);
+
+        // Its volume and pan, automated: after its effects, as the plain ones are
+        auto ride = rideOf (*built, track, timeline);
+
+        if (ride != nullptr)
+            built->getMasterPluginList().insertPlugin (ride, -1, nullptr);
 
         if (auto master = built->getMasterVolumePlugin())
         {
             master->setPanLaw (te::PanLawLinear);
-            master->setVolumeDb (track.at ("mute").get<bool>() ? -100.0f : static_cast<float> (track.at ("volumeDb").get<double>()));
-            master->setPan (static_cast<float> (track.at ("pan").get<double>()));
+            master->setVolumeDb (track.at ("mute").get<bool>() ? -100.0f : ride != nullptr ? 0.0f : static_cast<float> (track.at ("volumeDb").get<double>()));
+            master->setPan (ride != nullptr ? 0.0f : static_cast<float> (track.at ("pan").get<double>()));
         }
     }
 

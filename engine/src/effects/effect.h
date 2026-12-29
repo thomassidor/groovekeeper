@@ -12,31 +12,52 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace gk
 {
 
 /// An effect's values, read against its table in the protocol. A project file is not trusted: a value that is
 /// missing or of the wrong kind reads as the default, and a number outside its range as the nearest it can be.
+///
+/// Everything is worked out when it is made. After that reading a value, and giving a number another one with put(),
+/// takes no memory and does not wait: automation does both on the audio thread.
 class Parameters
 {
 public:
-    /// `effect` is one entry of bundledEffects(). `values` is a plugin's "parameters". Both outlive this.
+    /// `effect` is one entry of bundledEffects(). `values` is a plugin's "parameters". Neither is kept.
     Parameters (const nlohmann::json& effect, const nlohmann::json& values);
 
-    double number (const std::string& id) const;
-    bool on (const std::string& id) const;
-    std::string choice (const std::string& id) const;
+    double number (std::string_view id) const;
+    bool on (std::string_view id) const;
+    const std::string& choice (std::string_view id) const;
+
+    /// Which of the values a number is, for put(). -1 if the effect has no number of that name.
+    int indexOf (std::string_view id) const;
+    /// Gives a number another value, kept within its range. Something that is no number changes nothing.
+    void put (int index, double value);
 
     /// The ids that were read so far. A test holds this against the table: an effect reads all of its parameters.
-    const std::set<std::string>& asked() const { return read; }
+    std::set<std::string> asked() const;
 
 private:
-    const nlohmann::json& row (const std::string& id, const char* kind) const;
+    enum class Kind { number, toggle, choice };
 
-    const nlohmann::json& effect;
-    const nlohmann::json& values;
-    mutable std::set<std::string> read;
+    struct Value
+    {
+        std::string id;
+        Kind kind = Kind::number;
+        double number = 0, min = 0, max = 0;
+        bool on = false;
+        std::string choice;
+        mutable bool asked = false;
+    };
+
+    const Value& value (std::string_view id, Kind kind) const;
+
+    std::string type;
+    std::vector<Value> all;   // in the order of their ids
 };
 
 class Effect

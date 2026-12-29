@@ -433,7 +433,7 @@ namespace
     // fit its file, the master asked to move. A refusal changes nothing and is part of the test.
     void randomCommand (gk::ProjectHost& host, std::mt19937& random, const fs::path& files)
     {
-        const auto pick = random() % 56;
+        const auto pick = random() % 60;
         const auto number = std::to_string (random() % 1000);
         const auto& state = host.state();
         const auto tracks = ids (state, "tracks"), clips = ids (state, "clips"), assets = ids (state, "assets"), parts = ids (state, "parts");
@@ -458,7 +458,62 @@ namespace
 
         try
         {
-            if (pick >= 50)
+            if (pick >= 56)
+            {
+                // Automation: of a track's volume or pan, of a send that may or may not be there, of a band of an EQ
+                const auto track = any (tracks);
+                json target = { { "kind", random() % 2 == 0 ? "volume" : "pan" } };
+                double lowest = -1, highest = 1;
+
+                if (target["kind"] == "volume")
+                {
+                    lowest = -100;
+                    highest = 6;
+                }
+
+                if (random() % 4 == 0)
+                {
+                    // Of a send the track has, where it has one: otherwise of one it does not have, which is refused
+                    target = { { "kind", "send" }, { "toTrackId", any (tracks) } };
+
+                    for (const auto& one : state["tracks"])
+                        if (one["id"] == track && ! one["sends"].empty())
+                            target["toTrackId"] = one["sends"][0]["toTrackId"];
+
+                    lowest = -100;
+                    highest = 6;
+                }
+                else if (random() % 3 == 0)
+                {
+                    for (const auto& one : state["tracks"])
+                        if (one["id"] == track && ! one["plugins"].empty())
+                        {
+                            target = { { "kind", "parameter" }, { "pluginId", one["plugins"][0]["id"] }, { "parameterId", "band" + std::to_string (1 + random() % 8) + ".gainDb" } };
+                            lowest = -24;
+                            highest = 24;
+                        }
+                }
+
+                if (pick < 59)
+                {
+                    json points = json::array();
+                    double beat = 0;
+
+                    for (int i = static_cast<int> (1 + random() % 5); i > 0; --i)
+                    {
+                        beat += random() % 3 == 0 ? 0.0 : amount (0, 8);
+                        // Now and then a value that is too high, which is refused
+                        points.push_back ({ { "beat", beat }, { "value", amount (lowest, random() % 12 == 0 ? highest * 2 + 1 : highest) } });
+                    }
+
+                    run ("automation.setPoints", { { "trackId", track }, { "target", target }, { "points", points } });
+                }
+                else
+                {
+                    run ("automation.clear", { { "trackId", track }, { "target", target } });
+                }
+            }
+            else if (pick >= 50)
             {
                 std::vector<std::string> plugins;
 
@@ -473,7 +528,22 @@ namespace
                     run ("plugin.insert", { { "trackId", any (tracks) }, { "type", "eq" }, { "index", static_cast<int> (random() % 3) },
                                             { "parameters", { { band + ".on", true }, { band + ".gainDb", amount (-12, 12) } } } });
                 else if (pick < 53)  run ("plugin.remove", { { "pluginId", one } });
-                else if (pick < 54)  run ("plugin.reorder", { { "pluginId", one }, { "index", static_cast<int> (random() % 3) } });
+                else if (pick < 54)
+                {
+                    // One that has another beside it, where there is such a one: moving a track's only effect changes
+                    // nothing, and what changes nothing is not written down
+                    auto moved = one;
+                    auto to = static_cast<int> (random() % 3);
+
+                    for (const auto& track : state["tracks"])
+                        if (track["plugins"].size() > 1 && random() % 2 == 0)
+                        {
+                            moved = track["plugins"][0]["id"].get<std::string>();
+                            to = 1;
+                        }
+
+                    run ("plugin.reorder", { { "pluginId", moved }, { "index", to } });
+                }
                 else if (pick < 55)  run ("plugin.bypass", { { "pluginId", one }, { "bypass", random() % 2 == 0 } });
                 else                 run ("plugin.setParameters", { { "pluginId", one }, { "parameters", { { band + ".frequencyHz", amount (20, 20000) }, { band + ".shape", random() % 2 == 0 ? "bell" : "highShelf" },
                                                                                                          { "highPass.on", random() % 2 == 0 }, { "outputGainDb", amount (-30, 24) } } } });

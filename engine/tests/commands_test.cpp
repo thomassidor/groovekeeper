@@ -21,7 +21,7 @@ namespace
     // A small project: a 12.5 second stereo file and a 3 second mono one; two audio tracks, a bus and a return.
     // On the first track one clip, from 4 to 8 seconds (beat 8 to 16 at 120 bpm), which starts 1 second into its file.
     // Two parts with one variant each: "Bass" of the first file, and "Shaker" of the second, which the second track belongs to.
-    // Two EQs on the first track, the second with one band switched on.
+    // Two EQs on the first track, the second with one band switched on. The second track's pan is automated.
     struct Song
     {
         Song() : host (schemas, withProbe())
@@ -42,6 +42,7 @@ namespace
             run ("track.update", { { "trackId", T2 }, { "partId", P2 } });
             run ("plugin.insert", { { "trackId", T1 }, { "type", "eq" }, { "id", E1 } });
             run ("plugin.insert", { { "trackId", T1 }, { "type", "eq" }, { "parameters", { { "band1.on", true }, { "band1.gainDb", 3 } } }, { "id", E2 } });
+            run ("automation.setPoints", { { "trackId", T2 }, { "target", { { "kind", "pan" } } }, { "points", json::array ({ { { "beat", 0 }, { "value", -0.5 } }, { { "beat", 16 }, { "value", 0.5 } } }) } });
             master = host.state()["tracks"].back()["id"].get<std::string>();
         }
 
@@ -135,7 +136,247 @@ namespace
             { "plugin.bypass", { { "pluginId", E1 }, { "bypass", true } }, { { "pluginId", "plg_000000000000" }, { "bypass", true } }, "/pluginId", T1, "plugin.setParameters", band },
             { "plugin.setParameters", { { "pluginId", E1 }, { "parameters", { { "band2.on", true }, { "band2.frequencyHz", 220 } } } },
               { { "pluginId", E1 }, { "parameters", { { "band2.frequencyHz", 5 } } } }, "/parameters/band2.frequencyHz", T1, "plugin.setParameters", band },
+            { "automation.setPoints", { { "trackId", T1 }, { "target", { { "kind", "volume" } } }, { "points", json::array ({ { { "beat", 0 }, { "value", -6 } }, { { "beat", 8 }, { "value", 0 } } }) } },
+              { { "trackId", T1 }, { "target", { { "kind", "volume" } } }, { "points", json::array ({ { { "beat", 0 }, { "value", 20 } } }) } }, "/points/0/value", T1, "track.setVolume", volume },
+            { "automation.clear", { { "trackId", T2 }, { "target", { { "kind", "pan" } } } }, { { "trackId", T2 }, { "target", { { "kind", "volume" } } } }, "/target", T2,
+              "track.setVolume", { { "trackId", T2 }, { "volumeDb", -3 } } },
         };
+    }
+}
+
+TEST_CASE ("automation: a lane for a track's volume, its pan, a send or a number of an effect")
+{
+    Song song;   // with the pan of the second track automated
+    const json volume = { { "kind", "volume" } }, pan = { { "kind", "pan" } }, send = { { "kind", "send" }, { "toTrackId", R1 } };
+    const auto gain = [] (const std::string& plugin, const std::string& id = "band1.gainDb") { return json { { "kind", "parameter" }, { "pluginId", plugin }, { "parameterId", id } }; };
+    const auto points = [] (std::initializer_list<std::pair<double, double>> all)
+    {
+        json list = json::array();
+
+        for (const auto& [beat, value] : all)
+            list.push_back ({ { "beat", beat }, { "value", value } });
+
+        return list;
+    };
+    const auto set = [&] (const std::string& track, const json& target, const json& list, const json& meta = user)
+    {
+        return song.run ("automation.setPoints", { { "trackId", track }, { "target", target }, { "points", list } }, meta);
+    };
+    const auto lanes = [&] (const std::string& track) { return song.track (track)["automation"]; };
+
+    SECTION ("a lane is set whole, replaced whole, read and taken away")
+    {
+        CHECK (lanes (T1).empty());
+        set (T1, volume, points ({ { 0, -6 }, { 8, 0 } }));
+        REQUIRE (lanes (T1).size() == 1);
+        CHECK (lanes (T1)[0] == json ({ { "target", volume }, { "points", points ({ { 0, -6 }, { 8, 0 } }) } }));
+
+        // Again for the same thing: the points are replaced, not added to
+        set (T1, volume, points ({ { 4, -12 } }));
+        REQUIRE (lanes (T1).size() == 1);
+        CHECK (lanes (T1)[0]["points"] == points ({ { 4, -12 } }));
+
+        // Another thing is another lane
+        set (T1, pan, points ({ { 0, -1 }, { 0, 1 } }));   // two at one beat: a jump
+        song.run ("track.setSend", { { "trackId", T1 }, { "toTrackId", R1 }, { "levelDb", -12 } });
+        set (T1, send, points ({ { 0, -100 }, { 16, 6 } }));
+        set (T1, gain (E2), points ({ { 0, 0 }, { 2.5, -3 } }));
+        CHECK (lanes (T1).size() == 4);
+
+        const auto all = song.run ("automation.get", { { "trackId", T1 } }).result;
+        CHECK (all["trackId"] == T1);
+        CHECK (all["lanes"] == lanes (T1));
+        const auto one = song.run ("automation.get", { { "trackId", T1 }, { "target", pan } }).result["lanes"];
+        REQUIRE (one.size() == 1);
+        CHECK (one[0]["points"] == points ({ { 0, -1 }, { 0, 1 } }));
+        CHECK (song.run ("automation.get", { { "trackId", B1 } }).result["lanes"].empty());
+        CHECK (song.run ("automation.get", { { "trackId", B1 }, { "target", pan } }).result["lanes"].empty());
+        CHECK (refusal ([&] { song.run ("automation.get", { { "trackId", "trk_zzzzzzzzzzzz" } }); }).code == "NOT_FOUND");
+
+        song.run ("automation.clear", { { "trackId", T1 }, { "target", pan } });
+        CHECK (lanes (T1).size() == 3);
+        const auto again = refusal ([&] { song.run ("automation.clear", { { "trackId", T1 }, { "target", pan } }); });
+        CHECK (again.code == "NOT_FOUND");
+        CHECK (again.data["at"] == "/target");
+        CHECK (again.data["options"] == json::array ({ volume, send, gain (E2) }));
+
+        // The master and a bus have a volume and a pan too
+        CHECK_NOTHROW (set (song.master, volume, points ({ { 0, 0 }, { 64, -100 } })));
+        CHECK_NOTHROW (set (B1, pan, points ({ { 0, 0.25 } })));
+    }
+
+    SECTION ("values outside what the thing takes, and points out of order, are refused with where and why")
+    {
+        const auto refused = [&] (const std::string& track, const json& target, const json& list) { return refusal ([&] { set (track, target, list); }); };
+
+        const auto loud = refused (T1, volume, points ({ { 0, 0 }, { 4, 6.5 } }));
+        CHECK (loud.code == "INVALID");
+        CHECK (loud.data["at"] == "/points/1/value");
+        CHECK (loud.data["range"] == json ({ { "min", -100.0 }, { "max", 6.0 } }));
+        CHECK (loud.message.find ("6.5") != std::string::npos);
+        CHECK (refused (T1, volume, points ({ { 0, -101 } })).data["at"] == "/points/0/value");
+        CHECK (refused (T1, pan, points ({ { 0, 1.5 } })).data["range"] == json ({ { "min", -1.0 }, { "max", 1.0 } }));
+        // An effect's number in its own range: a band's gain goes from -24 to 24
+        CHECK (refused (T1, gain (E2), points ({ { 0, 30 } })).data["range"] == json ({ { "min", -24.0 }, { "max", 24.0 } }));
+        CHECK_NOTHROW (set (T1, gain (E2), points ({ { 0, 24 }, { 1, -24 } })));
+
+        const auto back = refused (T1, volume, points ({ { 0, 0 }, { 8, -6 }, { 4, 0 } }));
+        CHECK (back.code == "INVALID");
+        CHECK (back.data["at"] == "/points/2/beat");
+        const auto three = refused (T1, volume, points ({ { 4, 0 }, { 4, -6 }, { 4, -3 } }));
+        CHECK (three.data["at"] == "/points/2/beat");
+        CHECK (three.message.find ("jump") != std::string::npos);
+
+        // What the schema catches
+        CHECK (refused (T1, volume, json::array()).data["at"] == "/points");
+        CHECK (refused (T1, volume, points ({ { -1, 0 } })).data["at"] == "/points/0/beat");
+        CHECK (refused (T1, { { "kind", "tempo" } }, points ({ { 0, 0 } })).data["at"] == "/target");
+        CHECK (refused (T1, { { "kind", "send" } }, points ({ { 0, 0 } })).data["at"] == "/target");
+
+        // Nothing of all that was kept
+        CHECK (lanes (T1).size() == 1);
+    }
+
+    SECTION ("what can't be automated: a send that is not there, an effect elsewhere, a switch, a number that can't")
+    {
+        const auto refused = [&] (const std::string& track, const json& target) { return refusal ([&] { set (track, target, points ({ { 0, 0 } })); }); };
+
+        const auto noSend = refused (T1, send);
+        CHECK (noSend.code == "NOT_FOUND");
+        CHECK (noSend.data["at"] == "/target/toTrackId");
+        CHECK (noSend.message.find ("track.setSend") != std::string::npos);
+
+        // The effect is on the first track
+        const auto elsewhere = refused (T2, gain (E1));
+        CHECK (elsewhere.code == "INVALID");
+        CHECK (elsewhere.data["at"] == "/trackId");
+        CHECK (elsewhere.data["trackId"] == T1);
+        CHECK (refused (T1, gain ("plg_zzzzzzzzzzzz")).code == "NOT_FOUND");
+
+        const auto aSwitch = refused (T1, gain (E1, "band1.on"));
+        CHECK (aSwitch.code == "INVALID");
+        CHECK (aSwitch.data["at"] == "/target/parameterId");
+        // Of the EQ's 47 parameters, the numbers that take every value: three for each of eight bands, the two
+        // filters' frequencies and the output gain
+        CHECK (aSwitch.data["options"].size() == 27);
+        CHECK (refused (T1, gain (E1, "band1.shape")).code == "INVALID");
+        CHECK (refused (T1, gain (E1, "highPass.slopeDbPerOctave")).code == "INVALID");   // only some values
+        const auto none = refused (T1, gain (E1, "band9.gainDb"));
+        CHECK (none.code == "NOT_FOUND");
+        CHECK (none.data["options"].size() == 27);
+
+        // The size of a room and its pre-delay are marked as numbers that can't: a change of either is a jump in the sound
+        const auto room = song.run ("plugin.insert", { { "trackId", R1 }, { "type", "reverb" } }).result["plugin"]["id"].get<std::string>();
+        const auto size = refused (R1, gain (room, "sizePercent"));
+        CHECK (size.code == "INVALID");
+        CHECK (size.data["options"] == json::array ({ "decaySeconds", "dampingFrequencyHz", "dampingPercent", "mixPercent" }));
+        CHECK (refused (R1, gain (room, "preDelayMs")).code == "INVALID");
+        CHECK_NOTHROW (set (R1, gain (room, "decaySeconds"), points ({ { 0, 1 }, { 8, 4 } })));
+    }
+
+    SECTION ("while a lane is there, the plain value of the same thing can't be set")
+    {
+        set (T1, volume, points ({ { 0, -6 } }));
+        const auto plain = refusal ([&] { song.run ("track.setVolume", { { "trackId", T1 }, { "volumeDb", -3 } }); });
+        CHECK (plain.code == "INVALID");
+        CHECK (plain.data["at"] == "/volumeDb");
+        CHECK (plain.data["target"] == volume);
+        CHECK (plain.message.find ("automation.clear") != std::string::npos);
+        CHECK_NOTHROW (song.run ("track.setPan", { { "trackId", T1 }, { "pan", 0.2 } }));   // the pan is not
+
+        CHECK (refusal ([&] { song.run ("track.setPan", { { "trackId", T2 }, { "pan", 0 } }); }).data["at"] == "/pan");
+
+        song.run ("track.setSend", { { "trackId", T1 }, { "toTrackId", R1 }, { "levelDb", -12 } });
+        set (T1, send, points ({ { 0, -20 } }));
+        CHECK (refusal ([&] { song.run ("track.setSend", { { "trackId", T1 }, { "toTrackId", R1 }, { "levelDb", -6 } }); }).data["at"] == "/levelDb");
+
+        set (T1, gain (E2), points ({ { 0, 1 } }));
+        const auto number = refusal ([&] { song.run ("plugin.setParameters", { { "pluginId", E2 }, { "parameters", { { "band1.frequencyHz", 300 }, { "band1.gainDb", 2 } } } }); });
+        CHECK (number.data["at"] == "/parameters/band1.gainDb");
+        CHECK (song.track (T1)["plugins"][1]["parameters"]["band1.frequencyHz"] != 300);   // none of the command was done
+        CHECK_NOTHROW (song.run ("plugin.setParameters", { { "pluginId", E2 }, { "parameters", { { "band1.frequencyHz", 300 } } } }));
+        CHECK_NOTHROW (song.run ("plugin.setParameters", { { "pluginId", E1 }, { "parameters", { { "band1.gainDb", 2 } } } }));   // the other EQ's is not
+
+        // With the lane gone the plain value can be set again, and is what it was
+        song.run ("automation.clear", { { "trackId", T1 }, { "target", volume } });
+        CHECK (song.track (T1)["volumeDb"] == 0);
+        CHECK_NOTHROW (song.run ("track.setVolume", { { "trackId", T1 }, { "volumeDb", -3 } }));
+    }
+
+    SECTION ("a lane goes with what it automates, and comes back with it on undo")
+    {
+        song.run ("track.setSend", { { "trackId", T1 }, { "toTrackId", R1 }, { "levelDb", -12 } });
+        set (T1, send, points ({ { 0, -20 } }));
+        set (T1, gain (E2), points ({ { 0, 1 } }));
+        set (T1, gain (E1), points ({ { 0, 2 } }));
+        set (T1, volume, points ({ { 0, -6 } }));
+        CHECK (lanes (T1).size() == 4);
+
+        // The effect
+        song.run ("plugin.remove", { { "pluginId", E2 } });
+        CHECK (lanes (T1) == json::array ({ { { "target", send }, { "points", points ({ { 0, -20 } }) } }, { { "target", gain (E1) }, { "points", points ({ { 0, 2 } }) } },
+                                            { { "target", volume }, { "points", points ({ { 0, -6 } }) } } }));
+        song.run ("history.undo", json::object());
+        CHECK (lanes (T1).size() == 4);
+        CHECK (song.track (T1)["plugins"].size() == 2);
+
+        // The send
+        song.run ("track.setSend", { { "trackId", T1 }, { "toTrackId", R1 }, { "levelDb", nullptr } });
+        CHECK (lanes (T1).size() == 3);
+        song.run ("history.undo", json::object());
+        CHECK (lanes (T1).size() == 4);
+
+        // The track the send goes to
+        song.run ("track.delete", { { "trackId", R1 } });
+        CHECK (lanes (T1).size() == 3);
+        CHECK (song.track (T1)["sends"].empty());
+        song.run ("history.undo", json::object());
+        CHECK (lanes (T1).size() == 4);
+        CHECK (song.track (T1)["sends"].size() == 1);
+
+        // Moving an effect along its track leaves its lane alone
+        song.run ("plugin.reorder", { { "pluginId", E2 }, { "index", 0 } });
+        CHECK (lanes (T1).size() == 4);
+
+        // And undo of setting and of clearing
+        set (T1, volume, points ({ { 0, -9 }, { 4, -3 } }));
+        song.run ("history.undo", json::object());
+        CHECK (lanes (T1)[3]["points"] == points ({ { 0, -6 } }));
+        song.run ("automation.clear", { { "trackId", T1 }, { "target", volume } });
+        song.run ("history.undo", json::object());
+        CHECK (lanes (T1).size() == 4);
+        song.run ("history.redo", json::object());
+        CHECK (lanes (T1).size() == 3);
+    }
+
+    SECTION ("a track that is left as it is: not for the agent or MCP, also where a lane would go with something else")
+    {
+        song.run ("track.setSend", { { "trackId", T1 }, { "toTrackId", R1 }, { "levelDb", -12 } });
+        set (T1, send, points ({ { 0, -20 } }));
+        song.run ("track.setLocked", { { "trackId", T1 }, { "locked", true } });
+
+        for (const auto* source : { "agent", "mcp" })
+        {
+            const json meta = { { "source", source } };
+            CHECK (refusal ([&] { set (T1, volume, points ({ { 0, -6 } }), meta); }).code == "LOCKED");
+            CHECK (refusal ([&] { song.run ("automation.clear", { { "trackId", T1 }, { "target", send } }, meta); }).code == "LOCKED");
+            // Deleting the return would take the lane on the locked track with it
+            CHECK (refusal ([&] { song.run ("track.delete", { { "trackId", R1 } }, meta); }).code == "LOCKED");
+            // Reading is not changing
+            CHECK (song.run ("automation.get", { { "trackId", T1 } }, meta).result["lanes"].size() == 1);
+        }
+
+        CHECK_NOTHROW (set (T1, volume, points ({ { 0, -6 } })));   // the user may
+    }
+
+    SECTION ("a project with lanes is the same after it is closed and opened")
+    {
+        set (T1, volume, points ({ { 0, -6 }, { 8, 0 } }));
+        set (T1, gain (E2), points ({ { 0, 1 }, { 3, -2 } }));
+        const auto before = song.host.state()["tracks"];
+        gk::ProjectHost again (song.schemas, withProbe());
+        again.execute ("project.open", with ({ { "folder", text (song.scratch.path / "song") } }, user));
+        CHECK (again.state()["tracks"] == before);
     }
 }
 
