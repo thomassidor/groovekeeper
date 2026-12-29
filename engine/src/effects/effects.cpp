@@ -52,6 +52,7 @@ Parameters::Parameters (const json& effect, const json& values) : type (effect.v
             {
                 one.min = table.at ("min").get<double>();
                 one.max = table.at ("max").get<double>();
+                one.glides = table.value ("automatable", true);
                 one.number = std::clamp (value, one.min, one.max);
             }
         }
@@ -116,6 +117,16 @@ void Parameters::put (int index, double value)
 
     if (one.kind == Kind::number)
         one.number = std::clamp (value, one.min, one.max);
+}
+
+double Parameters::numberAt (int index) const
+{
+    return index >= 0 && index < size() && all[static_cast<std::size_t> (index)].kind == Kind::number ? all[static_cast<std::size_t> (index)].number : 0.0;
+}
+
+bool Parameters::glides (int index) const
+{
+    return index >= 0 && index < size() && all[static_cast<std::size_t> (index)].glides;
 }
 
 std::set<std::string> Parameters::asked() const

@@ -10,6 +10,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -49,6 +50,19 @@ namespace
     }
 
     double db (double decibels) { return std::pow (10.0, decibels / 20.0); }
+
+    // Leaves half a file where a whole one was, as something that broke off in the middle would. A new file, not
+    // the old one cut short: the engine may have the old one open, and what is open can't be cut on Windows.
+    void halve (const fs::path& file)
+    {
+        std::vector<char> bytes (static_cast<std::size_t> (fs::file_size (file) / 2));
+        {
+            std::ifstream in (file, std::ios::binary);
+            in.read (bytes.data(), static_cast<std::streamsize> (bytes.size()));
+        }
+        fs::remove (file);
+        std::ofstream (file, std::ios::binary).write (bytes.data(), static_cast<std::streamsize> (bytes.size()));
+    }
 
     struct Song
     {
@@ -102,10 +116,12 @@ namespace
 
         std::string master() const { return project.state()["tracks"].back()["id"].get<std::string>(); }
 
-        gk::AudioData render()
+        // As the engine does it: what can be changed on the song as it stands is, anything else builds it anew.
+        // `lastShown` says which it was.
+        gk::AudioData render (gk::Show how = gk::Show::asNeeded)
         {
             std::vector<std::string> problems;
-            const auto shown = host.showProject (project.state(), project.folder(), problems);
+            const auto shown = host.showProject (project.state(), project.folder(), problems, how, &lastShown);
             INFO (shown.error);
             REQUIRE (shown.ok);
 
@@ -135,6 +151,7 @@ namespace
         gk::Host host;
         gk::ProjectHost project;
         std::vector<std::string> lastProblems;
+        gk::Shown lastShown;
         int renders = 0;
     };
 
@@ -1484,6 +1501,299 @@ TEST_CASE ("automation of a number of an effect is heard in steps of 64 samples,
     }
 }
 
+//==============================================================================
+// Changes on the song as it stands
+
+TEST_CASE ("a change of a value is made on the song as it stands, and sounds as if the song had been built anew")
+{
+    Song song;
+    const auto lead = noise (3.0, 2, rate, 41), second = sumOf (tone (220, 3.0, 0.2), noise (3.0, 2, rate, 42));
+    const auto a = song.track ("Lead"), b = song.track ("Second"), bus = song.track ("Bus", "bus"), room = song.track ("Room", "return"), hall = song.track ("Hall", "return");
+    song.clip (a, song.asset ("lead", lead));
+    const auto clip = song.clip (b, song.asset ("second", second), { { "beats", 1 } });
+    song.run ("track.routeTo", { { "trackId", a }, { "outputTrackId", bus } });
+    song.run ("track.setSend", { { "trackId", a }, { "toTrackId", room }, { "levelDb", -12 } });
+    song.run ("track.setSend", { { "trackId", b }, { "toTrackId", hall }, { "levelDb", -6 } });
+    const auto plugin = [&] (const std::string& track, const char* type, json set = json::object())
+    {
+        return song.run ("plugin.insert", { { "trackId", track }, { "type", type }, { "parameters", std::move (set) } })["plugin"]["id"].get<std::string>();
+    };
+    const auto eq = plugin (a, "eq", { { "band2.on", true }, { "band2.gainDb", 6 } });
+    const auto squeeze = plugin (bus, "compressor", { { "thresholdDb", -30 } });
+    const auto space = plugin (room, "reverb", { { "mixPercent", 100 } });
+    const auto echo = plugin (hall, "delay", { { "mixPercent", 100 } });
+    const auto drive = plugin (b, "saturation");
+    const auto top = plugin (song.master(), "limiter");
+    const auto sendLane = [&] (const json& lane)
+    {
+        song.run ("automation.setPoints", { { "trackId", b }, { "target", { { "kind", "send" }, { "toTrackId", hall } } }, { "points", lane } });
+    };
+    sendLane (points ({ { 0, -20 }, { 4, 0 } }));
+    const auto master = song.master();
+
+    const auto first = song.render();
+    CHECK (song.lastShown.rebuilt);
+
+    // The same project again: nothing to do, nothing rebuilt, the same samples
+    CHECK (song.render().samples == first.samples);
+    CHECK_FALSE (song.lastShown.rebuilt);
+
+    // After a command: the render of the song as it was changed in place, against one of a song built anew
+    const auto bothWays = [&] (const char* command, json params, bool inPlace = true)
+    {
+        CAPTURE (command, params.dump());
+        song.run (command, std::move (params));
+        const auto changed = song.render();
+        CHECK (song.lastShown.rebuilt == ! inPlace);
+        const auto anew = song.render (gk::Show::afresh);
+        CHECK (song.lastShown.rebuilt);
+        CHECK (changed.samples == anew.samples);
+        return anew;
+    };
+    const auto target = [] (const char* kind) { return json { { "kind", kind } }; };
+    const auto parameter = [] (const std::string& id, const char* name) { return json { { "kind", "parameter" }, { "pluginId", id }, { "parameterId", name } }; };
+    auto before = first;
+    const auto heard = [&] (const gk::AudioData& now)
+    {
+        // Each of them is a change that is heard: the test would say little otherwise
+        CHECK (now.samples != before.samples);
+        before = now;
+    };
+
+    SECTION ("levels, pans, mutes and solos")
+    {
+        heard (bothWays ("track.setVolume", { { "trackId", a }, { "volumeDb", -9 } }));
+        heard (bothWays ("track.setPan", { { "trackId", b }, { "pan", -0.7 } }));
+        heard (bothWays ("track.setVolume", { { "trackId", bus }, { "volumeDb", 3 } }));
+        heard (bothWays ("track.setVolume", { { "trackId", master }, { "volumeDb", -4 } }));
+        heard (bothWays ("track.setPan", { { "trackId", master }, { "pan", 0.2 } }));
+        heard (bothWays ("track.setMute", { { "trackId", a }, { "mute", true } }));
+        heard (bothWays ("track.setMute", { { "trackId", a }, { "mute", false } }));
+        heard (bothWays ("track.setSolo", { { "trackId", b }, { "solo", true } }));
+        heard (bothWays ("track.setSolo", { { "trackId", bus }, { "solo", true } }));
+        heard (bothWays ("track.setSolo", { { "trackId", b }, { "solo", false } }));
+        heard (bothWays ("track.setMute", { { "trackId", master }, { "mute", true } }));
+        heard (bothWays ("track.setMute", { { "trackId", master }, { "mute", false } }));
+        heard (bothWays ("track.setSend", { { "trackId", a }, { "toTrackId", room }, { "levelDb", -3 } }));
+        // Undo is a change like any other
+        heard (bothWays ("history.undo", json::object()));
+        heard (bothWays ("history.redo", json::object()));
+    }
+
+    SECTION ("the values of effects, and switching one on and off")
+    {
+        heard (bothWays ("plugin.setParameters", { { "pluginId", eq }, { "parameters", { { "band2.gainDb", -9 }, { "band5.on", true }, { "band5.gainDb", 4 }, { "highPass.on", true } } } }));
+        heard (bothWays ("plugin.setParameters", { { "pluginId", squeeze }, { "parameters", { { "ratio", 10 }, { "makeupGainDb", 6 } } } }));
+        heard (bothWays ("plugin.setParameters", { { "pluginId", space }, { "parameters", { { "decaySeconds", 0.6 } } } }));
+        // The size of the room: its lines are of another length afterwards
+        heard (bothWays ("plugin.setParameters", { { "pluginId", space }, { "parameters", { { "sizePercent", 90 }, { "preDelayMs", 60 } } } }));
+        heard (bothWays ("plugin.setParameters", { { "pluginId", echo }, { "parameters", { { "note", "1/8" }, { "feedbackPercent", 60 }, { "pingPong", true } } } }));
+        heard (bothWays ("plugin.setParameters", { { "pluginId", drive }, { "parameters", { { "driveDb", 20 } } } }));
+        heard (bothWays ("plugin.setParameters", { { "pluginId", top }, { "parameters", { { "gainDb", 12 }, { "ceilingDb", -3 } } } }));
+        heard (bothWays ("plugin.bypass", { { "pluginId", eq }, { "bypass", true } }));
+        heard (bothWays ("plugin.bypass", { { "pluginId", space }, { "bypass", true } }));
+        heard (bothWays ("plugin.bypass", { { "pluginId", eq }, { "bypass", false } }));
+    }
+
+    SECTION ("automation: a lane that comes, changes and goes")
+    {
+        heard (bothWays ("automation.setPoints", { { "trackId", a }, { "target", target ("volume") }, { "points", points ({ { 0, -20 }, { 4, 0 } }) } }));
+        heard (bothWays ("automation.setPoints", { { "trackId", a }, { "target", target ("volume") }, { "points", points ({ { 1, 0 }, { 1, -100 }, { 2, -100 }, { 2, 0 } }) } }));
+        heard (bothWays ("automation.setPoints", { { "trackId", a }, { "target", target ("pan") }, { "points", points ({ { 0, -1 }, { 6, 1 } }) } }));
+        heard (bothWays ("automation.clear", { { "trackId", a }, { "target", target ("volume") } }));
+        heard (bothWays ("automation.clear", { { "trackId", a }, { "target", target ("pan") } }));
+        heard (bothWays ("automation.setPoints", { { "trackId", master }, { "target", target ("volume") }, { "points", points ({ { 2, 0 }, { 6, -100 } }) } }));
+        heard (bothWays ("automation.setPoints", { { "trackId", a }, { "target", parameter (eq, "band2.gainDb") }, { "points", points ({ { 0, -12 }, { 6, 12 } }) } }));
+        heard (bothWays ("automation.setPoints", { { "trackId", a }, { "target", parameter (eq, "band2.gainDb") }, { "points", points ({ { 0, 12 }, { 3, -12 } }) } }));
+        heard (bothWays ("automation.setPoints", { { "trackId", b }, { "target", parameter (drive, "driveDb") }, { "points", points ({ { 0, 0 }, { 6, 30 } }) } }));
+        heard (bothWays ("automation.clear", { { "trackId", a }, { "target", parameter (eq, "band2.gainDb") } }));
+        // The points of a send's lane. The lane itself coming or going is another matter: see below.
+        heard (bothWays ("automation.setPoints", { { "trackId", b }, { "target", { { "kind", "send" }, { "toTrackId", hall } } }, { "points", points ({ { 0, 0 }, { 4, -100 } }) } }));
+    }
+
+    SECTION ("what is not heard at all leaves the song alone")
+    {
+        const auto same = [&] (const char* command, json params)
+        {
+            CAPTURE (command);
+            song.run (command, std::move (params));
+            CHECK (song.render().samples == first.samples);
+            CHECK_FALSE (song.lastShown.rebuilt);
+        };
+        same ("track.update", { { "trackId", a }, { "name", "Lead vocal" }, { "colour", "#3a7bd5" } });
+        same ("project.setBrief", { { "brief", "Dry and close." } });
+        same ("section.create", { { "name", "Verse" }, { "startBar", 1 }, { "lengthBars", 8 } });
+        same ("track.setLocked", { { "trackId", b }, { "locked", true } });
+        same ("project.setKey", { { "key", { { "tonic", "D" }, { "mode", "minor" } } } });
+    }
+
+    SECTION ("anything else builds the song anew, and says so")
+    {
+        heard (bothWays ("clip.move", { { "clipId", clip }, { "at", { { "beats", 2 } } } }, false));
+        heard (bothWays ("clip.setGain", { { "clipId", clip }, { "gainDb", -6 } }, false));
+        heard (bothWays ("plugin.insert", { { "trackId", b }, { "type", "stereoWidth" }, { "parameters", { { "widthPercent", 0 } } } }, false));
+        heard (bothWays ("track.routeTo", { { "trackId", b }, { "outputTrackId", bus } }, false));
+        heard (bothWays ("project.setTempo", { { "bpm", 90 } }, false));
+        // An effect that is late is made up for by all the others: switched off it is not late
+        heard (bothWays ("plugin.bypass", { { "pluginId", drive }, { "bypass", true } }, false));
+        // A send whose level gets a lane, or loses it, goes another way through the song
+        heard (bothWays ("automation.setPoints", { { "trackId", a }, { "target", { { "kind", "send" }, { "toTrackId", room } } }, { "points", points ({ { 0, -100 }, { 4, 0 } }) } }, false));
+        heard (bothWays ("automation.clear", { { "trackId", a }, { "target", { { "kind", "send" }, { "toTrackId", room } } } }, false));
+        // What an effect listens to
+        heard (bothWays ("plugin.setParameters", { { "pluginId", squeeze }, { "parameters", { { "sidechainTrackId", b } } } }, false));
+        heard (bothWays ("track.setSend", { { "trackId", b }, { "toTrackId", room }, { "levelDb", -6 } }, false));
+        heard (bothWays ("track.delete", { { "trackId", hall } }, false));
+    }
+}
+
+TEST_CASE ("stretched audio is made beside everything else: with its progress, given up, or failed")
+{
+    Song song;
+    const auto clip = song.clip (song.track ("Noise"), song.asset ("noise", noise (30.0, 2)));
+    song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "timeRatio", 1.1 } } } });
+    const auto cache = song.project.folder() / "cache" / "stretched";
+    const auto files = [&] (const char* ending)
+    {
+        int count = 0;
+
+        if (fs::is_directory (cache))
+            for (const auto& entry : fs::directory_iterator (cache))
+                count += entry.path().extension() == ending ? 1 : 0;
+
+        return count;
+    };
+
+    // The reference: made while the song is built, as a render does
+    const auto reference = song.render();
+    REQUIRE (files (".wav") == 1);
+    fs::remove_all (cache);
+
+    gk::Shown shown;
+    std::vector<std::string> problems;
+    const auto show = [&]
+    {
+        problems.clear();
+        REQUIRE (song.host.showProject (song.project.state(), song.project.folder(), problems, gk::Show::afresh, &shown, gk::Stretches::later).ok);
+    };
+    std::vector<gk::StretchState> states;
+    const auto untilOver = [&]
+    {
+        for (int i = 0; i < 6000 && (states.empty() || states.back().stage == gk::StretchState::Stage::running); ++i)
+            song.host.pump (10);
+
+        REQUIRE_FALSE (states.empty());
+        REQUIRE (states.back().stage != gk::StretchState::Stage::running);
+        song.host.pump (20);   // the work itself ends a moment after it said so
+        CHECK_FALSE (song.host.stretching());
+    };
+
+    // Shown without waiting: the song is there at once, the clip silent and named
+    const auto before = std::chrono::steady_clock::now();
+    show();
+    const auto showTook = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - before).count();
+    CHECK (shown.waiting);
+    REQUIRE (problems.size() == 1);
+    CHECK (problems[0].find ("is being stretched") != std::string::npos);
+    CHECK (files (".wav") == 0);
+    CHECK_FALSE (song.host.stretchingWhatIsWaitedFor());
+
+    SECTION ("made, with its progress")
+    {
+        const auto started = std::chrono::steady_clock::now();
+        REQUIRE (song.host.startStretching ([&] (const gk::StretchState& state) { states.push_back (state); }).ok);
+        CHECK (song.host.stretching());
+        CHECK (song.host.stretchingWhatIsWaitedFor());
+        CHECK_FALSE (song.host.startStretching ({}).ok);   // one at a time
+        untilOver();
+        const auto took = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - started).count();
+        std::cout << "30 seconds of stereo noise stretched beside everything else: " << took << " ms, told of its progress " << states.size()
+                  << " times. Showing the song without waiting took " << showTook << " ms." << std::endl;
+
+        CHECK (states.back().stage == gk::StretchState::Stage::done);
+        CHECK (states.back().progress == 1.0);
+        CHECK (states.back().files == 1);
+        CHECK (states.back().failed == 0);
+        CHECK (states.size() >= 2);
+
+        for (std::size_t i = 1; i < states.size(); ++i)
+            CHECK (states[i].progress >= states[i - 1].progress);
+
+        CHECK (files (".wav") == 1);
+        CHECK (files (".part") == 0);
+        CHECK_FALSE (song.host.startStretching ({}).ok);   // nothing waits any more
+
+        // Shown again it is heard, and is what a render makes
+        show();
+        CHECK_FALSE (shown.waiting);
+        CHECK (problems.empty());
+        CHECK (song.render().samples == reference.samples);
+    }
+
+    SECTION ("given up half-way: nothing is left of it, and it is asked for again")
+    {
+        REQUIRE (song.host.startStretching ([&] (const gk::StretchState& state) { states.push_back (state); }).ok);
+        song.host.pump (30);
+        song.host.cancelStretching();
+        CHECK_FALSE (song.host.stretchingWhatIsWaitedFor());
+        untilOver();
+        CHECK (states.back().stage == gk::StretchState::Stage::cancelled);
+        CHECK (states.back().progress < 1.0);
+        CHECK (files (".wav") == 0);
+        CHECK (files (".part") == 0);
+
+        show();
+        CHECK (shown.waiting);
+        states.clear();
+        REQUIRE (song.host.startStretching ([&] (const gk::StretchState& state) { states.push_back (state); }).ok);
+        untilOver();
+        CHECK (states.back().stage == gk::StretchState::Stage::done);
+        show();
+        CHECK (song.render().samples == reference.samples);
+    }
+
+    SECTION ("a song that changes while it is made: the same work goes on, other work does not")
+    {
+        REQUIRE (song.host.startStretching ([&] (const gk::StretchState& state) { states.push_back (state); }).ok);
+
+        // Another track: the same clip still waits for the same audio
+        song.track ("Another");
+        show();
+        CHECK (shown.waiting);
+        CHECK (song.host.stretchingWhatIsWaitedFor());
+
+        // Another stretch: what is being made is not what is waited for
+        song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "timeRatio", 1.2 } } } });
+        show();
+        CHECK (shown.waiting);
+        CHECK_FALSE (song.host.stretchingWhatIsWaitedFor());
+
+        // No stretch at all: nothing is waited for
+        song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", nullptr } });
+        show();
+        CHECK_FALSE (shown.waiting);
+        CHECK_FALSE (song.host.stretchingWhatIsWaitedFor());
+        song.host.cancelStretching();
+        untilOver();
+    }
+
+    SECTION ("it can't be made: said once, the clip is silent, and it is not tried again")
+    {
+        // A file where the folder for stretched audio should be
+        fs::create_directories (cache.parent_path());
+        { std::ofstream (cache) << "in the way"; }
+        REQUIRE (song.host.startStretching ([&] (const gk::StretchState& state) { states.push_back (state); }).ok);
+        untilOver();
+        CHECK (states.back().stage == gk::StretchState::Stage::failed);
+        CHECK (states.back().failed == 1);
+
+        show();
+        CHECK_FALSE (shown.waiting);
+        REQUIRE (problems.size() == 1);
+        CHECK (problems[0].find ("could not be stretched") != std::string::npos);
+        CHECK_FALSE (song.host.startStretching ({}).ok);
+    }
+}
+
 TEST_CASE ("a file at another sample rate plays at the right speed and place")
 {
     Song song;
@@ -1756,6 +2066,270 @@ TEST_CASE ("a project plays: the transport moves and the master's meter shows it
     }
 }
 
+namespace
+{
+    // A project with one steady tone of 20 seconds at -6 dB, shown on an engine that plays at the speed of a sound card
+    struct Playing
+    {
+        Playing() : host (gk::Device::clock), project (schemas, options())
+        {
+            project.execute ("project.create", with ({ { "folder", text (scratch.path / "song") }, { "name", "Song" } }, user));
+            const auto file = scratch.path / "tone.wav";
+            REQUIRE (host.writeWav (file, steady (20.0, 0.5f)).ok);
+            const auto asset = run ("asset.import", { { "path", text (file) } })["asset"]["id"];
+            track = run ("track.create", { { "kind", "audio" }, { "name", "Tone" } })["track"]["id"].get<std::string>();
+            clip = run ("clip.add", { { "trackId", track }, { "assetId", asset }, { "at", { { "beats", 0 } } } })["clip"]["id"].get<std::string>();
+            host.onMeter ([this] (const gk::Meter& meter) { level = meter.peakDb[0]; ++meters; });
+            show();
+            REQUIRE (shown.rebuilt);
+        }
+
+        gk::ProjectOptions options()
+        {
+            gk::ProjectOptions o;
+            o.probeAudio = [this] (const fs::path& file)
+            {
+                gk::AudioInfo info;
+                REQUIRE (host.audioInfo (file, info).ok);
+                return gk::AudioFileInfo { info.sampleRate, info.lengthSeconds, info.channels };
+            };
+            return o;
+        }
+
+        json run (const std::string& command, json params) { return project.execute (command, with (std::move (params), user)).result; }
+
+        void show()
+        {
+            std::vector<std::string> problems;
+            REQUIRE (host.showProject (project.state(), project.folder(), problems, gk::Show::asNeeded, &shown).ok);
+        }
+
+        // Lets the engine run until the meter reads `db`, and says how many milliseconds that took: -1 if it never did
+        int untilLevel (double db, int atMostMs = 2000)
+        {
+            const auto from = std::chrono::steady_clock::now();
+            const auto passed = [&] { return static_cast<int> (std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::steady_clock::now() - from).count()); };
+
+            while (passed() < atMostMs)
+            {
+                if (std::abs (level - db) < 0.5)
+                    return passed();
+
+                host.pump (5);
+            }
+
+            return -1;
+        }
+
+        const gk::Schemas& schemas = gkt::sharedSchemas();
+        Scratch scratch;
+        gk::Host host;
+        gk::ProjectHost project;
+        gk::Shown shown;
+        std::string track, clip;
+        float level = -100.0f;
+        int meters = 0;
+    };
+}
+
+TEST_CASE ("a change while the song plays: no gap, and heard at once")
+{
+    Playing song;
+    REQUIRE (song.host.play (1.0).ok);
+    REQUIRE (song.untilLevel (-6.02) >= 0);
+
+    int stopped = 0;
+    song.host.onStoppedAtEnd ([&] { ++stopped; });
+    const auto placeBefore = song.host.transport().seconds;
+    const auto clockBefore = std::chrono::steady_clock::now();
+
+    // Down by 12 dB: how long until the sound that is played is at the new level. The blocks the output is given are
+    // looked at, each about 11 ms long.
+    CHECK (song.host.playedPeak() == Approx (0.5).epsilon (0.01));
+    const auto since = [] (std::chrono::steady_clock::time_point from) { return std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - from).count(); };
+
+    // From here on the steps between samples are counted: what came before, the start of playing from silence into
+    // a steady level, is a step of its own and none of the change's. (It was counted in at first, and was what this
+    // test reported for the change of level: 0.0125 mostly, 0.1 now and then.)
+    song.host.playedStep();
+    const auto changedAt = std::chrono::steady_clock::now();
+    song.run ("track.setVolume", { { "trackId", song.track }, { "volumeDb", -12 } });
+    const auto commandTook = since (changedAt);
+    song.show();
+    CHECK_FALSE (song.shown.rebuilt);
+    double heardAfter = -1, lowest = 1.0, highest = 0.0;
+
+    for (int i = 0; i < 1000 && heardAfter < 0; ++i)
+    {
+        const auto peak = song.host.playedPeak();
+        lowest = std::min (lowest, peak);
+        highest = std::max (highest, peak);
+
+        if (std::abs (peak - 0.5 * db (-12)) < 0.002)
+            heardAfter = since (changedAt);
+        else
+            song.host.pump (1);
+    }
+
+    // No gap: on the way no block was quieter than the new level or louder than the old one
+    CHECK (lowest > 0.5 * db (-12) - 0.002);
+    CHECK (highest < 0.5 + 0.002);
+
+    // The meter is read 20 times a second and gives the highest level since it was last read: it shows the new level
+    // alone two or three readings later
+    const auto onMeter = song.untilLevel (-18.06);
+    std::cout << "a change of level while playing: in the sound after " << heardAfter << " ms (from the command to the first block that is all at the new level; "
+              << commandTook << " ms of it is the command itself, with its line in the log on the disk), on the meter after " << heardAfter + onMeter << " ms" << std::endl;
+    CHECK (heardAfter >= 0);
+    // Held to 100 ms on a computer of one's own. A shared build machine stands still for longer than that now and then.
+    CHECK (heardAfter < (std::getenv ("CI") != nullptr ? 1000 : 100));
+    CHECK (onMeter >= 0);
+
+    // An effect's value, a mute, a lane: each in place, each heard, and none of them a click. The tone is a steady
+    // level, so every step between two samples is the change itself: all at once, a change is one big step.
+    const auto withoutAClick = [&] (const char* what, double atOnce)
+    {
+        const auto step = song.host.playedStep();
+        std::cout << what << ": the biggest step between two samples was " << step << ", against " << atOnce << " had it been made at once" << std::endl;
+        CHECK (step < 0.2 * atOnce);
+        CHECK (step > 0);
+    };
+    withoutAClick ("a track's level down by 12 dB while playing", 0.5 - 0.5 * db (-12));
+
+    const auto eq = song.run ("plugin.insert", { { "trackId", song.track }, { "type", "eq" } })["plugin"]["id"].get<std::string>();
+    const auto place = song.host.transport().seconds;
+    song.show();
+    CHECK (song.shown.rebuilt);   // an effect that comes is built in: playback is taken up again where it was
+    REQUIRE (song.host.play (place).ok);
+    REQUIRE (song.untilLevel (-18.06) >= 0);
+
+    song.host.playedStep();
+    song.run ("plugin.setParameters", { { "pluginId", eq }, { "parameters", { { "outputGainDb", 6 } } } });
+    song.show();
+    CHECK_FALSE (song.shown.rebuilt);
+    CHECK (song.untilLevel (-12.04) >= 0);
+    withoutAClick ("an effect's gain up by 6 dB while playing", 0.5 * db (-6) - 0.5 * db (-12));
+
+    song.run ("automation.setPoints", { { "trackId", song.track }, { "target", { { "kind", "volume" } } }, { "points", { { { "beat", 0 }, { "value", -24 } } } } });
+    song.show();
+    CHECK_FALSE (song.shown.rebuilt);
+    CHECK (song.untilLevel (-24.02) >= 0);   // the tone's -6 dB, the lane's -24 and the EQ's 6: the plain -12 is not heard
+    withoutAClick ("a lane that comes, 12 dB below the plain level", 0.5 * db (-6) - 0.5 * db (-18));
+
+    song.run ("track.setMute", { { "trackId", song.track }, { "mute", true } });
+    song.show();
+    CHECK_FALSE (song.shown.rebuilt);
+    CHECK (song.untilLevel (-100.0) >= 0);
+    withoutAClick ("a mute", 0.5 * db (-18));
+
+    song.run ("history.undo", json::object());
+    song.show();
+    CHECK_FALSE (song.shown.rebuilt);
+    CHECK (song.untilLevel (-24.02) >= 0);
+    withoutAClick ("a mute taken back", 0.5 * db (-18));
+
+    // All the while it played on: it is where the clock says, and it was never stopped
+    const auto passed = std::chrono::duration<double> (std::chrono::steady_clock::now() - clockBefore).count();
+    CHECK (song.host.transport().playing);
+    CHECK (stopped == 0);
+    // One build in between took it back to where it stood, so it is no further than the clock, and not far behind
+    CHECK (song.host.transport().seconds <= placeBefore + passed + 0.1);
+    CHECK (song.host.transport().seconds > placeBefore + 0.5 * passed);
+}
+
+TEST_CASE ("a loop is played round and round, and kept when the song is changed")
+{
+    Playing song;
+    CHECK_FALSE (song.host.transport().looping);
+    CHECK_FALSE (song.host.setLoop (2.0, 2.0).ok);
+    CHECK_FALSE (song.host.setLoop (-1.0, 2.0).ok);
+    REQUIRE (song.host.setLoop (1.0, 1.4).ok);
+    CHECK (song.host.transport().looping);
+    CHECK (song.host.transport().loopFrom == Approx (1.0));
+    CHECK (song.host.transport().loopTo == Approx (1.4));
+
+    const auto staysInside = [&] (double from, double to, int forMs)
+    {
+        double lowest = 1.0e9, highest = -1.0;
+        bool wentBack = false;
+        auto last = song.host.transport().seconds;
+
+        for (int i = 0; i < forMs / 10; ++i)
+        {
+            song.host.pump (10);
+            const auto now = song.host.transport().seconds;
+            wentBack = wentBack || now < last - 0.05;
+            last = now;
+            lowest = std::min (lowest, now);
+            highest = std::max (highest, now);
+        }
+
+        CAPTURE (lowest, highest);
+        CHECK (lowest >= from - 0.05);
+        CHECK (highest <= to + 0.05);
+        CHECK (wentBack);   // it came round at least once
+        CHECK (song.host.transport().playing);
+    };
+
+    REQUIRE (song.host.play (1.0).ok);
+    staysInside (1.0, 1.4, 1200);
+
+    SECTION ("a change in place and a change that builds the song anew both leave the loop where it is")
+    {
+        song.run ("track.setVolume", { { "trackId", song.track }, { "volumeDb", -3 } });
+        song.show();
+        CHECK_FALSE (song.shown.rebuilt);
+        staysInside (1.0, 1.4, 900);
+
+        song.run ("clip.setGain", { { "clipId", song.clip }, { "gainDb", -3 } });
+        const auto place = song.host.transport().seconds;
+        song.show();
+        CHECK (song.shown.rebuilt);
+        CHECK (song.host.transport().looping);
+        CHECK (song.host.transport().loopFrom == Approx (1.0));
+        REQUIRE (song.host.play (place).ok);
+        staysInside (1.0, 1.4, 900);
+    }
+
+    SECTION ("another loop is taken up while it plays, and without one it plays on")
+    {
+        REQUIRE (song.host.setLoop (3.0, 3.3).ok);
+        REQUIRE (song.host.seek (3.0).ok);
+
+        // Held to the new loop from the first look on. (Tracktion by itself gives what plays the new loop only
+        // every fifth of a second, and held the seek to the old one until then: the old stretch went on playing,
+        // seen here now and then as a place of 1.19. The engine now hands the loop over itself, at once.)
+        staysInside (3.0, 3.3, 900);
+
+        // Without a seek, what plays goes to the start of the new loop by itself. The place that is reported
+        // follows with the next look Tracktion takes at it, 50 times a second
+        REQUIRE (song.host.setLoop (5.0, 5.2).ok);
+        song.host.pump (100);
+        staysInside (5.0, 5.2, 600);
+        REQUIRE (song.host.setLoop (3.0, 3.3).ok);
+        song.host.pump (100);
+        staysInside (3.0, 3.3, 600);
+
+        song.host.clearLoop();
+        CHECK_FALSE (song.host.transport().looping);
+        const auto from = song.host.transport().seconds;
+
+        for (int i = 0; i < 60; ++i)
+            song.host.pump (10);
+
+        CHECK (song.host.transport().seconds > from + 0.3);
+        CHECK (song.host.transport().seconds > 3.4);
+    }
+
+    SECTION ("a loop past the end stops at the end; one that starts there is none")
+    {
+        REQUIRE (song.host.setLoop (19.0, 60.0).ok);
+        CHECK (song.host.transport().loopTo == Approx (20.0));
+        REQUIRE (song.host.setLoop (25.0, 30.0).ok);
+        CHECK_FALSE (song.host.transport().looping);
+    }
+}
+
 TEST_CASE ("files are taken as WAV, AIFF, FLAC and Ogg Vorbis, and each plays as what it holds")
 {
     Song song;
@@ -1787,8 +2361,10 @@ TEST_CASE ("files are taken as WAV, AIFF, FLAC and Ogg Vorbis, and each plays as
                 fs::remove (decoded);
                 CHECK (worst (one.render(), { { &source } }) < 1.0 / 8388608.0 + 1.0e-7);
                 CHECK (fs::exists (decoded));
-                fs::resize_file (decoded, fs::file_size (decoded) / 2);
+                halve (decoded);
+                const auto half = fs::file_size (decoded);
                 CHECK (worst (one.render(), { { &source } }) < 1.0 / 8388608.0 + 1.0e-7);
+                CHECK (fs::file_size (decoded) > half);   // made again, not played as it was
                 CHECK (one.lastProblems.empty());
             }
         }
@@ -2133,8 +2709,10 @@ TEST_CASE ("stretched audio is made once, kept in the project's cache, and the s
     CHECK (files().size() == 1);
 
     // Half a file is not used
-    fs::resize_file (files().front(), fs::file_size (files().front()) / 2);
+    halve (files().front());
+    const auto half = fs::file_size (files().front());
     CHECK (song.render().samples == both.samples);
+    CHECK (fs::file_size (files().front()) > half);   // made again, not played as it was
 
     // Another stretch is another file. The old one stays for now: an undo may want it.
     song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "timeRatio", 1.2 } } } });

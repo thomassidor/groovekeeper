@@ -7,6 +7,7 @@
 
 #include <nlohmann/json.hpp>
 #include <tracktion_engine/tracktion_engine.h>
+#include <tracktion_graph/tracktion_graph.h>
 
 #include <algorithm>
 #include <atomic>
@@ -253,6 +254,20 @@ struct Clock
             {
                 block.clear();
                 output.processBlock (block, midi);
+                lastPeak.store (block.getMagnitude (0, blockSize));
+
+                // The biggest step from one sample to the next, on the left side
+                auto biggest = 0.0f;
+
+                for (int i = 0; i < blockSize; ++i)
+                {
+                    const auto sample = block.getSample (0, i);
+                    biggest = std::max (biggest, std::abs (sample - lastSample));
+                    lastSample = sample;
+                }
+
+                // Whoever asks takes it away: a bigger one is put in, a smaller one is left
+                for (auto seen = biggestStep.load(); biggest > seen && ! biggestStep.compare_exchange_weak (seen, biggest);) {}
                 next += step;
                 std::this_thread::sleep_until (next);
             }
@@ -267,6 +282,9 @@ struct Clock
 
     te::HostedAudioDeviceInterface& output;
     std::atomic<bool> stopping { false };
+    std::atomic<float> lastPeak { 0.0f };   // of the block that was played last: what a sound card would have been given
+    std::atomic<float> biggestStep { 0.0f };   // between two samples that followed each other, since it was last asked for
+    float lastSample = 0.0f;
     std::thread thread;
 };
 
@@ -351,6 +369,7 @@ struct Host::Impl : private juce::Timer
     {
         nextSlice.reset();   // its thread first: it posts to this
         stopTimer();
+        stretching.reset();
 
         if (rendering != nullptr)
             endRender (RenderState::Stage::cancelled, {});
@@ -376,6 +395,7 @@ struct Host::Impl : private juce::Timer
             meter->measurer.removeClient (levels);
 
         meter = nullptr;
+        live = {};
         edit.reset();
     }
 
@@ -464,10 +484,6 @@ struct Host::Impl : private juce::Timer
     /// Posts the next slice of a render. Made with the first render; goes before everything above it.
     std::unique_ptr<PostFromOutside> nextSlice;
 
-    void renderSlice();
-    void endRender (RenderState::Stage, std::string error);
-    std::unique_ptr<te::Edit> build (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems);
-    juce::File playable (const juce::File& original, const juce::File& projectFolder, const std::string& assetId);
     /// A stretched clip's file that is to be made, or is there already.
     struct StretchWork
     {
@@ -476,14 +492,155 @@ struct Host::Impl : private juce::Timer
         std::unique_ptr<juce::AudioFormatReader> reader;
         juce::int64 first = 0;   // the frame of the source the clip begins at
         StretchStream job;       // without its two functions
+        // For work that is done beside everything else: where it counts the frames it has read and written, and
+        // what tells it to give up
+        std::atomic<std::uint64_t>* count = nullptr;
+        const std::atomic<bool>* giveUp = nullptr;
+
+        /// How many frames it reads and writes in all: the input twice, the output once.
+        std::uint64_t frames() const   { return 2 * static_cast<std::uint64_t> (job.inFrames) + static_cast<std::uint64_t> (job.outFrames); }
+    };
+
+    // The song that is shown, as it was built: where each thing of the project is in Tracktion's edit, so that a
+    // value can be changed there while it plays. The pointers are the edit's own and go with it.
+    struct Live
+    {
+        struct Track
+        {
+            te::AudioTrack* track = nullptr;                    // nullptr for the master
+            RidePlugin* ride = nullptr;                         // plays volume and pan when one of them has a lane
+            std::map<std::string, EffectPlugin*> effects;       // by the plugin's id
+            std::map<std::string, te::AuxSendPlugin*> sends;    // by the track a send goes to: the ones with a plain level
+            std::map<std::string, RidePlugin*> sendRides;       // and the ones whose level has a lane
+        };
+
+        // A file the song plays, as it was when the song was built
+        struct Played
+        {
+            juce::File file;
+            juce::int64 size = 0;
+            juce::Time changed;
+        };
+
+        bool shown = false;
+        std::map<std::string, Track> tracks;
+        std::vector<Played> files;
+        std::vector<StretchWork> toStretch;   // the stretched files it waits for, until work on them starts
+        std::set<juce::String> waiting;       // their names
+
+        /// true if every file the song plays is still there as it was. One that is gone or was written to again
+        /// means the song has to be built anew, whatever else changed.
+        bool filesAsBuilt() const
+        {
+            for (const auto& one : files)
+                if (! one.file.existsAsFile() || one.file.getSize() != one.size || one.file.getLastModificationTime() != one.changed)
+                    return false;
+
+            return true;
+        }
+
+        nlohmann::json project, structure;
+        juce::File folder;
+        std::vector<std::string> problems;
+    };
+
+    Live live;
+    bool looping = false;
+    double loopFrom = 0, loopTo = 0;
+
+    void renderSlice();
+    void endRender (RenderState::Stage, std::string error);
+    std::unique_ptr<te::Edit> build (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems, Live* into = nullptr,
+                                     Stretches when = Stretches::now);
+    void changeInPlace (const nlohmann::json& project);
+    void applyLoop();
+    juce::File playable (const juce::File& original, const juce::File& projectFolder, const std::string& assetId);
+    /// Stretched audio being made beside everything else.
+    struct Stretching : private juce::Timer
+    {
+        Stretching (std::vector<StretchWork> toMake, std::function<void (const StretchState&)> tell) : works (std::move (toMake)), report (std::move (tell))
+        {
+            for (auto& work : works)
+            {
+                total += work.frames();
+                files.insert (work.file.getFileName());
+                work.count = &done;
+                work.giveUp = &cancel;
+            }
+
+            thread = std::thread ([this]
+            {
+                runStretches (works);
+                over = true;
+            });
+            startTimerHz (10);
+        }
+
+        ~Stretching() override
+        {
+            stopTimer();
+            cancel = true;
+            thread.join();
+        }
+
+        StretchState state() const
+        {
+            StretchState s;
+            s.files = static_cast<int> (works.size());
+            s.progress = total > 0 ? std::min (1.0, static_cast<double> (done.load()) / static_cast<double> (total)) : 1.0;
+            return s;
+        }
+
+        void timerCallback() override
+        {
+            if (! over.load())
+            {
+                report (state());
+                return;
+            }
+
+            stopTimer();
+            thread.join();
+            thread = std::thread ([] {});   // so that the destructor has one to join
+            auto s = state();
+            const auto end = std::move (ended);   // it may be the end of this
+
+            for (const auto& work : works)
+                if (work.failed && ! cancel.load())
+                {
+                    ++s.failed;
+                    gaveUp.insert (work.file.getFileName());
+                }
+
+            s.stage = cancel.load() ? StretchState::Stage::cancelled : s.failed > 0 ? StretchState::Stage::failed : StretchState::Stage::done;
+
+            if (s.stage == StretchState::Stage::done)
+                s.progress = 1.0;
+
+            if (end)
+                end (s, std::move (gaveUp), report);
+        }
+
+        std::vector<StretchWork> works;
+        std::function<void (const StretchState&)> report;
+        std::function<void (const StretchState&, std::set<juce::String>, std::function<void (const StretchState&)>)> ended;
+        std::set<juce::String> files, gaveUp;
+        std::atomic<std::uint64_t> done { 0 };
+        std::uint64_t total = 0;
+        std::atomic<bool> cancel { false }, over { false };
+        std::thread thread;
     };
 
     std::optional<StretchWork> planStretch (const juce::File& source, const ClipTime& time, const nlohmann::json& clip, const juce::File& projectFolder);
     static bool makeStretch (StretchWork& work);
+    static void runStretches (std::vector<StretchWork>& all);
     void makeStretches (std::vector<StretchWork>& all);
-    juce::File stretched (const juce::File& source, const ClipTime& time, const nlohmann::json& clip, const juce::File& projectFolder);
+    juce::File stretched (const juce::File& source, const ClipTime& time, const nlohmann::json& clip, const juce::File& projectFolder, bool& waiting);
     std::set<juce::String> stretchedInUse;   // the stretched files the last build plays
     std::set<juce::String> stretchFailed;    // those of them that could not be made
+    std::set<juce::String> stretchWaiting;   // those of them that are yet to be made, beside everything else
+    std::set<juce::String> stretchGaveUp;    // files that work beside everything else could not make: not tried again
+    std::unique_ptr<Stretching> stretching;
 
     std::function<void()> stoppedAtEnd;
 
@@ -646,9 +803,48 @@ Transport Host::transport() const
         t.seconds = impl->edit->getTransport().getPosition().inSeconds();
         t.length = impl->edit->getLength().inSeconds();
         t.playing = impl->shouldPlay;
+        t.looping = impl->edit->getTransport().looping;
+
+        if (t.looping)
+        {
+            const auto range = impl->edit->getTransport().getLoopRange();
+            t.loopFrom = range.getStart().inSeconds();
+            t.loopTo = range.getEnd().inSeconds();
+        }
     }
 
     return t;
+}
+
+double Host::playedPeak() const
+{
+    return impl->clock != nullptr ? impl->clock->lastPeak.load() : 0.0;
+}
+
+double Host::playedStep()
+{
+    return impl->clock != nullptr ? impl->clock->biggestStep.exchange (0.0f) : 0.0;
+}
+
+Result Host::setLoop (double fromSeconds, double toSeconds)
+{
+    if (impl->edit == nullptr)
+        return Result::failed ("Nothing is loaded.");
+
+    if (! (fromSeconds >= 0.0 && toSeconds > fromSeconds))
+        return Result::failed ("A loop ends after it starts.");
+
+    impl->looping = true;
+    impl->loopFrom = fromSeconds;
+    impl->loopTo = toSeconds;
+    impl->applyLoop();
+    return {};
+}
+
+void Host::clearLoop()
+{
+    impl->looping = false;
+    impl->applyLoop();
 }
 
 Result Host::renderLoaded (const std::filesystem::path& destination)
@@ -731,6 +927,13 @@ Result Host::audioInfo (const std::filesystem::path& file, AudioInfo& into)
 // that gets ahead of that thread is handed silence or worse (measured on v3.2.0: 8 of 25 renders of an Ogg file came
 // out wrong). So those are decoded once, into the project's cache folder, and the decoded copy is played. The cache
 // can be deleted: the copy is made again when it is missing or not whole.
+// true if a WAV file is as long as its start says. One that broke off in the middle still says the length it was
+// meant to have, and what reads it would wait for the rest.
+static bool holdsAllItSays (const juce::File& file, const juce::AudioFormatReader& reader)
+{
+    return file.getSize() >= reader.lengthInSamples * static_cast<juce::int64> (reader.numChannels) * static_cast<juce::int64> (reader.bitsPerSample / 8);
+}
+
 juce::File Host::Impl::playable (const juce::File& original, const juce::File& projectFolder, const std::string& assetId)
 {
     const auto ending = original.getFileExtension().toLowerCase();
@@ -751,7 +954,7 @@ juce::File Host::Impl::playable (const juce::File& original, const juce::File& p
         std::unique_ptr<juce::AudioFormatReader> there (formats.createReaderFor (decoded));
 
         if (there != nullptr && there->lengthInSamples == reader->lengthInSamples && there->numChannels == reader->numChannels
-            && there->sampleRate == reader->sampleRate)
+            && there->sampleRate == reader->sampleRate && holdsAllItSays (decoded, *there))
             return decoded;
     }
 
@@ -861,7 +1064,8 @@ std::optional<Host::Impl::StretchWork> Host::Impl::planStretch (const juce::File
     if (work.file.existsAsFile())
     {
         std::unique_ptr<juce::AudioFormatReader> there (formats.createReaderFor (work.file));
-        work.there = there != nullptr && there->lengthInSamples == outFrames && there->numChannels == reader->numChannels && there->sampleRate == rate;
+        work.there = there != nullptr && there->lengthInSamples == outFrames && there->numChannels == reader->numChannels && there->sampleRate == rate
+                     && holdsAllItSays (work.file, *there);
     }
 
     work.reader = std::move (reader);
@@ -898,13 +1102,23 @@ bool Host::Impl::makeStretch (StretchWork& work)
         const auto channels = static_cast<int> (work.job.channels);
         auto job = work.job;
 
+        const auto goesOn = [&work] (std::size_t count)
+        {
+            if (work.giveUp != nullptr && work.giveUp->load())
+                return false;
+
+            if (work.count != nullptr)
+                work.count->fetch_add (count);
+
+            return true;
+        };
         job.read = [&] (std::size_t from, std::size_t count, float* const* into)
         {
-            return work.reader->read (into, channels, work.first + static_cast<juce::int64> (from), static_cast<int> (count));
+            return goesOn (count) && work.reader->read (into, channels, work.first + static_cast<juce::int64> (from), static_cast<int> (count));
         };
         job.write = [&] (const float* const* from, std::size_t count)
         {
-            return writer->writeFromFloatArrays (from, channels, static_cast<int> (count));
+            return goesOn (count) && writer->writeFromFloatArrays (from, channels, static_cast<int> (count));
         };
 
         try
@@ -941,6 +1155,16 @@ bool Host::Impl::makeStretch (StretchWork& work)
 // was just imported can hold many long clips, and each is stretched on its own.
 void Host::Impl::makeStretches (std::vector<StretchWork>& all)
 {
+    runStretches (all);
+
+    for (const auto& work : all)
+        if (work.failed)
+            stretchFailed.insert (work.file.getFileName());
+}
+
+// Touches nothing of the engine but the work it is given: it may run on a thread of its own.
+void Host::Impl::runStretches (std::vector<StretchWork>& all)
+{
     if (all.empty())
         return;
 
@@ -970,19 +1194,23 @@ void Host::Impl::makeStretches (std::vector<StretchWork>& all)
 
     for (auto& other : others)
         other.join();
-
-    for (const auto& work : all)
-        if (work.failed)
-            stretchFailed.insert (work.file.getFileName());
 }
 
-// The file a stretched clip plays. The build has made the ones that were missing before it asks.
-juce::File Host::Impl::stretched (const juce::File& source, const ClipTime& time, const nlohmann::json& clip, const juce::File& projectFolder)
+// The file a stretched clip plays. The build has made the ones that were missing before it asks, or has left them
+// for later: `waiting` says so.
+juce::File Host::Impl::stretched (const juce::File& source, const ClipTime& time, const nlohmann::json& clip, const juce::File& projectFolder, bool& waiting)
 {
+    waiting = false;
     auto work = planStretch (source, time, clip, projectFolder);
 
     if (! work || stretchFailed.count (work->file.getFileName()) > 0)
         return {};
+
+    if (stretchWaiting.count (work->file.getFileName()) > 0)
+    {
+        waiting = true;
+        return {};
+    }
 
     return makeStretch (*work) ? work->file : juce::File();
 }
@@ -1011,23 +1239,168 @@ static Lane laneOf (const nlohmann::json& track, const Timeline& timeline, const
     return laneOf (track, timeline, [kind] (const nlohmann::json& target) { return target.at ("kind") == kind; });
 }
 
-// What plays a track's volume and pan when one of them is automated, or nothing when neither is
-static te::Plugin::Ptr rideOf (te::Edit& edit, const nlohmann::json& track, const Timeline& timeline)
+// What plays a track's volume and pan when one of them is automated. It is on every track, and leaves the sound
+// alone where neither is: a lane can then be given to a track while it plays.
+static juce::ReferenceCountedObjectPtr<RidePlugin> rideOf (te::Edit& edit, const nlohmann::json& track, const Timeline& timeline)
 {
     auto volume = laneOf (track, timeline, "volume"), pan = laneOf (track, timeline, "pan");
-
-    if (volume.empty() && pan.empty())
-        return {};
-
+    const auto active = ! volume.empty() || ! pan.empty();
     auto made = edit.getPluginCache().createNewPlugin (RidePlugin::xmlTypeName, {});
+    juce::ReferenceCountedObjectPtr<RidePlugin> own (dynamic_cast<RidePlugin*> (made.get()));
 
-    if (auto* own = dynamic_cast<RidePlugin*> (made.get()))
-        own->ride (std::move (volume), track.at ("volumeDb").get<double>(), std::move (pan), track.at ("pan").get<double>());
+    if (own != nullptr)
+        own->ride (active, std::move (volume), track.at ("volumeDb").get<double>(), std::move (pan), track.at ("pan").get<double>());
 
-    return made;
+    return own;
 }
 
-static void addEffects (te::Edit& edit, te::PluginList& list, int at, const nlohmann::json& track, const Timeline& timeline, std::vector<std::string>& problems, std::vector<Listening>& listening)
+// The numbers of an effect that follow a lane, each with its lane. `problems` gets the lanes that can't be played.
+static std::vector<std::pair<std::string, Lane>> lanesOfEffect (const nlohmann::json& track, const nlohmann::json& plugin, const nlohmann::json& table, const Timeline& timeline,
+                                                                std::vector<std::string>* problems)
+{
+    std::vector<std::pair<std::string, Lane>> all;
+
+    if (const auto lanes = track.find ("automation"); lanes != track.end() && lanes->is_array())
+        for (const auto& lane : *lanes)
+        {
+            const auto& target = lane.at ("target");
+
+            if (target.at ("kind") != "parameter" || target.at ("pluginId") != plugin.at ("id"))
+                continue;
+
+            const auto id = target.at ("parameterId").get<std::string>();
+            bool can = false;
+
+            for (const auto& row : table.at ("parameters"))
+                can = can || (row.at ("id") == id && canBeAutomated (row));
+
+            if (can)
+                all.emplace_back (id, Lane (lane.at ("points"), timeline));
+            else if (problems != nullptr)
+                problems->push_back ("\"" + id + "\" of the effect \"" + plugin.at ("type").get<std::string>() + "\" on \"" + track.at ("name").get<std::string>() + "\" can't be automated. It keeps its plain value.");
+        }
+
+    return all;
+}
+
+// The tracks a solo somewhere silences. While any track is soloed, a track with clips sounds only if it is soloed
+// itself or plays, directly or through other buses, into a bus that is. Buses and return tracks are left open: they
+// carry only what still reaches them.
+static std::set<std::string> silencedBySolo (const nlohmann::json& project)
+{
+    std::map<std::string, const nlohmann::json*> byId;
+    bool anySolo = false;
+
+    for (const auto& track : project.at ("tracks"))
+        if (track.at ("kind") != "master")
+        {
+            byId[track.at ("id").get<std::string>()] = &track;
+            anySolo = anySolo || track.at ("solo").get<bool>();
+        }
+
+    std::set<std::string> silenced;
+
+    if (! anySolo)
+        return silenced;
+
+    for (const auto& [id, track] : byId)
+    {
+        if (track->at ("kind") != "audio")
+            continue;
+
+        const nlohmann::json* at = track;
+        bool heard = false;
+
+        for (std::size_t steps = 0; at != nullptr && steps <= byId.size() && ! heard; ++steps)
+        {
+            heard = at->at ("solo").get<bool>();
+            const auto& output = at->at ("outputTrackId");
+            const auto next = output.is_string() ? byId.find (output.get<std::string>()) : byId.end();
+            at = next != byId.end() ? next->second : nullptr;
+        }
+
+        if (! heard)
+            silenced.insert (id);
+    }
+
+    return silenced;
+}
+
+// Of a project, what its sound is built from, with everything left out that can be changed while it plays (levels,
+// pans, mutes and solos, the values of effects, the points of lanes) and everything that is not heard at all (names,
+// parts, sections, the brief). Two projects with the same structure differ only in what can be changed in place.
+static nlohmann::json structureOf (const nlohmann::json& project)
+{
+    using json = nlohmann::json;
+    json structure = { { "sampleRate", project.at ("sampleRate") }, { "tempoMap", project.at ("tempoMap") }, { "timeSignature", project.at ("timeSignature") },
+                       { "assets", json::array() }, { "tracks", json::array() } };
+
+    for (const auto& asset : project.at ("assets"))
+        structure["assets"].push_back ({ { "id", asset.at ("id") }, { "file", asset.at ("file") } });
+
+    for (const auto& track : project.at ("tracks"))
+    {
+        json one = { { "id", track.at ("id") }, { "kind", track.at ("kind") }, { "outputTrackId", track.at ("outputTrackId") }, { "clips", track.at ("clips") },
+                     { "sends", json::array() }, { "plugins", json::array() } };
+
+        // A send, and whether its level has a lane: one that has goes another way
+        for (const auto& send : track.at ("sends"))
+        {
+            bool ridden = false;
+
+            if (const auto lanes = track.find ("automation"); lanes != track.end() && lanes->is_array())
+                for (const auto& lane : *lanes)
+                    ridden = ridden || (lane.at ("target").at ("kind") == "send" && lane.at ("target").at ("toTrackId") == send.at ("toTrackId"));
+
+            one["sends"].push_back ({ { "toTrackId", send.at ("toTrackId") }, { "ridden", ridden } });
+        }
+
+        for (const auto& plugin : track.at ("plugins"))
+        {
+            const auto type = plugin.at ("type").get<std::string>();
+            const auto* table = bundledEffect (type);
+            json listensTo = json::object();
+            bool late = false;
+
+            if (table != nullptr)
+            {
+                // Which track it listens to is how the tracks are tied together
+                for (const auto& row : table->at ("parameters"))
+                    if (row.at ("kind") == "track")
+                        listensTo[row.at ("id").get<std::string>()] = plugin.at ("parameters").value (row.at ("id").get<std::string>(), json (nullptr));
+
+                // An effect that is late is made up for by the others, and one that is switched off is not late
+                static std::map<std::string, bool> lateOnes;
+                const auto known = lateOnes.find (type);
+
+                if (known != lateOnes.end())
+                {
+                    late = known->second;
+                }
+                else if (auto effect = makeEffect (type))
+                {
+                    effect->prepare (48000.0, 2);
+                    late = lateOnes[type] = effect->latencyFrames() > 0;
+                }
+            }
+
+            json plug = { { "id", plugin.at ("id") }, { "type", type }, { "listensTo", listensTo } };
+
+            // Switching an effect on or off is done in place, unless that changes how the tracks are tied or timed
+            if (late || ! listensTo.empty())
+                plug["bypass"] = plugin.at ("bypass");
+
+            one["plugins"].push_back (std::move (plug));
+        }
+
+        structure["tracks"].push_back (std::move (one));
+    }
+
+    return structure;
+}
+
+static void addEffects (te::Edit& edit, te::PluginList& list, int at, const nlohmann::json& track, const Timeline& timeline, std::vector<std::string>& problems, std::vector<Listening>& listening,
+                        std::map<std::string, EffectPlugin*>* made_ = nullptr)
 {
     for (const auto& plugin : track.at ("plugins"))
     {
@@ -1046,23 +1419,12 @@ static void addEffects (te::Edit& edit, te::PluginList& list, int at, const nloh
         own->use (std::move (effect), juce::String::fromUTF8 (table->at ("name").get<std::string>().c_str()), Parameters (*table, plugin.at ("parameters")));
 
         // The numbers of it that follow a lane
-        if (const auto lanes = track.find ("automation"); lanes != track.end() && lanes->is_array())
-            for (const auto& lane : *lanes)
-            {
-                const auto& target = lane.at ("target");
+        for (auto& [id, lane] : lanesOfEffect (track, plugin, *table, timeline, &problems))
+            own->automate (id, std::move (lane));
 
-                if (target.at ("kind") != "parameter" || target.at ("pluginId") != plugin.at ("id"))
-                    continue;
+        if (made_ != nullptr)
+            (*made_)[plugin.at ("id").get<std::string>()] = own;
 
-                const auto id = target.at ("parameterId").get<std::string>();
-                bool can = false;
-
-                for (const auto& row : table->at ("parameters"))
-                    can = can || (row.at ("id") == id && canBeAutomated (row));
-
-                if (! can || ! own->automate (id, Lane (lane.at ("points"), timeline)))
-                    problems.push_back ("\"" + id + "\" of the effect \"" + type + "\" on \"" + track.at ("name").get<std::string>() + "\" can't be automated. It keeps its plain value.");
-            }
         own->setEnabled (! plugin.at ("bypass").get<bool>());
         list.insertPlugin (made, at++, nullptr);
 
@@ -1076,10 +1438,13 @@ static void addEffects (te::Edit& edit, te::PluginList& list, int at, const nloh
     }
 }
 
-std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems)
+std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems, Live* into, Stretches when)
 {
+    Live unused;
+    auto& kept = into != nullptr ? *into : unused;
     stretchedInUse.clear();
     stretchFailed.clear();
+    stretchWaiting.clear();
     using json = nlohmann::json;
     const Timeline timeline (project);
     const auto& tracks = project.at ("tracks");
@@ -1132,37 +1497,7 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
             auxBus.emplace (others[i]->at ("id").get<std::string>(), static_cast<int> (auxBus.size()));
     }
 
-    // While any track is soloed, a track with clips sounds only if it is soloed itself or plays, directly or
-    // through other buses, into a bus that is. Buses and return tracks are left open: they carry only what
-    // still reaches them.
-    std::map<std::string, const json*> modelById;
-    bool anySolo = false;
-
-    for (const auto* track : others)
-    {
-        modelById[track->at ("id").get<std::string>()] = track;
-        anySolo = anySolo || track->at ("solo").get<bool>();
-    }
-
-    const auto silencedBySolo = [&] (const json& track)
-    {
-        if (! anySolo || track.at ("kind") != "audio")
-            return false;
-
-        const json* at = &track;
-
-        for (std::size_t steps = 0; at != nullptr && steps <= others.size(); ++steps)
-        {
-            if (at->at ("solo").get<bool>())
-                return false;
-
-            const auto& output = at->at ("outputTrackId");
-            const auto next = output.is_string() ? modelById.find (output.get<std::string>()) : modelById.end();
-            at = next != modelById.end() ? next->second : nullptr;
-        }
-
-        return true;
-    };
+    const auto silenced = silencedBySolo (project);
 
     std::map<std::string, bool> usable;         // asset id -> its file can be played
     std::map<std::string, juce::File> playing;  // asset id -> the file that is played: the asset's own, or its decoded copy
@@ -1221,7 +1556,28 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
                     toMake.push_back (std::move (*work));
             }
 
-        makeStretches (toMake);
+        if (when == Stretches::now)
+        {
+            makeStretches (toMake);
+        }
+        else
+        {
+            // Left for work beside everything else. What that could not make before is not asked for again.
+            for (auto& work : toMake)
+            {
+                const auto name = work.file.getFileName();
+
+                if (stretchGaveUp.count (name) > 0)
+                {
+                    stretchFailed.insert (name);
+                    continue;
+                }
+
+                stretchWaiting.insert (name);
+                kept.waiting.insert (name);
+                kept.toStretch.push_back (std::move (work));
+            }
+        }
     }
 
     for (std::size_t i = 0; i < others.size(); ++i)
@@ -1229,21 +1585,25 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
         const auto& model = *others[i];
         auto* track = made[static_cast<int> (i)];
         track->setName (juce::String::fromUTF8 (model.at ("name").get<std::string>().c_str()));
+        auto& here = kept.tracks[model.at ("id").get<std::string>()];
+        here.track = track;
 
         // With its volume or its pan automated, both are played by a plugin of ours right before Tracktion's, which
         // is then left at 0 dB and the centre
         auto ride = rideOf (*built, model, timeline);
+        const auto ridden = ride != nullptr && ride->active();
+        here.ride = ride.get();
 
         if (auto volume = track->getVolumePlugin())
         {
             volume->setPanLaw (te::PanLawLinear);   // named here, so that a change of Tracktion's default changes nothing
-            volume->setVolumeDb (ride != nullptr ? 0.0f : static_cast<float> (model.at ("volumeDb").get<double>()));
-            volume->setPan (ride != nullptr ? 0.0f : static_cast<float> (model.at ("pan").get<double>()));
+            volume->setVolumeDb (ridden ? 0.0f : static_cast<float> (model.at ("volumeDb").get<double>()));
+            volume->setPan (ridden ? 0.0f : static_cast<float> (model.at ("pan").get<double>()));
         }
 
         // Solo is worked out here and reaches Tracktion as mute only. Tracktion's own solo silences the bus a
         // soloed track plays into, which leaves nothing to hear.
-        track->setMute (model.at ("mute").get<bool>() || silencedBySolo (model));
+        track->setMute (model.at ("mute").get<bool>() || silenced.count (model.at ("id").get<std::string>()) > 0);
 
         int effectsFrom = 0;
 
@@ -1260,7 +1620,7 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
         }
 
         // The track's effects, in their order: after what comes in, before the track's own volume and pan
-        addEffects (*built, track->pluginList, effectsFrom, model, timeline, problems, listening);
+        addEffects (*built, track->pluginList, effectsFrom, model, timeline, problems, listening, &here.effects);
 
         if (ride != nullptr)
             track->pluginList.insertPlugin (ride, juce::jmax (0, track->pluginList.indexOf (track->getVolumePlugin())), nullptr);
@@ -1290,17 +1650,23 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
 
             if (time.stretched())
             {
-                source = stretched (source, time, clip, fileOf (folder));
+                auto waits = false;
+                source = stretched (source, time, clip, fileOf (folder), waits);
                 position.offset = {};
 
                 if (! source.existsAsFile())
                 {
-                    problems.push_back ("The clip " + clip.at ("id").get<std::string>() + " of \"" + asset.at ("name").get<std::string>() + "\" could not be stretched. It is silent.");
+                    problems.push_back ("The clip " + clip.at ("id").get<std::string>() + " of \"" + asset.at ("name").get<std::string>()
+                                        + (waits ? "\" is being stretched. It is silent until that is done." : "\" could not be stretched. It is silent."));
                     continue;
                 }
             }
 
+            // Tracktion remembers what it found at a path. A file that was gone when it last looked, as one that was
+            // being stretched, would stay silent: it is told to look again.
+            engine.getAudioFileManager().checkFileForChanges (te::AudioFile (engine, source));
             auto wave = track->insertWaveClip (juce::String::fromUTF8 (asset.at ("name").get<std::string>().c_str()), source, position, false);
+            kept.files.push_back ({ source, source.getSize(), source.getLastModificationTime() });
 
             if (wave == nullptr)
             {
@@ -1361,9 +1727,10 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
                 }
                 else
                 {
-                    between->setName ("(send of " + juce::String::fromUTF8 (model.at ("name").get<std::string>().c_str()) + ")");
+                    between->setName ("(a send)");
                     in->busNumber = nextBus;
-                    own->ride (std::move (level), 0.0, {}, 0.0);
+                    own->ride (true, std::move (level), 0.0, {}, 0.0);
+                    kept.tracks[model.at ("id").get<std::string>()].sendRides[send.at ("toTrackId").get<std::string>()] = own;
                     out->busNumber = bus->second;
                     out->setGainDb (0.0f);
                     between->pluginList.insertPlugin (receiver, 0, nullptr);
@@ -1388,6 +1755,10 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
                 {
                     aux->busNumber = goesTo;
                     aux->setGainDb (levelDb);
+
+                    // The one whose level can be set in place: not the one that feeds a send's own track
+                    if (goesTo == bus->second)
+                        kept.tracks[model.at ("id").get<std::string>()].sends[send.at ("toTrackId").get<std::string>()] = aux;
                 }
             }
         }
@@ -1399,10 +1770,13 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
             continue;
 
         // The master's effects come before its volume: Tracktion plays the master's plugins first
-        addEffects (*built, built->getMasterPluginList(), 0, track, timeline, problems, listening);
+        auto& here = kept.tracks[track.at ("id").get<std::string>()];
+        addEffects (*built, built->getMasterPluginList(), 0, track, timeline, problems, listening, &here.effects);
 
         // Its volume and pan, automated: after its effects, as the plain ones are
         auto ride = rideOf (*built, track, timeline);
+        const auto ridden = ride != nullptr && ride->active();
+        here.ride = ride.get();
 
         if (ride != nullptr)
             built->getMasterPluginList().insertPlugin (ride, -1, nullptr);
@@ -1410,8 +1784,8 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
         if (auto master = built->getMasterVolumePlugin())
         {
             master->setPanLaw (te::PanLawLinear);
-            master->setVolumeDb (track.at ("mute").get<bool>() ? -100.0f : ride != nullptr ? 0.0f : static_cast<float> (track.at ("volumeDb").get<double>()));
-            master->setPan (ride != nullptr ? 0.0f : static_cast<float> (track.at ("pan").get<double>()));
+            master->setVolumeDb (track.at ("mute").get<bool>() ? -100.0f : ridden ? 0.0f : static_cast<float> (track.at ("volumeDb").get<double>()));
+            master->setPan (ridden ? 0.0f : static_cast<float> (track.at ("pan").get<double>()));
         }
     }
 
@@ -1434,16 +1808,204 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
     return built;
 }
 
-Result Host::showProject (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems)
+// What can be changed while the song plays, changed on the song as it stands. Only what differs from the project it
+// was last shown is touched: a lane that is handed over again starts its reading anew, which is not heard but is
+// not nothing either.
+void Host::Impl::changeInPlace (const nlohmann::json& project)
+{
+    using json = nlohmann::json;
+    const Timeline timeline (project);
+    const auto silenced = silencedBySolo (project);
+    std::map<std::string, const json*> before;
+
+    for (const auto& track : live.project.at ("tracks"))
+        before[track.at ("id").get<std::string>()] = &track;
+
+    for (const auto& model : project.at ("tracks"))
+    {
+        const auto id = model.at ("id").get<std::string>();
+        const auto found = live.tracks.find (id);
+        const auto was = before.find (id);
+
+        if (found == live.tracks.end() || was == before.end())
+            continue;
+
+        auto& one = found->second;
+        const auto& old = *was->second;
+        const auto lanesChanged = old.value ("automation", json::array()) != model.value ("automation", json::array());
+        auto volumeLane = laneOf (model, timeline, "volume"), panLane = laneOf (model, timeline, "pan");
+        const auto ridden = ! volumeLane.empty() || ! panLane.empty();
+        const auto volumeDb = model.at ("volumeDb").get<double>(), pan = model.at ("pan").get<double>();
+        const auto plain = ridden ? 0.0f : static_cast<float> (volumeDb), plainPan = ridden ? 0.0f : static_cast<float> (pan);
+
+        if (one.ride != nullptr && (lanesChanged || old.at ("volumeDb") != model.at ("volumeDb") || old.at ("pan") != model.at ("pan")))
+            one.ride->change (ridden, std::move (volumeLane), volumeDb, std::move (panLane), pan);
+
+        if (model.at ("kind") == "master")
+        {
+            if (auto master = edit->getMasterVolumePlugin())
+            {
+                master->setVolumeDb (model.at ("mute").get<bool>() ? -100.0f : plain);
+                master->setPan (plainPan);
+            }
+        }
+        else if (one.track != nullptr)
+        {
+            if (auto volume = one.track->getVolumePlugin())
+            {
+                volume->setVolumeDb (plain);
+                volume->setPan (plainPan);
+            }
+
+            one.track->setMute (model.at ("mute").get<bool>() || silenced.count (id) > 0);
+        }
+
+        for (const auto& send : model.at ("sends"))
+        {
+            const auto to = send.at ("toTrackId").get<std::string>();
+
+            if (const auto aux = one.sends.find (to); aux != one.sends.end())
+                aux->second->setGainDb (static_cast<float> (send.at ("levelDb").get<double>()));
+
+            if (const auto rider = one.sendRides.find (to); rider != one.sendRides.end() && lanesChanged)
+                rider->second->change (true, laneOf (model, timeline, [&] (const json& target) { return target.at ("kind") == "send" && target.at ("toTrackId") == to; }), 0.0, {}, 0.0);
+        }
+
+        std::map<std::string, const json*> pluginsBefore;
+
+        for (const auto& fx : old.at ("plugins"))
+            pluginsBefore[fx.at ("id").get<std::string>()] = &fx;
+
+        for (const auto& fx : model.at ("plugins"))
+        {
+            const auto pluginId = fx.at ("id").get<std::string>();
+            const auto effect = one.effects.find (pluginId);
+            const auto* table = bundledEffect (fx.at ("type").get<std::string>());
+            const auto pluginWas = pluginsBefore.find (pluginId);
+
+            if (effect == one.effects.end() || table == nullptr || pluginWas == pluginsBefore.end())
+                continue;
+
+            if (lanesChanged || pluginWas->second->at ("parameters") != fx.at ("parameters"))
+                effect->second->change (Parameters (*table, fx.at ("parameters")), lanesOfEffect (model, fx, *table, timeline, nullptr));
+
+            effect->second->setEnabled (! fx.at ("bypass").get<bool>());
+        }
+    }
+}
+
+// The loop, on the song as it stands. A loop that starts where the song has ended is no loop.
+void Host::Impl::applyLoop()
+{
+    if (edit == nullptr)
+        return;
+
+    auto& transport = edit->getTransport();
+    const auto length = edit->getLength().inSeconds();
+    const auto on = looping && loopFrom < length && loopTo > loopFrom;
+    transport.looping = on;
+
+    const te::TimeRange range { te::TimePosition::fromSeconds (loopFrom), te::TimePosition::fromSeconds (std::min (loopTo, length)) };
+
+    if (on)
+        transport.setLoopRange (range);
+
+    // Tracktion hands the loop to what plays only every fifth of a second or so. Until then the play head still has
+    // the old one, and holds a seek to it: the old stretch is played for that long. So it is given the loop here,
+    // at once. If the place that plays is outside the new loop, it goes to the loop's start, as it would have.
+    if (auto* context = transport.getCurrentPlaybackContext())
+        if (auto* head = context->getNodePlayHead())
+            head->setLoopRange (on, on ? tracktion::toSamples (range, context->getSampleRate()) : juce::Range<int64_t>());
+}
+
+Result Host::startStretching (std::function<void (const StretchState&)> report)
+{
+    if (impl->stretching != nullptr)
+        return Result::failed ("Stretched audio is being made already.");
+
+    if (impl->live.toStretch.empty())
+        return Result::failed ("No clip waits for stretched audio.");
+
+    impl->stretching = std::make_unique<Impl::Stretching> (std::move (impl->live.toStretch), std::move (report));
+    impl->live.toStretch.clear();
+    impl->stretching->ended = [this] (const StretchState& state, std::set<juce::String> gaveUp, std::function<void (const StretchState&)> tell)
+    {
+        impl->stretchGaveUp.merge (gaveUp);
+        // This is called from inside it: it ends when the message loop comes round again
+        std::shared_ptr<Impl::Stretching> over = std::move (impl->stretching);
+        juce::MessageManager::callAsync ([over] {});
+
+        if (tell)
+            tell (state);
+    };
+    return {};
+}
+
+void Host::cancelStretching()
+{
+    if (impl->stretching != nullptr)
+        impl->stretching->cancel = true;
+}
+
+bool Host::stretching() const
+{
+    return impl->stretching != nullptr;
+}
+
+bool Host::stretchingWhatIsWaitedFor() const
+{
+    return impl->stretching != nullptr && ! impl->stretching->cancel.load() && ! impl->live.waiting.empty()
+           && std::includes (impl->stretching->files.begin(), impl->stretching->files.end(), impl->live.waiting.begin(), impl->live.waiting.end());
+}
+
+Result Host::showProject (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems, Show how, Shown* shown, Stretches when)
 {
     try
     {
-        auto edit = impl->build (project, folder, problems);
+        auto structure = structureOf (project);
+
+        // The same song with other values: changed where it stands, while it plays
+        if (how == Show::asNeeded && impl->edit != nullptr && impl->live.shown && impl->live.folder == fileOf (folder) && impl->live.structure == structure
+            && impl->live.filesAsBuilt())
+        {
+            impl->changeInPlace (project);
+            impl->live.project = project;
+            problems.insert (problems.end(), impl->live.problems.begin(), impl->live.problems.end());
+
+            if (shown != nullptr)
+            {
+                shown->rebuilt = false;
+                shown->waiting = ! impl->live.waiting.empty();
+            }
+
+            return {};
+        }
+
+        Impl::Live live;
+        const auto problemsBefore = problems.size();
+        auto edit = impl->build (project, folder, problems, &live, when);
+
+        if (shown != nullptr)
+        {
+            shown->rebuilt = true;
+            shown->waiting = ! live.waiting.empty();
+        }
+
         impl->unload();
+        live.shown = true;
+        live.project = project;
+        live.structure = std::move (structure);
+        live.folder = fileOf (folder);
+        live.problems.assign (problems.begin() + static_cast<std::ptrdiff_t> (problemsBefore), problems.end());
 
         // Stretched files that nothing plays any more are kept for a day, in case an undo wants them back
         for (const auto& old : fileOf (folder).getChildFile ("cache").getChildFile ("stretched").findChildFiles (juce::File::findFiles, false, "*.wav"))
             if (impl->stretchedInUse.count (old.getFileName()) == 0 && old.getLastModificationTime() < juce::Time::getCurrentTime() - juce::RelativeTime::days (1))
+                old.deleteFile();
+
+        // And what was left half-made when the engine was ended in the middle of it
+        for (const auto& old : fileOf (folder).getChildFile ("cache").getChildFile ("stretched").findChildFiles (juce::File::findFiles, false, "*.part"))
+            if (old.getLastModificationTime() < juce::Time::getCurrentTime() - juce::RelativeTime::days (1))
                 old.deleteFile();
 
         if (auto plugin = edit->getPluginCache().createNewPlugin (te::LevelMeterPlugin::xmlTypeName, {}))
@@ -1457,9 +2019,15 @@ Result Host::showProject (const nlohmann::json& project, const std::filesystem::
 
         impl->meter->measurer.addClient (impl->levels);
         impl->edit = std::move (edit);
+        impl->live = std::move (live);
+
+        // What it waits for is being made already: nothing to hand to anyone
+        if (stretchingWhatIsWaitedFor())
+            impl->live.toStretch.clear();
         impl->renderRate = project.at ("sampleRate").get<double>();
         impl->renderMono = false;
         impl->stopsAtEnd = true;
+        impl->applyLoop();
 
         if (impl->device != Device::none)
             impl->edit->getTransport().ensureContextAllocated();

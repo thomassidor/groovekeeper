@@ -131,7 +131,8 @@ describe.skipIf(!engineProgram)('a made-up Live Set into a project, with the rea
   });
 
   test('it plays: the render runs to the end of the last clip', async () => {
-    const { job } = await client.command('render.export', { meta: user });
+    // The warped clip's audio is still being stretched when the import is done: the render waits for it
+    const { job } = await client.renderWhenReady({ meta: user });
     let now: Job = job;
     for (let waited = 0; now.stage === 'running' && waited < 30000; waited += 20) {
       await sleep(20);

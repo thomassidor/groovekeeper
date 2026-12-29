@@ -1292,6 +1292,60 @@
       "type": "string",
       "pattern": "^job_[0-9a-z]{12}$"
     },
+    "LoopRange": {
+      "description": "A stretch of the timeline that is played round and round, in seconds and in quarter notes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fromSeconds",
+        "toSeconds",
+        "fromBeats",
+        "toBeats"
+      ],
+      "properties": {
+        "fromSeconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "toSeconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "fromBeats": {
+          "type": "number",
+          "minimum": 0
+        },
+        "toBeats": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "Listening": {
+      "description": "Solo and mute for listening only. They change what is played, never the project: they are not saved, not logged, not undone, and no export or render has them. A track that is soloed or muted here is heard as if the project said so.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "solo",
+        "mute"
+      ],
+      "properties": {
+        "solo": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/definitions/TrackId"
+          }
+        },
+        "mute": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/definitions/TrackId"
+          }
+        }
+      }
+    },
     "Transport": {
       "description": "Where playback stands. It is not part of the project: nothing here is saved or logged.",
       "type": "object",
@@ -1301,6 +1355,8 @@
         "seconds",
         "beats",
         "lengthSeconds",
+        "loop",
+        "listening",
         "warnings"
       ],
       "properties": {
@@ -1321,6 +1377,20 @@
           "type": "number",
           "minimum": 0
         },
+        "loop": {
+          "description": "The stretch that is played round and round, or null.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/definitions/LoopRange"
+            }
+          ]
+        },
+        "listening": {
+          "$ref": "#/definitions/Listening"
+        },
         "warnings": {
           "description": "What could not be made to sound, such as a clip whose audio file is missing.",
           "type": "array",
@@ -1331,7 +1401,7 @@
       }
     },
     "Job": {
-      "description": "Work that takes a while. It runs beside the commands, reports how far it is with the event job.progress, and can be cancelled.",
+      "description": "Work that takes a while. It runs beside the commands and reports how far it is with the event job.progress. A render is started with render.export and can be cancelled. Stretched audio (kind stretch) is made by the engine itself when a clip needs it: until it is done that clip is silent, which the transport's warnings say, and a render is refused with BUSY and the id of the job. It ends by itself if the stretch is taken back.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1348,7 +1418,8 @@
         },
         "kind": {
           "enum": [
-            "render"
+            "render",
+            "stretch"
           ]
         },
         "stage": {
@@ -1380,6 +1451,7 @@
           "type": "string"
         },
         "result": {
+          "description": "Of a render that is done.",
           "$ref": "#/definitions/RenderResult"
         }
       }
@@ -3818,7 +3890,7 @@
       }
     },
     "clip.setStretch": {
-      "summary": "Stretches a clip's audio in time, shifts its pitch, or takes both away again. The clip keeps its start and what it plays of its file: it gets longer or shorter. Fades that no longer fit are shortened.",
+      "summary": "Stretches a clip's audio in time, shifts its pitch, or takes both away again. The clip keeps its start and what it plays of its file: it gets longer or shorter. Fades that no longer fit are shortened. The stretched audio is made after the answer, as a job of kind stretch: the clip is silent until it is done.",
       "changes": true,
       "params": {
         "type": "object",
@@ -4310,6 +4382,82 @@
         "$ref": "#/definitions/Transport"
       }
     },
+    "transport.setLoop": {
+      "summary": "Sets the stretch that is played round and round, or with null takes it away. Playback that reaches the end of the stretch goes on from its start. It is kept until it is changed or another project is opened.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "loop"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "loop": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "properties": {
+                  "from": {
+                    "$ref": "#/definitions/Position"
+                  },
+                  "to": {
+                    "$ref": "#/definitions/Position"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Transport"
+      }
+    },
+    "transport.setListening": {
+      "summary": "Solo and mute for listening only: which tracks are soloed and which are muted while listening, each as a whole list. A list that is left out stays as it is. Nothing of it reaches the project, its log or an export. Heard at once, without a gap in playback.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "solo": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/definitions/TrackId"
+            }
+          },
+          "mute": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/definitions/TrackId"
+            }
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Transport"
+      }
+    },
     "transport.get": {
       "summary": "Where playback stands.",
       "changes": false,
@@ -4420,7 +4568,7 @@
       }
     },
     "job.cancel": {
-      "summary": "Stops a job. What it had written is removed. A job that is over stays as it ended.",
+      "summary": "Stops a render. What it had written is removed. A job that is over stays as it ended. The making of stretched audio is not stopped this way: take the stretch back, and it ends.",
       "changes": false,
       "params": {
         "type": "object",

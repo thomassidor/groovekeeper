@@ -91,6 +91,25 @@ export class EngineClient {
   }
 
   /** Events arrive in the order things happened, and before the answer to the command that caused them. */
+  /**
+   * Starts a render as soon as the engine can. While stretched audio for the project is still being made the engine
+   * refuses a render with BUSY and the id of that job: this waits for the job to end and asks again. Any other
+   * refusal, a running render among them, is thrown as it is.
+   */
+  async renderWhenReady(params: Commands['render.export']['params'], pollMs = 50): Promise<Commands['render.export']['result']> {
+    for (;;) {
+      try {
+        return await this.command('render.export', params);
+      } catch (error) {
+        const jobId = error instanceof EngineError && error.reason === 'BUSY' ? error.data.jobId : undefined;
+        if (typeof jobId !== 'string') throw error;
+        const waited = { meta: params.meta, jobId: jobId as Commands['job.status']['params']['jobId'] };
+        if ((await this.command('job.status', waited)).job.kind !== 'stretch') throw error;
+        while ((await this.command('job.status', waited)).job.stage === 'running') await new Promise((resolve) => setTimeout(resolve, pollMs));
+      }
+    }
+  }
+
   onEvent(listener: (event: EngineEvent) => void): void {
     this.eventListeners.push(listener);
   }

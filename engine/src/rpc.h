@@ -29,6 +29,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <set>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -70,14 +71,19 @@ private:
     bool shown = true, showPosted = false;
     std::vector<std::string> warnings;
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);
+    // Solo and mute for listening only: laid over the project for what is played, and nowhere else
+    std::set<std::string> listenSolo, listenMute;
 
     // The jobs: the one that runs and the last few that are over
     std::deque<nlohmann::json> jobs;
-    std::string runningJob;
+    std::string runningJob;   // the render
+    std::string stretchJob;   // the making of stretched audio
 
     void event (const std::string& name, nlohmann::json params);
     void projectChanged();
-    void show();
+    void show (Show how = Show::asNeeded);
+    void stretchWhatWaits();
+    nlohmann::json heard();
     nlohmann::json transportNow();
     nlohmann::json engineCommand (const std::string& command, const nlohmann::json& params);
     nlohmann::json* job (const std::string& id);

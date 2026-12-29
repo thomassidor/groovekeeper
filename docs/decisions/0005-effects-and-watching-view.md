@@ -69,7 +69,7 @@ The project format grows: `plugins` was an empty list by rule and is now filled.
 
 The M4 plan said the effects would be built "on JUCE `dsp` blocks". The EQ does not need them: it is eight plain second-order filters, and writing them out keeps it free of JUCE and measurable to the last bit. Later effects use JUCE's blocks where they have what is needed (oversampling, delay lines); that is decided in the step that brings each effect.
 
-**Changing a value rebuilds what is heard**, as every change does since M3. While a project plays, that is a short gap. Changes without a gap, and values that glide instead of jumping, come with step E6 of the plan.
+**Changing a value rebuilt what is heard**, as every change did since M3, which was a short gap while a project played. Since step E6 a value is changed on the song as it stands, and glides: section 16.
 
 ## 6. The EQ
 
@@ -354,20 +354,116 @@ What this leaves:
 - **The delay's time, automated, is a chain of 30 ms crossfades**, not a tape that speeds up: no change of pitch.
 - **A late effect's number is timed for the sound that goes in.** One that works on what comes out (the saturation's output gain, its mix) is therefore early by the effect's lateness: 1.6 ms for the saturation, about 5 ms for the limiter.
 - **The limiter with its ceiling automated downwards** can let through, for its 5 ms, what was within the ceiling as it was a moment before.
-- **Stopped, a lane has the value of the place the song stands at.** Nothing but renders has been measured: what is heard while playing is step E6's and the owner's to check.
+- **Stopped, a lane has the value of the place the song stands at.** Only renders are measured to the sample. What a change does while the song plays is in section 16; how it sounds is the owner's to check.
 - **An automated send costs one hidden track.**
 
-## 16. What is not done, and what needs a person
+## 16. Changes without a gap, the loop, and solo for listening
+
+**What was wrong.** Every change built the whole song anew: playback stopped, the song was made again, playback went on from where it was. Heard, that is a gap at every command, and an agent that mixes sends many.
+
+**Two ways to show a project, and when each is used.** The engine keeps the project it last built the song from. When a new one comes, it compares what the song is *made of*: the rate, the tempo map, the files, and for each track its kind, where it plays to, its clips, where its sends go, and which effects it has in which order. If that is the same, only values differ, and they are changed on the song as it stands. If not, the song is built anew as before. So:
+
+| Changed in place, playing on | Builds the song anew |
+| --- | --- |
+| a track's level, pan, mute and solo | clips: added, moved, cut, their gain, fades and stretch |
+| the level of a send | a send that comes or goes; where a track plays to |
+| the values of a bundled effect | an effect that comes, goes or changes place |
+| an effect switched on or off | the same for an effect that is late (the saturation, the limiter) or that listens to another track |
+| automation: a lane that comes, changes or goes | the lane of a send's level coming or going (it has a hidden track, section 15) |
+| | stretched audio that has been made (section 17) |
+| names, colours, sections, the brief, locks: nothing at all | tempo, time signature, tracks added or deleted |
+
+A file the song plays that is gone or was written to again also builds the song anew, whatever changed.
+
+The full build stays, and is the reference. `showProject` takes `Show::afresh` to ask for it, and the tests hold the two against each other.
+
+**From the engine's thread to the audio thread.** A plugin of ours gets its new values in a box with a lock that the audio thread only ever tries: if the engine's thread is at the box that instant, the audio thread takes the values a block later. It swaps, so it neither takes nor gives back memory; what it had goes back the same way and ends on the engine's thread. Tracktion's own things (a track's volume and pan, mute, a send's level, a plugin switched off) are set the way Tracktion means them to be set while it plays.
+
+**No clicks.** A value that jumps while sound runs through it is heard as a click. So:
+
+- a track's level and pan are ramped by Tracktion;
+- with a lane on either, our plugin does both, and goes over from what was heard to the new in 20 ms, also when a lane comes or goes;
+- a plain number of an effect that changed goes to its new value in 20 ms, in the same steps of 64 samples as automation. Switches, choices and the two numbers that can't be automated change at once;
+- none of our own glides happens at the start of a render: there is nothing heard to go over from, and a render must not depend on what was played before it. An effect's number does not glide while the song stands still either.
+
+**The loop.** `transport.setLoop` takes a stretch from one position to another, each as bar and beat, beats or seconds, or `null` for none. It is not part of the project: it is not saved or undone, and it is kept until it is changed or another project is opened, also when the song is built anew. `Transport` says where it is, in seconds and in beats. A loop that would start at or after the end of the last clip is refused with the range; one that ends after it is cut there. A render has nothing to do with it.
+
+**Solo and mute for listening only.** SPEC says they "must not change the project or the export". `transport.setListening` takes the list of tracks soloed and the list muted, each whole; a list left out stays. The engine lays them over a copy of the project for what it plays, and nowhere else: the project, its log, its history, the events about it and every render are untouched. `Transport` carries the two lists, so that every window shows the same. They go with their track when it is deleted, and all of them when another project is opened. Being only values, they are always changed in place.
+
+Why two commands on `transport.` and not a flag on `track.setSolo`: the project's solo is part of the mix as saved, and the agent may use it for a reason. What the user's ear wants for a moment is another thing, and must never look like the first in a log.
+
+What was checked, on Windows 11:
+
+| What | How | Result |
+| --- | --- | --- |
+| The same render both ways | A song with a bus, two returns, six effects and a send's lane. After each of 36 commands the song as changed in place is rendered, then built anew and rendered: fifteen of levels, pans, mutes, solos, a send, undo and redo; seven of the values of all six effects, the reverb's size among them; three that switch an effect off or on; eleven of lanes | the same to the last bit, every time, and each change is heard in the render |
+| What must build anew does | Eleven commands of the right column | built anew, each one |
+| What is not heard | Names, colours, the brief, a section, a lock, the key | the song is left alone |
+| No gap while playing | A steady tone on the clock (what a sound card would be given, block by block). The level down by 12 dB | no block quieter than the new level or louder than the old; playback never stopped; the position is where the clock says |
+| How soon | From the command to the first block that is wholly at the new level | 60 to 67 ms in ten runs. Under 1 ms of it is the command with its line on the disk; most is Tracktion's own ramp. The meter, which is sent 20 times a second and holds the highest level in between, shows it after 100 to 155 ms |
+| No click | The biggest step between two samples while a change is made, against the step it would be if made at once | level: 0.00016 against 0.374 (Tracktion's own ramp of 50 ms). An effect's gain: 0.0063 against 0.125. A lane that comes: 0.0005 against 0.188. A mute and back: under 0.0003 against 0.063 |
+| The loop | Played round for a second on the clock; a change in place and one that builds anew under it; another loop while playing; none | stays inside to 50 ms, comes round, is kept; without one playback runs on |
+
+**A new loop reaches what plays at once.** Tracktion keeps the loop in two places: the transport, where it is set, and the play head, which plays. It carries it from the one to the other only about five times a second, and a seek in between is held to the loop the play head still has: with a new loop and a seek into it, the old stretch went on playing for up to a fifth of a second, longer on a computer that is busy. It showed as a test that failed now and then, on the build machines and here, with a place inside the old loop. The engine now gives the play head the loop itself when it is set. If the place that plays is outside the new loop it goes to the loop's start, as it did before, only without the wait. The test holds the place to the new loop from the first look on, with a seek and without one.
+| Over the WebSocket | Loop set in seconds and bars and answered in both; refusals; solo and mute for listening while playing, read off the meter; revision, project and events; a render with a track muted for listening; a deleted track; another project | as written: the render has both tracks, the revision did not move, nobody was told the project changed |
+
+The plan's check said "visible in under 100 ms". What the window shows of a command is the project, and the event with the change is sent before the command's answer. The sound follows within 67 ms here. The meter is the one thing that is later than 100 ms, and it is so by its own design: it reports the loudest moment of each 50 ms.
+
+What this leaves:
+
+- **A lane that comes or goes on a track's volume while it plays** hands the level from Tracktion's ramp to ours. Each is smooth, and the tests see no click, but for some 20 ms the two do not add up to exactly the level before or after. Not heard in a render.
+- **A number that glides is heard on its way.** The delay's time, changed while it plays, is the chain of crossfades of section 15 for 20 ms.
+- **A lane that takes over a number of an effect** does so at once: from the plain value to the lane's, with no glide.
+- **A build anew is still a gap**: every row of the right column. Adding an effect is the one an agent will do most while the user listens.
+- **The times are from one computer**, with the clock and not a sound card. A sound card adds its own buffer.
+
+## 17. Stretching is a job
+
+**What was wrong.** A stretched clip plays a file of its own, made once and kept in the project's cache (decision 4). It was made while the song was built: for a long recording the engine answered nothing for as long as that took, half a minute and more.
+
+**Now.** The engine that serves commands builds the song at once and leaves out what is not there yet. A clip whose stretched audio is still to be made is silent and named in the transport's warnings ("is being stretched"), and the making runs beside the commands, on up to eight threads as before. It is a job of kind `stretch`: `job.progress` says how far it is about ten times a second, by the frames read and written, and once when it is over. Then the song is built anew, playback goes on from where it was, and `transport.changed` tells every client, with the warning gone.
+
+- **Nobody starts it.** `clip.setStretch`, an import, an undo: whatever leaves the song waiting for stretched audio starts the job, after the command's answer. One runs at a time.
+- **It follows the project.** If what is being made is no longer all the song waits for (another ratio, the stretch taken back, another project), the job is ended as `cancelled`, leaves nothing half-made, and a new one starts for what is waited for now. What it had finished stays in the cache.
+- **It is not cancelled by hand.** `job.cancel` on it is refused with the way that works: take the stretch back. A cancelled job with the stretch still asked for would only start again.
+- **A render waits.** `render.export` is refused with BUSY and the id of the job while it runs: a render needs all of the audio, and two makers of one file would be in each other's way. The client has `renderWhenReady`, which waits for the job and asks again; the import tool uses it.
+- **What can't be made is said once.** A job in which a file could not be made ends as `failed` with how many. Those clips are silent and named ("could not be stretched"), and the engine does not try them again until it is started anew.
+- **The full build still makes them itself**, without a job: the render's own build, and the tests that hold a render against numbers.
+
+Two things found on the way:
+
+- **Tracktion remembers what it saw at a path.** A file that was gone when it last looked stayed silent after it was made, because nobody told Tracktion to look again. The build now does, for every file a clip plays. Before, a file that was deleted and made again under the same name was played from the old, deleted one, which went unnoticed because the name says everything the file is made from.
+- **A file in the cache that broke off in the middle was taken for a whole one.** A WAV file says at its start how long it is, and the check believed it. The test for this passed for the reason above: Tracktion went on playing the old file. Played for real, a render of such a file never ended. The check now also holds the file's size against what it says, for stretched audio and for the decoded copies of FLAC, Ogg and MP3 files, and both tests now see the file made again. The engine itself writes these files beside their place and moves them there when they are whole, so a half one takes a fault of the disk or a hand.
+
+What was checked, on Windows 11:
+
+| What | How | Result |
+| --- | --- | --- |
+| The song is there at once | 30 seconds of stereo noise, stretched by a tenth, shown without waiting | 1.6 ms, against 3.1 seconds for the making |
+| Made, with its progress | The job to its end | told 30 times, never backwards, 1 at the end; the file is in the cache, nothing half-made beside it; the song then renders to the same samples as when the build made the file itself |
+| Given up half-way | Ended after 30 ms | `cancelled`, no file and no half file; asked for again it is made, and sounds the same |
+| It follows the project | A track added; another ratio; the stretch taken back | the same work goes on; not what is waited for; nothing is waited for |
+| It can't be made | A file in the way of the cache folder | `failed`, 1 of 1; said once; not tried again |
+| Over the WebSocket | A 40-second clip stretched: commands meanwhile, the warning, a render, `job.cancel`, undo, redo, a render at the end | the answer to `clip.setStretch` comes at once; the engine answers while it works; BUSY with the job's id; undo ends the job as cancelled; redo makes it to the end with rising progress; the render has the tone 45 seconds in |
+| The import tool | A made-up Set with a warped clip, imported and rendered | the render waits for the job and comes out as before |
+
+What this leaves:
+
+- **Until its audio is made a clip is not there for the engine**: not heard, and not counted in the length of the song either. A song whose only clip is being stretched has "nothing to play" for that long. The window draws clips from the project, so it shows the clip all the while.
+- **A change that builds the song anew while a stretch job runs** is a gap as always; the job goes on if it still makes what is waited for.
+- **Half-made files of an engine that was ended in the middle** stay in the cache for a day, like stretched files nobody plays any more.
+
+## 18. What is not done, and what needs a person
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
-- **A change while the project plays leaves a short gap** (section 5), until step E6.
+- **Nobody has listened to a change while the song plays.** The numbers say no gap and no click (section 16). Whether twenty commands in a row sound like a hand on the desk is for the owner's ears.
 - **Linux runs the same tests in CI; macOS does not since 2026-12-29**, when the owner had it switched off until further word. The EQ (step E1) passed there before that. Nothing later has run on macOS. Nobody has heard either system.
 - **A look at the frame.** The tests read sizes, fonts and words off the window. Whether it looks as the design means it to is for the owner's eyes, on each system.
 - **The compressor has no filter on what it listens to**, and only the compressor can listen to another track. The gate and the de-esser listen to their own.
 - **None of the dynamics effects looks ahead.** The first wave of a sudden sound gets through a compressor before it has reacted, and a gate lets a sound in over its attack time. Looking ahead costs a delay that every other track must be given too. The limiter (section 13) does it, and shows that the delay is made up for; the compressors and the gate could be given the same if listening says they need it.
 - **Nobody has listened to the saturation or the limiter either.** What the limiter does to low notes is a thing to listen for: under about 100 Hz its 5 ms can't hold one gain across a whole wave, and a short release then bends the wave.
 - **Nobody has listened to the reverb or the delay.** A reverb is judged by ear more than any other effect here: the numbers say how long it rings, not whether one wants to hear it.
-- **The delay learns the tempo map when the song is built.** Today every change rebuilds the song (section 5), so it always has the right one. Step E6, which does away with that rebuilding, must hand a changed tempo map to it.
+- **The delay learns the tempo map when the song is built.** A change of tempo builds the song anew (section 16), so it always has the right one.
 - **The limiter shows nothing yet.** How far it turns down is not sent to the window; that comes with the meters of M5 and the track detail (W5).
 - **Nobody has listened to automation.** The numbers say each value is on its sample. Whether a fade sounds like a fade is quickly heard.
 - **A late effect and what the user hears while playing.** In a render, Tracktion makes up for an effect's lateness, and the tests show it to the sample. While playing it does the same in its graph, but nothing here has measured that against the playhead on screen.

@@ -12,7 +12,7 @@ const ready = (pid: number, restarts = 0): EngineState => ({
   phase: 'ready', pid, device: 'clock (no sound card)', deviceProblem: null, restarts, lastOutageMs: null, projectFolder: '/music/Song', message: null,
 });
 
-const standing = (playing: boolean, seconds = 0): Transport => ({ playing, seconds, beats: seconds * 2, lengthSeconds: 20, warnings: [] });
+const standing = (playing: boolean, seconds = 0): Transport => ({ playing, seconds, beats: seconds * 2, lengthSeconds: 20, loop: null, listening: { solo: [], mute: [] }, warnings: [] });
 
 function made() {
   let onState: (state: EngineState) => void = () => {};
