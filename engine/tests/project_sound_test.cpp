@@ -2147,6 +2147,11 @@ TEST_CASE ("a change while the song plays: no gap, and heard at once")
     // looked at, each about 11 ms long.
     CHECK (song.host.playedPeak() == Approx (0.5).epsilon (0.01));
     const auto since = [] (std::chrono::steady_clock::time_point from) { return std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - from).count(); };
+
+    // From here on the steps between samples are counted: what came before, the start of playing from silence into
+    // a steady level, is a step of its own and none of the change's. (It was counted in at first, and was what this
+    // test reported for the change of level: 0.0125 mostly, 0.1 now and then.)
+    song.host.playedStep();
     const auto changedAt = std::chrono::steady_clock::now();
     song.run ("track.setVolume", { { "trackId", song.track }, { "volumeDb", -12 } });
     const auto commandTook = since (changedAt);
@@ -2186,9 +2191,7 @@ TEST_CASE ("a change while the song plays: no gap, and heard at once")
     {
         const auto step = song.host.playedStep();
         std::cout << what << ": the biggest step between two samples was " << step << ", against " << atOnce << " had it been made at once" << std::endl;
-        // A fifth of the whole change at most, on a computer of one's own. The level is moved a little with each
-        // block; on a shared build machine that stood still for a moment, eight of those were seen to come as one.
-        CHECK (step < (std::getenv ("CI") != nullptr ? 0.5 : 0.2) * atOnce);
+        CHECK (step < 0.2 * atOnce);
         CHECK (step > 0);
     };
     withoutAClick ("a track's level down by 12 dB while playing", 0.5 - 0.5 * db (-12));
