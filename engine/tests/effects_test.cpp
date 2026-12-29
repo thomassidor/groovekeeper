@@ -1,6 +1,9 @@
 // The bundled effects on their own, without the rest of the engine: what each does to sound, measured.
 // (SPEC section 16: measured response against its curve, silence, extreme settings, no NaN or infinity.)
+#include "effects/bus_compressor.h"
 #include "effects/compressor.h"
+#include "effects/de_esser.h"
+#include "effects/gate.h"
 #include "effects/effect.h"
 #include "project_commands.h"
 
@@ -869,5 +872,452 @@ TEST_CASE ("the compressor can listen to another sound than the one it turns dow
         made->processListeningTo (both, 1, odd, 1, static_cast<int> (left.size()));
         CHECK (allFinite (left));
         CHECK (peakDb (left, left.size() / 2) == Approx (-49).margin (0.3));
+    }
+}
+
+//==============================================================================
+// The gate
+
+namespace
+{
+    // How loud the part of a sound at one frequency is, as the peak of that tone in dB, from `from` on
+    double toneDbAt (const std::vector<float>& samples, double hz, double rate, std::size_t from)
+    {
+        // Whole waves only, so that nothing is left over at the ends
+        const auto waves = std::floor (static_cast<double> (samples.size() - from) * hz / rate);
+        const auto count = static_cast<std::size_t> (std::llround (waves * rate / hz));
+        double sine = 0, cosine = 0;
+
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const auto turn = 2.0 * pi * hz * static_cast<double> (i) / rate;
+            sine += samples[from + i] * std::sin (turn);
+            cosine += samples[from + i] * std::cos (turn);
+        }
+
+        return 20.0 * std::log10 (std::max (2.0 * std::sqrt (sine * sine + cosine * cosine) / static_cast<double> (count), 1.0e-12));
+    }
+
+    std::vector<float> steadyAt (double level, double seconds, double rate)
+    {
+        return std::vector<float> (static_cast<std::size_t> (seconds * rate), static_cast<float> (level));
+    }
+
+    void append (std::vector<float>& to, const std::vector<float>& more)
+    {
+        to.insert (to.end(), more.begin(), more.end());
+    }
+
+    double downDb (const std::vector<float>& heard, const std::vector<float>& in, std::size_t i)
+    {
+        return -20.0 * std::log10 (static_cast<double> (heard[i]) / static_cast<double> (in[i]));
+    }
+}
+
+TEST_CASE ("a gate that has nothing to do leaves the sound exactly as it is")
+{
+    const auto source = noise (4800, 31, 0.001f);   // far below the threshold
+
+    for (const json& set : { json ({ { "ratio", 1 } }), json ({ { "rangeDb", 0 } }) })
+    {
+        auto heard = source;
+        play (*effect ("gate", set, 48000), heard);
+        INFO (set.dump());
+        CHECK (heard == source);
+    }
+}
+
+TEST_CASE ("a steady tone through the gate comes out at the level its curve says")
+{
+    const double rate = 48000;
+
+    for (const double ratio : { 2.0, 4.0, 20.0 })
+        for (const double range : { 20.0, 80.0 })
+            for (double level = -70; level <= -10; level += 5)
+            {
+                // The hold is longer than half a wave: the gate does not close between one peak and the next
+                auto made = effect ("gate", { { "thresholdDb", -30 }, { "ratio", ratio }, { "rangeDb", range }, { "holdMs", 20 }, { "releaseMs", 100 } }, rate);
+                auto heard = toneAt (level, 1000, 1.0, rate);
+                play (*made, heard);
+                const auto under = std::max (0.0, -30 - level);
+                INFO ("ratio " << ratio << ", range " << range << " dB, a tone at " << level << " dB");
+                CHECK (peakDb (heard, heard.size() / 2) == Approx (level - std::min (range, under * (ratio - 1))).margin (0.05));
+            }
+
+    auto made = effect ("gate", { { "thresholdDb", -30 }, { "ratio", 3 }, { "rangeDb", 24 } }, rate);
+    const auto& gate = dynamic_cast<gk::Gate&> (*made);
+    CHECK (gate.reductionDb (-20) == 0.0);
+    CHECK (gate.reductionDb (-30) == 0.0);
+    CHECK (gate.reductionDb (-35) == Approx (-10));   // 5 dB under come out 15 under
+    CHECK (gate.reductionDb (-60) == Approx (-24));   // never more than its range
+}
+
+TEST_CASE ("the gate starts closed, opens with its attack, holds, and closes with its release")
+{
+    const double rate = 48000;
+    const double quiet = 0.0001, loud = 0.5;   // 80 and 6 dB under full scale
+    const double range = 40;
+
+    SECTION ("it starts closed: the first sample of a quiet sound is down by the range")
+    {
+        auto made = effect ("gate", { { "thresholdDb", -40 }, { "ratio", 20 }, { "rangeDb", range } }, rate);
+        auto heard = steadyAt (quiet, 0.1, rate);
+        const auto in = heard;
+        play (*made, heard);
+        CHECK (downDb (heard, in, 0) == Approx (range).margin (0.001));
+        CHECK (downDb (heard, in, heard.size() - 1) == Approx (range).margin (0.001));
+    }
+
+    SECTION ("attack: after that time it is 63 % of the way open")
+    {
+        for (const double attackMs : { 1.0, 10.0, 50.0 })
+        {
+            auto made = effect ("gate", { { "thresholdDb", -40 }, { "ratio", 20 }, { "rangeDb", range }, { "attackMs", attackMs } }, rate);
+            auto heard = steadyAt (loud, 1.0, rate);
+            const auto in = heard;
+            play (*made, heard);
+
+            std::size_t reached = 0;
+
+            while (reached < heard.size() && downDb (heard, in, reached) > range * std::exp (-1.0))
+                ++reached;
+
+            INFO ("attack " << attackMs << " ms");
+            CHECK (static_cast<double> (reached) / rate * 1000.0 == Approx (attackMs).epsilon (0.02).margin (0.05));
+            // And then it is open: the sound passes as it is
+            CHECK (heard.back() == in.back());
+        }
+    }
+
+    SECTION ("hold and release: it stays open for the hold, then closes")
+    {
+        for (const double releaseMs : { 50.0, 200.0 })
+            for (const double holdMs : { 0.0, 100.0 })
+            {
+                const double attackMs = 1;
+                auto made = effect ("gate", { { "thresholdDb", -40 }, { "ratio", 20 }, { "rangeDb", range }, { "attackMs", attackMs }, { "holdMs", holdMs }, { "releaseMs", releaseMs } }, rate);
+                auto heard = steadyAt (loud, 0.5, rate);
+                append (heard, steadyAt (quiet, 3.0, rate));
+                const auto in = heard;
+                play (*made, heard);
+                const auto fell = static_cast<std::size_t> (0.5 * rate);
+
+                INFO ("hold " << holdMs << " ms, release " << releaseMs << " ms");
+
+                // Through the hold, the quiet sound passes as it is
+                if (holdMs > 0)
+                    CHECK (heard[fell + static_cast<std::size_t> (holdMs * 0.001 * rate) - 2] == in[fell]);
+
+                auto closed = fell;
+
+                while (closed < heard.size() && downDb (heard, in, closed) < range * (1.0 - std::exp (-1.0)))
+                    ++closed;
+
+                CHECK ((static_cast<double> (closed) / rate - 0.5) * 1000.0 == Approx (holdMs + releaseMs + attackMs).epsilon (0.03));
+                CHECK (downDb (heard, in, heard.size() - 1) == Approx (range).margin (0.01));
+            }
+    }
+
+    SECTION ("the louder side keeps it open for both")
+    {
+        auto made = effect ("gate", { { "thresholdDb", -40 }, { "ratio", 20 }, { "rangeDb", range }, { "holdMs", 20 } }, rate, 2);
+        auto left = toneAt (-6, 1000, 1.0, rate), right = toneAt (-70, 1000, 1.0, rate);
+        const auto was = right;
+        float* both[] = { left.data(), right.data() };
+        made->process (both, 2, static_cast<int> (left.size()));
+        CHECK (peakDb (right, right.size() / 2) == Approx (-70).margin (0.001));
+        CHECK (right.back() == was.back());
+    }
+}
+
+//==============================================================================
+// The de-esser
+
+TEST_CASE ("a de-esser with nothing over its threshold leaves the sound exactly as it is")
+{
+    const double rate = 48000;
+
+    // A loud low tone: almost nothing of it is in the part the de-esser listens to
+    auto low = toneAt (-1, 200, 0.5, rate);
+    const auto was = low;
+    auto made = effect ("deEsser", { { "frequencyHz", 6000 }, { "thresholdDb", -30 } }, rate);
+    CHECK (dynamic_cast<gk::DeEsser&> (*made).heardDb (200) < -55);
+    play (*made, low);
+    CHECK (low == was);
+
+    // And a quiet top
+    auto top = toneAt (-40, 9000, 0.5, rate);
+    const auto wasTop = top;
+    made->reset();
+    play (*made, top);
+    CHECK (top == wasTop);
+
+    // With nothing it may take away
+    auto loud = noise (4800, 41);
+    const auto wasLoud = loud;
+    play (*effect ("deEsser", { { "maxReductionDb", 0 }, { "thresholdDb", -60 } }, rate), loud);
+    CHECK (loud == wasLoud);
+}
+
+TEST_CASE ("the de-esser brings the top down to its threshold, and never by more than its most")
+{
+    const double rate = 48000;
+
+    for (const double level : { -25.0, -15.0, -5.0 })
+        for (const double most : { 6.0, 24.0 })
+        {
+            // Far above the frequency, all of the tone is in what it listens to, and the shelf is all the way down
+            auto made = effect ("deEsser", { { "frequencyHz", 2000 }, { "thresholdDb", -20 }, { "maxReductionDb", most } }, rate);
+            const auto& deEsser = dynamic_cast<gk::DeEsser&> (*made);
+            REQUIRE (deEsser.heardDb (12000) > -0.01);
+            auto heard = toneAt (level, 12000, 1.0, rate);
+            play (*made, heard);
+            const auto taken = std::clamp (level + 20.0, 0.0, most);
+            INFO ("a tone at " << level << " dB, at most " << most << " dB taken away");
+            CHECK (toneDbAt (heard, 12000, rate, heard.size() / 2) == Approx (level - taken).margin (0.15));
+            CHECK (deEsser.shelfDb (12000, taken) == Approx (-taken).margin (0.1));
+        }
+}
+
+TEST_CASE ("the de-esser's shelf: all of it far above the frequency, half at it, nothing below")
+{
+    for (const double rate : { 44100.0, 96000.0 })
+    {
+        auto made = effect ("deEsser", { { "frequencyHz", 5000 } }, rate);
+        const auto& deEsser = dynamic_cast<gk::DeEsser&> (*made);
+        INFO ("at " << rate << " Hz");
+        CHECK (deEsser.shelfDb (5000, 12) == Approx (-6).margin (0.05));
+        CHECK (deEsser.shelfDb (500, 12) == Approx (0).margin (0.05));
+        CHECK (deEsser.shelfDb (18000, 12) == Approx (-12).margin (0.2));
+        CHECK (deEsser.shelfDb (5000, 0) == 0.0);
+        CHECK (deEsser.heardDb (5000) == Approx (-3.01).margin (0.05));
+        CHECK (deEsser.heardDb (1250) == Approx (-24.1).margin (1.0));   // two octaves below a 12 dB slope
+
+        // Nowhere does it make anything louder
+        for (double hz = 100; hz < rate * 0.45; hz *= 1.1)
+            CHECK (deEsser.shelfDb (hz, 24) <= 1.0e-9);
+    }
+}
+
+TEST_CASE ("what the de-esser does to a tone is what its shelf says, at any frequency")
+{
+    const double rate = 48000;
+
+    for (const double hz : { 3000.0, 5000.0, 8000.0, 15000.0 })
+    {
+        auto made = effect ("deEsser", { { "frequencyHz", 5000 }, { "thresholdDb", -30 }, { "maxReductionDb", 24 } }, rate);
+        const auto& deEsser = dynamic_cast<gk::DeEsser&> (*made);
+        auto heard = toneAt (-10, hz, 1.0, rate);
+        play (*made, heard);
+        // What it listens to holds this much of the tone, and what is over the threshold there is how far the shelf goes
+        const auto taken = std::clamp (-10 + deEsser.heardDb (hz) + 30.0, 0.0, 24.0);
+        INFO ("a tone at " << hz << " Hz, the shelf " << taken << " dB down");
+        CHECK (toneDbAt (heard, hz, rate, heard.size() / 2) == Approx (-10 + deEsser.shelfDb (hz, taken)).margin (0.15));
+    }
+}
+
+TEST_CASE ("the de-esser turns down the top and leaves what is below it")
+{
+    const double rate = 48000;
+    auto made = effect ("deEsser", { { "frequencyHz", 4000 }, { "thresholdDb", -24 }, { "maxReductionDb", 24 } }, rate);
+
+    // A voice's body and its sibilance, as two tones
+    auto heard = toneAt (-6, 200, 2.0, rate);
+    const auto top = toneAt (-12, 10000, 2.0, rate);
+
+    for (std::size_t i = 0; i < heard.size(); ++i)
+        heard[i] += top[i];
+
+    play (*made, heard);
+    CHECK (toneDbAt (heard, 200, rate, heard.size() / 2) == Approx (-6).margin (0.02));
+    // The top was 12 dB over the threshold. At two and a half times the frequency the shelf is nearly all the way down.
+    CHECK (toneDbAt (heard, 10000, rate, heard.size() / 2) == Approx (-24).margin (0.5));
+
+    SECTION ("when the sibilance is over it lets go, and the sound passes as it is again")
+    {
+        auto after = toneAt (-6, 200, 2.0, rate);
+        const auto was = after;
+        play (*made, after);
+        CHECK (after.back() == was.back());
+        CHECK (peakDb (after, after.size() / 2) == Approx (-6).margin (0.001));
+    }
+
+    SECTION ("both sides get the same: the side with the sibilance decides")
+    {
+        auto two = effect ("deEsser", { { "frequencyHz", 2000 }, { "thresholdDb", -20 }, { "maxReductionDb", 24 } }, rate, 2);
+        auto left = toneAt (-8, 12000, 1.0, rate), right = toneAt (-30, 12000, 1.0, rate);
+        float* both[] = { left.data(), right.data() };
+        two->process (both, 2, static_cast<int> (left.size()));
+        CHECK (toneDbAt (left, 12000, rate, left.size() / 2) == Approx (-20).margin (0.15));
+        CHECK (toneDbAt (right, 12000, rate, right.size() / 2) == Approx (-42).margin (0.15));
+    }
+}
+
+//==============================================================================
+// The bus compressor
+
+namespace
+{
+    // The bus compressor's curve, written out once more: a knee of 6 dB
+    double busCurveDb (double levelDb, double thresholdDb, double ratio)
+    {
+        return curveDb (levelDb, thresholdDb, ratio, 6.0);
+    }
+}
+
+TEST_CASE ("a bus compressor that has nothing to do leaves the sound exactly as it is")
+{
+    const auto source = noise (4800, 51, 0.05f);
+
+    for (const json& set : { json ({ { "ratio", 1 }, { "thresholdDb", -40 } }), json ({ { "mixPercent", 0 }, { "thresholdDb", -40 }, { "makeupGainDb", 12 } }), json ({ { "thresholdDb", 0 } }) })
+    {
+        auto heard = source;
+        play (*effect ("busCompressor", set, 48000), heard);
+        INFO (set.dump());
+        CHECK (heard == source);
+    }
+}
+
+TEST_CASE ("a steady tone through the bus compressor comes out at the level its curve says")
+{
+    const double rate = 48000;
+
+    for (const double ratio : { 2.0, 4.0, 10.0 })
+        for (double level = -36; level <= 0; level += 3)
+        {
+            auto made = effect ("busCompressor", { { "thresholdDb", -18 }, { "ratio", ratio } }, rate);
+            auto heard = toneAt (level, 1000, 2.0, rate);
+            play (*made, heard);
+            INFO ("ratio " << ratio << ", a tone at " << level << " dB");
+            CHECK (peakDb (heard, heard.size() / 2) == Approx (busCurveDb (level, -18, ratio)).margin (0.1));
+        }
+
+    auto made = effect ("busCompressor", { { "thresholdDb", -20 }, { "ratio", 4 } }, rate);
+    const auto& bus = dynamic_cast<gk::BusCompressor&> (*made);
+    CHECK (bus.reductionDb (-23) == 0.0);                 // where the knee begins
+    CHECK (bus.reductionDb (-17) == Approx (-2.25));      // where it ends
+    CHECK (bus.reductionDb (-8) == Approx (-9));
+}
+
+TEST_CASE ("the bus compressor measures loudness, not peaks")
+{
+    const double rate = 48000;
+    const json set = { { "thresholdDb", -20 }, { "ratio", 4 } };
+
+    // A square wave and a tone with the same peak: the square is 3 dB louder, and is turned down by more
+    auto tone = toneAt (-6, 1000, 2.0, rate);
+    auto square = tone;
+
+    for (auto& sample : square)
+        sample = sample >= 0 ? 0.5f : -0.5f;
+
+    play (*effect ("busCompressor", set, rate), tone);
+    play (*effect ("busCompressor", set, rate), square);
+    const auto peak = 20.0 * std::log10 (0.5);
+    CHECK (peakDb (tone, tone.size() / 2) == Approx (busCurveDb (peak, -20, 4)).margin (0.1));
+    CHECK (peakDb (square, square.size() / 2) == Approx (peak + (busCurveDb (peak + 3.01, -20, 4) - (peak + 3.01))).margin (0.1));
+
+    // One sample at full scale is over before it has been measured: it passes as it is
+    std::vector<float> click (4800, 0.0f);
+    click[100] = 1.0f;
+    const auto was = click;
+    play (*effect ("busCompressor", set, rate), click);
+    CHECK (click == was);
+}
+
+TEST_CASE ("the bus compressor can leave the low end out of what it reacts to")
+{
+    const double rate = 48000;
+    const json set = { { "thresholdDb", -20 }, { "ratio", 4 }, { "releaseMs", 2000 } };
+
+    // A bass drum's weight, as a loud tone at 50 Hz
+    const auto source = toneAt (-6, 50, 3.0, rate);
+
+    auto all = effect ("busCompressor", set, rate);
+    auto heard = source;
+    play (*all, heard);
+    const auto measured = -6 + dynamic_cast<gk::BusCompressor&> (*all).heardDb (50);
+    CHECK (measured == Approx (-6).margin (0.2));
+    // So low, the loudness itself moves with each wave, and the compressor follows its top: up to 0.7 dB more
+    CHECK (peakDb (heard, heard.size() / 2) == Approx (-6 + (busCurveDb (measured, -20, 4) - measured)).margin (0.6));
+
+    auto json300 = set;
+    json300["reactsAboveHz"] = 300;
+    auto above = effect ("busCompressor", json300, rate);
+    CHECK (dynamic_cast<gk::BusCompressor&> (*above).heardDb (50) < -30);
+    heard = source;
+    play (*above, heard);
+    CHECK (heard == source);
+
+    // What is above it is still heard: a tone at 1 kHz with the same setting is turned down
+    auto high = toneAt (-6, 1000, 2.0, rate);
+    above->reset();
+    play (*above, high);
+    CHECK (peakDb (high, high.size() / 2) == Approx (busCurveDb (-6, -20, 4)).margin (0.1));
+}
+
+TEST_CASE ("the bus compressor's attack and release, both sides, make-up gain and mix")
+{
+    const double rate = 48000;
+
+    SECTION ("a longer attack lets more of the start through; in the end both are at the same level")
+    {
+        std::vector<double> early;
+
+        for (const double attackMs : { 1.0, 30.0, 100.0 })
+        {
+            auto made = effect ("busCompressor", { { "thresholdDb", -24 }, { "ratio", 10 }, { "attackMs", attackMs } }, rate);
+            auto heard = toneAt (-6, 1000, 2.0, rate);
+            play (*made, heard);
+            early.push_back (peakOf (std::vector<float> (heard.begin() + 1440, heard.begin() + 2400)));   // from 30 to 50 ms
+            CHECK (peakDb (heard, heard.size() / 2) == Approx (busCurveDb (-6, -24, 10)).margin (0.1));
+        }
+
+        CHECK (early[0] < early[1]);
+        CHECK (early[1] < early[2]);
+    }
+
+    SECTION ("after a loud passage it lets go within a few release times")
+    {
+        for (const double releaseMs : { 50.0, 300.0 })
+        {
+            auto made = effect ("busCompressor", { { "thresholdDb", -24 }, { "ratio", 10 }, { "releaseMs", releaseMs } }, rate);
+            auto heard = toneAt (-6, 1000, 1.0, rate);
+            append (heard, toneAt (-40, 1000, releaseMs * 0.012, rate));   // twelve release times
+            const auto in = heard;
+            play (*made, heard);
+            const auto quietFrom = static_cast<std::size_t> (rate);
+
+            // One release time (and the attack) after the fall, a good part of the reduction is still there
+            const auto soon = quietFrom + static_cast<std::size_t> (releaseMs * 0.001 * rate);
+            const auto downSoon = 20.0 * std::log10 (peakOf (std::vector<float> (in.begin() + static_cast<std::ptrdiff_t> (soon), in.begin() + static_cast<std::ptrdiff_t> (soon) + 96))
+                                                    / peakOf (std::vector<float> (heard.begin() + static_cast<std::ptrdiff_t> (soon), heard.begin() + static_cast<std::ptrdiff_t> (soon) + 96)));
+            const auto full = -6 - busCurveDb (-6, -24, 10);
+            INFO ("release " << releaseMs << " ms");
+            // The measuring itself takes 10 ms, and the attack as long again: more than the 37 % of a bare release
+            CHECK (downSoon > full * 0.3);
+            CHECK (downSoon < full * 0.75);
+            CHECK (peakDb (heard, heard.size() - 960) == Approx (-40).margin (0.01));
+        }
+    }
+
+    SECTION ("the louder side decides for both")
+    {
+        auto made = effect ("busCompressor", { { "thresholdDb", -24 }, { "ratio", 4 } }, rate, 2);
+        auto left = toneAt (-6, 1000, 2.0, rate), right = toneAt (-30, 1000, 2.0, rate);
+        float* both[] = { left.data(), right.data() };
+        made->process (both, 2, static_cast<int> (left.size()));
+        const auto down = -6 - busCurveDb (-6, -24, 4);
+        CHECK (peakDb (left, left.size() / 2) == Approx (-6 - down).margin (0.1));
+        CHECK (peakDb (right, right.size() / 2) == Approx (-30 - down).margin (0.1));
+    }
+
+    SECTION ("make-up gain comes after, and the mix adds the untouched sound")
+    {
+        auto made = effect ("busCompressor", { { "thresholdDb", -24 }, { "ratio", 4 }, { "makeupGainDb", 6 }, { "mixPercent", 25 } }, rate);
+        auto heard = toneAt (-6, 1000, 2.0, rate);
+        play (*made, heard);
+        const auto expected = 0.25 * std::pow (10.0, (busCurveDb (-6, -24, 4) + 6) / 20.0) + 0.75 * std::pow (10.0, -6 / 20.0);
+        CHECK (peakDb (heard, heard.size() / 2) == Approx (20.0 * std::log10 (expected)).margin (0.05));
     }
 }

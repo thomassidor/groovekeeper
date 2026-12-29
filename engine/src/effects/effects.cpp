@@ -1,6 +1,9 @@
 #include "effect.h"
+#include "bus_compressor.h"
 #include "compressor.h"
+#include "de_esser.h"
 #include "eq.h"
+#include "gate.h"
 
 #include <algorithm>
 #include <cmath>
@@ -79,6 +82,15 @@ std::unique_ptr<Effect> makeEffect (const std::string& type)
 
     if (type == "compressor")
         return std::make_unique<Compressor>();
+
+    if (type == "gate")
+        return std::make_unique<Gate>();
+
+    if (type == "deEsser")
+        return std::make_unique<DeEsser>();
+
+    if (type == "busCompressor")
+        return std::make_unique<BusCompressor>();
 
     return nullptr;
 }

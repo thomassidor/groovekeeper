@@ -1795,6 +1795,169 @@
             "default": null
           }
         ]
+      },
+      {
+        "type": "gate",
+        "name": "Gate",
+        "summary": "Turns down what is quieter than a threshold: all the way to its range with a high ratio (a gate), or gently with a low one (an expander). It opens with the attack, stays open for the hold, and closes with the release. Levels are peak levels.",
+        "parameters": [
+          {
+            "id": "thresholdDb",
+            "name": "Threshold",
+            "kind": "number",
+            "unit": "dB",
+            "min": -80,
+            "max": 0,
+            "default": -40
+          },
+          {
+            "id": "ratio",
+            "name": "Ratio",
+            "kind": "number",
+            "min": 1,
+            "max": 20,
+            "default": 10
+          },
+          {
+            "id": "rangeDb",
+            "name": "Range",
+            "kind": "number",
+            "unit": "dB",
+            "min": 0,
+            "max": 80,
+            "default": 40
+          },
+          {
+            "id": "attackMs",
+            "name": "Attack",
+            "kind": "number",
+            "unit": "ms",
+            "min": 0.1,
+            "max": 100,
+            "default": 1
+          },
+          {
+            "id": "holdMs",
+            "name": "Hold",
+            "kind": "number",
+            "unit": "ms",
+            "min": 0,
+            "max": 1000,
+            "default": 50
+          },
+          {
+            "id": "releaseMs",
+            "name": "Release",
+            "kind": "number",
+            "unit": "ms",
+            "min": 5,
+            "max": 2500,
+            "default": 150
+          }
+        ]
+      },
+      {
+        "type": "deEsser",
+        "name": "De-esser",
+        "summary": "Turns down the top of a voice while its sibilance is loud. It listens above a frequency and takes away, only there, what is over the threshold, up to a most. Below that frequency nothing changes.",
+        "parameters": [
+          {
+            "id": "frequencyHz",
+            "name": "Frequency",
+            "kind": "number",
+            "unit": "Hz",
+            "min": 2000,
+            "max": 12000,
+            "default": 6000
+          },
+          {
+            "id": "thresholdDb",
+            "name": "Threshold",
+            "kind": "number",
+            "unit": "dB",
+            "min": -60,
+            "max": 0,
+            "default": -30
+          },
+          {
+            "id": "maxReductionDb",
+            "name": "Most it takes away",
+            "kind": "number",
+            "unit": "dB",
+            "min": 0,
+            "max": 24,
+            "default": 8
+          }
+        ]
+      },
+      {
+        "type": "busCompressor",
+        "name": "Bus compressor",
+        "summary": "Holds a group or the whole mix together: a gentle compressor that measures loudness over 10 ms rather than peaks, and can leave the low end out of what it reacts to. Levels are those of a steady tone: full scale is at 0 dB.",
+        "parameters": [
+          {
+            "id": "thresholdDb",
+            "name": "Threshold",
+            "kind": "number",
+            "unit": "dB",
+            "min": -40,
+            "max": 0,
+            "default": -12
+          },
+          {
+            "id": "ratio",
+            "name": "Ratio",
+            "kind": "number",
+            "min": 1,
+            "max": 10,
+            "default": 2
+          },
+          {
+            "id": "attackMs",
+            "name": "Attack",
+            "kind": "number",
+            "unit": "ms",
+            "min": 1,
+            "max": 100,
+            "default": 10
+          },
+          {
+            "id": "releaseMs",
+            "name": "Release",
+            "kind": "number",
+            "unit": "ms",
+            "min": 50,
+            "max": 2000,
+            "default": 300
+          },
+          {
+            "id": "reactsAboveHz",
+            "name": "Reacts above",
+            "kind": "number",
+            "unit": "Hz",
+            "min": 20,
+            "max": 300,
+            "default": 20
+          },
+          {
+            "id": "makeupGainDb",
+            "name": "Make-up gain",
+            "kind": "number",
+            "unit": "dB",
+            "min": -12,
+            "max": 24,
+            "default": 0
+          },
+          {
+            "id": "mixPercent",
+            "name": "Mix",
+            "kind": "number",
+            "unit": "%",
+            "min": 0,
+            "max": 100,
+            "default": 100
+          }
+        ]
       }
     ]
   },
