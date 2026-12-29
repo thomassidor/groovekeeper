@@ -2,24 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'" />
-    <title>Groovekeeper engine test</title>
+    <!-- Nothing is loaded from anywhere but the app's own files, and no script runs that is not one of them. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'" />
+    <title>Groovekeeper</title>
   </head>
   <body>
-    <!-- M2's throwaway test window. Deliberately bare: no styling, nothing from packages/design. -->
-    <h1>Engine test</h1>
-    <p>
-      <button id="play" type="button">Play</button>
-      <button id="stop" type="button">Stop</button>
-    </p>
-    <p>Engine: <span id="phase">…</span></p>
-    <p>Process: <span id="pid">none</span></p>
-    <p>Output: <span id="device">…</span></p>
-    <p>File: <span id="file">none</span></p>
-    <p>Position: <span id="position">0.00</span> s, <span id="playing">stopped</span></p>
-    <p>Level: left <span id="left">-100.0</span> dB, right <span id="right">-100.0</span> dB</p>
-    <p>Restarts: <span id="restarts">0</span>, last outage <span id="outage">none</span></p>
-    <p id="message" role="status"></p>
-    <script src="renderer.js"></script>
+    <div id="app"></div>
+    <script type="module" src="./main.tsx"></script>
   </body>
 </html>

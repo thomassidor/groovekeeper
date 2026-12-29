@@ -8,13 +8,16 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # The images are pinned, not "latest": the engine's JUCE is tried with these compilers.
+#
+# macOS is switched off since 2026-12-29, on the owner's word, until the owner says to switch it on again.
+# To do that, put macos-15 back into both lists of systems below. Nothing else was changed for it.
 jobs:
   checks:
     name: checks (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, macos-15, ubuntu-24.04]
+        os: [windows-2022, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -31,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, macos-15, ubuntu-24.04]
+        os: [windows-2022, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

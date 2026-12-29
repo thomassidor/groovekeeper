@@ -4,7 +4,7 @@ Everything in this repository that someone else made. Add an entry before adding
 
 ## Code
 
-Versions and licences were read at the npm registry and each project's repository on 2026-12-28.
+Versions and licences were read at the npm registry and each project's repository on 2026-12-28. Those of react, react-dom, scheduler, vite, @vitejs/plugin-react, @types/react and @types/react-dom on 2026-12-29.
 
 | Package | Version | Used for | Shipped in the app | Licence |
 |---|---|---|---|---|
@@ -16,6 +16,13 @@ Versions and licences were read at the npm registry and each project's repositor
 | @types/node | 24.19.5 | Type checking of code that uses Node's own modules | No | MIT |
 | saxes | 6.0.0 | Reading the XML of a Live Set in `packages/ableton-import` | Yes | ISC |
 | xmlchars | 2.2.0 | Comes with saxes: which characters XML allows | Yes | MIT |
+| react | 19.3.1 | The window's interface (SPEC section 3) | Yes, built into the window's page | MIT |
+| react-dom | 19.3.1 | Puts React's components on the page | Yes, built into the window's page | MIT |
+| scheduler | 0.28.0 | Comes with react-dom: when it does its work | Yes, built into the window's page | MIT |
+| vite | 8.4.6 | Builds the window's page from its sources. vitest already brought this same version | No | MIT. Its package carries the notices of what is bundled into it (`LICENSE.md`) |
+| @vitejs/plugin-react | 6.4.0 | Lets Vite build React's JSX | No | MIT |
+| @types/react | 19.3.4 | Type checking of the window's code | No | MIT |
+| @types/react-dom | 19.3.0 | Type checking of the window's code | No | MIT |
 
 What these bring in themselves is under MIT, Apache-2.0, MPL-2.0, ISC, BSD-3-Clause or, for one package (graceful-fs, which only helps to download Electron and is not shipped), the Blue Oak Model License 1.0.0. The check reads each one's licence from `package-lock.json` and prints the count.
 

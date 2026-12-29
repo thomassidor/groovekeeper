@@ -1,32 +1,18 @@
 // Keeps an engine running. The engine is a separate program so that a crash in it, or in a plugin it hosts, can't
-// take the app down. When the engine goes away, for whatever reason, this starts a new one, loads what was loaded
-// and says so. Nothing in here needs Electron: the tests run it under Node.
-import { EngineClient, startEngine, type Meter, type RunningEngine } from '../../../packages/protocol/src/index.ts';
+// take the app down. When the engine goes away, for whatever reason, this starts a new one, opens the project that
+// was open and says so. Nothing in here needs Electron: the tests run it under Node.
+import { EngineClient, startEngine, type Commands, type EngineEvent, type Meter, type RunningEngine } from '../../../packages/protocol/src/index.ts';
+import type { EnginePhase, EngineState } from './engine-state.ts';
 
-export type EnginePhase = 'starting' | 'ready' | 'restarting' | 'failed' | 'stopped';
-
-export interface EngineState {
-  phase: EnginePhase;
-  /** The engine program's process id while it runs. */
-  pid: number | null;
-  /** The sound output in use, or null with the reason in deviceProblem. */
-  device: string | null;
-  deviceProblem: string | null;
-  /** How often the engine has been started again since the app started. */
-  restarts: number;
-  /** How long the last outage took, from the engine going away to being ready again. */
-  lastOutageMs: number | null;
-  /** The audio file that is loaded, and loaded again after a restart. */
-  file: string | null;
-  /** Why the phase is what it is, when there is something to say. */
-  message: string | null;
-}
+export type { EnginePhase, EngineState };
 
 export interface SupervisorOptions {
   program: string;
   device: 'system' | 'clock';
   onState?: (state: EngineState) => void;
   onMeter?: (meter: Meter) => void;
+  /** What the engine says without being asked: the project changed, another one is open, playback moved, a job went on. */
+  onEvent?: (event: EngineEvent) => void;
   /** Give up when the engine has gone away this often within a minute. Default 5. */
   maxOutagesPerMinute?: number;
 }
@@ -46,7 +32,7 @@ export class EngineSupervisor {
   private stopping = false;
   private outages: number[] = [];
   private current: EngineState = {
-    phase: 'stopped', pid: null, device: null, deviceProblem: null, restarts: 0, lastOutageMs: null, file: null, message: null,
+    phase: 'stopped', pid: null, device: null, deviceProblem: null, restarts: 0, lastOutageMs: null, projectFolder: null, message: null,
   };
 
   constructor(options: SupervisorOptions) {
@@ -69,22 +55,18 @@ export class EngineSupervisor {
     }
   }
 
-  async load(file: string): Promise<{ seconds: number; sampleRate: number; channels: number }> {
-    const loaded = await this.call<{ seconds: number; sampleRate: number; channels: number }>('probe.load', { path: file });
-    this.set({ file });
-    return loaded;
-  }
-
-  play(from = 0): Promise<unknown> {
-    return this.call('probe.play', { from });
-  }
-
-  stop(): Promise<unknown> {
-    return this.call('probe.stop');
-  }
-
-  position(): Promise<{ seconds: number; length: number; playing: boolean }> {
-    return this.call('probe.position');
+  /**
+   * Runs a command of the protocol. Rejects with EngineError when the engine refuses it, and with a plain Error
+   * while there is no engine to ask.
+   */
+  async command<K extends keyof Commands>(name: K, params: Commands[K]['params']): Promise<Commands[K]['result']> {
+    if (this.current.phase !== 'ready' || !this.client) {
+      throw new Error(this.current.phase === 'restarting' ? 'The engine is starting again. Try in a moment.' : 'The engine is not running.');
+    }
+    const result = await this.client.command(name, params);
+    // Which project is open is remembered here, to open it again should the engine go away
+    if (name === 'project.open' || name === 'project.create') this.set({ projectFolder: (params as Commands['project.open']['params']).folder });
+    return result;
   }
 
   /** Stops the engine for good. */
@@ -99,13 +81,6 @@ export class EngineSupervisor {
     this.set({ phase: 'stopped', pid: null, message: null });
   }
 
-  private call<T>(method: string, params?: Record<string, unknown>): Promise<T> {
-    if (this.current.phase !== 'ready' || !this.client) {
-      return Promise.reject(new Error(this.current.phase === 'restarting' ? 'The engine is starting again. Try in a moment.' : 'The engine is not running.'));
-    }
-    return this.client.call<T>(method, params);
-  }
-
   private async bringUp(): Promise<void> {
     const generation = ++this.generation;
     const engine = await startEngine({ program: this.options.program, device: this.options.device });
@@ -116,18 +91,42 @@ export class EngineSupervisor {
 
     let client: EngineClient;
     let hello: Hello;
+    let notOpened: string | null = null;
     try {
       client = await EngineClient.connect(engine.port, engine.token);
+      // Passed on only once this engine is the one in use. What happens while it is brought up (the project opening
+      // again) is covered by the state turning "ready": whoever follows the project fetches it then.
+      client.onEvent((event) => {
+        if (this.client === client) this.options.onEvent?.(event);
+      });
+      client.onMeter((meter) => {
+        if (this.client === client) this.options.onMeter?.(meter);
+      });
       hello = await client.call<Hello>('engine.hello');
-      if (this.current.file) await client.call('probe.load', { path: this.current.file });
     } catch (error) {
       engine.process.kill();
       throw error;
     }
 
+    // The engine wrote every confirmed command to the project's log before it answered, so what opens here is the
+    // project as it was at the last answer. A project that can't be opened again does not keep the engine from
+    // coming back: the engine is there, without a project, and the reason is said.
+    if (this.current.projectFolder) {
+      try {
+        await client.command('project.open', { meta: { source: 'user' }, folder: this.current.projectFolder });
+      } catch (error) {
+        notOpened = `The project could not be opened again. ${reason(error)}`;
+      }
+    }
+
+    if (this.stopping || generation !== this.generation) {
+      client.close();
+      await engine.stop();
+      return;
+    }
+
     this.engine = engine;
     this.client = client;
-    client.onMeter((meter) => this.options.onMeter?.(meter));
 
     // Either sign means the engine is gone: its process ended, or the connection did.
     const gone = (): void => {
@@ -136,7 +135,14 @@ export class EngineSupervisor {
     void engine.exited.then(gone);
     client.onClose(gone);
 
-    this.set({ phase: 'ready', pid: engine.process.pid ?? null, device: hello.device, deviceProblem: hello.deviceProblem ?? null, message: null });
+    this.set({
+      phase: 'ready',
+      pid: engine.process.pid ?? null,
+      device: hello.device,
+      deviceProblem: hello.deviceProblem ?? null,
+      message: notOpened,
+      ...(notOpened ? { projectFolder: null } : {}),
+    });
   }
 
   private async recover(): Promise<void> {
