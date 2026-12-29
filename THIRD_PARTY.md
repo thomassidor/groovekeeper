@@ -10,8 +10,10 @@ Versions and licences were read at the npm registry and each project's repositor
 |---|---|---|---|---|
 | typescript | 7.1.2 | Type checking | No | Apache-2.0 |
 | vitest | 5.1.2 | Tests of the TypeScript packages | No | MIT |
+| electron | 45.8.2 | The app's shell: Chromium and Node in one program | Yes | MIT. It ships Chromium and Node with their own notices (`LICENSES.chromium.html`), which go out with the app |
+| playwright-core | 1.66.1 | Drives the app in tests | No | Apache-2.0 |
 
-What these two bring in themselves (84 packages on 2026-12-28) is under MIT, Apache-2.0, MPL-2.0, ISC or BSD-3-Clause. The check reads each one's licence from `package-lock.json`.
+What these bring in themselves is under MIT, Apache-2.0, MPL-2.0, ISC, BSD-3-Clause or, for one package (graceful-fs, which only helps to download Electron and is not shipped), the Blue Oak Model License 1.0.0. The check reads each one's licence from `package-lock.json` and prints the count.
 
 ## Engine
 

@@ -43,7 +43,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libasound2-dev libjack-jackd2-dev libfontconfig1-dev libfreetype-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev
+          sudo apt-get install -y xvfb ninja-build libasound2-dev libjack-jackd2-dev libfontconfig1-dev libfreetype-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev
       - name: Configure
         run: cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
       - name: Build
@@ -57,7 +57,22 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - name: Test the link to the engine
+      # The electron package runs no install script. This fetches the program it names and checks it against
+      # the checksums the package carries.
+      - name: Fetch Electron
+        run: npx --no install-electron
+      # Ubuntu 24.04 keeps programs without privileges from making their own user namespaces, which Chromium's
+      # sandbox needs. Lifting that for the runner keeps the sandbox on, where "--no-sandbox" would turn it off.
+      - name: Let Chromium's sandbox work on the Linux runner
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Test the link to the engine and the app (Linux, on a display that is not there)
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum npm test
+        env:
+          GK_ENGINE_REQUIRED: 1
+      - name: Test the link to the engine and the app
+        if: runner.os != 'Linux'
         run: npm test
         env:
           GK_ENGINE_REQUIRED: 1
