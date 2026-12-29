@@ -88,3 +88,6 @@ export const signs: Record<AiState, string> = {
   "failed": "<path d=\"M3.5 3.5l7 7M10.5 3.5l-7 7\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"butt\" stroke-linejoin=\"miter\"/>",
   "todo": "<rect class=\"sg-stroke-line-outline\" x=\"3.75\" y=\"3.75\" width=\"6.5\" height=\"6.5\" stroke-width=\"1.5\" stroke-dasharray=\"2 1.25\"/>",
 };
+
+/** The mark as the top bar has it: the side of its picture and of a square, and each square's place. The third of each is whether it is the late one. */
+export const mark: { tile: number; square: number; squares: ReadonlyArray<readonly [number, number, boolean]> } = {"tile":24,"square":4,"squares":[[3,4,false],[9,4,false],[15,4,false],[3,10,false],[9,10,false],[17,10,true],[3,16,false],[9,16,false],[15,16,false]]};

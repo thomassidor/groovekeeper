@@ -1,6 +1,6 @@
 // How the window writes numbers and places (docs/design.md, section 9).
 import { describe, expect, test } from 'vitest';
-import { barBeat, beatsAt, count, number, tempo, time } from '../src/window/words.ts';
+import { barBeat, beatsAt, count, duration, level, number, tempo, time } from '../src/window/words.ts';
 
 describe('the window\'s numbers and places', () => {
   test('a number has one decimal and a real minus sign', () => {
@@ -11,8 +11,23 @@ describe('the window\'s numbers and places', () => {
   });
 
   test('a tempo is whole where it is whole', () => {
-    expect(tempo(120)).toBe('120 BPM');
-    expect(tempo(92.5)).toBe('92.5 BPM');
+    expect(tempo(120)).toBe('120 bpm');
+    expect(tempo(92.5)).toBe('92.5 bpm');
+  });
+
+  test('a level has its unit, and silence is not a number', () => {
+    expect(level(-6.52)).toBe('\u22126.5 dB');
+    expect(level(0)).toBe('0.0 dB');
+    expect(level(1.2)).toBe('1.2 dB');
+    expect(level(-100)).toBe('\u2212\u221e dB');
+  });
+
+  test('a length is minutes and whole seconds', () => {
+    expect(duration(212.4)).toBe('3:32');
+    expect(duration(20)).toBe('0:20');
+    expect(duration(0)).toBe('0:00');
+    expect(duration(59.999999)).toBe('1:00'); // a length worked out from samples can be a hair short
+    expect(duration(-3)).toBe('0:00');
   });
 
   test('time is minutes, seconds and tenths, and never ahead of itself', () => {

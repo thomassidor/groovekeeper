@@ -107,11 +107,15 @@ const design = join(root, 'packages/design');
 const COLOUR = /#[0-9a-fA-F]{3,8}\b|\b(?:rgb|hsl|oklch|lab)a?\(/g;
 const LENGTH = /\b\d*\.?\d+(?:px|rem|em|pt|vh|vw)\b/g;
 const code = (file) => readFileSync(join(design, file), 'utf8').replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
-for (const file of ['src/components.tsx', 'src/gallery.tsx', 'gallery/live.tsx', 'gallery/main.tsx', 'gallery/gallery.css']) {
-  for (const hit of code(file).match(COLOUR) ?? []) problems.push(`packages/design/${file} has the colour ${hit}, which is not from a token`);
+// The app's window is held to the same: its own styles and every part of it
+const windowDir = '../../apps/desktop/src/window';
+const ofWindow = readdirSync(join(design, windowDir)).filter((file) => /\.(tsx|css)$/.test(file)).map((file) => `${windowDir}/${file}`);
+for (const file of ['src/components.tsx', 'src/window.tsx', 'src/gallery.tsx', 'gallery/live.tsx', 'gallery/main.tsx', 'gallery/gallery.css', ...ofWindow]) {
+  for (const hit of code(file).match(COLOUR) ?? []) problems.push(`${file.replace(windowDir, 'apps/desktop/src/window')} has the colour ${hit}, which is not from a token`);
 }
-for (const file of ['src/components.tsx', 'gallery/gallery.css', 'gallery/main.tsx']) {
-  for (const hit of code(file).match(LENGTH) ?? []) problems.push(`packages/design/${file} has the size ${hit}, which is not from a token`);
+for (const file of ['src/components.tsx', 'src/window.tsx', 'gallery/gallery.css', 'gallery/main.tsx', ...ofWindow]) {
+  // A media query asks for the window's size; it gives nothing a size
+  for (const hit of code(file).replace(/@media[^{]*\{/g, '').match(LENGTH) ?? []) problems.push(`${file.replace(windowDir, 'apps/desktop/src/window')} has the size ${hit}, which is not from a token`);
 }
 // In the gallery, a cell's width, or a table's column, is the one its drawing has (the tests hold the two against
 // each other); under "Try them", the same few widths again

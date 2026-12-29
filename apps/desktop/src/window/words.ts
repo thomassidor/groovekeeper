@@ -11,9 +11,20 @@ export function number(value: number, decimals = 1): string {
   return value < 0 && Number(text) !== 0 ? minus + text : text;
 }
 
-/** A tempo: "120 BPM", "92.5 BPM". */
+/** A tempo, as the design writes it: "120 bpm", "92.5 bpm". */
 export function tempo(bpm: number): string {
-  return `${Number.isInteger(bpm) ? bpm : number(bpm)} BPM`;
+  return `${Number.isInteger(bpm) ? bpm : number(bpm)} bpm`;
+}
+
+/** A level: "−6.5 dB". Silence, which the engine gives as −100, is "−∞ dB". */
+export function level(db: number): string {
+  return db <= -100 ? `${minus}\u221e dB` : `${number(db)} dB`;
+}
+
+/** How long something is, in minutes and whole seconds: 212.4 is "3:32". */
+export function duration(seconds: number): string {
+  const whole = Math.floor(Math.max(0, seconds) + 1e-6);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
 }
 
 /** Time as minutes, seconds and tenths: 60.74 is "1:00.7". Never rounded up to a time that has not come yet. */

@@ -1,6 +1,6 @@
 // The whole app: Electron starts, the window opens and shows the project the engine has, follows every change, and
 // stays when the engine is killed. Driven through Playwright. The engine runs with "--device clock", so no sound card.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -8,6 +8,7 @@ import { _electron as electron, type ElectronApplication, type Page } from 'play
 import { build } from 'vite';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { EngineClient, startEngine, type Commands, type Meta } from '../../../packages/protocol/src/index.ts';
+import { pixelsApart, readPng } from '../../../packages/design/test/png.ts';
 import { writeTone } from '../../../packages/protocol/test/tone.ts';
 import type { Answer, Bridge, FromPage } from '../src/window/bridge.ts';
 import { engineProgram } from './find-engine.ts';
@@ -16,6 +17,12 @@ const appFolder = resolve(import.meta.dirname, '..');
 // The electron package's main export is the path of the program it downloaded. Asked for only when the tests
 // run: where they are skipped, the program need not be there.
 const electronProgram = (): string => createRequire(import.meta.url)('electron') as unknown as string;
+
+// Pictures of the window that are kept for each system, for the owner to approve: apps/desktop/screenshots.
+// GK_UPDATE_SHOTS=1 writes them anew. Where none is kept, or the window no longer looks like it, the new picture
+// is written to apps/desktop/out/shots to be looked at.
+const keptShots = join(appFolder, 'screenshots', process.platform);
+const newShots = join(appFolder, 'out', 'shots', process.platform);
 
 const user: Meta = { source: 'user' };
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -41,6 +48,13 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
   /** The text of the one element with this data-gk name. */
   const text = async (name: string): Promise<string> => (await page.locator(`[data-gk="${name}"]`).first().textContent()) ?? '';
   const trackNames = (): Promise<string[]> => page.locator('[data-gk="track-name"]').allTextContents();
+  /** A transport button of the top bar, and whether it is down. */
+  const button = (name: 'Play' | 'Stop' | 'Loop') => page.getByRole('button', { name, exact: true });
+  const down = async (name: 'Play' | 'Stop' | 'Loop'): Promise<boolean> => (await button(name).getAttribute('aria-pressed')) === 'true';
+  /** How many steps of the top bar's meter are lit. */
+  const lit = (): Promise<number> => page.locator('.w-loud .c-meter rect:not(.m-off):not(.m-mark)').count();
+  /** A level as the top bar writes it, "−6.0 dB", as a number. */
+  const decibels = (text: string): number => Number(text.replace('\u2212', '-').replace(' dB', ''));
   const engine = async (): Promise<{ phase: string; pid: number; restarts: number }> => {
     const element = page.locator('[data-gk="engine"]');
     return { phase: (await element.getAttribute('data-phase')) ?? '', pid: Number(await element.getAttribute('data-pid')), restarts: Number(await element.getAttribute('data-restarts')) };
@@ -55,6 +69,25 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
       value = await read();
     }
     return value;
+  }
+
+  /** Holds a part of the window against its kept picture. Another computer smooths letters a little differently. */
+  async function looksAsKept(name: string, selector: string): Promise<void> {
+    await page.mouse.move(0, 0);
+    const shot = await page.locator(selector).screenshot({ animations: 'disabled', caret: 'hide' });
+    const file = join(keptShots, `${name}.png`);
+    const write = (folder: string): void => {
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, `${name}.png`), shot);
+    };
+    if (process.env.GK_UPDATE_SHOTS === '1') return write(keptShots);
+    if (!existsSync(file)) return write(newShots);
+
+    const now = readPng(shot);
+    const { count, where } = pixelsApart(now, readPng(readFileSync(file)), 40);
+    const same = count <= now.width * now.height * 0.002;
+    if (!same) write(newShots);
+    expect(same, `${name} no longer looks like its kept picture: ${count} of ${now.width * now.height} pixels differ, ${where}. The new one is in ${newShots}.`).toBe(true);
   }
 
   /** A command sent the way the window sends one: through the bridge, without saying who sends it. */
@@ -89,7 +122,8 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
 
     app = await electron.launch({
       executablePath: electronProgram(),
-      args: [appFolder],
+      // One page pixel is one picture pixel, and letters are smoothed in grey: the same picture on every screen
+      args: [appFolder, '--force-device-scale-factor=1', '--disable-lcd-text'],
       env: {
         ...(process.env as Record<string, string>),
         GK_ENGINE: engineProgram!,
@@ -105,6 +139,9 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     page.on('console', (message) => {
       if (message.type() === 'error') pageErrors.push(message.text());
     });
+    // The page has the size of the design's small window whatever screen there is: a build machine's is smaller,
+    // and a window can't be larger than its screen
+    await page.setViewportSize({ width: 1280, height: 800 });
     await until('the engine to be ready', engine, (state) => state.phase === 'ready');
     await until('the project to show', () => text('project-name'), (name) => name === 'Night Drive');
   }, 120000);
@@ -144,15 +181,26 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
 
   test('the window shows the project the engine has, in the design\'s own type', async () => {
     expect(await page.title()).toBe('Groovekeeper');
-    expect(await text('tempo')).toBe('96 BPM');
-    expect(await text('time-signature')).toBe('4/4');
-    expect(await text('key')).toBe('not set');
+    expect(await text('tempo')).toBe('96 bpm');
+    expect(await text('key')).toBe('key not set');
     expect(await trackNames()).toEqual(['Bass', 'Drums', 'Master']);
     expect(await page.locator('[data-gk="track-notes"]').allTextContents()).toEqual(['bus', 'master']);
     expect(await page.locator('[data-gk="lane"]').first().textContent()).toBe('1 clip');
     expect(await text('bar')).toBe('1.1');
     expect(await text('time')).toBe('0:00.0');
-    expect(await text('playback')).toBe('stopped');
+    expect(await text('length')).toBe('of 0:20');
+    expect(await down('Play')).toBe(false);
+    expect(await down('Loop')).toBe(false);
+    // Nothing has played, so nothing is measured; and loudness is not measured before milestone 5
+    expect(await text('loudness')).toBe('\u2013 LUFS');
+    expect(await text('peak')).toBe('\u2013 dBTP');
+    expect(await lit()).toBe(0);
+    // The four stages stand still until the AI runs
+    expect(await page.locator('.w-top .c-stage-name').allTextContents()).toEqual(['1 Prepare', '2 Arrange', '3 Mix', '4 Master']);
+    expect(await page.locator('.w-top .c-stage-note').allTextContents()).toEqual(['to come', 'to come', 'to come', 'to come']);
+    await page.evaluate('document.fonts.ready.then(() => undefined)');
+    await looksAsKept('top-bar', '.w-top');
+    await looksAsKept('window', '[data-gk="frame"]');
 
     // The fonts are the design system's, loaded from the app's own files, and the four panels have their sizes
     // Page code, written as text: this file is checked as Node code, which knows no document
@@ -167,10 +215,10 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
         mono: document.fonts.check('13px "Space Mono"'),
         family: getComputedStyle(document.body).fontFamily,
         background: getComputedStyle(document.body).backgroundColor,
-        topBar: box('.top-bar').height,
-        agentPanel: box('.agent-panel').width,
+        topBar: box('.w-top').height,
+        agentPanel: box('.w-agent').width,
         trackName: box('.track-name').width,
-        detailPanel: box('.detail-panel').height,
+        detailPanel: box('.w-detail').height,
         row: box('.track-row').height,
       };
     })()`)) as { family: string };
@@ -192,7 +240,7 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
 
     await done('project.setTempo', { bpm: 122.5 });
     await done('project.setKey', { key: { tonic: 'G', mode: 'minor' } });
-    await until('the tempo', () => text('tempo'), (value) => value === '122.5 BPM');
+    await until('the tempo', () => text('tempo'), (value) => value === '122.5 bpm');
     expect(await text('key')).toBe('G minor');
 
     // A device on a track
@@ -243,17 +291,111 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
 
   test('playback is followed: the place moves while it plays, and stands when it stops', async () => {
     await done('transport.play');
-    await until('playback to show', () => text('playback'), (value) => value === 'playing');
+    await until('playback to show', () => down('Play'), (is) => is);
     await until('the place to move', () => text('time'), (value) => value >= '0:00.4');
     expect(await text('bar')).toMatch(/^1\.[1-4]$/);
 
     await done('transport.stop');
-    await until('playback to stop', () => text('playback'), (value) => value === 'stopped');
+    await until('playback to stop', () => down('Play'), (is) => !is);
     const stoodAt = await text('time');
     await sleep(300);
     expect(await text('time')).toBe(stoodAt);
     await done('transport.seek', { at: { bar: 3 } });
     await until('the place', () => text('bar'), (value) => value === '3.1');
+  });
+
+  test('the transport buttons work the engine: play, stop and back to the start, by click and by key', async () => {
+    const playing = async (): Promise<boolean> => (await done('transport.get')).playing;
+
+    await button('Play').click();
+    await until('the engine to play', playing, (is) => is);
+    await until('the button to stay down', () => down('Play'), (is) => is);
+    await until('the place to move', () => text('time'), (value) => value >= '0:03.5'); // it stood at bar 3
+    await until('the meter to light', lit, (steps) => steps > 5);
+    await until('the highest level to show', () => text('peak'), (value) => value.endsWith(' dB'));
+
+    await button('Stop').click();
+    await until('the engine to stop', playing, (is) => !is);
+    await until('the button to come up', () => down('Play'), (is) => !is);
+    const stoodAt = await text('time');
+    expect(stoodAt).not.toBe('0:00.0');
+    // The meter is dark, and the highest level stays to be read
+    await until('the meter to go dark', lit, (steps) => steps === 0);
+    expect(await text('peak')).toMatch(/^\u2212\d+\.\d dB$/);
+
+    // Stop, where playback already stands, goes back to the start
+    await button('Stop').click();
+    await until('the start', () => text('time'), (value) => value === '0:00.0');
+    expect(await text('bar')).toBe('1.1');
+
+    // By keyboard: Enter on the button, and Space wherever no part takes keys of its own
+    await button('Play').focus();
+    await page.keyboard.press('Enter');
+    await until('the engine to play', playing, (is) => is);
+    await page.locator('.w-detail').click();
+    await page.keyboard.press('Space');
+    await until('the engine to stop', playing, (is) => !is);
+    await page.keyboard.press('Space');
+    await until('the engine to play', playing, (is) => is);
+    await page.keyboard.press('Space');
+    await until('the engine to stop', playing, (is) => !is);
+    await until('the button to come up', () => down('Play'), (is) => !is);
+  });
+
+  test('the level shown is what goes out: the master turned down 12 dB shows 12 dB less', async () => {
+    const heard = async (): Promise<number> => {
+      await done('transport.play', { at: { seconds: 1 } });
+      await until('playback to show', () => down('Play'), (is) => is);
+      // Half a second of it, counted from this start: the highest level is counted anew at each start
+      await until('the place to move', () => text('time'), (value) => value >= '0:01.5' && value < '0:03.0');
+      await until('a level to show', () => text('peak'), (value) => value.endsWith(' dB'));
+      await done('transport.stop');
+      await until('playback to stop', () => down('Play'), (is) => !is);
+      return decibels(await text('peak'));
+    };
+
+    const before = await heard();
+    expect(before).toBeLessThan(0);
+    expect(before).toBeGreaterThan(-30);
+    const master = (await done('project.getState', { detail: 'full' })).project!.tracks.at(-1)!.id;
+    await done('track.setVolume', { trackId: master, volumeDb: -12 });
+    expect(await heard()).toBeCloseTo(before - 12, 0);
+    await done('history.undo');
+    expect(await heard()).toBeCloseTo(before, 0);
+  });
+
+  test('Loop plays the section playback stands in round and round, or the whole song, and is taken away again', async () => {
+    const loop = async () => (await done('transport.get')).loop;
+
+    // No sections: the whole song
+    await done('transport.seek', { at: { seconds: 2 } });
+    await button('Loop').click();
+    expect(await until('the loop', loop, (range) => range !== null)).toMatchObject({ fromSeconds: 0, toSeconds: 20 });
+    await until('the button to stay down', () => down('Loop'), (is) => is);
+    await button('Loop').click();
+    await until('the loop to go', loop, (range) => range === null);
+    await until('the button to come up', () => down('Loop'), (is) => !is);
+
+    // With a section under the place: that section, from its first bar to the bar after its last
+    await done('section.create', { name: 'Verse', startBar: 3, lengthBars: 2 });
+    await done('transport.seek', { at: { bar: 3, beat: 2 } });
+    await until('the place', () => text('bar'), (value) => value === '3.2');
+    await button('Loop').click();
+    expect(await until('the loop', loop, (range) => range !== null)).toMatchObject({ fromBeats: 8, toBeats: 16 });
+
+    // Played, it stays inside: bars 3 and 4, for longer than they last (under 4 seconds at 122.5 bpm)
+    await button('Play').click();
+    const seen = new Set<string>();
+    const end = Date.now() + 5000;
+    while (Date.now() < end) {
+      seen.add((await text('bar')).split('.')[0]!);
+      await sleep(50);
+    }
+    expect([...seen].sort()).toEqual(['3', '4']);
+    await button('Stop').click();
+    await button('Loop').click();
+    await until('the loop to go', loop, (range) => range === null);
+    await done('history.undo'); // the section
   });
 
   test('killing the engine leaves the window alone; the engine comes back with the project as it was', async () => {
@@ -279,12 +421,14 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
 
     // the project is the one from before, and the window follows the new engine
     expect(await trackNames()).toEqual(before);
-    expect(await text('tempo')).toBe('122.5 BPM');
+    expect(await text('tempo')).toBe('122.5 bpm');
     await done('track.update', { trackId: bassId, name: 'Bass again' });
     await until('a change through the new engine', trackNames, (names) => names.includes('Bass again'));
-    await done('transport.play');
-    await until('playback to show', () => text('playback'), (value) => value === 'playing');
-    await done('transport.stop');
+    // The buttons work the new engine
+    await button('Play').click();
+    await until('playback to show', () => down('Play'), (is) => is);
+    await button('Stop').click();
+    await until('playback to stop', () => down('Play'), (is) => !is);
     expect(pageErrors).toEqual([]);
   });
 
