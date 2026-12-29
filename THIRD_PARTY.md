@@ -10,13 +10,84 @@ Versions and licences were read at the npm registry and each project's repositor
 |---|---|---|---|---|
 | typescript | 7.1.2 | Type checking | No | Apache-2.0 |
 | vitest | 5.1.2 | Tests of the TypeScript packages | No | MIT |
+| electron | 45.8.2 | The app's shell: Chromium and Node in one program | Yes | MIT. It ships Chromium and Node with their own notices (`LICENSES.chromium.html`), which go out with the app |
+| playwright-core | 1.66.1 | Drives the app in tests | No | Apache-2.0 |
+| keeperkit | 0.12.0 | The agent's tool loop, on the Claude Code CLI's own login. Installed from its release tarball on GitHub, pinned by the lock file's checksum. No dependencies of its own | Yes | MIT |
 | @types/node | 24.19.5 | Type checking of code that uses Node's own modules | No | MIT |
 | saxes | 6.0.0 | Reading the XML of a Live Set in `packages/ableton-import` | Yes | ISC |
 | xmlchars | 2.2.0 | Comes with saxes: which characters XML allows | Yes | MIT |
 
-typescript, vitest and @types/node, with what they bring in themselves, are 86 packages on 2026-12-28, under MIT, Apache-2.0, MPL-2.0, ISC or BSD-3-Clause. None of them is shipped. The check reads each one's licence from `package-lock.json`.
+What these bring in themselves is under MIT, Apache-2.0, MPL-2.0, ISC, BSD-3-Clause or, for one package (graceful-fs, which only helps to download Electron and is not shipped), the Blue Oak Model License 1.0.0. The check reads each one's licence from `package-lock.json` and prints the count.
 
 saxes brings in xmlchars and nothing else. The saxes package on npm holds no licence file. Its licence text is the `LICENSE` file of [lddubeau/saxes](https://github.com/lddubeau/saxes) at the tag `v6.0.0`: ISC for saxes, and ISC for sax, which it was forked from. That text and the one in xmlchars' package must go into the app's licence notices when the app is packaged.
+
+## Engine
+
+Built into the engine program. Licences were read in each project's own files at the pinned commit on 2026-12-28.
+
+| What | Version | Where | Licence used |
+|---|---|---|---|
+| Tracktion Engine | v3.2.0 | git submodule `engine/external/tracktion_engine` | GPL-3.0-or-later (it is also offered commercially) |
+| JUCE | 8.0.6, commit `19edd53`, the one Tracktion Engine v3.2.0 pins | its submodule `modules/juce` | AGPL-3.0 (it is also offered commercially) |
+| Steinberg VST3 SDK | 3.7.12 | bundled inside JUCE, `modules/juce_audio_processors/format_types/VST3_SDK` | GPL-3.0, one of the two it offers. From 3.8 the SDK is MIT; JUCE 8.0.6 doesn't have that one yet |
+| Boost (Beast and Asio, and the Boost headers they use) | 1.93.0 | fetched by CMake as `boost_headers`, checksum pinned; headers only, built into the program | BSL-1.0 |
+| JSON for Modern C++ (nlohmann) | 3.12.0 | fetched by CMake as `nlohmann_json`, checksum pinned; built into the program | MIT |
+| Catch2 | 3.16.1 | fetched by CMake as `Catch2` when the tests are built; not in the program | BSL-1.0 |
+
+AGPL-3.0 section 13 allows combining with GPL-3.0 code, so the three fit the project's licence.
+
+### Changes to JUCE
+
+The build applies the patch files in `engine/patches` to the pinned JUCE before compiling it. JUCE's source in the submodule is otherwise as its makers published it.
+
+| Patch | What it changes | Where it comes from |
+|---|---|---|
+| `juce-8.0.6-vst3-run-loop-linux.patch` | On Linux, the VST3 host's callback for a plugin's file descriptor no longer touches its table of handlers after that table is gone. Without it the engine crashed when a plugin was taken away while two of its descriptors were ready. | The same fix is in later JUCE (read in JUCE 9.0.7, `juce_VST3PluginFormatImpl.h`, on 2026-12-29). Written here against 8.0.6. To be dropped when Tracktion Engine pins a JUCE that has it. |
+
+### Libraries bundled inside Tracktion Engine and JUCE
+
+Read one by one on 2026-12-28, each in its own licence file or the licence lines at the top of its source, at the pinned commits. "In the engine" says whether this build compiles it in.
+
+Inside Tracktion Engine v3.2.0 (`modules/3rd_party`, `modules/tracktion_graph/3rd_party`, `modules/tracktion_engine/3rd_party`):
+
+| Library | Licence as read | In the engine |
+|---|---|---|
+| choc | ISC | Yes |
+| crill | BSL-1.0 | Yes |
+| expected (tl::expected) | CC0-1.0 (public domain dedication) | Yes |
+| libsamplerate | BSD-2-Clause | Yes |
+| magic_enum | MIT | Yes |
+| nanorange | BSL-1.0 | Yes |
+| MPMCQueue (rigtorp) | MIT | Yes |
+| rpmalloc | Public domain | Yes |
+| concurrentqueue (moodycamel) | BSD-2-Clause | Yes |
+| lightweightsemaphore | zlib | Yes |
+| farbot | MIT | Yes |
+| doctest | MIT | No: only in Tracktion's own tests |
+| SoundTouch | LGPL-2.1-or-later | No: `TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=0` |
+| Airwindows plugins | Not read: the folder holds no licence file | No: `TRACKTION_AIR_WINDOWS` is 0. To be read if it is ever switched on |
+
+Inside JUCE 8.0.6, as listed in JUCE's own `LICENSE.md` and read in each folder. Only what the engine's modules use is built in:
+
+| Library | Licence as read | In the engine |
+|---|---|---|
+| zlib | zlib | Yes (`juce_core`) |
+| FLAC | BSD-3-Clause (Xiph.Org) | Yes (`juce_audio_formats`) |
+| Ogg Vorbis | BSD-3-Clause (Xiph.Org) | Yes (`juce_audio_formats`) |
+| jpeglib | Independent JPEG Group licence: use is free, the documentation has to say the IJG code is used | Yes (`juce_graphics`) |
+| pnglib | PNG Reference Library License version 2 | Yes (`juce_graphics`) |
+| HarfBuzz | "Old MIT" | Yes (`juce_graphics`) |
+| SheenBidi | Apache-2.0 | Yes (`juce_graphics`) |
+| PreSonus extensions (`pslextensions`) | Public domain | Yes (`juce_audio_processors`) |
+| LV2, AAX, AudioUnitSDK, Oboe, Box2D, GLEW, CHOC with QuickJS (in `juce_javascript`) | ISC, Avid or GPL-3.0, Apache-2.0, Apache-2.0, zlib, BSD and MIT, ISC and MIT | No: those formats and modules are not built |
+
+All of the licences in the "Yes" rows can be combined with AGPL-3.0. Three things follow for a release:
+
+- The app's "about" text and this file have to carry the notices these licences ask for: the copyright lines of the BSD, MIT, ISC, zlib, Apache and BSL libraries, and the sentence the IJG licence asks for.
+- Apache-2.0 code (SheenBidi) fits GPL-3.0 and AGPL-3.0, not GPL-2.0. The project is AGPL-3.0, so that is fine.
+- JUCE's own MP3 decoder and its LAME writer are switched off by default and stay off.
+
+Time stretch is off in this build (`TRACKTION_ENABLE_TIMESTRETCH_*=0`). Elastique is proprietary and stays off; which open library to use is decided in M3.
 
 ## Fonts
 

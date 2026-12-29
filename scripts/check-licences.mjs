@@ -3,7 +3,9 @@
 //
 //   - npm packages: every package in package-lock.json must have a licence on the list below. Every package named in
 //     a package.json of this repository (the root and the workspaces) must be named in THIRD_PARTY.md.
-//   - git submodules: every one in .gitmodules must be named in THIRD_PARTY.md, by the last part of its path.
+//   - git submodules: every one in .gitmodules must be named in THIRD_PARTY.md, by its path.
+//   - what CMake fetches for the engine: every FetchContent_Declare in engine/CMakeLists.txt must be named in
+//     THIRD_PARTY.md, by the name it is declared under, and must pin what it fetches: a checksum or a tag.
 //
 // The list holds licences that may be combined with AGPL-3.0 in what is shipped. A new one is added here only
 // after it has been read and found compatible.
@@ -14,6 +16,9 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ACCEPTED = new Set([
   'MIT', 'MIT-0', 'ISC', '0BSD', 'BSD-2-Clause', 'BSD-3-Clause', 'Apache-2.0', 'BSL-1.0', 'Zlib', 'CC0-1.0', 'Unlicense',
+  // Blue Oak Model License 1.0.0, read on 2026-12-28: everything is allowed; the one condition is to pass on the
+  // licence text or a link to it. It came in with graceful-fs, which only helps to download Electron.
+  'BlueOak-1.0.0',
   'MPL-2.0', 'LGPL-2.1-or-later', 'LGPL-3.0-or-later', 'GPL-3.0-or-later', 'GPL-3.0-only', 'AGPL-3.0-only', 'AGPL-3.0-or-later',
 ]);
 // "(MIT OR Apache-2.0)": one accepted choice is enough. "MIT AND ISC": all of them.
@@ -62,7 +67,18 @@ for (const name of named) if (!recorded(name)) problems.push(`${name} is a depen
 const submodules = [];
 if (existsSync(join(root, '.gitmodules'))) {
   for (const m of readFileSync(join(root, '.gitmodules'), 'utf8').matchAll(/^\s*path\s*=\s*(.+)$/gm)) submodules.push(m[1].trim());
-  for (const path of submodules) if (!recorded(path.split('/').pop())) problems.push(`the submodule ${path} has no entry in THIRD_PARTY.md`);
+  for (const path of submodules) if (!thirdParty.includes(path)) problems.push(`the submodule ${path} has no entry in THIRD_PARTY.md`);
+}
+
+// fetched by CMake
+const fetched = [];
+if (existsSync(join(root, 'engine/CMakeLists.txt'))) {
+  const cmake = readFileSync(join(root, 'engine/CMakeLists.txt'), 'utf8').replace(/#.*$/gm, '');
+  for (const m of cmake.matchAll(/FetchContent_Declare\s*\(\s*([A-Za-z0-9_.-]+)([^)]*)\)/g)) {
+    fetched.push(m[1]);
+    if (!thirdParty.includes(`\`${m[1]}\``)) problems.push(`CMake fetches ${m[1]}, which has no entry in THIRD_PARTY.md (name it there as \`${m[1]}\`)`);
+    if (!/URL_HASH\s+SHA256=[0-9a-f]{64}/.test(m[2]) && !/GIT_TAG\s+\S+/.test(m[2])) problems.push(`CMake fetches ${m[1]} without a checksum or a tag`);
+  }
 }
 
 if (problems.length) {
@@ -70,4 +86,4 @@ if (problems.length) {
   process.exit(1);
 }
 const summary = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([l, n]) => `${l} ${n}`).join(', ');
-console.log(`ok licences: ${packages} npm packages (${summary || 'none'}), ${named.size} named in THIRD_PARTY.md, ${submodules.length} submodules.`);
+console.log(`ok licences: ${packages} npm packages (${summary || 'none'}), ${named.size} named in THIRD_PARTY.md, ${submodules.length} submodules, ${fetched.length} fetched by CMake.`);
