@@ -1,9 +1,11 @@
 #include "rpc.h"
 
+#include "loudness.h"
 #include "project_commands.h"
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -405,10 +407,23 @@ void Rpc::show (Show way)
         host.leaveOut (std::move (out));
     }
 
+    // A comparison is of the project as it stood: changed, the project is what is played again
+    if (compared != nullptr && project.state().value ("revision", 0LL) != compared->revision)
+    {
+        endCompared ("cancelled", "The project was changed, and the comparison ended with that.", false);
+        host.post ([this, stillAlive = std::weak_ptr<bool> (alive)]
+        {
+            if (! stillAlive.expired())
+                event ("transport.changed", { { "transport", transportNow() } });
+        });
+    }
+
     const auto before = host.transport();
     warnings.clear();
     Shown how;
-    const auto built = host.showProject (listenSolo.empty() && listenMute.empty() ? project.state() : heard(), project.folder(), warnings, way, &how, Stretches::later);
+    const auto comparing = compared != nullptr && compared->ready;
+    const auto built = host.showProject (comparing ? comparedProject() : listenSolo.empty() && listenMute.empty() ? project.state() : heard(),
+                                         project.folder(), warnings, way, &how, Stretches::later);
     shown = true;
 
     if (! built.ok)
@@ -447,7 +462,227 @@ json Rpc::transportNow()
     return { { "playing", t.playing }, { "seconds", t.seconds },
              { "beats", project.isOpen() ? Timeline (project.state()).beatsAt (t.seconds) : 0.0 },
              { "lengthSeconds", t.length }, { "loop", loop },
-             { "listening", { { "solo", listenSolo }, { "mute", listenMute } } }, { "warnings", warnings } };
+             { "listening", { { "solo", listenSolo }, { "mute", listenMute } } }, { "comparing", comparingNow() }, { "warnings", warnings } };
+}
+
+//==============================================================================
+// A/B
+
+json Rpc::comparingNow() const
+{
+    if (compared == nullptr)
+        return nullptr;
+
+    const auto side = [] (const Compared::Side& s) -> json
+    {
+        return { { "checkpoint", s.checkpoint }, { "loudnessLufs", s.lufs ? json (*s.lufs) : json() }, { "gainDb", s.gainDb } };
+    };
+
+    const auto& c = *compared;
+    return { { "a", side (c.sides[0]) }, { "b", side (c.sides[1]) }, { "hearing", c.hearing == 0 ? "a" : "b" }, { "ready", c.ready },
+             { "jobId", c.ready ? json() : json (c.job) }, { "matched", c.sides[0].lufs.has_value() && c.sides[1].lufs.has_value() }, { "over", c.over } };
+}
+
+// What is played while a comparison is ready: the two renders from the start, each on a track of its own, under a
+// master that does nothing: what the master of each side does is in its render already. The side that is not heard
+// is turned all the way down, not muted: both play all the time, and a switch is the two levels crossing over.
+json Rpc::comparedProject() const
+{
+    json played = project.state();
+    json master;
+
+    for (const auto& track : played["tracks"])
+        if (track["kind"] == "master")
+            master = track;
+
+    master["volumeDb"] = 0.0;
+    master["pan"] = 0.0;
+    master["mute"] = false;
+    master["sends"] = json::array();
+    master["plugins"] = json::array();
+    master["automation"] = json::array();
+    played["assets"] = json::array();
+    played["tracks"] = json::array();
+
+    for (int i = 0; i < 2; ++i)
+    {
+        const auto& side = compared->sides[i];
+        const std::string letter = i == 0 ? "a" : "b", name = i == 0 ? "A" : "B";
+        played["assets"].push_back ({ { "id", "ast_compared00" + letter }, { "file", side.inProject }, { "name", name }, { "sampleRate", played["sampleRate"] },
+                                      { "channels", 2 }, { "lengthSeconds", side.seconds }, { "bytes", 0 } });
+        const json clip = { { "id", "clp_compared00" + letter }, { "assetId", "ast_compared00" + letter }, { "startBeats", 0.0 }, { "offsetSeconds", 0.0 },
+                            { "lengthSeconds", side.seconds }, { "gainDb", 0.0 }, { "fadeInSeconds", 0.0 }, { "fadeOutSeconds", 0.0 }, { "stretch", nullptr } };
+        played["tracks"].push_back ({ { "id", "trk_compared00" + letter }, { "kind", "audio" }, { "name", name }, { "colour", nullptr }, { "locked", false },
+                                      { "volumeDb", compared->hearing == i ? side.gainDb : -100.0 }, { "pan", 0.0 }, { "mute", false }, { "solo", false },
+                                      { "outputTrackId", nullptr }, { "partId", nullptr }, { "sends", json::array() }, { "clips", json::array ({ clip }) },
+                                      { "plugins", json::array() }, { "automation", json::array() } });
+    }
+
+    played["tracks"].push_back (master);
+    return played;
+}
+
+// How loud each side is over the loop, or over all of it without one, and what the louder one is turned down by.
+// Never up: a side that is turned up could clip, and louder is what must not win.
+void Rpc::matchCompared()
+{
+    auto& c = *compared;
+    const auto t = host.transport();
+    std::size_t first = 0, count = static_cast<std::size_t> (-1);
+    c.over = nullptr;
+
+    // A loop shorter than the 0.4 seconds a loudness needs is measured as no loop
+    if (t.looping && t.loopTo - t.loopFrom >= 0.4)
+    {
+        first = static_cast<std::size_t> (std::floor (t.loopFrom * 10.0 + 1.0e-6));
+        count = std::max<std::size_t> (4, static_cast<std::size_t> (std::ceil (t.loopTo * 10.0 - 1.0e-6)) - first);
+        const Timeline timeline (project.state());
+        c.over = { { "fromSeconds", t.loopFrom }, { "toSeconds", t.loopTo }, { "fromBeats", timeline.beatsAt (t.loopFrom) }, { "toBeats", timeline.beatsAt (t.loopTo) } };
+    }
+
+    for (auto& side : c.sides)
+    {
+        side.lufs = loudnessOf (side.power, first, count);
+        side.gainDb = 0;
+    }
+
+    if (c.sides[0].lufs && c.sides[1].lufs)
+    {
+        const auto quieter = std::min (*c.sides[0].lufs, *c.sides[1].lufs);
+
+        for (auto& side : c.sides)
+            side.gainDb = std::min (0.0, quieter - *side.lufs);
+    }
+}
+
+void Rpc::renderCompared (int which)
+{
+    auto& side = compared->sides[which];
+    RenderRequest request;
+    request.destination = side.file;
+    request.bitDepth = 32;   // as floating point: nothing of it is clipped or rounded on the way
+    std::vector<std::string> problems;
+    const auto id = compared->job;
+
+    const auto started = host.startRender (side.state, project.folder(), request, [this, id, which] (const RenderState& state)
+    {
+        // Ended from here, the job has been told already
+        if (compared == nullptr || compared->job != id)
+            return;
+
+        auto* j = job (id);
+
+        if (state.stage == RenderState::Stage::running)
+        {
+            if (j != nullptr)
+            {
+                (*j)["progress"] = (which + state.progress) / 2.0;
+                event ("job.progress", { { "job", *j } });
+            }
+
+            return;
+        }
+
+        if (state.stage != RenderState::Stage::done)
+        {
+            endCompared (state.stage == RenderState::Stage::cancelled ? "cancelled" : "failed", state.error, false);
+            event ("transport.changed", { { "transport", transportNow() } });
+            return;
+        }
+
+        compared->sides[which].seconds = state.seconds;
+        compared->sides[which].state = nullptr;
+
+        // The next step when the host has put this render away
+        host.post ([this, id, which, stillAlive = std::weak_ptr<bool> (alive)]
+        {
+            if (stillAlive.expired() || compared == nullptr || compared->job != id)
+                return;
+
+            if (which == 0)
+            {
+                renderCompared (1);
+                return;
+            }
+
+            for (auto& s : compared->sides)
+                if (const auto read = host.weightedPower (s.file, s.power); ! read.ok)
+                {
+                    endCompared ("failed", read.error, false);
+                    event ("transport.changed", { { "transport", transportNow() } });
+                    return;
+                }
+
+            runningJob.clear();
+            compared->ready = true;
+            matchCompared();
+
+            if (auto* j = job (id))
+            {
+                (*j)["stage"] = "done";
+                (*j)["progress"] = 1.0;
+                event ("job.progress", { { "job", *j } });
+            }
+
+            shown = false;
+            show();
+            event ("transport.changed", { { "transport", transportNow() } });
+        });
+    }, problems);
+
+    if (auto* j = job (id))
+        for (const auto& problem : problems)
+            (*j)["warnings"].push_back (std::string (which == 0 ? "A: " : "B: ") + problem);
+
+    if (! started.ok)
+    {
+        endCompared ("failed", std::string (which == 0 ? "Side a could not be rendered: " : "Side b could not be rendered: ") + started.error, false);
+        event ("transport.changed", { { "transport", transportNow() } });
+    }
+}
+
+// Ends the comparison, in whatever state it is: the job is told if it was still running, the renders are removed,
+// and with `showProject` the project itself is played again.
+void Rpc::endCompared (const std::string& stage, const std::string& why, bool showProject)
+{
+    if (compared == nullptr)
+        return;
+
+    // Taken away first: what the host calls back from here on finds no comparison
+    const auto over = std::move (compared);
+
+    if (! over->ready)
+    {
+        if (runningJob == over->job)
+        {
+            runningJob.clear();
+            host.cancelRender();
+        }
+
+        if (auto* j = job (over->job); j != nullptr && (*j)["stage"] == "running")
+        {
+            (*j)["stage"] = stage;
+
+            if (stage == "failed")
+                (*j)["error"] = why;
+            else if (! why.empty())
+                (*j)["warnings"].push_back (why);
+
+            event ("job.progress", { { "job", *j } });
+        }
+    }
+
+    if (over->ready && showProject && project.isOpen())
+    {
+        shown = false;
+        show();
+    }
+
+    // What is still held open for playing stays until the next comparison clears the folder
+    std::error_code ignored;
+
+    for (const auto& side : over->sides)
+        std::filesystem::remove (side.file, ignored);
 }
 
 json* Rpc::job (const std::string& id)
@@ -631,8 +866,15 @@ json Rpc::engineCommand (const std::string& command, const json& params)
             refuse ("UNSUPPORTED", "The making of stretched audio is not stopped by hand. Take the stretch back, with history.undo or clip.setStretch, and the job ends by itself.",
                     { { "at", "/jobId" } });
 
-        if (command == "job.cancel" && id == runningJob)
+        if (command == "job.cancel" && compared != nullptr && compared->job == id && ! compared->ready)
+        {
+            endCompared ("cancelled", {}, false);
+            event ("transport.changed", { { "transport", transportNow() } });
+        }
+        else if (command == "job.cancel" && id == runningJob)
+        {
             host.cancelRender();   // tells the job through its callback
+        }
 
         if (command == "job.cancel" && id == scanJob)
             host.cancelScan();     // it ends when the plugin it is looking at has been let go
@@ -896,6 +1138,93 @@ json Rpc::engineCommand (const std::string& command, const json& params)
         return { { "job", jobs.back() } };
     }
 
+    if (command == "transport.compare")
+    {
+        if (! runningJob.empty() && (compared == nullptr || compared->job != runningJob))
+            refuse ("BUSY", "A render is running, and a comparison renders its two sides. Wait for it, or cancel it.", { { "jobId", runningJob } });
+
+        if (! stretchJob.empty())
+            refuse ("BUSY", "Stretched audio for this project is being made, and a render needs all of it. Wait for that job to end.", { { "jobId", stretchJob } });
+
+        if (params["a"] == params["b"])
+            refuse ("INVALID", "Both sides are the same. A comparison is of two checkpoints, or of a checkpoint and the project as it is now.", { { "at", "/b" } });
+
+        auto next = std::make_unique<Compared>();
+        next->job = newJobId();
+        next->revision = project.state().value ("revision", 0LL);
+        const auto folder = project.folder() / "cache" / "compare";
+
+        for (int i = 0; i < 2; ++i)
+        {
+            const std::string letter = i == 0 ? "a" : "b";
+            auto& side = next->sides[i];
+
+            try
+            {
+                if (params[letter].is_null())
+                {
+                    side.checkpoint = nullptr;
+                    side.state = project.state();
+                }
+                else
+                {
+                    const auto wanted = params[letter].get<std::string>();
+                    side.state = project.stateAt (wanted);
+
+                    for (const auto& checkpoint : project.state()["checkpoints"])
+                        if (checkpoint["id"] == wanted)
+                            side.checkpoint = checkpoint;
+                }
+            }
+            catch (CommandError& refusal)
+            {
+                refusal.data["at"] = "/" + letter;
+                throw;
+            }
+
+            bool sounds = false;
+
+            if (side.state.is_object() && side.state.contains ("tracks"))
+                for (const auto& track : side.state["tracks"])
+                    sounds = sounds || ! track.value ("clips", json::array()).empty();
+
+            if (! sounds)
+                refuse ("INVALID", "Side " + letter + " has no clips: there is nothing of it to hear.", { { "at", "/" + letter } });
+
+            side.file = folder / (next->job + "-" + letter + ".wav");
+            side.inProject = "cache/compare/" + next->job + "-" + letter + ".wav";
+        }
+
+        // One comparison at a time: the one that is on makes way, and the project is what plays while this one renders
+        endCompared ("cancelled", "Another comparison was started.", true);
+
+        // What earlier comparisons left behind, which could not be removed while it was still held open for playing
+        std::error_code problem;
+
+        for (std::filesystem::directory_iterator old (folder, problem), end; ! problem && old != end; old.increment (problem))
+            std::filesystem::remove (old->path(), problem);
+
+        problem.clear();
+        std::filesystem::create_directories (folder, problem);
+
+        if (problem)
+            refuse ("IO", "The folder " + textOf (folder) + " could not be made: " + problem.message());
+
+        compared = std::move (next);
+        runningJob = compared->job;
+        jobs.push_back ({ { "id", compared->job }, { "kind", "compare" }, { "stage", "running" }, { "progress", 0.0 },
+                          { "revision", project.state()["revision"] }, { "warnings", json::array() } });
+
+        while (jobs.size() > 20)
+            jobs.pop_front();
+
+        const auto id = compared->job;
+        renderCompared (0);
+        json now = transportNow();
+        event ("transport.changed", { { "transport", now } });
+        return { { "job", *job (id) }, { "transport", now } };
+    }
+
     if (command == "transport.get")
         return transportNow();
 
@@ -923,6 +1252,33 @@ json Rpc::engineCommand (const std::string& command, const json& params)
 
             if (const auto set = host.setLoop (from, to); ! set.ok)
                 refuse ("INVALID", set.error, { { "at", "/loop" } });
+        }
+
+        // The loudness of the two sides is that of the loop: measured anew, and the levels follow in place
+        if (compared != nullptr && compared->ready)
+        {
+            matchCompared();
+            shown = false;
+            show();
+        }
+    }
+    else if (command == "transport.hear")
+    {
+        if (params["side"] == "project")
+        {
+            endCompared ("cancelled", "The comparison was ended.", true);
+        }
+        else
+        {
+            if (compared == nullptr)
+                refuse ("INVALID", "No comparison is on. transport.compare starts one.", { { "at", "/side" } });
+
+            if (! compared->ready)
+                refuse ("BUSY", "The two sides are still being rendered. Wait for the job, or cancel it.", { { "jobId", compared->job } });
+
+            compared->hearing = params["side"] == "a" ? 0 : 1;
+            shown = false;
+            show();
         }
     }
     else if (command == "transport.setListening")
@@ -1043,6 +1399,10 @@ std::string Rpc::handle (const std::string& message)
             }
 
             const auto outcome = project.execute (method, params);
+
+            // The comparison was of the project that was open
+            if (compared != nullptr && (outcome.opened || ! project.isOpen()))
+                endCompared ("cancelled", "The project was closed.", false);
 
             // Another project: what was for listening to the one before is gone
             if (outcome.opened)

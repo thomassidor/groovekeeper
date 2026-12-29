@@ -565,7 +565,45 @@ What this leaves:
 - **The window does not show any of it yet.** The state carries it, and the frame shows the app's sentence as it shows any other message about the engine. A proper notice is SPEC's main-window state "a plugin crash", for the watching view (W steps).
 - **On macOS and Linux it has not run on a computer of ours.** Linux runs it in CI.
 
-## 21. What is not done, and what needs a person
+## 21. A/B: two states of the project, switched while they play
+
+SPEC section 9 asks to "switch between any two checkpoints during playback without a gap, at matched loudness". Step E10.
+
+**Why it is not done by showing the other state.** Section 16 changes a level, a parameter or a lane where it stands, and builds the song anew for anything else: a new track, an effect put in, a clip moved. Two checkpoints can differ in all of that, and a build is a gap. So neither side is shown as a project.
+
+**Each side is rendered once, and the two renders are played.** `transport.compare` takes two sides, each a checkpoint or `null` for the project as it is now. The engine works out each state from the command log (as `history.restore` does, without changing anything), renders each as an export would (the whole length, floating point, the project's sample rate) into `cache/compare/` in the project folder, and tells how far it is as a job of the kind `compare`. When both are there, what plays is those two files from the start, each on a track of its own under a master that does nothing, from the place playback stood at. One is heard, the other is turned all the way down. Both play all the time, so the side that is not heard is always in step.
+
+**A switch is the two levels crossing over.** `transport.hear` with `a` or `b` turns the one down and the other up, in place, by the same way a track's level is changed: Tracktion's ramp of 50 ms. It is a crossfade, not a cut. With `project` the comparison ends and the project plays again.
+
+**Equally loud.** Each render is measured once: its K-weighted power for every tenth of a second (ITU-R BS.1770-4: the two filters, blocks of 0.4 seconds, the gates at -70 LUFS and at 10 LU under the mean). The loudness of any stretch comes from those numbers without reading the sound again, so it is the loudness of the loop when there is one and is measured anew when the loop changes. The louder side is turned down to the quieter one. Never up: a side that is turned up could clip, and louder is what must not win. A side that is silent over the stretch can't be measured: then neither is turned down, and `matched` says so. This is the plain measure the plan's choice 7 names; M5 brings the tested one, and with it short-term loudness, range and true peak.
+
+**What it is not.** Not part of the project: nothing of it is saved, logged or undone. A change to the project ends it, since one of its sides may be "the project as it is now", and that is then no longer true. Another project ends it. `Transport.comparing` says what is on.
+
+### What was measured
+
+| What | How | Result on Windows 11 |
+|---|---|---|
+| The loudness measure | The first five signals of EBU Tech 3341's minimum requirements, made as that document describes them; the same at 44.1, 88.2 and 96 kHz; a single channel; the weighting at 40 Hz and 10 kHz | each within 0.1 LU of what it has to read |
+| Equally loud | A low tone 12 dB down against the same tone at full level with a second tone and an equaliser. Each side rendered, then the last second of what was played measured | rendered at -24.72 and -11.72 LUFS; played at -27.734 and -27.734 (one channel of the two, so 3 dB under) |
+| No click | Twenty switches while it plays; the biggest step between two samples, against what the two sides make by themselves | 0.00564, and the steeper side by itself makes 0.00564. At once it could be the distance between the two, up to 0.147 |
+| No gap | The same twenty switches: the place against the clock, and the sound in pieces of 10 ms | played on as far as the clock went; the quietest piece at 0.0418 against 0.0457 for the loudest |
+| Heard at once | The tone that only side b has, 100 to 140 ms after the switch | all of it there |
+| With a loop | The loudness is that of the loop; without one, of all of it | as said |
+| Ended | By hand, by a change to the project, by another project, by another comparison, cancelled while it renders | the project plays again; the job says cancelled; the renders are removed |
+| Over the WebSocket | The real engine: a checkpoint 20 dB down against the project as it is now, on the meter | both sides at the quiet level; ended, the project at its full level |
+
+### What this leaves
+
+- **Starting and ending a comparison build the song anew**: a gap of the kind section 16 describes, once on the way in and once on the way out. The switches in between have none.
+- **The renders take as long as an export does, twice.** The project plays on meanwhile. They are made again for every comparison, also of the same two checkpoints.
+- **Solo and mute for listening are not heard in a comparison.** They are kept and come back when it ends. To compare one track before and after, it would have to be rendered alone: not done.
+- **The meter shows what plays**: the side that is heard, turned down. The levels of single tracks, when the track detail brings them (W5), have no meaning while a comparison is on.
+- **A loop shorter than 0.4 seconds** is too short for a loudness: all of it is measured instead.
+- **A render that could not be removed** because it was still held open for playing stays in `cache/compare/` until the next comparison clears the folder. On Windows that happens.
+- **Two commands that SPEC section 6 does not list**: `transport.compare` and `transport.hear`. The spec asks for the behaviour and names no command for it. **Yours to say**, with the others of this record.
+- **Nobody has listened to a switch.** The numbers say no click and the same loudness. Whether 50 ms is the right length for the crossfade is for the owner's ears.
+
+## 22. What is not done, and what needs a person
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
 - **Nobody has listened to a change while the song plays.** The numbers say no gap and no click (section 16). Whether twenty commands in a row sound like a hand on the desk is for the owner's ears.

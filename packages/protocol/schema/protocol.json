@@ -1648,6 +1648,104 @@
         }
       }
     },
+    "ComparedSide": {
+      "description": "One side of a comparison.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "checkpoint",
+        "loudnessLufs",
+        "gainDb"
+      ],
+      "properties": {
+        "checkpoint": {
+          "description": "The checkpoint this side is, or null: the project as it was when the comparison was started.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/definitions/Checkpoint"
+            }
+          ]
+        },
+        "loudnessLufs": {
+          "description": "Its integrated loudness (ITU-R BS.1770) over the stretch that was measured. null until it is rendered, and if it is silent there.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        },
+        "gainDb": {
+          "description": "What it is turned down by while it is heard, so that both sides are equally loud. 0 for the quieter side, and for both if one could not be measured.",
+          "type": "number",
+          "maximum": 0
+        }
+      }
+    },
+    "Comparing": {
+      "description": "A/B: two states of the project, each rendered once as an export would be, and then played side by side from those renders with one of them heard. Switching sides is a short crossfade while it plays, without a gap. The louder side is turned down to the loudness of the other, so that louder does not pass for better. It is not part of the project: nothing here is saved or logged. A change to the project ends it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "a",
+        "b",
+        "hearing",
+        "ready",
+        "jobId",
+        "matched",
+        "over"
+      ],
+      "properties": {
+        "a": {
+          "$ref": "#/definitions/ComparedSide"
+        },
+        "b": {
+          "$ref": "#/definitions/ComparedSide"
+        },
+        "hearing": {
+          "description": "The side that is heard once the comparison is ready.",
+          "enum": [
+            "a",
+            "b"
+          ]
+        },
+        "ready": {
+          "description": "false while the two sides are being rendered: the project itself is played until then.",
+          "type": "boolean"
+        },
+        "jobId": {
+          "description": "The job that renders the two sides, while it runs.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/definitions/JobId"
+            }
+          ]
+        },
+        "matched": {
+          "description": "true if both sides could be measured and the louder one is turned down to the other.",
+          "type": "boolean"
+        },
+        "over": {
+          "description": "The stretch the loudness was measured over: the loop, or null for the whole length.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/definitions/LoopRange"
+            }
+          ]
+        }
+      }
+    },
     "Transport": {
       "description": "Where playback stands. It is not part of the project: nothing here is saved or logged.",
       "type": "object",
@@ -1659,6 +1757,7 @@
         "lengthSeconds",
         "loop",
         "listening",
+        "comparing",
         "warnings"
       ],
       "properties": {
@@ -1693,6 +1792,17 @@
         "listening": {
           "$ref": "#/definitions/Listening"
         },
+        "comparing": {
+          "description": "The comparison that is on, or null. While one is ready, what plays is its two renders: lengthSeconds is the length of the longer one, and listening is kept but not heard.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/definitions/Comparing"
+            }
+          ]
+        },
         "warnings": {
           "description": "What could not be made to sound, such as a clip whose audio file is missing.",
           "type": "array",
@@ -1703,7 +1813,7 @@
       }
     },
     "Job": {
-      "description": "Work that takes a while. It runs beside the commands and reports how far it is with the event job.progress. A render is started with render.export and can be cancelled. A scan for plugins is started with plugin.scan and can be cancelled: what it found up to then is kept. Stretched audio (kind stretch) is made by the engine itself when a clip needs it: until it is done that clip is silent, which the transport's warnings say, and a render is refused with BUSY and the id of the job. It ends by itself if the stretch is taken back.",
+      "description": "Work that takes a while. It runs beside the commands and reports how far it is with the event job.progress. A render is started with render.export and can be cancelled. The two renders of a comparison (kind compare) are started with transport.compare and can be cancelled, which ends the comparison. A scan for plugins is started with plugin.scan and can be cancelled: what it found up to then is kept. Stretched audio (kind stretch) is made by the engine itself when a clip needs it: until it is done that clip is silent, which the transport's warnings say, and a render is refused with BUSY and the id of the job. It ends by itself if the stretch is taken back.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1722,7 +1832,8 @@
           "enum": [
             "render",
             "stretch",
-            "scan"
+            "scan",
+            "compare"
           ]
         },
         "stage": {
@@ -5006,6 +5117,89 @@
         "$ref": "#/definitions/Transport"
       }
     },
+    "transport.compare": {
+      "summary": "Starts a comparison of two states of the project (A/B): each a checkpoint, or with null the project as it is now. Both are rendered, as a job; a render or the making of stretched audio that runs is waited for first (BUSY). When the job is done the two renders are played in place of the project, from where playback stands, with side a heard: transport.changed says so. transport.hear switches sides and ends it. A comparison that is on is replaced.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "a",
+          "b"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "a": {
+            "description": "null: the project as it is now.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/definitions/CheckpointId"
+              }
+            ]
+          },
+          "b": {
+            "description": "null: the project as it is now.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/definitions/CheckpointId"
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job",
+          "transport"
+        ],
+        "properties": {
+          "job": {
+            "$ref": "#/definitions/Job"
+          },
+          "transport": {
+            "$ref": "#/definitions/Transport"
+          }
+        }
+      }
+    },
+    "transport.hear": {
+      "summary": "Which side of the comparison is heard: a or b, switched with a short crossfade while it plays, without a gap. With project the comparison ends and the project itself is played again.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "side"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "side": {
+            "enum": [
+              "a",
+              "b",
+              "project"
+            ]
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Transport"
+      }
+    },
     "transport.get": {
       "summary": "Where playback stands.",
       "changes": false,
@@ -5116,7 +5310,7 @@
       }
     },
     "job.cancel": {
-      "summary": "Stops a render or a scan for plugins. What a render had written is removed; what a scan had found is kept. A job that is over stays as it ended. The making of stretched audio is not stopped this way: take the stretch back, and it ends.",
+      "summary": "Stops a render, the renders of a comparison or a scan for plugins. What a render had written is removed; what a scan had found is kept. A job that is over stays as it ended. The making of stretched audio is not stopped this way: take the stretch back, and it ends.",
       "changes": false,
       "params": {
         "type": "object",
@@ -5206,7 +5400,7 @@
       }
     },
     "transport.changed": {
-      "summary": "Sent to every client when playback starts, stops or jumps. While it plays, the meter frames carry the place.",
+      "summary": "Sent to every client when playback starts, stops or jumps, and when a comparison starts, is ready, switches sides or ends. While it plays, the meter frames carry the place.",
       "params": {
         "type": "object",
         "additionalProperties": false,

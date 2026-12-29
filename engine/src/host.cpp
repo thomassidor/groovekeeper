@@ -1,6 +1,7 @@
 #include "host.h"
 #include "effect_plugin.h"
 #include "exact_timers.h"
+#include "loudness.h"
 #include "plugin_library.h"
 
 #include "project_commands.h"
@@ -3843,6 +3844,36 @@ Result Host::readAudio (const std::filesystem::path& file, AudioData& into)
         for (int c = 0; c < channels; ++c)
             into.samples[static_cast<size_t> (f) * static_cast<size_t> (channels) + static_cast<size_t> (c)] = buffer.getSample (c, f);
 
+    return {};
+}
+
+Result Host::weightedPower (const std::filesystem::path& file, std::vector<double>& tenths)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const auto in = fileOf (file);
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (in));
+
+    if (reader == nullptr)
+        return Result::failed ("Can't read " + in.getFullPathName().toStdString() + " as audio.");
+
+    // Left and right, or the one channel there is: what is beyond two is not counted in
+    const auto channels = juce::jmin (2, static_cast<int> (reader->numChannels));
+    WeightedPower power (channels, reader->sampleRate);
+    const int piece = 1 << 15;
+    juce::AudioBuffer<float> buffer (channels, piece);
+
+    for (juce::int64 at = 0; at < reader->lengthInSamples; at += piece)
+    {
+        const auto now = static_cast<int> (juce::jmin<juce::int64> (piece, reader->lengthInSamples - at));
+
+        if (! reader->read (&buffer, 0, now, at, true, channels > 1))
+            return Result::failed ("Reading " + in.getFullPathName().toStdString() + " stopped part of the way.");
+
+        power.add (buffer.getArrayOfReadPointers(), now);
+    }
+
+    tenths = power.tenths();
     return {};
 }
 
