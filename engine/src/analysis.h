@@ -3,6 +3,7 @@
 // SPEC section 8. Everything here is worked out from samples in memory. No JUCE here.
 #pragma once
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <vector>
