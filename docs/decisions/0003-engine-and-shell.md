@@ -64,6 +64,7 @@ Nobody has done these. They need a person, and for macOS and Linux a machine the
 | The app's window is seen | Open: driven by tests only | Open | Open |
 | The engine as a console program can open a plugin window at all | Done | CI only: see step 4 | CI only, under a virtual display |
 | A run on a real Claude login | Done | Open | Open |
+| Meters arrive 20 times a second | Done: 19 or 20, counted by the test | **Open.** 7 to 10 a second on GitHub's Macs, see "What CI found" | CI only: 20 |
 
 M2's plan named one risk above the others: on macOS a console program may not be allowed to show a window properly, and the engine would then have to be an app bundle. CI can say whether the window opens. It can't say whether it comes to the front, takes the keyboard, or shows in the Dock. That stays open until someone tries it on a Mac.
 
@@ -158,3 +159,20 @@ Not about the engine or the shell, but it bears on M3 and M4. `packages/ableton-
 ### GitHub's macOS runners
 
 Jobs on `macos-15` often wait 15 minutes for a runner and are then cancelled without having started. It happened to most macOS jobs on 2026-12-28, in this repository and in KeeperKit. A cancelled job says nothing about the code; it is run again. If this goes on, macOS is checked late and rarely, which matters for the decision: macOS is the system nobody here can check by hand.
+
+### What CI found on Linux and macOS
+
+None of these showed on Windows. Each was found by a test failing or crashing in CI, and each is fixed or written down here.
+
+- **Linux: Xlib has to be prepared by the engine itself.** JUCE prepares it only for a program built as a JUCE application. The engine has its own `main`, so before anything talks to the X server it calls `XInitThreads` (plugins bring threads of their own) and sets an error handler (Xlib's own ends the program on any error, and harmless ones are common: a window that closed a moment ago). Without this the plugin test crashed.
+- **Linux: a fault in JUCE 8.0.6's VST3 host**, when a plugin is taken away while two of its file descriptors are ready. Patched with the fix that later JUCE has (`engine/patches`, listed in `THIRD_PARTY.md`).
+- **macOS: the application object has to be made by the engine itself.** JUCE's message loop on macOS is that object's loop. Without it the loop came back at once and nothing that was posted ever ran.
+- **macOS: playing begins about half a second after it is asked for** on the CI machines. Tests wait for the first levels before they count.
+- **macOS: the meters come 7 to 10 times a second on GitHub's Macs, not 20.** Counted from the first meter on, so it is not the slow start. The engine now tells macOS that it must not be put to sleep and needs its timers on time (`engine/src/exact_timers.cpp`), which is right for an audio engine in any case, but the count stayed at 8. The cause is not known. The test accepts 4 or more on macOS and prints what it counted. **Whether a real Mac gives 20 is open**, and it matters: the meters and the playhead are what M4 draws from.
+- **macOS: "-0.00 dB".** The agent run measures a gain and prints it. A value a hair below zero printed with a minus sign on macOS, and the test that reads the line failed. Printed as 0.00 now.
+
+### macOS on 2026-12-29: Intel instead of Apple Silicon, once
+
+The last two fixes above never ran on `macos-15`: all night its engine job was cancelled before it started ("Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times"). To see whether they compile and pass at all, the same commit was run once on `macos-15-intel`, from a branch made for that and not merged (pull request 11). It built and passed: 39 tests, 8 meters a second.
+
+That is evidence for macOS, not for the pinned image. The pinned image stays `macos-15`.
