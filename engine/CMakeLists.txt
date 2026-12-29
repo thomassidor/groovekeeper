@@ -46,6 +46,8 @@ add_subdirectory(${TE}/modules EXCLUDE_FROM_ALL)
 # --- the engine as a library: everything but main(), so the tests link the same code ---------------------------
 # Its headers use only the standard library. JUCE and Tracktion Engine stay inside.
 add_library(gk_engine STATIC
+    src/exact_timers.cpp
+    src/exact_timers.h
     src/host.cpp
     src/host.h
     src/stretch.cpp

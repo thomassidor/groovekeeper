@@ -1,4 +1,5 @@
 #include "host.h"
+#include "exact_timers.h"
 
 #include "project_commands.h"
 #include "stretch.h"
@@ -358,9 +359,9 @@ struct Host::Impl : private juce::Timer
     ErrLogger logger;
     const Device device;
     te::Engine engine;
-    // macOS slows the timers of a program that shows nothing ("App Nap"): on a CI Mac the 20 meters a second came as 8.
+    // macOS lets the timers of a program that shows nothing run late: on a CI Mac the 20 meters a second came as 7.
     // An audio engine is never idle in that sense. Does nothing on other systems.
-    juce::ScopedLowPowerModeDisabler awake;
+    ExactTimers exactTimers;
     std::unique_ptr<Clock> clock;
     std::unique_ptr<te::Edit> edit;
     juce::ReferenceCountedObjectPtr<te::LevelMeterPlugin> meter;
