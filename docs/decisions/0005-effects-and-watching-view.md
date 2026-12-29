@@ -268,7 +268,48 @@ Step E3. Each has its table in the protocol file and is plain C++ like the other
 | Limiter: both sides | A loud left and a quiet right | the same gain on both |
 | In a project | The saturation on a track, a bus, the master, two in a row, beside a track without one, and on the track a compressor listens to; the limiter on the master, and after a saturation | the same samples as by hand, at the place of the sound |
 
-## 14. What is not done, and what needs a person
+## 14. The reverb and the delay
+
+Step E4. With these two, all ten effects of SPEC section 7 are there.
+
+**The reverb** (`reverb`): pre-delay (0 to 250 ms, default 20), decay (0.2 to 20 s, default 2), size (0 to 100 %, default 50), damping from (1000 to 16000 Hz, default 5000), damping (0 to 90 %, default 50), mix (default 30 %).
+
+- **The decay is a time in seconds, and it is the time that is measured.** That is why it is ours and not JUCE's reverb, whose "room size" and "damping" are numbers from 0 to 1 that no one can hold against a clock.
+- Sixteen delay lines, each a prime number of samples long, that feed each other through a Hadamard matrix. Mixing like that neither loses nor adds sound, so how fast the room dies away is set in one place: each line turns down by exactly what its length is of the decay time. (A feedback delay network after Jot and Chaigne, 1991.)
+- Above the damping frequency each line turns down more, so that the decay there is shorter by the damping.
+- The size is the lines' length: from a quarter to all of 30 to 110 ms.
+- Before the lines: the pre-delay, and four short all-pass filters a side that smear a click into a cloud.
+- Left goes into every second line, right into the others, and each side is read from all sixteen with signs of its own: the sides differ even for a sound from the middle, and a sound on one side fills both.
+- **How loud it is depends on the decay**, as in a room: one that holds its sound four times as long holds four times as much. At the default settings a steady sound comes out about as loud as it went in. Not evened out, because then a short room would be loud at its start.
+- **Nothing in it moves.** Many reverbs sway their delays slowly to hide ringing. This one does not, which is what makes its decay exact and its sound the same on every run. Whether it rings on a drum at a long decay is for ears.
+- No filters on what goes in or comes out: an EQ before or after it does that.
+
+**The delay** (`delay`): follows the tempo (default on), note (1/2 to 1/32, with dotted and triplet values; default 1/4), time (1 to 2000 ms, used when it does not follow the tempo), feedback (0 to 95 %, default 35), ping-pong, low cut and high cut (out of the way at 20 Hz and 20 kHz, the defaults), mix (default 30 %).
+
+- **Where the tempo comes from.** An effect can now say that it follows the tempo (`followsTempo`), and is then told the tempo before each block (`tempo`). The plugin wrapper reads it from Tracktion's tempo map at the place the block starts. The tempo is the project's: quarter notes a minute, in any time signature.
+- **A change of tempo inside a block is heard from the next block on**, and then the echoes fade over 30 ms from the old time to the new one. They do not jump, and they do not slide in pitch as a tape would.
+- **The time is a whole number of samples**, the nearest one. An echo is at most half a sample (10 millionths of a second) from where the arithmetic puts it, and in return it is the sound itself to the last bit, not something read between two samples that loses highs each time round.
+- The longest time is 6 s: a half note at the slowest tempo a project can have.
+- The cuts sit where sound goes into the delay, so each echo passes them once more than the one before.
+- Ping-pong: both sides go in as one, and the echoes come from the left and the right in turn, each quieter by the feedback.
+- **The mix defaults to 30 %** for both, which is right on a track. On a return track it must be 100 %, and both descriptions say so. The other way round, an effect put on a track at its defaults would leave nothing of the track.
+
+| What | How | Result |
+|---|---|---|
+| Reverb: decay | One click in; the sound still to come added up from the end; a line through that from 5 to 35 dB down. Decays of 0.5, 2 and 8 s, sizes 0, 50, 100 %, at 44.1 and 96 kHz, left and right | within 2 % of the setting (the tests allow 3) |
+| Reverb: evenness | Noise for a second, then the level every half second | 60 dB over the decay time, each step within 2.5 dB; nothing left in the end |
+| Reverb: damping | Decay 3 s, damping from 2 kHz by 50 and 80 %; the part under 300 Hz and the part over 12 kHz | lows within 5 % of the decay; highs within 10 % of the shortened one |
+| Reverb: pre-delay and mix | A click; noise | silent until the pre-delay and the shortest line have passed; at a mix of 0 the sound to the last bit |
+| Reverb: the sides | The same noise on both sides; noise on the left only | left and right alike by less than 0.1 (1 would be the same, 0 nothing in common); as loud on both sides, within 1.5 dB |
+| Reverb: how loud | Steady noise | within 0.5 dB of what went in at the defaults; 6 dB more at four times the decay |
+| Delay: times | Each note value at a tempo; 1/2 at 20; milliseconds | the sample count to the sample |
+| Delay: echoes | A short noise, feedback 0, 50, 95 % | each echo at its place, quieter by the feedback, within 0.000001; the first to the last bit |
+| Delay: ping-pong | A click | left, right, left: the other side silent each time |
+| Delay: the cuts | A tone under the low cut, one over the high cut, one between | each echo down by the filters' curve once more, within 0.1 to 0.3 dB |
+| Delay: a change of tempo | A steady tone, 120 to 90 | the old echo to the sample before, the new one to the sample from 30 ms after, no step in between larger than the fade explains |
+| In a project | The delay at tempo 100 against a run by hand at 100, and at 120 to show the difference; a click before a change of tempo and one after, also in six-eight; the reverb on a return track | the same samples; each click back one eighth later in its own tempo, to the sample |
+
+## 15. What is not done, and what needs a person
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
 - **A change while the project plays leaves a short gap** (section 5), until step E6.
@@ -277,5 +318,7 @@ Step E3. Each has its table in the protocol file and is plain C++ like the other
 - **The compressor has no filter on what it listens to**, and only the compressor can listen to another track. The gate and the de-esser listen to their own.
 - **None of the dynamics effects looks ahead.** The first wave of a sudden sound gets through a compressor before it has reacted, and a gate lets a sound in over its attack time. Looking ahead costs a delay that every other track must be given too. The limiter (section 13) does it, and shows that the delay is made up for; the compressors and the gate could be given the same if listening says they need it.
 - **Nobody has listened to the saturation or the limiter either.** What the limiter does to low notes is a thing to listen for: under about 100 Hz its 5 ms can't hold one gain across a whole wave, and a short release then bends the wave.
+- **Nobody has listened to the reverb or the delay.** A reverb is judged by ear more than any other effect here: the numbers say how long it rings, not whether one wants to hear it.
+- **The delay learns the tempo map when the song is built.** Today every change rebuilds the song (section 5), so it always has the right one. Step E6, which does away with that rebuilding, must hand a changed tempo map to it.
 - **The limiter shows nothing yet.** How far it turns down is not sent to the window; that comes with the meters of M5 and the track detail (W5).
 - **A late effect and what the user hears while playing.** In a render, Tracktion makes up for an effect's lateness, and the tests show it to the sample. While playing it does the same in its graph, but nothing here has measured that against the playhead on screen.

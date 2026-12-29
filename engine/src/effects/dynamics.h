@@ -61,6 +61,23 @@ struct HighPass
     double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
 };
 
+/// A second-order Butterworth low-pass (12 dB an octave), from the same cookbook. It is kept like a HighPass.
+struct LowPass : HighPass
+{
+    void set (double sampleRate, double hz)
+    {
+        const double pi = 3.14159265358979323846;
+        const auto turn = 2.0 * pi * std::min (hz, 0.49 * sampleRate) / sampleRate;
+        const auto cosine = std::cos (turn), alpha = std::sin (turn) / (2.0 * std::sqrt (0.5));
+        const auto a0 = 1.0 + alpha;
+        b0 = (1.0 - cosine) / 2.0 / a0;
+        b1 = (1.0 - cosine) / a0;
+        b2 = b0;
+        a1 = -2.0 * cosine / a0;
+        a2 = (1.0 - alpha) / a0;
+    }
+};
+
 /// Numbers too small to matter slow some processors down a great deal
 inline void flush (double& value)
 {

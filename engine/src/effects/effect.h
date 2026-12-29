@@ -58,6 +58,11 @@ public:
     /// Like process(), with the sound to listen to given apart. It is only read.
     virtual void processListeningTo (float* const* channels, int count, const float* const* /*heard*/, int /*heardCount*/, int frames) { process (channels, count, frames); }
 
+    /// true for an effect whose times follow the song's tempo.
+    virtual bool followsTempo() const { return false; }
+    /// The tempo where the next process() starts, in quarter notes a minute. Called on the audio thread.
+    virtual void tempo (double /*bpm*/) {}
+
     /// How much later the sound comes out than it went in.
     virtual int latencyFrames() const { return 0; }
     /// What it does to the level of a steady tone, in dB, for an effect that has such a curve.

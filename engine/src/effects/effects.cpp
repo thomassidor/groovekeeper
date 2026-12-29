@@ -4,7 +4,9 @@
 #include "de_esser.h"
 #include "eq.h"
 #include "gate.h"
+#include "delay.h"
 #include "limiter.h"
+#include "reverb.h"
 #include "saturation.h"
 #include "stereo_width.h"
 
@@ -103,6 +105,12 @@ std::unique_ptr<Effect> makeEffect (const std::string& type)
 
     if (type == "limiter")
         return std::make_unique<Limiter>();
+
+    if (type == "reverb")
+        return std::make_unique<Reverb>();
+
+    if (type == "delay")
+        return std::make_unique<Delay>();
 
     return nullptr;
 }
