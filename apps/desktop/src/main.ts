@@ -1,26 +1,29 @@
-// The app's main process. M2: a bare, unstyled, throwaway test window (SPEC section 18 allows exactly this before
-// the interface proper). It starts the engine, shows its state, and has Play and Stop.
+// The app's main process. It keeps the engine running and is the only one that talks to it: the window asks through
+// a narrow bridge (window/preload.cjs) and is told what the engine says. The page itself gets no Node and no files.
 import { app, BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { EngineSupervisor } from './engine-supervisor.ts';
+import { COMMANDS, EngineError, type Commands } from '../../../packages/protocol/src/index.ts';
+import { EngineSupervisor, type EngineState } from './engine-supervisor.ts';
 import { findEngine } from './find-engine.ts';
-import { writeTone } from './tone.ts';
 
 // A key in the environment would take priority over the user's own Claude login and cost them money (SPEC section 9).
 // Gone before anything else runs, so nothing started from here inherits them.
 delete process.env.ANTHROPIC_API_KEY;
 delete process.env.ANTHROPIC_AUTH_TOKEN;
 
-const page = join(import.meta.dirname, 'window', 'index.html');
+// The window's page, as "npm run build" in this folder leaves it
+const page = join(import.meta.dirname, '..', 'dist', 'window', 'index.html');
 const pageUrl = pathToFileURL(page).href;
 let window: BrowserWindow | null = null;
-let scratch: string | null = null;
 
 const send = (channel: string, value: unknown): void => {
   if (window && !window.isDestroyed()) window.webContents.send(channel, value);
+};
+
+const noEngine: EngineState = {
+  phase: 'failed', pid: null, device: null, deviceProblem: null, restarts: 0, lastOutageMs: null, projectFolder: null,
+  message: 'The engine program was not found. Build it first.',
 };
 
 const program = findEngine();
@@ -28,8 +31,9 @@ const supervisor = program
   ? new EngineSupervisor({
       program,
       device: process.env.GK_ENGINE_DEVICE === 'clock' ? 'clock' : 'system',
-      onState: (state) => send('engine:state', state),
-      onMeter: (meter) => send('engine:meter', meter),
+      onState: (state) => send('gk:engine', state),
+      onMeter: (meter) => send('gk:meter', meter),
+      onEvent: (event) => send('gk:event', event),
     })
   : null;
 
@@ -38,33 +42,54 @@ function fromOurPage(event: IpcMainInvokeEvent): boolean {
   return event.senderFrame !== null && event.senderFrame === window?.webContents.mainFrame && event.senderFrame.url === pageUrl;
 }
 
-function handle(channel: string, action: () => Promise<unknown>): void {
-  ipcMain.handle(channel, async (event) => {
-    if (!fromOurPage(event)) throw new Error('Not allowed.');
-    try {
-      return { ok: true, value: await action() };
-    } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
-    }
-  });
+/** What the page is told when a command did not go through: the engine's own words, and what it sent to help. */
+interface Refusal {
+  message: string;
+  reason: string | null;
+  data: Record<string, unknown>;
 }
 
-handle('engine:get-state', async () => supervisor?.state ?? { phase: 'failed', message: 'The engine program was not found. Build it first.' });
-handle('engine:play', async () => supervisor?.play(0));
-handle('engine:stop', async () => supervisor?.stop());
-handle('engine:position', async () => supervisor?.position());
+function refusalOf(error: unknown): Refusal {
+  if (error instanceof EngineError) return { message: error.message, reason: error.reason ?? null, data: error.data };
+  return { message: error instanceof Error ? error.message : String(error), reason: null, data: {} };
+}
+
+// Commands that name a place on the disk. The page does not choose places: where a project, an audio file or an
+// export is comes from a dialog of the system, asked for by this process.
+const namesAPlace = new Set<string>(['project.create', 'project.open', 'asset.import']);
+
+async function commandFromPage(name: unknown, params: unknown): Promise<unknown> {
+  if (typeof name !== 'string' || !Object.hasOwn(COMMANDS, name)) throw new Error('That is not a command.');
+  if (typeof params !== 'object' || params === null || Array.isArray(params)) throw new Error('A command takes its values by name.');
+  if (namesAPlace.has(name) || (name === 'render.export' && 'path' in params)) throw new Error('The window does not choose places on the disk.');
+  if (!supervisor) throw new Error(noEngine.message!);
+
+  // What comes from the window is the user's own hand, whatever the page says it is
+  const command = name as keyof Commands;
+  return supervisor.command(command, { ...params, meta: { source: 'user' } } as Commands[typeof command]['params']);
+}
+
+ipcMain.handle('gk:engine-state', (event) => {
+  if (!fromOurPage(event)) throw new Error('Not allowed.');
+  return supervisor?.state ?? noEngine;
+});
+
+ipcMain.handle('gk:command', async (event, name: unknown, params: unknown) => {
+  if (!fromOurPage(event)) throw new Error('Not allowed.');
+  try {
+    return { ok: true, value: await commandFromPage(name, params) };
+  } catch (error) {
+    return { ok: false, refusal: refusalOf(error) };
+  }
+});
 
 async function startEngine(): Promise<void> {
   if (!supervisor) return;
-  let file = process.env.GK_PROBE_FILE;
-  if (!file) {
-    scratch = mkdtempSync(join(tmpdir(), 'groovekeeper-probe-'));
-    file = join(scratch, 'tone.wav');
-    writeTone(file);
-  }
   try {
     await supervisor.start();
-    await supervisor.load(file);
+    // Until the window can open a project itself, one is named when the app is started
+    const folder = process.env.GK_OPEN_PROJECT;
+    if (folder) await supervisor.command('project.open', { meta: { source: 'user' }, folder });
   } catch {
     // the state already says what went wrong, and the window shows it
   }
@@ -82,21 +107,21 @@ app.on('before-quit', (event) => {
   if (quitting) return;
   quitting = true;
   event.preventDefault();
-  void (supervisor?.shutdown() ?? Promise.resolve())
-    .catch(() => {})
-    .finally(() => {
-      if (scratch) rmSync(scratch, { recursive: true, force: true });
-      app.quit();
-    });
+  void (supervisor?.shutdown() ?? Promise.resolve()).catch(() => {}).finally(() => app.quit());
 });
 
 // Not "await app.whenReady()" out here: Electron holds the ready event back until this module has finished
 // loading, so waiting for it at the top level waits for ever (measured with Electron 45.8.2).
 void app.whenReady().then(async () => {
   window = new BrowserWindow({
-    width: 520,
-    height: 360,
-    title: 'Groovekeeper engine test',
+    // The page itself gets the smallest size the design is drawn for, whatever the system puts around it
+    useContentSize: true,
+    width: 1280,
+    height: 800,
+    minWidth: 1280,
+    minHeight: 800,
+    title: 'Groovekeeper',
+    backgroundColor: '#0E0F11', // the ground colour of the design, so the window is not white before the page is there
     webPreferences: {
       preload: join(import.meta.dirname, 'window', 'preload.cjs'),
       contextIsolation: true,
