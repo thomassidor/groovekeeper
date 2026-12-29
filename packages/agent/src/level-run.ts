@@ -66,7 +66,8 @@ export function levelPrompt(targetRmsDb: number, toleranceDb: number): string {
   );
 }
 
-const db = (value: number): string => `${value.toFixed(2)} dB`;
+// A gain read back from the engine can be a hair below zero. Rounded, that is 0.00 and not -0.00.
+const db = (value: number): string => `${(Math.abs(value) < 0.005 ? 0 : value).toFixed(2)} dB`;
 
 export async function runLevelTask(options: LevelRunOptions): Promise<LevelRunResult> {
   const { engine } = options;
