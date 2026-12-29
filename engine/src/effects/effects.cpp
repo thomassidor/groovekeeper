@@ -4,6 +4,7 @@
 #include "de_esser.h"
 #include "eq.h"
 #include "gate.h"
+#include "stereo_width.h"
 
 #include <algorithm>
 #include <cmath>
@@ -91,6 +92,9 @@ std::unique_ptr<Effect> makeEffect (const std::string& type)
 
     if (type == "busCompressor")
         return std::make_unique<BusCompressor>();
+
+    if (type == "stereoWidth")
+        return std::make_unique<StereoWidth>();
 
     return nullptr;
 }

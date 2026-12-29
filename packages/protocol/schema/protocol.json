@@ -1958,6 +1958,37 @@
             "default": 100
           }
         ]
+      },
+      {
+        "type": "stereoWidth",
+        "name": "Stereo width",
+        "summary": "Makes the stereo picture narrower or wider: 0 % is mono, 100 % leaves it as it is, 200 % doubles what differs between the sides. It can also make everything below a frequency mono, which keeps the low end in the middle.",
+        "parameters": [
+          {
+            "id": "widthPercent",
+            "name": "Width",
+            "kind": "number",
+            "unit": "%",
+            "min": 0,
+            "max": 200,
+            "default": 100
+          },
+          {
+            "id": "monoBelow.on",
+            "name": "Mono below",
+            "kind": "toggle",
+            "default": false
+          },
+          {
+            "id": "monoBelow.frequencyHz",
+            "name": "Mono below frequency",
+            "kind": "number",
+            "unit": "Hz",
+            "min": 20,
+            "max": 500,
+            "default": 120
+          }
+        ]
       }
     ]
   },
