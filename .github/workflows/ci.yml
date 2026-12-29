@@ -3,6 +3,10 @@ on:
   push:
     branches: [main]
   pull_request:
+# A new push to a pull request stops the run of the push before it
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # The images are pinned, not "latest": the engine's JUCE is tried with these compilers.
 jobs:
   checks:
@@ -20,3 +24,30 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
+
+  engine:
+    name: engine (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      # Tracktion Engine names its JUCE submodule by an SSH address, which needs a key. The same repository over HTTPS.
+      - name: Fetch Tracktion Engine and JUCE
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --recursive --depth 1
+      - name: Install what JUCE needs on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libasound2-dev libjack-jackd2-dev libfontconfig1-dev libfreetype-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev
+      - name: Configure
+        run: cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        # A number, not a bare "--parallel": with Makefiles that means no limit, and the runner runs out of memory
+        run: cmake --build engine/build --config Release --parallel 4
+      - name: Test
+        run: ctest --test-dir engine/build -C Release --output-on-failure
