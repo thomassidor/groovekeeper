@@ -416,6 +416,160 @@ TEST_CASE ("a send adds the track to a return track, after the track's own volum
     CHECK (worst (song.render(), { { &a, 0, 0, -1, direct, direct } }) < 1.0e-4);
 }
 
+namespace
+{
+    // A steady tone, the same on both sides
+    gk::AudioData tone (double hz, double seconds, double level = 0.25)
+    {
+        gk::AudioData audio;
+        audio.sampleRate = rate;
+        audio.channels = 2;
+        const auto frames = static_cast<long long> (std::llround (seconds * rate));
+
+        for (long long f = 0; f < frames; ++f)
+            for (int side = 0; side < 2; ++side)
+                audio.samples.push_back (static_cast<float> (level * std::sin (2.0 * 3.14159265358979323846 * hz * static_cast<double> (f) / rate)));
+
+        return audio;
+    }
+
+    // How loud one side is between two times, in dB against full scale
+    double levelDb (const gk::AudioData& audio, int side, double fromSeconds, double toSeconds)
+    {
+        double sum = 0;
+        long long count = 0;
+
+        for (auto f = static_cast<long long> (fromSeconds * audio.sampleRate); f < static_cast<long long> (toSeconds * audio.sampleRate) && f < audio.frames(); ++f, ++count)
+            sum += static_cast<double> (audio.samples[static_cast<std::size_t> (f) * 2 + static_cast<std::size_t> (side)]) * audio.samples[static_cast<std::size_t> (f) * 2 + static_cast<std::size_t> (side)];
+
+        return 10.0 * std::log10 (std::max (sum / static_cast<double> (std::max (count, 1LL)), 1.0e-20));
+    }
+
+    json bell (double hz, double gainDb, int band = 1)
+    {
+        const auto name = "band" + std::to_string (band) + ".";
+        return { { name + "on", true }, { name + "frequencyHz", hz }, { name + "gainDb", gainDb }, { name + "q", 1.0 } };
+    }
+}
+
+TEST_CASE ("an EQ on a track is heard as its curve says, and only on that track")
+{
+    Song song;
+    // Two tones on two tracks. A second of each: the level is taken from the second half, when the filters have settled.
+    const auto low = tone (200, 1.0), high = tone (3000, 1.0);
+    const auto first = song.track ("Low"), second = song.track ("High");
+    song.clip (first, song.asset ("low", low));
+    const auto alone = levelDb (low, 0, 0.5, 1.0);
+
+    const auto eq = song.run ("plugin.insert", { { "trackId", first }, { "type", "eq" }, { "parameters", bell (200, 6) } })["plugin"]["id"].get<std::string>();
+    auto got = song.render();
+    CHECK (song.lastProblems.empty());
+    CHECK (levelDb (got, 0, 0.5, 1.0) == Approx (alone + 6).margin (0.02));
+    CHECK (levelDb (got, 1, 0.5, 1.0) == Approx (alone + 6).margin (0.02));
+
+    SECTION ("a second EQ after it adds its own")
+    {
+        song.run ("plugin.insert", { { "trackId", first }, { "type", "eq" }, { "parameters", bell (200, -9, 5) } });
+        CHECK (levelDb (song.render(), 0, 0.5, 1.0) == Approx (alone - 3).margin (0.02));
+    }
+
+    SECTION ("a change of its values is heard, and taking it back too")
+    {
+        song.run ("plugin.setParameters", { { "pluginId", eq }, { "parameters", { { "band1.gainDb", -12 }, { "outputGainDb", 2 } } } });
+        CHECK (levelDb (song.render(), 0, 0.5, 1.0) == Approx (alone - 10).margin (0.02));
+        song.run ("history.undo", json::object());
+        CHECK (levelDb (song.render(), 0, 0.5, 1.0) == Approx (alone + 6).margin (0.02));
+    }
+
+    SECTION ("a pass takes away what is beyond it")
+    {
+        song.run ("plugin.setParameters", { { "pluginId", eq }, { "parameters", { { "band1.on", false }, { "highPass.on", true }, { "highPass.frequencyHz", 800 }, { "highPass.slopeDbPerOctave", 24 } } } });
+        // Two octaves below a 24 dB slope
+        CHECK (levelDb (song.render(), 0, 0.5, 1.0) == Approx (alone - 48.2).margin (0.3));
+    }
+
+    SECTION ("switched off it leaves the file as it is, and so does one with nothing switched on")
+    {
+        song.run ("plugin.bypass", { { "pluginId", eq }, { "bypass", true } });
+        CHECK (worst (song.render(), { { &low } }) < exact);
+
+        song.run ("plugin.bypass", { { "pluginId", eq }, { "bypass", false } });
+        song.run ("plugin.setParameters", { { "pluginId", eq }, { "parameters", { { "band1.on", false } } } });
+        CHECK (worst (song.render(), { { &low } }) < exact);
+
+        song.run ("plugin.remove", { { "pluginId", eq } });
+        CHECK (worst (song.render(), { { &low } }) < exact);
+    }
+
+    SECTION ("the other track is not touched by it")
+    {
+        // The tone of the second track is where the first track's EQ takes 20 dB away
+        song.run ("plugin.setParameters", { { "pluginId", eq }, { "parameters", bell (3000, -20, 2) } });
+        song.run ("track.setMute", { { "trackId", first }, { "mute", true } });
+        song.clip (second, song.asset ("high", high));
+        CHECK (worst (song.render(), { { &high } }) < exact);
+    }
+}
+
+TEST_CASE ("an EQ on a bus, a return or the master is heard on what passes through it")
+{
+    Song song;
+    const auto a = tone (1000, 1.0);
+    const auto alone = levelDb (a, 0, 0.5, 1.0);
+    const auto track = song.track ("Track");
+    song.clip (track, song.asset ("a", a));
+
+    SECTION ("a bus")
+    {
+        const auto bus = song.track ("Bus", "bus");
+        song.run ("plugin.insert", { { "trackId", bus }, { "type", "eq" }, { "parameters", bell (1000, -12) } });
+        // Nothing plays into the bus yet
+        CHECK (worst (song.render(), { { &a } }) < exact);
+        song.run ("track.routeTo", { { "trackId", track }, { "outputTrackId", bus } });
+        CHECK (levelDb (song.render(), 0, 0.5, 1.0) == Approx (alone - 12).margin (0.02));
+    }
+
+    SECTION ("a return: what is sent passes the EQ, what goes straight on does not")
+    {
+        const auto back = song.track ("Return", "return");
+        song.run ("track.setSend", { { "trackId", track }, { "toTrackId", back }, { "levelDb", 0 } });
+        song.run ("plugin.insert", { { "trackId", back }, { "type", "eq" }, { "parameters", bell (1000, -12) } });
+        // A bell does not shift a tone at its own frequency, so the two simply add
+        CHECK (levelDb (song.render(), 0, 0.5, 1.0) == Approx (alone + 20.0 * std::log10 (1.0 + db (-12))).margin (0.02));
+    }
+
+    SECTION ("the master, before its volume")
+    {
+        song.run ("plugin.insert", { { "trackId", song.master() }, { "type", "eq" }, { "parameters", bell (1000, 9) } });
+        song.run ("track.setVolume", { { "trackId", song.master() }, { "volumeDb", -9 } });
+        const auto got = song.render();
+        CHECK (levelDb (got, 0, 0.5, 1.0) == Approx (alone).margin (0.02));
+        CHECK (levelDb (got, 1, 0.5, 1.0) == Approx (alone).margin (0.02));
+    }
+
+    SECTION ("an effect this build does not have is named, and the sound passes it")
+    {
+        song.run ("plugin.insert", { { "trackId", track }, { "type", "eq" }, { "parameters", bell (1000, 6) } });
+        auto project = song.project.state();
+
+        for (auto& t : project["tracks"])
+            for (auto& plugin : t["plugins"])
+                plugin["type"] = "shimmer";
+
+        std::vector<std::string> problems;
+        REQUIRE (song.host.showProject (project, song.project.folder(), problems).ok);
+        REQUIRE (problems.size() == 1);
+        CHECK (problems[0].find ("shimmer") != std::string::npos);
+        CHECK (problems[0].find ("Track") != std::string::npos);
+
+        const auto file = song.scratch.path / "passed.wav";
+        REQUIRE (song.host.renderLoaded (file).ok);
+        gk::AudioData got;
+        REQUIRE (song.host.readAudio (file, got).ok);
+        CHECK (worst (got, { { &a } }) < exact);
+    }
+}
+
 TEST_CASE ("a file at another sample rate plays at the right speed and place")
 {
     Song song;

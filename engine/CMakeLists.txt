@@ -46,6 +46,8 @@ add_subdirectory(${TE}/modules EXCLUDE_FROM_ALL)
 # --- the engine as a library: everything but main(), so the tests link the same code ---------------------------
 # Its headers use only the standard library. JUCE and Tracktion Engine stay inside.
 add_library(gk_engine STATIC
+    src/effect_plugin.cpp
+    src/effect_plugin.h
     src/exact_timers.cpp
     src/exact_timers.h
     src/host.cpp
@@ -151,7 +153,8 @@ add_custom_command(
     DEPENDS "${GK_PROTOCOL_JSON}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake"
     COMMENT "Building the protocol into the engine"
     VERBATIM)
-add_library(gk_protocol STATIC src/schemas.cpp src/schemas.h src/statediff.cpp src/statediff.h src/project.cpp src/project.h src/project_commands.cpp src/project_commands.h "${GK_PROTOCOL_CPP}")
+add_library(gk_protocol STATIC src/schemas.cpp src/schemas.h src/statediff.cpp src/statediff.h src/project.cpp src/project.h src/project_commands.cpp src/project_commands.h
+    src/effects/effect.h src/effects/effects.cpp src/effects/eq.h src/effects/eq.cpp "${GK_PROTOCOL_CPP}")
 target_compile_features(gk_protocol PUBLIC cxx_std_20)
 target_include_directories(gk_protocol PUBLIC src)
 target_link_libraries(gk_protocol PUBLIC nlohmann_json::nlohmann_json PRIVATE nlohmann_json_schema_validator)
@@ -202,7 +205,7 @@ if(GK_BUILD_TESTS)
     target_link_libraries(gk_engine_tests PRIVATE gk_link nlohmann_json::nlohmann_json Catch2::Catch2WithMain)
 
     # Tests of what needs no JUCE: quick to build and to run
-    add_executable(gk_project_tests tests/schema_test.cpp tests/statediff_test.cpp tests/project_test.cpp tests/commands_test.cpp)
+    add_executable(gk_project_tests tests/schema_test.cpp tests/statediff_test.cpp tests/project_test.cpp tests/commands_test.cpp tests/effects_test.cpp)
     target_link_libraries(gk_project_tests PRIVATE gk_protocol Catch2::Catch2WithMain)
     if(MSVC)
         # The tests hold names with letters outside ASCII: the source files are UTF-8, and so are the strings in them

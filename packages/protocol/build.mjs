@@ -14,7 +14,7 @@ export const sourceFile = join(here, 'schema', 'protocol.json');
 export const generatedFile = join(here, 'src', 'generated.ts');
 
 // Keywords that narrow a value without changing its TypeScript type
-const narrowing = new Set(['description', 'pattern', 'minLength', 'maxLength', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minItems', 'maxItems', 'uniqueItems']);
+const narrowing = new Set(['description', 'pattern', 'minLength', 'maxLength', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minItems', 'maxItems', 'uniqueItems', 'maxProperties']);
 const known = new Set([...narrowing, 'type', 'properties', 'required', 'additionalProperties', 'items', 'enum', 'const', 'oneOf', '$ref']);
 
 const comment = (text, indent) => (text ? `${indent}/** ${text.replaceAll('*/', '* /')} */\n` : '');
@@ -51,6 +51,10 @@ export function typeOf(schema, where, indent = '') {
       if (!schema.items) throw new Error(`${where}: an array says what its items are.`);
       return `Array<${typeOf(schema.items, `${where}/items`, indent)}>`;
     case 'object': {
+      // Values by name, all of one kind
+      if (!schema.properties && schema.additionalProperties && typeof schema.additionalProperties === 'object') {
+        return `Record<string, ${typeOf(schema.additionalProperties, `${where}/additionalProperties`, indent)}>`;
+      }
       if (!schema.properties) return 'Record<string, unknown>';
       if (schema.additionalProperties !== false) throw new Error(`${where}: an object with properties sets additionalProperties to false.`);
       const required = new Set(schema.required ?? []);
@@ -105,6 +109,9 @@ export function generate(protocol) {
   out.push('/** Whether a command changes the project. */', 'export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {');
   for (const [name, command] of Object.entries(protocol.commands)) out.push(`  ${JSON.stringify(name)}: { changes: ${command.changes} },`);
   out.push('};', '');
+
+  out.push('/** The bundled effects: their parameters, units and ranges. The same table the engine checks values against. */');
+  out.push(`export const EFFECTS: EffectInfo[] = ${JSON.stringify(protocol.effects.list, null, 2)};`, '');
 
   out.push('/** What the engine tells its clients without being asked. */', 'export interface Events {');
   for (const [name, event] of Object.entries(protocol.events)) {

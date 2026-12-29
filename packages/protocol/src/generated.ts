@@ -148,6 +148,53 @@ export interface Send {
   levelDb: Db;
 }
 
+export type PluginId = string;
+
+/** Which effect a plugin is: one of the names plugin.list gives, such as "eq". */
+export type EffectType = string;
+
+/** A number in the unit its parameter names, true or false for a switch, or one of the words a choice offers. */
+export type ParameterValue = number | boolean | string;
+
+/** Values by parameter id, such as { "band3.gainDb": -2.5 }. */
+export type ParameterValues = Record<string, ParameterValue>;
+
+/** An effect on a track. Its parameters are all there, each in its real unit, also the ones nobody has set. */
+export interface Plugin {
+  id: PluginId;
+  type: EffectType;
+  /** true: the sound passes through unchanged. */
+  bypass: boolean;
+  parameters: ParameterValues;
+  /** What a third-party plugin keeps of itself. null for a bundled effect. */
+  state: null;
+}
+
+/** One parameter of an effect: what it is called, its unit and what it can be set to. */
+export interface ParameterInfo {
+  /** Never changes. The unit is part of it: "band3.gainDb". */
+  id: string;
+  name: Name;
+  /** number: a value from min to max, or one of values. toggle: true or false. choice: one of choices. */
+  kind: "number" | "toggle" | "choice";
+  /** Hz, dB, ms, and so on. Left out where there is none. */
+  unit?: string;
+  min?: number;
+  max?: number;
+  /** The only numbers it takes, where it does not take every number from min to max. */
+  values?: Array<number>;
+  choices?: Array<string>;
+  default: ParameterValue;
+}
+
+/** A bundled effect and its parameters. */
+export interface EffectInfo {
+  type: EffectType;
+  name: Name;
+  summary: string;
+  parameters: Array<ParameterInfo>;
+}
+
 export interface Track {
   id: TrackId;
   kind: "audio" | "bus" | "return" | "master";
@@ -165,8 +212,8 @@ export interface Track {
   partId: PartId | null;
   sends: Array<Send>;
   clips: Array<Clip>;
-  /** Filled in from M4 on. */
-  plugins: [];
+  /** The effects on the track, in the order the sound passes through them. They come before the track's volume and pan. */
+  plugins: Array<Plugin>;
   /** Filled in from M4 on. */
   automation: [];
 }
@@ -233,6 +280,7 @@ export interface ProjectSummary {
     sections: number;
     tracks: number;
     clips: number;
+    plugins: number;
     checkpoints: number;
   };
 }
@@ -808,6 +856,83 @@ export interface Commands {
     };
     result: ClipOnTrack;
   };
+  /** The bundled effects, each with its parameters, units and ranges. Needs no project. */
+  "plugin.list": {
+    params: {
+      meta: Meta;
+    };
+    result: {
+      effects: Array<EffectInfo>;
+    };
+  };
+  /** Puts an effect on a track. Parameters that are not given start at their defaults. */
+  "plugin.insert": {
+    params: {
+      meta: Meta;
+      trackId: TrackId;
+      type: EffectType;
+      /** Its place among the track's effects, from 0. Last if left out. */
+      index?: number;
+      parameters?: ParameterValues;
+      bypass?: boolean;
+      id?: PluginId;
+    };
+    result: {
+      revision: Revision;
+      plugin: Plugin;
+    };
+  };
+  /** Takes an effect off its track. */
+  "plugin.remove": {
+    params: {
+      meta: Meta;
+      pluginId: PluginId;
+    };
+    result: Changed;
+  };
+  /** Moves an effect to another place among the effects of its track. */
+  "plugin.reorder": {
+    params: {
+      meta: Meta;
+      pluginId: PluginId;
+      /** From 0. */
+      index: number;
+    };
+    result: Changed;
+  };
+  /** Switches an effect off without taking it away, or on again. */
+  "plugin.bypass": {
+    params: {
+      meta: Meta;
+      pluginId: PluginId;
+      bypass: boolean;
+    };
+    result: Changed;
+  };
+  /** Sets some of an effect's parameters. The others stay as they are. All of them, or none. */
+  "plugin.setParameters": {
+    params: {
+      meta: Meta;
+      pluginId: PluginId;
+      parameters: ParameterValues;
+    };
+    result: {
+      revision: Revision;
+      plugin: Plugin;
+    };
+  };
+  /** An effect with its values, and what each parameter can be set to. */
+  "plugin.getParameters": {
+    params: {
+      meta: Meta;
+      pluginId: PluginId;
+    };
+    result: {
+      trackId: TrackId;
+      plugin: Plugin;
+      parameters: Array<ParameterInfo>;
+    };
+  };
   /** Starts playing, from a place or from where playback stands. */
   "transport.play": {
     params: {
@@ -923,6 +1048,13 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "clip.setFades": { changes: true },
   "clip.setStretch": { changes: true },
   "clip.find": { changes: false },
+  "plugin.list": { changes: false },
+  "plugin.insert": { changes: true },
+  "plugin.remove": { changes: true },
+  "plugin.reorder": { changes: true },
+  "plugin.bypass": { changes: true },
+  "plugin.setParameters": { changes: true },
+  "plugin.getParameters": { changes: false },
   "transport.play": { changes: false },
   "transport.stop": { changes: false },
   "transport.seek": { changes: false },
@@ -931,6 +1063,422 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "job.status": { changes: false },
   "job.cancel": { changes: false },
 };
+
+/** The bundled effects: their parameters, units and ranges. The same table the engine checks values against. */
+export const EFFECTS: EffectInfo[] = [
+  {
+    "type": "eq",
+    "name": "EQ",
+    "summary": "Parametric equaliser: a high-pass, eight bands that are each a bell or a shelf, and a low-pass.",
+    "parameters": [
+      {
+        "id": "highPass.on",
+        "name": "High-pass on",
+        "kind": "toggle",
+        "default": false
+      },
+      {
+        "id": "highPass.frequencyHz",
+        "name": "High-pass frequency",
+        "kind": "number",
+        "unit": "Hz",
+        "min": 20,
+        "max": 2000,
+        "default": 80
+      },
+      {
+        "id": "highPass.slopeDbPerOctave",
+        "name": "High-pass slope",
+        "kind": "number",
+        "unit": "dB/oct",
+        "values": [
+          12,
+          24
+        ],
+        "default": 12
+      },
+      {
+        "id": "band1.on",
+        "name": "Band 1 on",
+        "kind": "toggle",
+        "default": false
+      },
+      {
+        "id": "band1.shape",
+        "name": "Band 1 shape",
+        "kind": "choice",
+        "choices": [
+          "bell",
+          "lowShelf",
+          "highShelf"
+        ],
+        "default": "bell"
+      },
+      {
+        "id": "band1.frequencyHz",
+        "name": "Band 1 frequency",
+        "kind": "number",
+        "unit": "Hz",
+        "min": 20,
+        "max": 20000,
+        "default": 60
+      },
+      {
+        "id": "band1.gainDb",
+        "name": "Band 1 gain",
+        "kind": "number",
+        "unit": "dB",
+        "min": -24,
+        "max": 24,
+        "default": 0
+      },
+      {
+        "id": "band1.q",
+        "name": "Band 1 Q",
+        "kind": "number",
+        "min": 0.1,
+        "max": 18,
+        "default": 0.71
+      },
+      {
+        "id": "band2.on",
+        "name": "Band 2 on",
+        "kind": "toggle",
+        "default": false
+      },
+      {
+        "id": "band2.shape",
+        "name": "Band 2 shape",
+        "kind": "choice",
+        "choices": [
+          "bell",
+          "lowShelf",
+          "highShelf"
+        ],
+        "default": "bell"
+      },
+      {
+        "id": "band2.frequencyHz",
+        "name": "Band 2 frequency",
+        "kind": "number",
+        "unit": "Hz",
+        "min": 20,
+        "max": 20000,
+        "default": 150
+      },
+      {
+        "id": "band2.gainDb",
+        "name": "Band 2 gain",
+        "kind": "number",
+        "unit": "dB",
+        "min": -24,
+        "max": 24,
+        "default": 0
+      },
+      {
+        "id": "band2.q",
+        "name": "Band 2 Q",
+        "kind": "number",
+        "min": 0.1,
+        "max": 18,
+        "default": 0.71
+      },
+      {
+        "id": "band3.on",
+        "name": "Band 3 on",
+        "kind": "toggle",
+        "default": false
+      },
+      {
+        "id": "band3.shape",
+        "name": "Band 3 shape",
+        "kind": "choice",
+        "choices": [
+          "bell",
+          "lowShelf",
+          "highShelf"
+        ],
+        "default": "bell"
+      },
+      {
+        "id": "band3.frequencyHz",
+        "name": "Band 3 frequency",
+        "kind": "number",
+        "unit": "Hz",
+        "min": 20,
+        "max": 20000,
+        "default": 400
+      },
+      {
+        "id": "band3.gainDb",
+        "name": "Band 3 gain",
+        "kind": "number",
+        "unit": "dB",
+        "min": -24,
+        "max": 24,
+        "default": 0
+      },
+      {
+        "id": "band3.q",
+        "name": "Band 3 Q",
+        "kind": "number",
+        "min": 0.1,
+        "max": 18,
+        "default": 0.71
+      },
+      {
+        "id": "band4.on",
+        "name": "Band 4 on",
+        "kind": "toggle",
+        "default": false
+      },
+      {
+        "id": "band4.shape",
+        "name": "Band 4 shape",
+        "kind": "choice",
+        "choices": [
+          "bell",
+          "lowShelf",
+          "highShelf"
+        ],
+        "default": "bell"
+      },
+      {
+        "id": "band4.frequencyHz",
+        "name": "Band 4 frequency",
+        "kind": "number",
+        "unit": "Hz",
+        "min": 20,
+        "max": 20000,
+        "default": 1000
+      },
+      {
+        "id": "band4.gainDb",
+        "name": "Band 4 gain",
+        "kind": "number",
+        "unit": "dB",
+        "min": -24,
+        "max": 24,
+        "default": 0
+      },
+      {
+        "id": "band4.q",
+        "name": "Band 4 Q",
+        "kind": "number",
+        "min": 0.1,
+        "max": 18,
+        "default": 0.71
+      },
+      {
+        "id": "band5.on",
+        "name": "Band 5 on",
+        "kind": "toggle",
+        "default": false
+      },
+      {
+        "id": "band5.shape",
+        "name": "Band 5 shape",
+        "kind": "choice",
+        "choices": [
+          "bell",
+          "lowShelf",
+          "highShelf"
+        ],
+        "default": "bell"
+      },
+      {
+        "id": "band5.frequencyHz",
+        "name": "Band 5 frequency",
+        "kind": "number",
+        "unit": "Hz",
+        "min": 20,
+        "max": 20000,
+        "default": 2500
+      },
+      {
+        "id": "band5.gainDb",
+        "name": "Band 5 gain",
+        "kind": "number",
+        "unit": "dB",
+        "min": -24,
+        "max": 24,
+        "default": 0
+      },
+      {
+        "id": "band5.q",
+        "name": "Band 5 Q",
+        "kind": "number",
+        "min": 0.1,
+        "max": 18,
+        "default": 0.71
+      },
+      {
+        "id": "band6.on",
+        "name": "Band 6 on",
+        "kind": "toggle",
+        "default": false
+      },
+      {
+        "id": "band6.shape",
+        "name": "Band 6 shape",
+        "kind": "choice",
+        "choices": [
+          "bell",
+          "lowShelf",
+          "highShelf"
+        ],
+        "default": "bell"
+      },
+      {
+        "id": "band6.frequencyHz",
+        "name": "Band 6 frequency",
+        "kind": "number",
+        "unit": "Hz",
+        "min": 20,
+        "max": 20000,
+        "default": 5000
+      },
+      {
+        "id": "band6.gainDb",
+        "name": "Band 6 gain",
+        "kind": "number",
+        "unit": "dB",
+        "min": -24,
+        "max": 24,
+        "default": 0
+      },
+      {
+        "id": "band6.q",
+        "name": "Band 6 Q",
+        "kind": "number",
+        "min": 0.1,
+        "max": 18,
+        "default": 0.71
+      },
+      {
+        "id": "band7.on",
+        "name": "Band 7 on",
+        "kind": "toggle",
+        "default": false
+      },
+      {
+        "id": "band7.shape",
+        "name": "Band 7 shape",
+        "kind": "choice",
+        "choices": [
+          "bell",
+          "lowShelf",
+          "highShelf"
+        ],
+        "default": "bell"
+      },
+      {
+        "id": "band7.frequencyHz",
+        "name": "Band 7 frequency",
+        "kind": "number",
+        "unit": "Hz",
+        "min": 20,
+        "max": 20000,
+        "default": 8000
+      },
+      {
+        "id": "band7.gainDb",
+        "name": "Band 7 gain",
+        "kind": "number",
+        "unit": "dB",
+        "min": -24,
+        "max": 24,
+        "default": 0
+      },
+      {
+        "id": "band7.q",
+        "name": "Band 7 Q",
+        "kind": "number",
+        "min": 0.1,
+        "max": 18,
+        "default": 0.71
+      },
+      {
+        "id": "band8.on",
+        "name": "Band 8 on",
+        "kind": "toggle",
+        "default": false
+      },
+      {
+        "id": "band8.shape",
+        "name": "Band 8 shape",
+        "kind": "choice",
+        "choices": [
+          "bell",
+          "lowShelf",
+          "highShelf"
+        ],
+        "default": "bell"
+      },
+      {
+        "id": "band8.frequencyHz",
+        "name": "Band 8 frequency",
+        "kind": "number",
+        "unit": "Hz",
+        "min": 20,
+        "max": 20000,
+        "default": 12000
+      },
+      {
+        "id": "band8.gainDb",
+        "name": "Band 8 gain",
+        "kind": "number",
+        "unit": "dB",
+        "min": -24,
+        "max": 24,
+        "default": 0
+      },
+      {
+        "id": "band8.q",
+        "name": "Band 8 Q",
+        "kind": "number",
+        "min": 0.1,
+        "max": 18,
+        "default": 0.71
+      },
+      {
+        "id": "lowPass.on",
+        "name": "Low-pass on",
+        "kind": "toggle",
+        "default": false
+      },
+      {
+        "id": "lowPass.frequencyHz",
+        "name": "Low-pass frequency",
+        "kind": "number",
+        "unit": "Hz",
+        "min": 200,
+        "max": 20000,
+        "default": 12000
+      },
+      {
+        "id": "lowPass.slopeDbPerOctave",
+        "name": "Low-pass slope",
+        "kind": "number",
+        "unit": "dB/oct",
+        "values": [
+          12,
+          24
+        ],
+        "default": 12
+      },
+      {
+        "id": "outputGainDb",
+        "name": "Output gain",
+        "kind": "number",
+        "unit": "dB",
+        "min": -24,
+        "max": 24,
+        "default": 0
+      }
+    ]
+  }
+];
 
 /** What the engine tells its clients without being asked. */
 export interface Events {

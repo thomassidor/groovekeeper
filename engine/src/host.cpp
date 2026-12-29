@@ -1,4 +1,5 @@
 #include "host.h"
+#include "effect_plugin.h"
 #include "exact_timers.h"
 
 #include "project_commands.h"
@@ -334,6 +335,8 @@ struct Host::Impl : private juce::Timer
         : device (d),
           engine (std::make_unique<NoSettings> ("Groovekeeper"), std::make_unique<NoUi>(), std::make_unique<Behaviour> (d))
     {
+        engine.getPluginManager().createBuiltInType<EffectPlugin>();
+
         if (device == Device::clock)
             clock = std::make_unique<Clock> (engine);
         else if (device == Device::system)
@@ -983,6 +986,30 @@ juce::File Host::Impl::stretched (const juce::File& source, const ClipTime& time
     return makeStretch (*work) ? work->file : juce::File();
 }
 
+// Puts a track's bundled effects into a list of Tracktion plugins, from `at` on, in their order
+static void addEffects (te::Edit& edit, te::PluginList& list, int at, const nlohmann::json& track, std::vector<std::string>& problems)
+{
+    for (const auto& plugin : track.at ("plugins"))
+    {
+        const auto type = plugin.at ("type").get<std::string>();
+        const auto* table = bundledEffect (type);
+        auto effect = table != nullptr ? makeEffect (type) : nullptr;
+        auto made = effect != nullptr ? edit.getPluginCache().createNewPlugin (EffectPlugin::xmlTypeName, {}) : te::Plugin::Ptr();
+        auto* own = dynamic_cast<EffectPlugin*> (made.get());
+
+        if (own == nullptr)
+        {
+            problems.push_back ("This build does not have the effect \"" + type + "\" that is on \"" + track.at ("name").get<std::string>() + "\". The sound passes it unchanged.");
+            continue;
+        }
+
+        effect->set (Parameters (*table, plugin.at ("parameters")));
+        own->use (std::move (effect), juce::String::fromUTF8 (table->at ("name").get<std::string>().c_str()));
+        own->setEnabled (! plugin.at ("bypass").get<bool>());
+        list.insertPlugin (made, at++, nullptr);
+    }
+}
+
 std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems)
 {
     stretchedInUse.clear();
@@ -1147,16 +1174,22 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
         // soloed track plays into, which leaves nothing to hear.
         track->setMute (model.at ("mute").get<bool>() || silencedBySolo (model));
 
+        int effectsFrom = 0;
+
         if (model.at ("kind") == "return")
         {
             if (auto receiver = built->getPluginCache().createNewPlugin (te::AuxReturnPlugin::xmlTypeName, {}))
             {
                 track->pluginList.insertPlugin (receiver, 0, nullptr);
+                effectsFrom = 1;
 
                 if (auto* aux = dynamic_cast<te::AuxReturnPlugin*> (receiver.get()))
                     aux->busNumber = auxBus.at (model.at ("id").get<std::string>());
             }
         }
+
+        // The track's effects, in their order: after what comes in, before the track's own volume and pan
+        addEffects (*built, track->pluginList, effectsFrom, model, problems);
 
         for (const auto& clip : model.at ("clips"))
         {
@@ -1247,6 +1280,9 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
     {
         if (track.at ("kind") != "master")
             continue;
+
+        // The master's effects come before its volume: Tracktion plays the master's plugins first
+        addEffects (*built, built->getMasterPluginList(), 0, track, problems);
 
         if (auto master = built->getMasterVolumePlugin())
         {
