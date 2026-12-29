@@ -50,6 +50,9 @@ struct ProjectOptions
 {
     /// Looks into an audio file. Throws CommandError when it is not audio the engine reads. Without it, nothing can be imported.
     std::function<AudioFileInfo (const std::filesystem::path&)> probeAudio;
+    /// The third-party plugins of this computer, as plugin.list hands them out: { "plugins": [...], "blocked": [...] }.
+    /// Without it there are none.
+    std::function<nlohmann::json()> scannedPlugins;
     /// project.json is written again after this many changes, and when the project closes.
     int snapshotEvery = 64;
     /// For tests: the ids to hand out, in order, instead of random ones.

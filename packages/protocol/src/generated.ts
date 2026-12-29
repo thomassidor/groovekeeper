@@ -177,7 +177,7 @@ export interface AutomationLane {
 
 export type PluginId = string;
 
-/** Which effect a plugin is: one of the names plugin.list gives, such as "eq". */
+/** Which effect a plugin is: one of the names plugin.list gives for the bundled effects, such as "eq", or "vst3" for a third-party plugin. */
 export type EffectType = string;
 
 /** A number in the unit its parameter names, true or false for a switch, one of the words a choice offers, or, for a parameter that names a track, that track's id or null for none. */
@@ -186,15 +186,70 @@ export type ParameterValue = number | boolean | string | null;
 /** Values by parameter id, such as { "band3.gainDb": -2.5 }. */
 export type ParameterValues = Record<string, ParameterValue>;
 
-/** An effect on a track. Its parameters are all there, each in its real unit, also the ones nobody has set. */
+/** Which third-party plugin: the id plugin.list gives for it. It names the plugin and the file it was found in. */
+export type ScannedPluginId = string;
+
+/** The third-party plugin a plugin of the project is. Name and maker are kept so that it can be named on a computer that does not have it. */
+export interface PluginRef {
+  id: ScannedPluginId;
+  name: string;
+  maker: string;
+}
+
+/** What a third-party plugin keeps of itself: a file in the project's plugin-state folder, in the plugin's own format. The engine writes these files and never changes one. */
+export interface PluginState {
+  /** Inside the project folder. */
+  file: string;
+  bytes: number;
+}
+
+/** A third-party plugin a scan found on this computer. */
+export interface ScannedPlugin {
+  id: ScannedPluginId;
+  name: string;
+  maker: string;
+  format: "vst3";
+  file: string;
+}
+
+/** A plugin file whose scan went wrong: it crashed, hung or held no plugin. It is not looked at again until plugin.scan is asked to retry, or the file changes. */
+export interface BlockedPlugin {
+  file: string;
+  /** What happened when it was looked at. */
+  reason: string;
+  since: string;
+}
+
+export interface ScanResult {
+  /** How many plugin files were opened, each in a process of its own. */
+  looked: number;
+  /** How many plugins they held. */
+  found: number;
+  /** How many of the files were put on the blocklist by this scan. */
+  blocked: number;
+  /** How many files were not opened because they are on the blocklist. */
+  skipped: number;
+}
+
+/** A third-party plugin's own window, which belongs to the engine and not to the app's window. */
+export interface PluginWindow {
+  open: boolean;
+  title: string;
+  width: number;
+  height: number;
+}
+
+/** An effect on a track. A bundled effect has all its parameters, each in its real unit, also the ones nobody has set. A third-party plugin has the type "vst3", says in `plugin` which one it is, and keeps its settings in `state`. */
 export interface Plugin {
   id: PluginId;
   type: EffectType;
+  /** Only with the type "vst3". */
+  plugin?: PluginRef;
   /** true: the sound passes through unchanged. */
   bypass: boolean;
   parameters: ParameterValues;
-  /** What a third-party plugin keeps of itself. null for a bundled effect. */
-  state: null;
+  /** What a third-party plugin keeps of itself, or null while it is as it came. Always null for a bundled effect. */
+  state: null | PluginState;
 }
 
 /** One parameter of an effect: what it is called, its unit and what it can be set to. */
@@ -383,10 +438,10 @@ export interface Transport {
   warnings: Array<string>;
 }
 
-/** Work that takes a while. It runs beside the commands and reports how far it is with the event job.progress. A render is started with render.export and can be cancelled. Stretched audio (kind stretch) is made by the engine itself when a clip needs it: until it is done that clip is silent, which the transport's warnings say, and a render is refused with BUSY and the id of the job. It ends by itself if the stretch is taken back. */
+/** Work that takes a while. It runs beside the commands and reports how far it is with the event job.progress. A render is started with render.export and can be cancelled. A scan for plugins is started with plugin.scan and can be cancelled: what it found up to then is kept. Stretched audio (kind stretch) is made by the engine itself when a clip needs it: until it is done that clip is silent, which the transport's warnings say, and a render is refused with BUSY and the id of the job. It ends by itself if the stretch is taken back. */
 export interface Job {
   id: JobId;
-  kind: "render" | "stretch";
+  kind: "render" | "stretch" | "scan";
   stage: "running" | "done" | "cancelled" | "failed";
   /** From 0 to 1. */
   progress: number;
@@ -397,6 +452,8 @@ export interface Job {
   error?: string;
   /** Of a render that is done. */
   result?: RenderResult;
+  /** Of a scan, as far as it has come. */
+  scan?: ScanResult;
 }
 
 /** The file a render wrote. It is there only when the job is done, never half written. */
@@ -903,21 +960,39 @@ export interface Commands {
     };
     result: ClipOnTrack;
   };
-  /** The bundled effects, each with its parameters, units and ranges. Needs no project. */
+  /** The bundled effects, each with its parameters, units and ranges, and the third-party plugins the last scans found on this computer, with the files that are on the blocklist. Needs no project. */
   "plugin.list": {
     params: {
       meta: Meta;
     };
     result: {
       effects: Array<EffectInfo>;
+      plugins: Array<ScannedPlugin>;
+      blocked: Array<BlockedPlugin>;
     };
   };
-  /** Puts an effect on a track. Parameters that are not given start at their defaults. */
+  /** Looks for third-party VST3 plugins on this computer, as a job. Each plugin file is opened in a process of its own, with a time limit: one that crashes or hangs costs only its own scan and goes on the blocklist with the reason. Files on the blocklist are skipped, unless `retry` is true or the file has changed since. Without `folders` the system's usual VST3 folders are searched. What is found is kept for later runs of the app. Needs no project. One scan at a time. */
+  "plugin.scan": {
+    params: {
+      meta: Meta;
+      /** Folders to search, or single .vst3 files, each as a full path. */
+      folders?: Array<string>;
+      /** true: files on the blocklist are looked at again. */
+      retry?: boolean;
+      /** How long one plugin file may take. 30 if left out. */
+      timeoutSeconds?: number;
+    };
+    result: {
+      job: Job;
+    };
+  };
+  /** Puts an effect on a track. Parameters that are not given start at their defaults. A third-party plugin is put there with the type "vst3" and, in `plugin`, its id from plugin.list: it starts as it comes, and takes no parameters here. */
   "plugin.insert": {
     params: {
       meta: Meta;
       trackId: TrackId;
       type: EffectType;
+      plugin?: ScannedPluginId;
       /** Its place among the track's effects, from 0. Last if left out. */
       index?: number;
       parameters?: ParameterValues;
@@ -929,7 +1004,7 @@ export interface Commands {
       plugin: Plugin;
     };
   };
-  /** Takes an effect off its track. */
+  /** Takes an effect off its track. A third-party plugin's state file stays in the project folder, so that undo finds it. */
   "plugin.remove": {
     params: {
       meta: Meta;
@@ -978,6 +1053,27 @@ export interface Commands {
       trackId: TrackId;
       plugin: Plugin;
       parameters: Array<ParameterInfo>;
+    };
+  };
+  /** Gives a third-party plugin the settings in one of the project's state files, or with null the ones it comes with. The engine sends this itself, as the user, when something was changed in the plugin's own window: that is how such a change gets into the project, its log and its undo. */
+  "plugin.setState": {
+    params: {
+      meta: Meta;
+      pluginId: PluginId;
+      state: null | PluginState;
+    };
+    result: Changed;
+  };
+  /** Opens a third-party plugin's own window, or closes it with open false. Many plugins need it, for one thing to take a licence. What is changed there is saved to the project as a command of the user. Bundled effects have no window. */
+  "plugin.openWindow": {
+    params: {
+      meta: Meta;
+      pluginId: PluginId;
+      /** true if left out. */
+      open?: boolean;
+    };
+    result: {
+      window: PluginWindow;
     };
   };
   /** Sets all the points of one automation lane: what was there before is replaced. Straight lines between the points, in the unit of what is automated; before the first point and after the last one the value stays. While the lane is there, the plain value of the same thing can't be set. */
@@ -1091,7 +1187,7 @@ export interface Commands {
       job: Job;
     };
   };
-  /** Stops a render. What it had written is removed. A job that is over stays as it ended. The making of stretched audio is not stopped this way: take the stretch back, and it ends. */
+  /** Stops a render or a scan for plugins. What a render had written is removed; what a scan had found is kept. A job that is over stays as it ended. The making of stretched audio is not stopped this way: take the stretch back, and it ends. */
   "job.cancel": {
     params: {
       meta: Meta;
@@ -1148,12 +1244,15 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "clip.setStretch": { changes: true },
   "clip.find": { changes: false },
   "plugin.list": { changes: false },
+  "plugin.scan": { changes: false },
   "plugin.insert": { changes: true },
   "plugin.remove": { changes: true },
   "plugin.reorder": { changes: true },
   "plugin.bypass": { changes: true },
   "plugin.setParameters": { changes: true },
   "plugin.getParameters": { changes: false },
+  "plugin.setState": { changes: true },
+  "plugin.openWindow": { changes: false },
   "automation.setPoints": { changes: true },
   "automation.clear": { changes: true },
   "automation.get": { changes: false },

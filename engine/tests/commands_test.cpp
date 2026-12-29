@@ -16,7 +16,7 @@ namespace
     const std::string A = "ast_aaaaaaaaaaaa", M = "ast_mmmmmmmmmmmm", T1 = "trk_111111111111", T2 = "trk_222222222222",
                       B1 = "trk_bbbbbbbbbbbb", R1 = "trk_rrrrrrrrrrrr", C1 = "clp_111111111111", C2 = "clp_222222222222",
                       P1 = "prt_111111111111", P2 = "prt_222222222222", V1 = "var_111111111111", V2 = "var_222222222222", S1 = "sec_111111111111",
-                      E1 = "plg_111111111111", E2 = "plg_222222222222";
+                      E1 = "plg_111111111111", E2 = "plg_222222222222", X1 = "plg_xxxxxxxxxxxx", tape = "VST3-Made Up Tape-1a2b3c4d-5e6f7a8b";
 
     // A small project: a 12.5 second stereo file and a 3 second mono one; two audio tracks, a bus and a return.
     // On the first track one clip, from 4 to 8 seconds (beat 8 to 16 at 120 bpm), which starts 1 second into its file.
@@ -43,6 +43,10 @@ namespace
             run ("plugin.insert", { { "trackId", T1 }, { "type", "eq" }, { "id", E1 } });
             run ("plugin.insert", { { "trackId", T1 }, { "type", "eq" }, { "parameters", { { "band1.on", true }, { "band1.gainDb", 3 } } }, { "id", E2 } });
             run ("automation.setPoints", { { "trackId", T2 }, { "target", { { "kind", "pan" } } }, { "points", json::array ({ { { "beat", 0 }, { "value", -0.5 } }, { { "beat", 16 }, { "value", 0.5 } } }) } });
+            // A third-party plugin on the bus, and a file with settings of it in the project
+            run ("plugin.insert", { { "trackId", B1 }, { "type", "vst3" }, { "plugin", tape }, { "id", X1 } });
+            fs::create_directories (scratch.path / "song" / "plugin-state");
+            { std::ofstream (scratch.path / "song" / "plugin-state" / "one.bin", std::ios::binary) << "12345"; }
             master = host.state()["tracks"].back()["id"].get<std::string>();
         }
 
@@ -136,6 +140,8 @@ namespace
             { "plugin.bypass", { { "pluginId", E1 }, { "bypass", true } }, { { "pluginId", "plg_000000000000" }, { "bypass", true } }, "/pluginId", T1, "plugin.setParameters", band },
             { "plugin.setParameters", { { "pluginId", E1 }, { "parameters", { { "band2.on", true }, { "band2.frequencyHz", 220 } } } },
               { { "pluginId", E1 }, { "parameters", { { "band2.frequencyHz", 5 } } } }, "/parameters/band2.frequencyHz", T1, "plugin.setParameters", band },
+            { "plugin.setState", { { "pluginId", X1 }, { "state", { { "file", "plugin-state/one.bin" }, { "bytes", 5 } } } },
+              { { "pluginId", X1 }, { "state", { { "file", "plugin-state/not-there.bin" }, { "bytes", 5 } } } }, "/state/file", B1, "plugin.bypass", { { "pluginId", X1 }, { "bypass", true } } },
             { "automation.setPoints", { { "trackId", T1 }, { "target", { { "kind", "volume" } } }, { "points", json::array ({ { { "beat", 0 }, { "value", -6 } }, { { "beat", 8 }, { "value", 0 } } }) } },
               { { "trackId", T1 }, { "target", { { "kind", "volume" } } }, { "points", json::array ({ { { "beat", 0 }, { "value", 20 } } }) } }, "/points/0/value", T1, "track.setVolume", volume },
             { "automation.clear", { { "trackId", T2 }, { "target", { { "kind", "pan" } } } }, { { "trackId", T2 }, { "target", { { "kind", "volume" } } } }, "/target", T2,
@@ -1167,7 +1173,7 @@ TEST_CASE ("effects on a track: where they go, what their parameters take, and w
         const auto& eq = list["effects"][0];
         CHECK (eq["type"] == "eq");
         CHECK (eq["parameters"].size() == 47);   // a high-pass and a low-pass of 3, eight bands of 5, and the output gain
-        CHECK (song.run ("plugin.list", json::object()).result == list);
+        CHECK (song.run ("plugin.list", json::object()).result["effects"] == list["effects"]);
     }
 
     SECTION ("a new effect has every parameter, the given ones as given and the others at their defaults")
@@ -1187,7 +1193,7 @@ TEST_CASE ("effects on a track: where they go, what their parameters take, and w
         CHECK (asked["trackId"] == T2);
         CHECK (asked["plugin"] == made);
         CHECK (asked["parameters"].size() == 47);
-        CHECK (song.host.summary()["counts"]["plugins"] == 3);
+        CHECK (song.host.summary()["counts"]["plugins"] == 4);   // two EQs and a third-party plugin were there
     }
 
     SECTION ("an effect goes where it is asked to, and moves")
@@ -1306,6 +1312,161 @@ TEST_CASE ("effects on a track: where they go, what their parameters take, and w
         song.run ("history.undo", json::object());
         CHECK (body (song.host.state()) == body (before));
         CHECK (refusal ([&] { song.run ("plugin.insert", { { "trackId", T2 }, { "type", "eq" }, { "id", E1 } }); }).code == "EXISTS");
+    }
+}
+
+TEST_CASE ("a third-party plugin on a track: one a scan found, kept with its name, its settings a file of the project")
+{
+    Song song;
+    const auto plugins = [&] (const std::string& track) { return song.track (track)["plugins"]; };
+
+    SECTION ("plugin.list has them beside the bundled effects, with what is on the blocklist, also without a project")
+    {
+        gk::ProjectHost bare (song.schemas, withProbe());
+        const auto listed = bare.execute ("plugin.list", with (json::object(), user)).result;
+        CHECK (listed["effects"].size() == 10);
+        REQUIRE (listed["plugins"].size() == 2);
+        CHECK (listed["plugins"][0] == pretendPlugins()["plugins"][0]);
+        REQUIRE (listed["blocked"].size() == 1);
+        CHECK (listed["blocked"][0]["file"] == "/plugins/Falls Over.vst3");
+        CHECK_FALSE (song.schemas.checkResult ("plugin.list", listed).has_value());
+
+        // An engine that knows of none has two empty lists
+        gk::ProjectHost none (song.schemas, {});
+        const auto empty = none.execute ("plugin.list", with (json::object(), user)).result;
+        CHECK (empty["plugins"].empty());
+        CHECK (empty["blocked"].empty());
+        CHECK_FALSE (song.schemas.checkResult ("plugin.list", empty).has_value());
+    }
+
+    SECTION ("it is put on a track by its id, and the project keeps what it is called")
+    {
+        const auto there = plugins (B1)[0];
+        CHECK (there == json { { "id", X1 }, { "type", "vst3" }, { "plugin", { { "id", tape }, { "name", "Made Up Tape" }, { "maker", "Nobody & Sons" } } }, { "bypass", false },
+                               { "parameters", json::object() }, { "state", nullptr } });
+
+        const auto made = song.run ("plugin.insert", { { "trackId", T1 }, { "type", "vst3" }, { "plugin", "VST3-Made Up Verb-0badcafe-12345678" }, { "index", 1 }, { "bypass", true } }).result["plugin"];
+        CHECK (made["plugin"]["name"] == "Made Up Verb");
+        CHECK (made["bypass"] == true);
+        REQUIRE (plugins (T1).size() == 3);
+        CHECK (plugins (T1)[1]["id"] == made["id"]);
+        CHECK (plugins (T1)[0]["id"] == E1);   // the bundled ones are around it as they were
+
+        // It is moved, switched off and taken away like any effect, and undo brings it back as it was
+        song.run ("plugin.reorder", { { "pluginId", made["id"] }, { "index", 0 } });
+        CHECK (plugins (T1)[0]["id"] == made["id"]);
+        song.run ("plugin.bypass", { { "pluginId", made["id"] }, { "bypass", false } });
+        song.run ("plugin.remove", { { "pluginId", made["id"] } });
+        CHECK (plugins (T1).size() == 2);
+        song.run ("history.undo", json::object());
+        CHECK (plugins (T1)[0]["plugin"]["id"] == "VST3-Made Up Verb-0badcafe-12345678");
+        CHECK (plugins (T1)[0]["bypass"] == false);
+    }
+
+    SECTION ("one nobody scanned, a name without an id, parameters: each refused with what to do")
+    {
+        const auto insert = [&] (json more)
+        {
+            more["trackId"] = T1;
+            return refusal ([&] { song.run ("plugin.insert", more); });
+        };
+
+        const auto unknown = insert ({ { "type", "vst3" }, { "plugin", "VST3-Never Seen-00000000-00000000" } });
+        CHECK (unknown.code == "NOT_FOUND");
+        CHECK (unknown.data["at"] == "/plugin");
+        CHECK (unknown.message.find ("plugin.scan") != std::string::npos);
+        REQUIRE (unknown.data["options"].size() == 2);
+        CHECK (unknown.data["options"][0] == json { { "id", tape }, { "name", "Made Up Tape" }, { "maker", "Nobody & Sons" } });
+
+        const auto nameless = insert ({ { "type", "vst3" } });
+        CHECK (nameless.code == "INVALID");
+        CHECK (nameless.data["at"] == "/plugin");
+
+        const auto withValues = insert ({ { "type", "vst3" }, { "plugin", tape }, { "parameters", { { "drive", 3 } } } });
+        CHECK (withValues.code == "INVALID");
+        CHECK (withValues.data["at"] == "/parameters");
+
+        const auto wrongKind = insert ({ { "type", "eq" }, { "plugin", tape } });
+        CHECK (wrongKind.code == "INVALID");
+        CHECK (wrongKind.data["at"] == "/plugin");
+        CHECK (plugins (T1).size() == 2);
+
+        // An engine that knows of no plugins says where they come from
+        gk::ProjectHost none (song.schemas, [] { gk::ProjectOptions o; o.probeAudio = probe; return o; }());
+        none.execute ("project.open", with ({ { "folder", text (song.scratch.path / "song") } }, user));
+        const auto nothing = refusal ([&] { none.execute ("plugin.insert", with ({ { "trackId", T1 }, { "type", "vst3" }, { "plugin", tape } }, user)); });
+        CHECK (nothing.code == "NOT_FOUND");
+        CHECK (nothing.message.find ("No third-party plugin is known") != std::string::npos);
+    }
+
+    SECTION ("its parameters are not the project's to set, read or automate yet")
+    {
+        const auto set = refusal ([&] { song.run ("plugin.setParameters", { { "pluginId", X1 }, { "parameters", { { "drive", 3 } } } }); });
+        CHECK (set.code == "UNSUPPORTED");
+        CHECK (set.data["at"] == "/pluginId");
+        CHECK (set.message.find ("Made Up Tape") != std::string::npos);
+        CHECK (set.message.find ("plugin.openWindow") != std::string::npos);
+
+        const auto lane = refusal ([&] { song.run ("automation.setPoints", { { "trackId", B1 }, { "target", { { "kind", "parameter" }, { "pluginId", X1 }, { "parameterId", "drive" } } },
+                                                                             { "points", json::array ({ { { "beat", 0 }, { "value", 1 } } }) } }); });
+        CHECK (lane.code == "UNSUPPORTED");
+        CHECK (lane.data["at"] == "/target/pluginId");
+
+        const auto asked = song.run ("plugin.getParameters", { { "pluginId", X1 } }).result;
+        CHECK (asked["plugin"]["plugin"]["name"] == "Made Up Tape");
+        CHECK (asked["parameters"].empty());
+        CHECK_FALSE (song.schemas.checkResult ("plugin.getParameters", asked).has_value());
+    }
+
+    SECTION ("its settings are a file in the project's plugin-state folder, which has to be there and as long as said")
+    {
+        const json one = { { "file", "plugin-state/one.bin" }, { "bytes", 5 } };
+        song.run ("plugin.setState", { { "pluginId", X1 }, { "state", one } });
+        CHECK (plugins (B1)[0]["state"] == one);
+
+        const auto set = [&] (const std::string& id, json state) { return refusal ([&] { song.run ("plugin.setState", { { "pluginId", id }, { "state", std::move (state) } }); }); };
+        const auto missing = set (X1, { { "file", "plugin-state/two.bin" }, { "bytes", 5 } });
+        CHECK (missing.code == "NOT_FOUND");
+        CHECK (missing.data["at"] == "/state/file");
+        const auto shorter = set (X1, { { "file", "plugin-state/one.bin" }, { "bytes", 6 } });
+        CHECK (shorter.code == "INVALID");
+        CHECK (shorter.data["at"] == "/state/bytes");
+        const auto outside = set (X1, { { "file", "../song/plugin-state/one.bin" }, { "bytes", 5 } });
+        CHECK (outside.code == "INVALID");   // the schema: nothing outside the folder can be named
+        const auto bundled = set (E1, one);
+        CHECK (bundled.code == "INVALID");
+        CHECK (bundled.data["at"] == "/pluginId");
+        CHECK (plugins (B1)[0]["state"] == one);
+
+        // null is as it came; undo goes back through the files, which stay where they are
+        song.run ("plugin.setState", { { "pluginId", X1 }, { "state", nullptr } });
+        CHECK (plugins (B1)[0]["state"].is_null());
+        song.run ("history.undo", json::object());
+        CHECK (plugins (B1)[0]["state"] == one);
+        song.run ("history.undo", json::object());
+        CHECK (plugins (B1)[0]["state"].is_null());
+        CHECK (fs::exists (song.scratch.path / "song" / "plugin-state" / "one.bin"));
+
+        // Taken off its track and brought back, it has its settings
+        song.run ("history.redo", json::object());
+        song.run ("plugin.remove", { { "pluginId", X1 } });
+        CHECK (plugins (B1).empty());
+        song.run ("history.undo", json::object());
+        CHECK (plugins (B1)[0]["state"] == one);
+    }
+
+    SECTION ("a project with a third-party plugin opens on a computer that has none, with everything kept")
+    {
+        const json one = { { "file", "plugin-state/one.bin" }, { "bytes", 5 } };
+        song.run ("plugin.setState", { { "pluginId", X1 }, { "state", one } });
+        const auto before = body (song.host.state());
+
+        gk::ProjectHost elsewhere (song.schemas, [] { gk::ProjectOptions o; o.probeAudio = probe; return o; }());
+        elsewhere.execute ("project.open", with ({ { "folder", text (song.scratch.path / "song") } }, user));
+        CHECK (body (elsewhere.state()) == before);
+        // And it can still be switched off or taken away there
+        CHECK_NOTHROW (elsewhere.execute ("plugin.bypass", with ({ { "pluginId", X1 }, { "bypass", true } }, user)));
+        CHECK_NOTHROW (elsewhere.execute ("plugin.remove", with ({ { "pluginId", X1 } }, user)));
     }
 }
 

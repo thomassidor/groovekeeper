@@ -41,6 +41,8 @@ struct Context
     std::function<AudioFileInfo (const std::filesystem::path&)> probeAudio;
     /// Tells project.cpp about a file the handler put into the project, to be removed if the command does not go through.
     std::function<void (const std::filesystem::path&)> copied;
+    /// The third-party plugins a scan found on this computer, as plugin.list gives them. May be empty.
+    std::function<nlohmann::json()> scannedPlugins;
 };
 
 using Handler = nlohmann::json (*) (nlohmann::json& state, Context&);

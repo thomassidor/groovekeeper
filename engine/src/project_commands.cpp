@@ -1568,10 +1568,53 @@ namespace
         return found;
     }
 
+    const char* const thirdParty = "vst3";
+
+    // A third-party plugin's parameters are not the project's to set yet
+    [[noreturn]] void refuseThirdParty (const json& plugin, const char* at)
+    {
+        refuse ("UNSUPPORTED", "\"" + plugin["plugin"]["name"].get<std::string>() + "\" is a third-party plugin. Its parameters can't be read, set or automated by command yet: "
+                               "it is set in its own window, which plugin.openWindow opens.",
+                { { "at", at } });
+    }
+
+    // The scanned plugin with this id, as the project keeps it: its id, name and maker
+    json scannedPlugin (Context& c)
+    {
+        if (! c.params.contains ("plugin"))
+            refuse ("INVALID", "A third-party plugin is named by its id: give `plugin`, with an id from plugin.list.", { { "at", "/plugin" } });
+
+        const auto id = c.params["plugin"].get<std::string>();
+        const auto all = c.scannedPlugins ? c.scannedPlugins() : json::array();
+        json options = json::array();
+
+        for (const auto& one : all)
+        {
+            if (one["id"] == id)
+                return { { "id", one["id"] }, { "name", one["name"] }, { "maker", one["maker"] } };
+
+            if (options.size() < 50)
+                options.push_back ({ { "id", one["id"] }, { "name", one["name"] }, { "maker", one["maker"] } });
+        }
+
+        refuse ("NOT_FOUND", all.empty() ? "No third-party plugin is known on this computer. plugin.scan looks for them."
+                                         : "No scan has found a plugin with that id. plugin.list has the ones there are, and plugin.scan looks for more.",
+                { { "at", "/plugin" }, { "options", options } });
+    }
+
     json insertPlugin (json& state, Context& c)
     {
         auto& track = trackToChange (state, c, c.params["trackId"].get<std::string>());
-        const auto& effect = effectNamed (c.params["type"].get<std::string>());
+        const auto isThirdParty = c.params["type"] == thirdParty;
+
+        if (! isThirdParty && c.params.contains ("plugin"))
+            refuse ("INVALID", "`plugin` names a third-party plugin, and goes with the type \"vst3\" only.", { { "at", "/plugin" } });
+
+        if (isThirdParty && ! c.params.value ("parameters", json::object()).empty())
+            refuse ("INVALID", "A third-party plugin starts as it comes: it takes no parameters here.", { { "at", "/parameters" } });
+
+        const auto which = isThirdParty ? scannedPlugin (c) : json();
+        const auto& effect = isThirdParty ? which : effectNamed (c.params["type"].get<std::string>());
         auto& plugins = track["plugins"];
         const auto count = static_cast<int> (plugins.size());
 
@@ -1585,11 +1628,21 @@ namespace
             refuse ("INVALID", "The track has " + std::to_string (count) + " effects: a new one can be at 0 to " + std::to_string (count) + ".",
                     { { "at", "/index" }, { "range", { { "min", 0 }, { "max", count } } } });
 
-        auto values = defaultsOf (effect);
-        setValues (effect, values, c.params.value ("parameters", json::object()));
+        json plugin;
 
-        const json plugin = { { "id", idFor (state, c, "id", "plg") }, { "type", effect["type"] }, { "bypass", c.params.value ("bypass", false) },
-                              { "parameters", std::move (values) }, { "state", nullptr } };
+        if (isThirdParty)
+        {
+            plugin = { { "id", idFor (state, c, "id", "plg") }, { "type", thirdParty }, { "plugin", which }, { "bypass", c.params.value ("bypass", false) },
+                       { "parameters", json::object() }, { "state", nullptr } };
+        }
+        else
+        {
+            auto values = defaultsOf (effect);
+            setValues (effect, values, c.params.value ("parameters", json::object()));
+            plugin = { { "id", idFor (state, c, "id", "plg") }, { "type", effect["type"] }, { "bypass", c.params.value ("bypass", false) },
+                       { "parameters", std::move (values) }, { "state", nullptr } };
+        }
+
         checkListening (state, track, plugin);
         plugins.insert (plugins.begin() + index, plugin);
         return { { "plugin", plugin } };
@@ -1634,6 +1687,10 @@ namespace
     {
         const auto found = pluginToChange (state, c);
         auto& plugin = found.plugin();
+
+        if (plugin["type"] == thirdParty)
+            refuseThirdParty (plugin, "/pluginId");
+
         const auto* effect = bundledEffect (plugin["type"].get<std::string>());
 
         if (effect == nullptr)
@@ -1660,6 +1717,33 @@ namespace
         const auto found = pluginOf (const_cast<json&> (state), params["pluginId"].get<std::string>());
         const auto* effect = bundledEffect (found.plugin()["type"].get<std::string>());
         return { { "trackId", (*found.track)["id"] }, { "plugin", found.plugin() }, { "parameters", effect != nullptr ? (*effect)["parameters"] : json::array() } };
+    }
+
+    // A third-party plugin's settings: one of the files the engine wrote into the project's plugin-state folder
+    json setPluginState (json& state, Context& c)
+    {
+        const auto found = pluginToChange (state, c);
+        auto& plugin = found.plugin();
+
+        if (plugin["type"] != thirdParty)
+            refuse ("INVALID", "Only a third-party plugin keeps its settings in a state file. A bundled effect has parameters: plugin.setParameters.", { { "at", "/pluginId" } });
+
+        if (const auto& wanted = c.params["state"]; ! wanted.is_null())
+        {
+            const auto file = c.folder / std::filesystem::path (std::u8string (reinterpret_cast<const char8_t*> (wanted["file"].get<std::string>().c_str())));
+            std::error_code problem;
+            const auto size = std::filesystem::is_regular_file (file, problem) ? std::filesystem::file_size (file, problem) : static_cast<std::uintmax_t> (-1);
+
+            if (problem || size == static_cast<std::uintmax_t> (-1))
+                refuse ("NOT_FOUND", "The project has no file " + wanted["file"].get<std::string>() + ".", { { "at", "/state/file" } });
+
+            if (size != wanted["bytes"].get<std::uintmax_t>())
+                refuse ("INVALID", "The file " + wanted["file"].get<std::string>() + " holds " + std::to_string (size) + " bytes, not " + std::to_string (wanted["bytes"].get<std::uintmax_t>()) + ".",
+                        { { "at", "/state/bytes" } });
+        }
+
+        plugin["state"] = c.params["state"];
+        return json::object();
     }
 
     // What a lane's values may be, and what the thing is called in a message
@@ -1705,6 +1789,10 @@ namespace
                     { { "at", "/trackId" }, { "trackId", (*found.track)["id"] } });
 
         const auto type = found.plugin()["type"].get<std::string>();
+
+        if (type == thirdParty)
+            refuseThirdParty (found.plugin(), "/target/pluginId");
+
         const auto* effect = bundledEffect (type);
 
         if (effect == nullptr)
@@ -1858,6 +1946,7 @@ const std::map<std::string, Handler>& commandHandlers()
         { "plugin.reorder", reorderPlugin },
         { "plugin.bypass", bypassPlugin },
         { "plugin.setParameters", setPluginParameters },
+        { "plugin.setState", setPluginState },
         { "automation.setPoints", setAutomationPoints },
         { "automation.clear", clearAutomation },
     };
