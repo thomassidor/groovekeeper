@@ -38,13 +38,14 @@ Built into the engine program. Licences were read in each project's own files at
 
 AGPL-3.0 section 13 allows combining with GPL-3.0 code, so the three fit the project's licence.
 
-### Changes to JUCE
+### Changes to JUCE and Tracktion Engine
 
-The build applies the patch files in `engine/patches` to the pinned JUCE before compiling it. JUCE's source in the submodule is otherwise as its makers published it.
+The build applies the patch files in `engine/patches` to the pinned JUCE (`juce-*.patch`) and the pinned Tracktion Engine (`tracktion-*.patch`) before compiling them. Their source in the submodules is otherwise as their makers published it.
 
 | Patch | What it changes | Where it comes from |
 |---|---|---|
 | `juce-8.0.6-vst3-run-loop-linux.patch` | On Linux, the VST3 host's callback for a plugin's file descriptor no longer touches its table of handlers after that table is gone. Without it the engine crashed when a plugin was taken away while two of its descriptors were ready. | The same fix is in later JUCE (read in JUCE 9.0.7, `juce_VST3PluginFormatImpl.h`, on 2026-12-29). Written here against 8.0.6. To be dropped when Tracktion Engine pins a JUCE that has it. |
+| `tracktion-3.2.0-render-latency-offset.patch` | When a render holds an effect that is late (such as our saturation, 76 samples), Tracktion drops that many samples at the start of the file. It dropped them from the wrong end of the first block: the file began with the first block's start, which is silence, and lost that many samples at the block's end. One line in `tracktion_NodeRenderContext.cpp`: the buffer that is written now starts where the block that was asked for starts. Found by a test that renders a late effect and compares every sample. | Ours, written against 3.2.0. The same line was in Tracktion Engine's `develop` branch on 2026-12-29, so it has not been fixed there. Not yet reported to its makers. To be dropped when a pinned Tracktion Engine has a fix. |
 
 ### Libraries bundled inside Tracktion Engine and JUCE
 

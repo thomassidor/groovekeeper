@@ -1746,6 +1746,40 @@ export const EFFECTS: EffectInfo[] = [
         "default": 120
       }
     ]
+  },
+  {
+    "type": "saturation",
+    "name": "Saturation",
+    "summary": "Rounds off the tops of the waves, which adds overtones and holds the level back: gently with little drive, towards a square wave with much. The drive is a gain before the curve, which starts to bend around 12 dB under full scale. It is no limiter: single peaks can come out a few dB over full scale.",
+    "parameters": [
+      {
+        "id": "driveDb",
+        "name": "Drive",
+        "kind": "number",
+        "unit": "dB",
+        "min": 0,
+        "max": 36,
+        "default": 6
+      },
+      {
+        "id": "outputGainDb",
+        "name": "Output gain",
+        "kind": "number",
+        "unit": "dB",
+        "min": -36,
+        "max": 12,
+        "default": 0
+      },
+      {
+        "id": "mixPercent",
+        "name": "Mix",
+        "kind": "number",
+        "unit": "%",
+        "min": 0,
+        "max": 100,
+        "default": 100
+      }
+    ]
   }
 ];
 

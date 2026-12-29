@@ -23,22 +23,27 @@ endif()
 file(READ "${TE}/VERSION.md" GK_TRACKTION_VERSION)
 string(STRIP "${GK_TRACKTION_VERSION}" GK_TRACKTION_VERSION)
 
-# Fixes to the pinned JUCE that the engine can't do without, as patch files in engine/patches. Each says in
-# THIRD_PARTY.md what it is and where it comes from. Applied once: a patch that is already in is left alone.
+# Fixes to the pinned JUCE and Tracktion Engine that the engine can't do without, as patch files in engine/patches:
+# juce-*.patch and tracktion-*.patch. Each says in THIRD_PARTY.md what it is and where it comes from. Applied once: a
+# patch that is already in is left alone.
 find_package(Git REQUIRED)
-file(GLOB GK_JUCE_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/patches/juce-*.patch")
-foreach(patch IN LISTS GK_JUCE_PATCHES)
-    execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check --ignore-whitespace "${patch}"
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${TE}/modules/juce" RESULT_VARIABLE not_applied OUTPUT_QUIET ERROR_QUIET)
-    if(not_applied)
-        execute_process(COMMAND "${GIT_EXECUTABLE}" apply --ignore-whitespace "${patch}"
-            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${TE}/modules/juce" RESULT_VARIABLE failed)
-        if(failed)
-            message(FATAL_ERROR "The patch ${patch} does not apply to the JUCE in ${TE}/modules/juce. Is that JUCE the pinned one, without other changes?")
+function(gk_apply_patches pattern folder what)
+    file(GLOB patches "${CMAKE_CURRENT_SOURCE_DIR}/patches/${pattern}")
+    foreach(patch IN LISTS patches)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check --ignore-whitespace "${patch}"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${folder}" RESULT_VARIABLE not_applied OUTPUT_QUIET ERROR_QUIET)
+        if(not_applied)
+            execute_process(COMMAND "${GIT_EXECUTABLE}" apply --ignore-whitespace "${patch}"
+                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${folder}" RESULT_VARIABLE failed)
+            if(failed)
+                message(FATAL_ERROR "The patch ${patch} does not apply to the ${what} in ${folder}. Is that the pinned one, without other changes?")
+            endif()
+            message(STATUS "Applied ${patch}")
         endif()
-        message(STATUS "Applied ${patch}")
-    endif()
-endforeach()
+    endforeach()
+endfunction()
+gk_apply_patches("juce-*.patch" "${TE}/modules/juce" "JUCE")
+gk_apply_patches("tracktion-*.patch" "${TE}" "Tracktion Engine")
 
 add_subdirectory(${TE}/modules/juce EXCLUDE_FROM_ALL)
 add_subdirectory(${TE}/modules EXCLUDE_FROM_ALL)
@@ -154,7 +159,7 @@ add_custom_command(
     COMMENT "Building the protocol into the engine"
     VERBATIM)
 add_library(gk_protocol STATIC src/schemas.cpp src/schemas.h src/statediff.cpp src/statediff.h src/project.cpp src/project.h src/project_commands.cpp src/project_commands.h
-    src/effects/effect.h src/effects/effects.cpp src/effects/eq.h src/effects/eq.cpp src/effects/compressor.h src/effects/compressor.cpp src/effects/dynamics.h src/effects/gate.h src/effects/gate.cpp src/effects/de_esser.h src/effects/de_esser.cpp src/effects/bus_compressor.h src/effects/bus_compressor.cpp src/effects/stereo_width.h src/effects/stereo_width.cpp "${GK_PROTOCOL_CPP}")
+    src/effects/effect.h src/effects/effects.cpp src/effects/eq.h src/effects/eq.cpp src/effects/compressor.h src/effects/compressor.cpp src/effects/dynamics.h src/effects/gate.h src/effects/gate.cpp src/effects/de_esser.h src/effects/de_esser.cpp src/effects/bus_compressor.h src/effects/bus_compressor.cpp src/effects/stereo_width.h src/effects/stereo_width.cpp src/effects/oversampling.h src/effects/oversampling.cpp src/effects/saturation.h src/effects/saturation.cpp "${GK_PROTOCOL_CPP}")
 target_compile_features(gk_protocol PUBLIC cxx_std_20)
 target_include_directories(gk_protocol PUBLIC src)
 target_link_libraries(gk_protocol PUBLIC nlohmann_json::nlohmann_json PRIVATE nlohmann_json_schema_validator)
@@ -205,7 +210,7 @@ if(GK_BUILD_TESTS)
     target_link_libraries(gk_engine_tests PRIVATE gk_link nlohmann_json::nlohmann_json Catch2::Catch2WithMain)
 
     # Tests of what needs no JUCE: quick to build and to run
-    add_executable(gk_project_tests tests/schema_test.cpp tests/statediff_test.cpp tests/project_test.cpp tests/commands_test.cpp tests/effects_test.cpp)
+    add_executable(gk_project_tests tests/schema_test.cpp tests/statediff_test.cpp tests/project_test.cpp tests/commands_test.cpp tests/effects_test.cpp tests/oversampling_test.cpp tests/colour_test.cpp)
     target_link_libraries(gk_project_tests PRIVATE gk_protocol Catch2::Catch2WithMain)
     if(MSVC)
         # The tests hold names with letters outside ASCII: the source files are UTF-8, and so are the strings in them
