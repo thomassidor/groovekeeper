@@ -40,6 +40,8 @@ private:
     static constexpr int mostChannels = 2;
 
     std::unique_ptr<Effect> effect;
+    /// Where in the tempo map the sound is, for an effect that follows the tempo. Read on the audio thread.
+    std::unique_ptr<tracktion::tempo::Sequence::Position> place;
     juce::String name { getPluginName() };
     double rate = 0;
 

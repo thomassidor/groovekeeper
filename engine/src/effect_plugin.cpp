@@ -26,6 +26,9 @@ void EffectPlugin::initialise (const tracktion::PluginInitialisationInfo& info)
     {
         effect->prepare (info.sampleRate, mostChannels);
         effect->reset();
+
+        if (effect->followsTempo())
+            place = std::make_unique<tracktion::tempo::Sequence::Position> (tracktion::createPosition (edit.tempoSequence));
     }
 }
 
@@ -49,6 +52,13 @@ void EffectPlugin::applyToBuffer (const tracktion::PluginRenderContext& context)
         channels[i] = buffer.getWritePointer (i, context.bufferStartSample);
 
     const juce::ScopedNoDenormals noDenormals;
+
+    // The tempo where this block starts. A change of tempo inside a block is heard from the next block on.
+    if (place != nullptr)
+    {
+        place->set (context.editTime.getStart());
+        effect->tempo (place->getTempo());
+    }
 
     // With a track to listen to, Tracktion puts that track's sound on the channels after ours
     const auto more = buffer.getNumChannels() - mostChannels;

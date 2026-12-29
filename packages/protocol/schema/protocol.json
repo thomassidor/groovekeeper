@@ -2057,6 +2057,150 @@
             "default": 100
           }
         ]
+      },
+      {
+        "type": "reverb",
+        "name": "Reverb",
+        "summary": "A room. The decay is the time it takes to die away by 60 dB. Above the damping frequency it dies faster, by the damping. Size goes from a small room to a hall. On a return track set the mix to 100 %. A longer decay is louder: it is as loud as what goes in at about 2 s.",
+        "parameters": [
+          {
+            "id": "preDelayMs",
+            "name": "Pre-delay",
+            "kind": "number",
+            "unit": "ms",
+            "min": 0,
+            "max": 250,
+            "default": 20
+          },
+          {
+            "id": "decaySeconds",
+            "name": "Decay",
+            "kind": "number",
+            "unit": "s",
+            "min": 0.2,
+            "max": 20,
+            "default": 2
+          },
+          {
+            "id": "sizePercent",
+            "name": "Size",
+            "kind": "number",
+            "unit": "%",
+            "min": 0,
+            "max": 100,
+            "default": 50
+          },
+          {
+            "id": "dampingFrequencyHz",
+            "name": "Damping from",
+            "kind": "number",
+            "unit": "Hz",
+            "min": 1000,
+            "max": 16000,
+            "default": 5000
+          },
+          {
+            "id": "dampingPercent",
+            "name": "Damping",
+            "kind": "number",
+            "unit": "%",
+            "min": 0,
+            "max": 90,
+            "default": 50
+          },
+          {
+            "id": "mixPercent",
+            "name": "Mix",
+            "kind": "number",
+            "unit": "%",
+            "min": 0,
+            "max": 100,
+            "default": 30
+          }
+        ]
+      },
+      {
+        "type": "delay",
+        "name": "Delay",
+        "summary": "Echoes. With \"follows the tempo\" on, the time between them is the note value at the tempo of the song where it plays; otherwise the time in ms. Feedback is how much of each echo comes back. The cuts thin and dull each echo more. On a return track set the mix to 100 %.",
+        "parameters": [
+          {
+            "id": "sync",
+            "name": "Follows the tempo",
+            "kind": "toggle",
+            "default": true
+          },
+          {
+            "id": "note",
+            "name": "Note",
+            "kind": "choice",
+            "choices": [
+              "1/2",
+              "1/4 dotted",
+              "1/4",
+              "1/4 triplet",
+              "1/8 dotted",
+              "1/8",
+              "1/8 triplet",
+              "1/16 dotted",
+              "1/16",
+              "1/16 triplet",
+              "1/32"
+            ],
+            "default": "1/4"
+          },
+          {
+            "id": "timeMs",
+            "name": "Time",
+            "kind": "number",
+            "unit": "ms",
+            "min": 1,
+            "max": 2000,
+            "default": 250
+          },
+          {
+            "id": "feedbackPercent",
+            "name": "Feedback",
+            "kind": "number",
+            "unit": "%",
+            "min": 0,
+            "max": 95,
+            "default": 35
+          },
+          {
+            "id": "pingPong",
+            "name": "Ping-pong",
+            "kind": "toggle",
+            "default": false
+          },
+          {
+            "id": "lowCutHz",
+            "name": "Low cut",
+            "kind": "number",
+            "unit": "Hz",
+            "min": 20,
+            "max": 2000,
+            "default": 20
+          },
+          {
+            "id": "highCutHz",
+            "name": "High cut",
+            "kind": "number",
+            "unit": "Hz",
+            "min": 500,
+            "max": 20000,
+            "default": 20000
+          },
+          {
+            "id": "mixPercent",
+            "name": "Mix",
+            "kind": "number",
+            "unit": "%",
+            "min": 0,
+            "max": 100,
+            "default": 30
+          }
+        ]
       }
     ]
   },

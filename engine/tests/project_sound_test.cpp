@@ -574,7 +574,7 @@ TEST_CASE ("an EQ on a bus, a return or the master is heard on what passes throu
 namespace
 {
     // What an effect makes of `sound` while it listens to `heard`, run here by hand
-    gk::AudioData byHand (const std::string& type, const gk::AudioData& sound, const gk::AudioData& heard, const json& set, double heardGain = 1.0)
+    gk::AudioData byHand (const std::string& type, const gk::AudioData& sound, const gk::AudioData& heard, const json& set, double heardGain = 1.0, double bpm = 0)
     {
         const auto* table = gk::bundledEffect (type);
         REQUIRE (table != nullptr);
@@ -586,6 +586,9 @@ namespace
         auto made = gk::makeEffect (type);
         made->set (gk::Parameters (*table, values));
         made->prepare (sound.sampleRate, 2);
+
+        if (bpm > 0)
+            made->tempo (bpm);
 
         const auto frames = static_cast<std::size_t> (sound.frames());
         std::vector<float> left (frames), right (frames), heardLeft (frames, 0.0f), heardRight (frames, 0.0f);
@@ -639,6 +642,8 @@ namespace
     // Silence, then a tone
     gk::AudioData late (double hz, double silentSeconds, double seconds, double level)
     {
+        // `seconds` is the whole length, the silence included
+        REQUIRE (silentSeconds <= seconds);
         auto audio = tone (hz, seconds, level);
         std::fill (audio.samples.begin(), audio.samples.begin() + static_cast<std::ptrdiff_t> (std::llround (silentSeconds * rate)) * 2, 0.0f);
         return audio;
@@ -1050,6 +1055,68 @@ TEST_CASE ("the limiter in a project sounds as it does by hand, and is in its pl
         expected.samples.erase (expected.samples.begin(), expected.samples.begin() + static_cast<std::ptrdiff_t> ((76 + lateBy) * 2));
         CHECK (worst (song.render(), { { &expected } }) < exact);
     }
+}
+
+TEST_CASE ("the delay in a project is on the beat, also through a change of tempo")
+{
+    Song song;
+
+    SECTION ("at one tempo it sounds as it does by hand at that tempo")
+    {
+        song.run ("project.setTempo", { { "bpm", 100 } });
+        const auto sound = sumOf (tone (330, 2.0, 0.2), late (2000, 0.5, 2.0, 0.2));
+        const auto track = song.track ("Lead");
+        song.clip (track, song.asset ("lead", sound));
+        const json set = { { "note", "1/16" }, { "feedbackPercent", 50 }, { "pingPong", true }, { "lowCutHz", 200 }, { "highCutHz", 5000 } };
+        song.run ("plugin.insert", { { "trackId", track }, { "type", "delay" }, { "parameters", set } });
+        const auto expected = byHand ("delay", sound, sound, set, 1.0, 100);
+        CHECK (worst (song.render(), { { &expected } }) < exact);
+
+        // And not as at another tempo: the test above would not see a delay that never hears of the tempo
+        const auto elsewhere = byHand ("delay", sound, sound, set, 1.0, 120);
+        CHECK (worst (song.render(), { { &elsewhere } }) > 0.01);
+    }
+
+    SECTION ("a click before the change and one after it: each comes back an eighth later, in the tempo it is in")
+    {
+        // 120 for four beats, which is two seconds, then 90
+        song.run ("project.setTempo", { { "tempoMap", json::array ({ { { "beat", 0 }, { "bpm", 120 } }, { { "beat", 4 }, { "bpm", 90 } } }) } });
+        auto clicks = steady (5.0, 0.0f);
+        const std::size_t first = 24000, second = 144000;   // at 0.5 and at 3 seconds
+        clicks.samples[first * 2] = clicks.samples[first * 2 + 1] = 0.5f;
+        clicks.samples[second * 2] = clicks.samples[second * 2 + 1] = 0.5f;
+        const auto track = song.track ("Clicks");
+        song.clip (track, song.asset ("clicks", clicks), { { "seconds", 0 } });
+        song.run ("plugin.insert", { { "trackId", track }, { "type", "delay" }, { "parameters", { { "note", "1/8" }, { "feedbackPercent", 0 }, { "mixPercent", 100 } } } });
+
+        // An eighth is 0.25 seconds at 120 and a third of a second at 90
+        auto expected = steady (5.0, 0.0f);
+        expected.samples[(first + 12000) * 2] = expected.samples[(first + 12000) * 2 + 1] = 0.5f;
+        expected.samples[(second + 16000) * 2] = expected.samples[(second + 16000) * 2 + 1] = 0.5f;
+        const auto got = song.render();
+        CHECK (song.lastProblems.empty());
+        CHECK (worst (got, { { &expected } }) < exact);
+
+        // In six-eight the tempo is still counted in quarter notes, and so is the delay's note value
+        song.run ("project.setTempo", { { "tempoMap", json::array ({ { { "beat", 0 }, { "bpm", 120 } }, { { "beat", 4 }, { "bpm", 90 } } }) },
+                                        { "timeSignature", { { "numerator", 6 }, { "denominator", 8 } } } });
+        CHECK (worst (song.render(), { { &expected } }) < exact);
+    }
+}
+
+TEST_CASE ("the reverb on a return track: the sound, and the room beside it")
+{
+    Song song;
+    const auto sound = sumOf (tone (330, 2.0, 0.2), late (2000, 0.5, 2.0, 0.2));
+    const auto track = song.track ("Lead"), back = song.track ("Room", "return");
+    song.clip (track, song.asset ("lead", sound));
+    song.run ("track.setSend", { { "trackId", track }, { "toTrackId", back }, { "levelDb", 0 } });
+    const json set = { { "decaySeconds", 1.2 }, { "mixPercent", 100 } };
+    song.run ("plugin.insert", { { "trackId", back }, { "type", "reverb" }, { "parameters", set } });
+    const auto room = byHand ("reverb", sound, sound, set);
+    const auto got = song.render();
+    CHECK (song.lastProblems.empty());
+    CHECK (worst (got, { { &sound }, { &room } }) < exact);
 }
 
 TEST_CASE ("a file at another sample rate plays at the right speed and place")
