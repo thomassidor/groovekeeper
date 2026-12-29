@@ -28,6 +28,8 @@ add_subdirectory(${TE}/modules EXCLUDE_FROM_ALL)
 # --- the engine as a library: everything but main(), so the tests link the same code ---------------------------
 # Its headers use only the standard library. JUCE and Tracktion Engine stay inside.
 add_library(gk_engine STATIC
+    src/exact_timers.cpp
+    src/exact_timers.h
     src/host.cpp
     src/host.h)
 target_include_directories(gk_engine PUBLIC src)
@@ -64,21 +66,58 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(gk_engine PRIVATE atomic)
 endif()
 
+# --- the link to the app: JSON-RPC over a WebSocket on 127.0.0.1 ------------------------------------------------
+include(FetchContent)
+
+# Boost 1.93.0 for Boost.Beast and Asio. Headers only: nothing of Boost is built. The checksum is the one Boost
+# publishes beside the archive.
+FetchContent_Declare(boost_headers
+    URL https://github.com/boostorg/boost/releases/download/boost-1.93.0/boost-1.93.0-b2-nodocs.tar.xz
+    URL_HASH SHA256=1baff5ff15cf3a36b09711761b2487bab4ad8a32b752419e60ea0c99ee04320f
+    DOWNLOAD_EXTRACT_TIMESTAMP FALSE
+    SOURCE_SUBDIR no-such-folder)   # only unpack it: don't run Boost's own build
+FetchContent_Declare(nlohmann_json
+    URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+    URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+    DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
+FetchContent_MakeAvailable(boost_headers nlohmann_json)
+
+add_library(gk_link STATIC
+    src/link_server.cpp
+    src/link_server.h
+    src/rpc.cpp
+    src/rpc.h)
+target_include_directories(gk_link PUBLIC src)
+target_include_directories(gk_link SYSTEM PRIVATE "${boost_headers_SOURCE_DIR}")
+target_compile_definitions(gk_link PRIVATE BOOST_ALL_NO_LIB BOOST_ASIO_NO_DEPRECATED)
+target_link_libraries(gk_link PUBLIC gk_engine PRIVATE nlohmann_json::nlohmann_json)
+if(WIN32)
+    target_compile_definitions(gk_link PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_link_libraries(gk_link PRIVATE ws2_32 mswsock)
+else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(gk_link PRIVATE Threads::Threads)
+endif()
+if(MSVC)
+    target_compile_options(gk_link PRIVATE /W4 /bigobj)
+else()
+    target_compile_options(gk_link PRIVATE -Wall -Wextra)
+endif()
+
 # --- the program -----------------------------------------------------------------------------------------------
 add_executable(groovekeeper-engine src/main.cpp)
-target_link_libraries(groovekeeper-engine PRIVATE gk_engine)
+target_link_libraries(groovekeeper-engine PRIVATE gk_link)
 
 # --- tests -----------------------------------------------------------------------------------------------------
 if(GK_BUILD_TESTS)
-    include(FetchContent)
     FetchContent_Declare(Catch2
         GIT_REPOSITORY https://github.com/catchorg/Catch2.git
         GIT_TAG v3.16.1
         GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(Catch2)
 
-    add_executable(gk_engine_tests tests/render_test.cpp)
-    target_link_libraries(gk_engine_tests PRIVATE gk_engine Catch2::Catch2WithMain)
+    add_executable(gk_engine_tests tests/render_test.cpp tests/rpc_test.cpp)
+    target_link_libraries(gk_engine_tests PRIVATE gk_link nlohmann_json::nlohmann_json Catch2::Catch2WithMain)
 
     enable_testing()
     add_test(NAME engine COMMAND gk_engine_tests)

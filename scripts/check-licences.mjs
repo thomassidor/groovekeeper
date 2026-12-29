@@ -4,6 +4,8 @@
 //   - npm packages: every package in package-lock.json must have a licence on the list below. Every package named in
 //     a package.json of this repository (the root and the workspaces) must be named in THIRD_PARTY.md.
 //   - git submodules: every one in .gitmodules must be named in THIRD_PARTY.md, by its path.
+//   - what CMake fetches for the engine: every FetchContent_Declare in engine/CMakeLists.txt must be named in
+//     THIRD_PARTY.md, by the name it is declared under, and must pin what it fetches: a checksum or a tag.
 //
 // The list holds licences that may be combined with AGPL-3.0 in what is shipped. A new one is added here only
 // after it has been read and found compatible.
@@ -65,9 +67,20 @@ if (existsSync(join(root, '.gitmodules'))) {
   for (const path of submodules) if (!thirdParty.includes(path)) problems.push(`the submodule ${path} has no entry in THIRD_PARTY.md`);
 }
 
+// fetched by CMake
+const fetched = [];
+if (existsSync(join(root, 'engine/CMakeLists.txt'))) {
+  const cmake = readFileSync(join(root, 'engine/CMakeLists.txt'), 'utf8').replace(/#.*$/gm, '');
+  for (const m of cmake.matchAll(/FetchContent_Declare\s*\(\s*([A-Za-z0-9_.-]+)([^)]*)\)/g)) {
+    fetched.push(m[1]);
+    if (!thirdParty.includes(`\`${m[1]}\``)) problems.push(`CMake fetches ${m[1]}, which has no entry in THIRD_PARTY.md (name it there as \`${m[1]}\`)`);
+    if (!/URL_HASH\s+SHA256=[0-9a-f]{64}/.test(m[2]) && !/GIT_TAG\s+\S+/.test(m[2])) problems.push(`CMake fetches ${m[1]} without a checksum or a tag`);
+  }
+}
+
 if (problems.length) {
   for (const p of problems) console.log(`FAIL licences: ${p}`);
   process.exit(1);
 }
 const summary = Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([l, n]) => `${l} ${n}`).join(', ');
-console.log(`ok licences: ${packages} npm packages (${summary || 'none'}), ${named.size} named in THIRD_PARTY.md, ${submodules.length} submodules.`);
+console.log(`ok licences: ${packages} npm packages (${summary || 'none'}), ${named.size} named in THIRD_PARTY.md, ${submodules.length} submodules, ${fetched.length} fetched by CMake.`);

@@ -51,3 +51,13 @@ jobs:
         run: cmake --build engine/build --config Release --parallel 4
       - name: Test
         run: ctest --test-dir engine/build -C Release --output-on-failure
+      # The link tests start the engine just built and talk to it over its WebSocket. Without the engine they
+      # would be skipped; here that is a failure.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Test the link to the engine
+        run: npm test
+        env:
+          GK_ENGINE_REQUIRED: 1

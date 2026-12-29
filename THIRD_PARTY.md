@@ -22,7 +22,9 @@ Built into the engine program. Licences were read in each project's own files at
 | Tracktion Engine | v3.2.0 | git submodule `engine/external/tracktion_engine` | GPL-3.0-or-later (it is also offered commercially) |
 | JUCE | 8.0.6, commit `19edd53`, the one Tracktion Engine v3.2.0 pins | its submodule `modules/juce` | AGPL-3.0 (it is also offered commercially) |
 | Steinberg VST3 SDK | 3.7.12 | bundled inside JUCE, `modules/juce_audio_processors/format_types/VST3_SDK` | GPL-3.0, one of the two it offers. From 3.8 the SDK is MIT; JUCE 8.0.6 doesn't have that one yet |
-| Catch2 | 3.16.1 | fetched by CMake when the tests are built; not in the program | BSL-1.0 |
+| Boost (Beast and Asio, and the Boost headers they use) | 1.93.0 | fetched by CMake as `boost_headers`, checksum pinned; headers only, built into the program | BSL-1.0 |
+| JSON for Modern C++ (nlohmann) | 3.12.0 | fetched by CMake as `nlohmann_json`, checksum pinned; built into the program | MIT |
+| Catch2 | 3.16.1 | fetched by CMake as `Catch2` when the tests are built; not in the program | BSL-1.0 |
 
 AGPL-3.0 section 13 allows combining with GPL-3.0 code, so the three fit the project's licence.
 
