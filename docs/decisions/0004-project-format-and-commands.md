@@ -387,7 +387,7 @@ A file that is 30 ms off is reported as 30 ms off at every start.
 | Windows 11 | By hand and by the tests, on the development PC | Passes |
 | Windows Server 2022 | CI | Passes |
 | Ubuntu 24.04 | CI | Passes |
-| macOS 15 on Apple Silicon, the pinned image | CI | **Not run.** Its job was cancelled before it started, all night, for lack of machines (decision record 3) |
+| macOS 15 on Apple Silicon, the pinned image | CI | Passes. For most of the night its job was cancelled before it started, for lack of machines (decision record 3); it ran in the morning |
 | macOS 15 on Intel | CI, once, from a branch made for it and not merged | Passes: the engine's tests and all 210 tests with the real engine |
 
 What the first runs away from the development PC found:
