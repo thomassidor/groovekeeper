@@ -105,7 +105,7 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
   afterAll(async () => {
     client?.close();
     await engine?.stop();
-    rmSync(scratch, { recursive: true, force: true });
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
   });
 
   test('it starts on the welcome page, with nothing open and no list', () => {
@@ -371,7 +371,8 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     screen('project');
 
     await flow.act({ do: 'welcome' });
-    rmSync(join(scratch, 'projects', 'Paper Kite 2'), { recursive: true, force: true });
+    // The engine had this project open a moment ago, and on Windows it can take that long to let go of its files
+    rmSync(join(scratch, 'projects', 'Paper Kite 2'), { recursive: true, force: true, maxRetries: 40, retryDelay: 50 });
     await flow.act({ do: 'open-recent', index: 1 });
     expect(flow.view.problem).toBe('"Paper Kite" is no longer where it was, and was taken off the list.');
     expect(flow.view.recent.map((one) => one.name)).toEqual(['Tin Roof', 'Paper Kite']);

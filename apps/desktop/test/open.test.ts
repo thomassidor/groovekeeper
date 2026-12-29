@@ -84,7 +84,7 @@ describe.skipIf(!engineProgram || !built)('open, import, import report and expor
 
   afterAll(async () => {
     await running?.app.close();
-    rmSync(folder, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
   });
 
   test('without a project the app starts on the welcome page', async () => {
