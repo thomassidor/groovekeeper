@@ -370,6 +370,7 @@ What this leaves:
 | the values of a bundled effect | an effect that comes, goes or changes place |
 | an effect switched on or off | the same for an effect that is late (the saturation, the limiter) or that listens to another track |
 | automation: a lane that comes, changes or goes | the lane of a send's level coming or going (it has a hidden track, section 15) |
+| | stretched audio that has been made (section 17) |
 | names, colours, sections, the brief, locks: nothing at all | tempo, time signature, tracks added or deleted |
 
 A file the song plays that is gone or was written to again also builds the song anew, whatever changed.
@@ -408,14 +409,49 @@ The plan's check said "visible in under 100 ms". What the window shows of a comm
 
 What this leaves:
 
-- **Stretching is not a job yet.** A stretch is still made while the song is built, and the engine answers nothing meanwhile. That part of step E6 is a change of its own and comes next.
 - **A lane that comes or goes on a track's volume while it plays** hands the level from Tracktion's ramp to ours. Each is smooth, and the tests see no click, but for some 20 ms the two do not add up to exactly the level before or after. Not heard in a render.
 - **A number that glides is heard on its way.** The delay's time, changed while it plays, is the chain of crossfades of section 15 for 20 ms.
 - **A lane that takes over a number of an effect** does so at once: from the plain value to the lane's, with no glide.
 - **A build anew is still a gap**: every row of the right column. Adding an effect is the one an agent will do most while the user listens.
 - **The times are from one computer**, with the clock and not a sound card. A sound card adds its own buffer.
 
-## 17. What is not done, and what needs a person
+## 17. Stretching is a job
+
+**What was wrong.** A stretched clip plays a file of its own, made once and kept in the project's cache (decision 4). It was made while the song was built: for a long recording the engine answered nothing for as long as that took, half a minute and more.
+
+**Now.** The engine that serves commands builds the song at once and leaves out what is not there yet. A clip whose stretched audio is still to be made is silent and named in the transport's warnings ("is being stretched"), and the making runs beside the commands, on up to eight threads as before. It is a job of kind `stretch`: `job.progress` says how far it is about ten times a second, by the frames read and written, and once when it is over. Then the song is built anew, playback goes on from where it was, and `transport.changed` tells every client, with the warning gone.
+
+- **Nobody starts it.** `clip.setStretch`, an import, an undo: whatever leaves the song waiting for stretched audio starts the job, after the command's answer. One runs at a time.
+- **It follows the project.** If what is being made is no longer all the song waits for (another ratio, the stretch taken back, another project), the job is ended as `cancelled`, leaves nothing half-made, and a new one starts for what is waited for now. What it had finished stays in the cache.
+- **It is not cancelled by hand.** `job.cancel` on it is refused with the way that works: take the stretch back. A cancelled job with the stretch still asked for would only start again.
+- **A render waits.** `render.export` is refused with BUSY and the id of the job while it runs: a render needs all of the audio, and two makers of one file would be in each other's way. The client has `renderWhenReady`, which waits for the job and asks again; the import tool uses it.
+- **What can't be made is said once.** A job in which a file could not be made ends as `failed` with how many. Those clips are silent and named ("could not be stretched"), and the engine does not try them again until it is started anew.
+- **The full build still makes them itself**, without a job: the render's own build, and the tests that hold a render against numbers.
+
+Two things found on the way:
+
+- **Tracktion remembers what it saw at a path.** A file that was gone when it last looked stayed silent after it was made, because nobody told Tracktion to look again. The build now does, for every file a clip plays. Before, a file that was deleted and made again under the same name was played from the old, deleted one, which went unnoticed because the name says everything the file is made from.
+- **A file in the cache that broke off in the middle was taken for a whole one.** A WAV file says at its start how long it is, and the check believed it. The test for this passed for the reason above: Tracktion went on playing the old file. Played for real, a render of such a file never ended. The check now also holds the file's size against what it says, for stretched audio and for the decoded copies of FLAC, Ogg and MP3 files, and both tests now see the file made again. The engine itself writes these files beside their place and moves them there when they are whole, so a half one takes a fault of the disk or a hand.
+
+What was checked, on Windows 11:
+
+| What | How | Result |
+| --- | --- | --- |
+| The song is there at once | 30 seconds of stereo noise, stretched by a tenth, shown without waiting | 1.6 ms, against 3.1 seconds for the making |
+| Made, with its progress | The job to its end | told 30 times, never backwards, 1 at the end; the file is in the cache, nothing half-made beside it; the song then renders to the same samples as when the build made the file itself |
+| Given up half-way | Ended after 30 ms | `cancelled`, no file and no half file; asked for again it is made, and sounds the same |
+| It follows the project | A track added; another ratio; the stretch taken back | the same work goes on; not what is waited for; nothing is waited for |
+| It can't be made | A file in the way of the cache folder | `failed`, 1 of 1; said once; not tried again |
+| Over the WebSocket | A 40-second clip stretched: commands meanwhile, the warning, a render, `job.cancel`, undo, redo, a render at the end | the answer to `clip.setStretch` comes at once; the engine answers while it works; BUSY with the job's id; undo ends the job as cancelled; redo makes it to the end with rising progress; the render has the tone 45 seconds in |
+| The import tool | A made-up Set with a warped clip, imported and rendered | the render waits for the job and comes out as before |
+
+What this leaves:
+
+- **Until its audio is made a clip is not there for the engine**: not heard, and not counted in the length of the song either. A song whose only clip is being stretched has "nothing to play" for that long. The window draws clips from the project, so it shows the clip all the while.
+- **A change that builds the song anew while a stretch job runs** is a gap as always; the job goes on if it still makes what is waited for.
+- **Half-made files of an engine that was ended in the middle** stay in the cache for a day, like stretched files nobody plays any more.
+
+## 18. What is not done, and what needs a person
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
 - **Nobody has listened to a change while the song plays.** The numbers say no gap and no click (section 16). Whether twenty commands in a row sound like a hand on the desk is for the owner's ears.

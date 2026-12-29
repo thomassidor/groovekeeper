@@ -318,10 +318,19 @@ describe.skipIf(!engineProgram)('sound from a project, over the WebSocket', () =
     const track = (await client.command('track.create', { meta: user, kind: 'audio', name: 'Stretched' })).track.id;
     const clip = (await client.command('clip.add', { meta: user, trackId: track, assetId: asset.id, at: { beats: 0 } })).clip;
 
+    events.length = 0;
     const answer = await client.command('clip.setStretch', { meta: user, clipId: clip.id, stretch: { timeRatio: 2 } });
     expect(answer.playedSeconds).toBe(3);
     expect(answer.clip.stretch).toEqual({ timeRatio: 2, pitchSemitones: 0 });
     expect(answer.clip.lengthSeconds).toBe(1.5); // of the file
+
+    // The stretched audio is made after the answer, as a job. When it is over the song is heard with it.
+    const stretching = (): Job[] => events.flatMap((event) => (event.name === 'job.progress' && event.params.job.kind === 'stretch' ? [event.params.job] : []));
+    await until('the stretched audio to be made', () => stretching().some((job) => job.stage !== 'running'));
+    expect(stretching()[0]).toMatchObject({ kind: 'stretch', stage: 'running', progress: 0, revision: answer.revision });
+    expect(stretching().at(-1)).toMatchObject({ stage: 'done', progress: 1 });
+    expect(new Set(stretching().map((job) => job.id)).size).toBe(1);
+    await until('the song to be shown with it', () => events.at(-1)?.name === 'transport.changed');
     const state = await client.command('transport.get', { meta: user });
     expect(state.lengthSeconds).toBe(3);
     expect(state.warnings.filter((warning) => warning.includes('stretch'))).toEqual([]);
@@ -341,6 +350,66 @@ describe.skipIf(!engineProgram)('sound from a project, over the WebSocket', () =
 
     await client.command('clip.setStretch', { meta: user, clipId: clip.id, stretch: null });
     expect((await client.command('transport.get', { meta: user })).lengthSeconds).toBe(1.5);
+    await client.command('track.delete', { meta: user, trackId: track });
+  });
+
+  test('a long stretch runs beside the commands: they are answered, a render waits, and taking it back ends it', async () => {
+    const long = join(scratch, 'long.wav');
+    writeTone(long, 40);
+    const asset = (await client.command('asset.import', { meta: user, path: long })).asset;
+    const track = (await client.command('track.create', { meta: user, kind: 'audio', name: 'Long' })).track.id;
+    const clip = (await client.command('clip.add', { meta: user, trackId: track, assetId: asset.id, at: { beats: 0 } })).clip;
+    const stretching = (): Job[] => events.flatMap((event) => (event.name === 'job.progress' && event.params.job.kind === 'stretch' ? [event.params.job] : []));
+    const parts = (): string[] => (existsSync(join(folder, 'cache', 'stretched')) ? readdirSync(join(folder, 'cache', 'stretched')).filter((name) => name.endsWith('.part')) : []);
+
+    events.length = 0;
+    const asked = Date.now();
+    await client.command('clip.setStretch', { meta: user, clipId: clip.id, stretch: { timeRatio: 1.25 } });
+    const answeredAfter = Date.now() - asked;
+    await until('the job to say it runs', () => stretching().length > 0);
+    const job = stretching()[0]!;
+    expect(job).toMatchObject({ stage: 'running', progress: 0 });
+
+    // While it runs the engine answers, and says what is not heard yet
+    const during = await client.command('transport.get', { meta: user });
+    expect(during.warnings.filter((warning) => warning.includes('is being stretched'))).toHaveLength(1);
+    expect((await client.command('job.status', { meta: user, jobId: job.id })).job).toMatchObject({ kind: 'stretch', stage: 'running' });
+    await client.command('track.setVolume', { meta: user, trackId: track, volumeDb: -3 }); // a change in place leaves it running
+    const busy = await refusal(client.command('render.export', { meta: user }));
+    expect(busy).toMatchObject({ reason: 'BUSY', data: { jobId: job.id } });
+    expect(await refusal(client.command('job.cancel', { meta: user, jobId: job.id }))).toMatchObject({ reason: 'UNSUPPORTED' });
+    expect(stretching().at(-1)!.stage).toBe('running'); // all of that while it was still at work
+    expect(answeredAfter).toBeLessThan(1000);
+
+    // The stretch is taken back: the job ends, and leaves nothing half-made
+    await client.command('history.undo', { meta: user }); // the volume
+    await client.command('history.undo', { meta: user }); // the stretch
+    await until('the job to end', () => stretching().some((one) => one.id === job.id && one.stage !== 'running'));
+    expect(stretching().find((one) => one.id === job.id && one.stage !== 'running')).toMatchObject({ stage: 'cancelled' });
+    expect(parts()).toEqual([]);
+    expect((await client.command('transport.get', { meta: user })).warnings.filter((warning) => warning.includes('stretch'))).toEqual([]);
+
+    // Asked for again it is made to the end, saying how far it is on the way
+    events.length = 0;
+    await client.command('history.redo', { meta: user });
+    await until('the second job to end', () => stretching().some((one) => one.stage !== 'running'));
+    const told = stretching();
+    expect(told.at(-1)).toMatchObject({ stage: 'done', progress: 1 });
+    expect(told[0]!.id).not.toBe(job.id);
+    expect(told.length).toBeGreaterThan(3);
+    for (let i = 1; i < told.length; i++) expect(told[i]!.progress).toBeGreaterThanOrEqual(told[i - 1]!.progress);
+    await until('the song to be shown with it', () => events.at(-1)?.name === 'transport.changed');
+    const after = await client.command('transport.get', { meta: user });
+    expect(after.lengthSeconds).toBe(50);
+    expect(after.warnings.filter((warning) => warning.includes('stretch'))).toEqual([]);
+    expect(parts()).toEqual([]);
+
+    // And now a render has all it needs
+    const { job: render } = await client.command('render.export', { meta: user, from: { seconds: 45 }, to: { seconds: 46 } });
+    await until('the render to end', () => lastOf(render.id) !== undefined && lastOf(render.id)!.stage !== 'running');
+    expect(lastOf(render.id)).toMatchObject({ stage: 'done' });
+    expect(levelDb(lastOf(render.id)!.result!.path)).toBeGreaterThan(-12); // the tone is there, 45 seconds in
+    await client.command('track.delete', { meta: user, trackId: track });
   });
 
   test('an EQ on the master is heard in the render, by as much as it was asked for', async () => {

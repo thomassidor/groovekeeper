@@ -51,6 +51,19 @@ namespace
 
     double db (double decibels) { return std::pow (10.0, decibels / 20.0); }
 
+    // Leaves half a file where a whole one was, as something that broke off in the middle would. A new file, not
+    // the old one cut short: the engine may have the old one open, and what is open can't be cut on Windows.
+    void halve (const fs::path& file)
+    {
+        std::vector<char> bytes (static_cast<std::size_t> (fs::file_size (file) / 2));
+        {
+            std::ifstream in (file, std::ios::binary);
+            in.read (bytes.data(), static_cast<std::streamsize> (bytes.size()));
+        }
+        fs::remove (file);
+        std::ofstream (file, std::ios::binary).write (bytes.data(), static_cast<std::streamsize> (bytes.size()));
+    }
+
     struct Song
     {
         Song() : project (schemas, options())
@@ -1633,6 +1646,154 @@ TEST_CASE ("a change of a value is made on the song as it stands, and sounds as 
     }
 }
 
+TEST_CASE ("stretched audio is made beside everything else: with its progress, given up, or failed")
+{
+    Song song;
+    const auto clip = song.clip (song.track ("Noise"), song.asset ("noise", noise (30.0, 2)));
+    song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "timeRatio", 1.1 } } } });
+    const auto cache = song.project.folder() / "cache" / "stretched";
+    const auto files = [&] (const char* ending)
+    {
+        int count = 0;
+
+        if (fs::is_directory (cache))
+            for (const auto& entry : fs::directory_iterator (cache))
+                count += entry.path().extension() == ending ? 1 : 0;
+
+        return count;
+    };
+
+    // The reference: made while the song is built, as a render does
+    const auto reference = song.render();
+    REQUIRE (files (".wav") == 1);
+    fs::remove_all (cache);
+
+    gk::Shown shown;
+    std::vector<std::string> problems;
+    const auto show = [&]
+    {
+        problems.clear();
+        REQUIRE (song.host.showProject (song.project.state(), song.project.folder(), problems, gk::Show::afresh, &shown, gk::Stretches::later).ok);
+    };
+    std::vector<gk::StretchState> states;
+    const auto untilOver = [&]
+    {
+        for (int i = 0; i < 6000 && (states.empty() || states.back().stage == gk::StretchState::Stage::running); ++i)
+            song.host.pump (10);
+
+        REQUIRE_FALSE (states.empty());
+        REQUIRE (states.back().stage != gk::StretchState::Stage::running);
+        song.host.pump (20);   // the work itself ends a moment after it said so
+        CHECK_FALSE (song.host.stretching());
+    };
+
+    // Shown without waiting: the song is there at once, the clip silent and named
+    const auto before = std::chrono::steady_clock::now();
+    show();
+    const auto showTook = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - before).count();
+    CHECK (shown.waiting);
+    REQUIRE (problems.size() == 1);
+    CHECK (problems[0].find ("is being stretched") != std::string::npos);
+    CHECK (files (".wav") == 0);
+    CHECK_FALSE (song.host.stretchingWhatIsWaitedFor());
+
+    SECTION ("made, with its progress")
+    {
+        const auto started = std::chrono::steady_clock::now();
+        REQUIRE (song.host.startStretching ([&] (const gk::StretchState& state) { states.push_back (state); }).ok);
+        CHECK (song.host.stretching());
+        CHECK (song.host.stretchingWhatIsWaitedFor());
+        CHECK_FALSE (song.host.startStretching ({}).ok);   // one at a time
+        untilOver();
+        const auto took = std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now() - started).count();
+        std::cout << "30 seconds of stereo noise stretched beside everything else: " << took << " ms, told of its progress " << states.size()
+                  << " times. Showing the song without waiting took " << showTook << " ms." << std::endl;
+
+        CHECK (states.back().stage == gk::StretchState::Stage::done);
+        CHECK (states.back().progress == 1.0);
+        CHECK (states.back().files == 1);
+        CHECK (states.back().failed == 0);
+        CHECK (states.size() >= 2);
+
+        for (std::size_t i = 1; i < states.size(); ++i)
+            CHECK (states[i].progress >= states[i - 1].progress);
+
+        CHECK (files (".wav") == 1);
+        CHECK (files (".part") == 0);
+        CHECK_FALSE (song.host.startStretching ({}).ok);   // nothing waits any more
+
+        // Shown again it is heard, and is what a render makes
+        show();
+        CHECK_FALSE (shown.waiting);
+        CHECK (problems.empty());
+        CHECK (song.render().samples == reference.samples);
+    }
+
+    SECTION ("given up half-way: nothing is left of it, and it is asked for again")
+    {
+        REQUIRE (song.host.startStretching ([&] (const gk::StretchState& state) { states.push_back (state); }).ok);
+        song.host.pump (30);
+        song.host.cancelStretching();
+        CHECK_FALSE (song.host.stretchingWhatIsWaitedFor());
+        untilOver();
+        CHECK (states.back().stage == gk::StretchState::Stage::cancelled);
+        CHECK (states.back().progress < 1.0);
+        CHECK (files (".wav") == 0);
+        CHECK (files (".part") == 0);
+
+        show();
+        CHECK (shown.waiting);
+        states.clear();
+        REQUIRE (song.host.startStretching ([&] (const gk::StretchState& state) { states.push_back (state); }).ok);
+        untilOver();
+        CHECK (states.back().stage == gk::StretchState::Stage::done);
+        show();
+        CHECK (song.render().samples == reference.samples);
+    }
+
+    SECTION ("a song that changes while it is made: the same work goes on, other work does not")
+    {
+        REQUIRE (song.host.startStretching ([&] (const gk::StretchState& state) { states.push_back (state); }).ok);
+
+        // Another track: the same clip still waits for the same audio
+        song.track ("Another");
+        show();
+        CHECK (shown.waiting);
+        CHECK (song.host.stretchingWhatIsWaitedFor());
+
+        // Another stretch: what is being made is not what is waited for
+        song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "timeRatio", 1.2 } } } });
+        show();
+        CHECK (shown.waiting);
+        CHECK_FALSE (song.host.stretchingWhatIsWaitedFor());
+
+        // No stretch at all: nothing is waited for
+        song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", nullptr } });
+        show();
+        CHECK_FALSE (shown.waiting);
+        CHECK_FALSE (song.host.stretchingWhatIsWaitedFor());
+        song.host.cancelStretching();
+        untilOver();
+    }
+
+    SECTION ("it can't be made: said once, the clip is silent, and it is not tried again")
+    {
+        // A file where the folder for stretched audio should be
+        fs::create_directories (cache.parent_path());
+        { std::ofstream (cache) << "in the way"; }
+        REQUIRE (song.host.startStretching ([&] (const gk::StretchState& state) { states.push_back (state); }).ok);
+        untilOver();
+        CHECK (states.back().stage == gk::StretchState::Stage::failed);
+        CHECK (states.back().failed == 1);
+
+        show();
+        CHECK_FALSE (shown.waiting);
+        REQUIRE (problems.size() == 1);
+        CHECK (problems[0].find ("could not be stretched") != std::string::npos);
+        CHECK_FALSE (song.host.startStretching ({}).ok);
+    }
+}
+
 TEST_CASE ("a file at another sample rate plays at the right speed and place")
 {
     Song song;
@@ -2182,8 +2343,10 @@ TEST_CASE ("files are taken as WAV, AIFF, FLAC and Ogg Vorbis, and each plays as
                 fs::remove (decoded);
                 CHECK (worst (one.render(), { { &source } }) < 1.0 / 8388608.0 + 1.0e-7);
                 CHECK (fs::exists (decoded));
-                fs::resize_file (decoded, fs::file_size (decoded) / 2);
+                halve (decoded);
+                const auto half = fs::file_size (decoded);
                 CHECK (worst (one.render(), { { &source } }) < 1.0 / 8388608.0 + 1.0e-7);
+                CHECK (fs::file_size (decoded) > half);   // made again, not played as it was
                 CHECK (one.lastProblems.empty());
             }
         }
@@ -2528,8 +2691,10 @@ TEST_CASE ("stretched audio is made once, kept in the project's cache, and the s
     CHECK (files().size() == 1);
 
     // Half a file is not used
-    fs::resize_file (files().front(), fs::file_size (files().front()) / 2);
+    halve (files().front());
+    const auto half = fs::file_size (files().front());
     CHECK (song.render().samples == both.samples);
+    CHECK (fs::file_size (files().front()) > half);   // made again, not played as it was
 
     // Another stretch is another file. The old one stays for now: an undo may want it.
     song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "timeRatio", 1.2 } } } });

@@ -76,11 +76,13 @@ private:
 
     // The jobs: the one that runs and the last few that are over
     std::deque<nlohmann::json> jobs;
-    std::string runningJob;
+    std::string runningJob;   // the render
+    std::string stretchJob;   // the making of stretched audio
 
     void event (const std::string& name, nlohmann::json params);
     void projectChanged();
-    void show();
+    void show (Show how = Show::asNeeded);
+    void stretchWhatWaits();
     nlohmann::json heard();
     nlohmann::json transportNow();
     nlohmann::json engineCommand (const std::string& command, const nlohmann::json& params);

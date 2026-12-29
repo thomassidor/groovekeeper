@@ -108,8 +108,8 @@ async function importSet(args: string[], out: Out): Promise<number> {
       out(`Project made in ${folder}\n\n${formatImportReport(result.report)}`);
       if (render !== undefined) {
         const meta = { source: 'user' } as const;
-        let job: Job = (await client.command('render.export', { meta, path: resolve(render) })).job;
         out('Rendering. Stretched clips are worked out first, which can take minutes for long files.\n');
+        let job: Job = (await client.renderWhenReady({ meta, path: resolve(render) })).job;
         while (job.stage === 'running') {
           await new Promise((done) => setTimeout(done, 200));
           job = (await client.command('job.status', { meta, jobId: job.id })).job;

@@ -1401,7 +1401,7 @@
       }
     },
     "Job": {
-      "description": "Work that takes a while. It runs beside the commands, reports how far it is with the event job.progress, and can be cancelled.",
+      "description": "Work that takes a while. It runs beside the commands and reports how far it is with the event job.progress. A render is started with render.export and can be cancelled. Stretched audio (kind stretch) is made by the engine itself when a clip needs it: until it is done that clip is silent, which the transport's warnings say, and a render is refused with BUSY and the id of the job. It ends by itself if the stretch is taken back.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1418,7 +1418,8 @@
         },
         "kind": {
           "enum": [
-            "render"
+            "render",
+            "stretch"
           ]
         },
         "stage": {
@@ -1450,6 +1451,7 @@
           "type": "string"
         },
         "result": {
+          "description": "Of a render that is done.",
           "$ref": "#/definitions/RenderResult"
         }
       }
@@ -3888,7 +3890,7 @@
       }
     },
     "clip.setStretch": {
-      "summary": "Stretches a clip's audio in time, shifts its pitch, or takes both away again. The clip keeps its start and what it plays of its file: it gets longer or shorter. Fades that no longer fit are shortened.",
+      "summary": "Stretches a clip's audio in time, shifts its pitch, or takes both away again. The clip keeps its start and what it plays of its file: it gets longer or shorter. Fades that no longer fit are shortened. The stretched audio is made after the answer, as a job of kind stretch: the clip is silent until it is done.",
       "changes": true,
       "params": {
         "type": "object",
@@ -4566,7 +4568,7 @@
       }
     },
     "job.cancel": {
-      "summary": "Stops a job. What it had written is removed. A job that is over stays as it ended.",
+      "summary": "Stops a render. What it had written is removed. A job that is over stays as it ended. The making of stretched audio is not stopped this way: take the stretch back, and it ends.",
       "changes": false,
       "params": {
         "type": "object",

@@ -63,7 +63,26 @@ enum class Show
 
 struct Shown
 {
-    bool rebuilt = true;   ///< false: changed in place, and playback went on undisturbed
+    bool rebuilt = true;    ///< false: changed in place, and playback went on undisturbed
+    bool waiting = false;   ///< Some clips are silent until their stretched audio is made: see startStretching().
+};
+
+/// When the stretched audio that is not in the project's cache yet is made.
+enum class Stretches
+{
+    now,    ///< While the song is built. Nothing else happens meanwhile: for a render, which needs them all.
+    later   ///< Not here. The clips that lack theirs are silent and named, and startStretching() makes them.
+};
+
+/// How the making of stretched audio is going.
+struct StretchState
+{
+    enum class Stage { running, done, cancelled, failed };
+
+    Stage stage = Stage::running;
+    double progress = 0;   // 0 to 1
+    int files = 0;         // how many are made
+    int failed = 0;        // how many of them could not be
 };
 
 /// The highest level on the master since the last one, in dBFS. -100 stands for silence.
@@ -169,7 +188,18 @@ public:
     /// When the project differs from the one shown before only in levels, pans, mutes and solos, the values of
     /// effects and whether they are switched on, and the points of automation, the song that is there is changed
     /// where it stands: playback goes on without a gap. Anything else builds it anew, which stops playback.
-    Result showProject (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems, Show = Show::asNeeded, Shown* = nullptr);
+    Result showProject (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems, Show = Show::asNeeded, Shown* = nullptr,
+                        Stretches = Stretches::now);
+
+    /// Makes the stretched audio that the project shown with Stretches::later waits for, on threads of its own.
+    /// `report` is called on the message thread: now and then while it runs, and once when it is over. After that
+    /// the project is to be shown again, afresh, to be heard with them. Fails if nothing waits or it runs already.
+    Result startStretching (std::function<void (const StretchState&)> report);
+    /// Ends it early. `report` is told, with the stage cancelled. What was made whole stays in the cache.
+    void cancelStretching();
+    bool stretching() const;
+    /// true if what is being made is all the shown project waits for.
+    bool stretchingWhatIsWaitedFor() const;
 
     /// What an audio file holds. The file's ending has to be one of audioEndings(): WAV, AIFF, FLAC, Ogg Vorbis and
     /// MP3. MP3 is read by the system's own decoder, which Windows and macOS have and Linux does not.

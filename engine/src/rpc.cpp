@@ -292,7 +292,65 @@ json Rpc::heard()
     return played;
 }
 
-void Rpc::show()
+// Stretched audio that the song waits for is made as a job, beside the commands. A job that runs for something the
+// song no longer waits for is ended: when it has, the song is shown again and this is asked anew.
+void Rpc::stretchWhatWaits()
+{
+    if (! stretchJob.empty())
+    {
+        if (! host.stretchingWhatIsWaitedFor())
+            host.cancelStretching();
+
+        return;
+    }
+
+    const auto id = newJobId();
+    const auto started = host.startStretching ([this, id] (const StretchState& state)
+    {
+        auto* j = job (id);
+
+        if (j == nullptr)
+            return;
+
+        (*j)["progress"] = state.progress;
+
+        if (state.stage == StretchState::Stage::running)
+        {
+            event ("job.progress", { { "job", *j } });
+            return;
+        }
+
+        stretchJob.clear();
+        (*j)["stage"] = state.stage == StretchState::Stage::done ? "done" : state.stage == StretchState::Stage::cancelled ? "cancelled" : "failed";
+
+        if (state.stage == StretchState::Stage::failed)
+            (*j)["error"] = std::to_string (state.failed) + " of " + std::to_string (state.files) + " pieces of audio could not be stretched. Their clips are silent.";
+
+        event ("job.progress", { { "job", *j } });
+
+        // Heard with what was made: the song is built anew, and goes on from where it was
+        if (project.isOpen())
+        {
+            shown = false;
+            show (Show::afresh);
+            event ("transport.changed", { { "transport", transportNow() } });
+        }
+    });
+
+    if (! started.ok)
+        return;
+
+    stretchJob = id;
+    jobs.push_back ({ { "id", id }, { "kind", "stretch" }, { "stage", "running" }, { "progress", 0.0 },
+                      { "revision", project.state()["revision"] }, { "warnings", json::array() } });
+
+    while (jobs.size() > 20)
+        jobs.pop_front();
+
+    event ("job.progress", { { "job", jobs.back() } });
+}
+
+void Rpc::show (Show way)
 {
     if (shown || ! project.isOpen())
         return;
@@ -300,7 +358,7 @@ void Rpc::show()
     const auto before = host.transport();
     warnings.clear();
     Shown how;
-    const auto built = host.showProject (listenSolo.empty() && listenMute.empty() ? project.state() : heard(), project.folder(), warnings, Show::asNeeded, &how);
+    const auto built = host.showProject (listenSolo.empty() && listenMute.empty() ? project.state() : heard(), project.folder(), warnings, way, &how, Stretches::later);
     shown = true;
 
     if (! built.ok)
@@ -308,6 +366,9 @@ void Rpc::show()
         warnings.push_back (built.error);
         return;
     }
+
+    if (how.waiting || ! stretchJob.empty())
+        stretchWhatWaits();
 
     // Changed where it stands, it plays on undisturbed
     if (! how.rebuilt)
@@ -360,6 +421,10 @@ json Rpc::engineCommand (const std::string& command, const json& params)
         if (job (id) == nullptr)
             refuse ("NOT_FOUND", "There is no job " + id + ". The engine remembers the last few.", { { "at", "/jobId" } });
 
+        if (command == "job.cancel" && id == stretchJob)
+            refuse ("UNSUPPORTED", "The making of stretched audio is not stopped by hand. Take the stretch back, with history.undo or clip.setStretch, and the job ends by itself.",
+                    { { "at", "/jobId" } });
+
         if (command == "job.cancel" && id == runningJob)
             host.cancelRender();   // tells the job through its callback
 
@@ -377,6 +442,9 @@ json Rpc::engineCommand (const std::string& command, const json& params)
     {
         if (! runningJob.empty())
             refuse ("BUSY", "A render is running. Wait for it, or cancel it.", { { "jobId", runningJob } });
+
+        if (! stretchJob.empty())
+            refuse ("BUSY", "Stretched audio for this project is being made, and a render needs all of it. Wait for that job to end.", { { "jobId", stretchJob } });
 
         namespace fs = std::filesystem;
         RenderRequest request;
@@ -620,6 +688,7 @@ std::string Rpc::handle (const std::string& message)
                 listenSolo.clear();
                 listenMute.clear();
                 host.clearLoop();
+                host.cancelStretching();
             }
 
             if (outcome.opened || outcome.changed)

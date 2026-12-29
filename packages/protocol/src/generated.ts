@@ -383,10 +383,10 @@ export interface Transport {
   warnings: Array<string>;
 }
 
-/** Work that takes a while. It runs beside the commands, reports how far it is with the event job.progress, and can be cancelled. */
+/** Work that takes a while. It runs beside the commands and reports how far it is with the event job.progress. A render is started with render.export and can be cancelled. Stretched audio (kind stretch) is made by the engine itself when a clip needs it: until it is done that clip is silent, which the transport's warnings say, and a render is refused with BUSY and the id of the job. It ends by itself if the stretch is taken back. */
 export interface Job {
   id: JobId;
-  kind: "render";
+  kind: "render" | "stretch";
   stage: "running" | "done" | "cancelled" | "failed";
   /** From 0 to 1. */
   progress: number;
@@ -395,6 +395,7 @@ export interface Job {
   warnings: Array<string>;
   /** Why it failed. */
   error?: string;
+  /** Of a render that is done. */
   result?: RenderResult;
 }
 
@@ -879,7 +880,7 @@ export interface Commands {
     };
     result: Changed;
   };
-  /** Stretches a clip's audio in time, shifts its pitch, or takes both away again. The clip keeps its start and what it plays of its file: it gets longer or shorter. Fades that no longer fit are shortened. */
+  /** Stretches a clip's audio in time, shifts its pitch, or takes both away again. The clip keeps its start and what it plays of its file: it gets longer or shorter. Fades that no longer fit are shortened. The stretched audio is made after the answer, as a job of kind stretch: the clip is silent until it is done. */
   "clip.setStretch": {
     params: {
       meta: Meta;
@@ -1090,7 +1091,7 @@ export interface Commands {
       job: Job;
     };
   };
-  /** Stops a job. What it had written is removed. A job that is over stays as it ended. */
+  /** Stops a render. What it had written is removed. A job that is over stays as it ended. The making of stretched audio is not stopped this way: take the stretch back, and it ends. */
   "job.cancel": {
     params: {
       meta: Meta;
