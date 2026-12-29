@@ -78,3 +78,33 @@ export function opened(iso: string, now: Date = new Date()): string {
 
 /** A role as a choice reads: with a capital. */
 export const roleWord = (role: string): string => role.charAt(0).toUpperCase() + role.slice(1);
+
+const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
+
+/** What is said beside the button that scans for plugins. `places`: how many are searched; null for the system's own. */
+export function scanLine(scan: { state: 'idle' | 'running' | 'done' | 'stopped' | 'failed'; looked: number; found: number; blocked: number; skipped: number; message: string | null }, places: number | null): string {
+  const where = places === null ? 'The system\u2019s VST3 folders are searched.' : `${count(places, 'place is', 'places are')} searched, as GK_PLUGIN_FOLDERS says.`;
+  const counted = [`looked at ${count(scan.looked, 'file')}`, `found ${count(scan.found, 'plugin')}`, ...(scan.blocked ? [`${scan.blocked} blocked`] : []), ...(scan.skipped ? [`${scan.skipped} left alone, blocked before`] : [])].join(' \u00b7 ');
+  const said = scan.message ? ` ${scan.message}` : '';
+  const first = counted.charAt(0).toUpperCase() + counted.slice(1);
+  if (scan.state === 'running') return `Scanning: ${counted} so far.`;
+  if (scan.state === 'done') return `${first}.${said}`;
+  if (scan.state === 'stopped') return `Stopped. ${first}, and that is kept.`;
+  if (scan.state === 'failed') return `The scan did not go through.${said}`;
+  return `${where} A plugin is tested in its own process first.`;
+}
+
+/** How many settings a plugin has, and how many of them the AI is shown. */
+export function settingsOf(plugin: { settings: number; shown: number | null }): string {
+  return plugin.shown === null ? count(plugin.settings, 'setting') : `${plugin.shown} of ${count(plugin.settings, 'setting')}`;
+}
+
+/** A sample rate in words: 44100 is "44.1 kHz". */
+export function rateWords(hz: number): string {
+  return `${Number((hz / 1000).toFixed(2))} kHz`;
+}
+
+/** How long a buffer is at a rate: 256 samples at 48 kHz are "5.3 ms". */
+export function bufferTime(samples: number, hz: number): string {
+  return `${((samples / hz) * 1000).toFixed(1)} ms`;
+}

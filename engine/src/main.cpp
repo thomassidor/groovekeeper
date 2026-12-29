@@ -80,6 +80,7 @@ namespace
         {
             host.usePluginLibrary (settings / "plugins.json");
             host.usePluginMarks (settings / "running-plugins.bin");
+            host.useAudioSettings (settings / "audio.json");
         }
 
         gk::Rpc rpc (host, gk::Host::programPath());

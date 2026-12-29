@@ -41,7 +41,7 @@ export interface Running {
  * so that nothing of the person's is read or changed.
  * `video`: a folder to record the window into, as a film. It is whole once the app is closed (see `keepVideo`).
  */
-export async function launch(options: { project?: string; userData: string; engine: string; projects?: string; video?: string }): Promise<Running> {
+export async function launch(options: { project?: string; userData: string; engine: string; projects?: string; video?: string; plugins?: string }): Promise<Running> {
   const app = await electron.launch({
     executablePath: electronProgram(),
     args: [appFolder, `--user-data-dir=${options.userData}`, '--force-device-scale-factor=1', '--disable-lcd-text'],
@@ -51,9 +51,16 @@ export async function launch(options: { project?: string; userData: string; engi
       // Without a project the app starts on its welcome page. New projects go where the test says, never into the person's documents.
       GK_OPEN_PROJECT: options.project ?? '',
       GK_PROJECTS_DIR: options.projects ?? join(options.userData, 'projects'),
+      // A scan for plugins looks where the test says, and nowhere if it says nothing: never in the system's own
+      // folders, where the plugins of whoever owns this computer are.
+      GK_PLUGIN_FOLDERS: options.plugins ?? join(options.userData, 'no plugins'),
     },
   });
-  const page = await app.firstWindow();
+  // An app whose window never comes is not left running behind a test that has given up on it
+  const page = await app.firstWindow({ timeout: 45000 }).catch(async (error: unknown) => {
+    await app.close().catch(() => {});
+    throw error;
+  });
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   page.on('console', (message) => {

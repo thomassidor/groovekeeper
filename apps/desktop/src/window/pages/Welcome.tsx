@@ -21,6 +21,7 @@ export function Welcome({ flow, over }: { flow: FlowView; over: boolean }) {
               {`Back to ${flow.open}`}
             </Button>
           )}
+          <Button icon="settings" title="Settings" onPress={() => act({ do: 'settings' })} />
         </>
       }
       foot={<Lab>{'Groovekeeper 0.1 \u00b7 AGPL-3.0'}</Lab>}

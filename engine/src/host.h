@@ -185,6 +185,32 @@ public:
     /// The name of the output in use, or why there is none.
     Result device (std::string& name) const;
 
+    /// The protocol's AudioDevices: the output in use with the rates and buffers it has, and what else there is to
+    /// choose from on this computer.
+    nlohmann::json audioDevices() const;
+
+    /// What audio.setDevice asks for. What is left empty or 0 stays as it is.
+    struct AudioChoice
+    {
+        std::string type;
+        std::string output;
+        double sampleRate = 0;
+        int bufferSize = 0;
+    };
+
+    /// Opens another output, or the same one at another rate or buffer, and writes the choice down where
+    /// `useAudioSettings` said. `unknown` is "type" or "output" when that names nothing on this computer. A rate or
+    /// a buffer the output does not have becomes the nearest it has. If the output does not open, the one that was
+    /// open is opened again.
+    Result chooseAudioDevice (const AudioChoice& choice, std::string& unknown);
+
+    /// Keeps the choice of output in this file, and opens what it holds. Without it the system's default output is
+    /// used on every start.
+    Result useAudioSettings (const std::filesystem::path& file);
+
+    /// A short tone on the output in use, beside whatever plays.
+    Result playTestTone();
+
     /// Puts the file alone on one track, ready to play. Replaces what was loaded.
     Result load (const std::filesystem::path& file, Loaded& into);
     Result play (double fromSeconds);

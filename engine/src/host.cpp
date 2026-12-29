@@ -15,6 +15,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -509,6 +510,7 @@ struct Host::Impl : private juce::Timer
     // the cause of the late meters on those machines is still not known.
     ExactTimers exactTimers;
     std::unique_ptr<Clock> clock;
+    std::filesystem::path audioSettings;   // where the choice of output is written down; empty: nowhere
     std::unique_ptr<te::Edit> edit;
     juce::ReferenceCountedObjectPtr<te::LevelMeterPlugin> meter;
     juce::ReferenceCountedObjectPtr<te::ExternalPlugin> plugin;
@@ -1231,6 +1233,220 @@ Result Host::device (std::string& name) const
 
     return Result::failed (("No sound output could be opened. Current type: " + manager.getCurrentAudioDeviceType()
                             + ". Found: " + (found.isEmpty() ? juce::String ("nothing") : found.joinIntoString (", ")) + ".").toStdString());
+}
+
+namespace
+{
+    using json = nlohmann::json;
+
+    // What is written down of the choice of output: only what is needed to open it again
+    json audioChoiceOf (juce::AudioDeviceManager& manager)
+    {
+        const auto setup = manager.getAudioDeviceSetup();
+        return { { "type", manager.getCurrentAudioDeviceType().toStdString() },
+                 { "output", setup.outputDeviceName.toStdString() },
+                 { "sampleRate", setup.sampleRate },
+                 { "bufferSize", setup.bufferSize } };
+    }
+
+    // Opens what `choice` names in the manager. Empty and 0 stay as they are.
+    juce::String openAudio (juce::AudioDeviceManager& manager, const Host::AudioChoice& choice)
+    {
+        const auto typeChanges = ! choice.type.empty() && manager.getCurrentAudioDeviceType() != juce::String (choice.type);
+
+        if (typeChanges)
+            manager.setCurrentAudioDeviceType (choice.type, true);
+
+        auto setup = manager.getAudioDeviceSetup();
+
+        if (! choice.output.empty())
+            setup.outputDeviceName = choice.output;
+
+        if (choice.sampleRate > 0)
+            setup.sampleRate = choice.sampleRate;
+
+        if (choice.bufferSize > 0)
+            setup.bufferSize = choice.bufferSize;
+
+        // Nothing is recorded: no input is opened, which also keeps the microphone's light off
+        setup.inputDeviceName = {};
+        setup.useDefaultInputChannels = false;
+        setup.inputChannels.clear();
+        setup.useDefaultOutputChannels = true;
+
+        return manager.setAudioDeviceSetup (setup, true);
+    }
+}
+
+json Host::audioDevices() const
+{
+    json audio = { { "current", nullptr }, { "types", json::array() }, { "fixed", impl->device != Device::system } };
+
+    if (impl->device != Device::system)
+    {
+        audio["problem"] = impl->device == Device::clock ? "This engine plays on a clock, not on a sound card. There is nothing to choose."
+                                                         : "This engine was started without an output.";
+        return audio;
+    }
+
+    auto& manager = impl->engine.getDeviceManager().deviceManager;
+
+    for (auto* type : manager.getAvailableDeviceTypes())
+    {
+        type->scanForDevices();
+        json outputs = json::array();
+
+        for (const auto& name : type->getDeviceNames (false))
+            outputs.push_back (name.toStdString());
+
+        audio["types"].push_back ({ { "name", type->getTypeName().toStdString() }, { "outputs", std::move (outputs) } });
+    }
+
+    if (auto* current = manager.getCurrentAudioDevice())
+    {
+        json rates = json::array(), buffers = json::array();
+
+        for (const auto rate : current->getAvailableSampleRates())
+            rates.push_back (rate);
+
+        for (const auto size : current->getAvailableBufferSizes())
+            buffers.push_back (size);
+
+        audio["current"] = { { "type", manager.getCurrentAudioDeviceType().toStdString() },
+                             { "output", current->getName().toStdString() },
+                             { "sampleRate", current->getCurrentSampleRate() },
+                             { "bufferSize", current->getCurrentBufferSizeSamples() },
+                             { "sampleRates", std::move (rates) },
+                             { "bufferSizes", std::move (buffers) } };
+    }
+    else
+    {
+        std::string name;
+        audio["problem"] = device (name).error;
+    }
+
+    return audio;
+}
+
+Result Host::chooseAudioDevice (const AudioChoice& choice, std::string& unknown)
+{
+    unknown.clear();
+
+    if (impl->device != Device::system)
+        return Result::failed ("This engine plays on a clock, not on a sound card. There is nothing to choose.");
+
+    auto& manager = impl->engine.getDeviceManager().deviceManager;
+    const auto typeName = choice.type.empty() ? manager.getCurrentAudioDeviceType() : juce::String (choice.type);
+    juce::AudioIODeviceType* type = nullptr;
+
+    for (auto* one : manager.getAvailableDeviceTypes())
+        if (one->getTypeName() == typeName)
+            type = one;
+
+    if (type == nullptr)
+    {
+        unknown = "type";
+        return Result::failed ("This computer has no kind of sound output called " + choice.type + ".");
+    }
+
+    type->scanForDevices();
+
+    if (! choice.output.empty() && ! type->getDeviceNames (false).contains (juce::String (choice.output)))
+    {
+        unknown = "output";
+        return Result::failed (typeName.toStdString() + " has no output called " + choice.output + ".");
+    }
+
+    AudioChoice before;
+    before.type = manager.getCurrentAudioDeviceType().toStdString();
+    const auto setupBefore = manager.getAudioDeviceSetup();
+    before.output = setupBefore.outputDeviceName.toStdString();
+    before.sampleRate = setupBefore.sampleRate;
+    before.bufferSize = setupBefore.bufferSize;
+    const auto wasOpen = manager.getCurrentAudioDevice() != nullptr;
+
+    auto asked = choice;
+
+    // Another kind of output without a name: that kind's own default, not the name the old kind had
+    if (asked.output.empty() && juce::String (before.type) != typeName)
+    {
+        const auto names = type->getDeviceNames (false);
+        const auto preferred = type->getDefaultDeviceIndex (false);
+
+        if (names.isEmpty())
+            return Result::failed (typeName.toStdString() + " has no outputs on this computer.");
+
+        asked.output = names[juce::jlimit (0, names.size() - 1, preferred)].toStdString();
+    }
+
+    const auto error = openAudio (manager, asked);
+
+    if (error.isNotEmpty() || manager.getCurrentAudioDevice() == nullptr)
+    {
+        if (wasOpen)
+            openAudio (manager, before);
+
+        return Result::failed ("The output did not open" + (error.isNotEmpty() ? ": " + error.toStdString() : std::string (".")));
+    }
+
+    if (! impl->audioSettings.empty())
+    {
+        std::error_code problem;
+        std::filesystem::create_directories (impl->audioSettings.parent_path(), problem);
+        std::ofstream out (impl->audioSettings, std::ios::binary | std::ios::trunc);
+        out << audioChoiceOf (manager).dump (2) << "\n";
+
+        if (! out.good())
+            return Result::failed ("The output is open, but the choice could not be written down, so it is forgotten when the engine ends.");
+    }
+
+    return {};
+}
+
+Result Host::useAudioSettings (const std::filesystem::path& file)
+{
+    impl->audioSettings = file;
+
+    if (impl->device != Device::system)
+        return {};
+
+    std::ifstream in (file, std::ios::binary);
+
+    if (! in.good())
+        return {};
+
+    // A file that says nothing of use is no reason not to start: the default output stays
+    const auto kept = json::parse (in, nullptr, false);
+
+    if (! kept.is_object())
+        return Result::failed ("The file with the choice of sound output could not be read. The system's default output is used.");
+
+    AudioChoice choice;
+    choice.type = kept.value ("type", std::string());
+    choice.output = kept.value ("output", std::string());
+    choice.sampleRate = kept.value ("sampleRate", 0.0);
+    choice.bufferSize = kept.value ("bufferSize", 0);
+
+    // Written down is not chosen again: the file is left as it is if the output is not there today
+    const auto file_ = std::exchange (impl->audioSettings, std::filesystem::path());
+    std::string unknown;
+    const auto opened = chooseAudioDevice (choice, unknown);
+    impl->audioSettings = file_;
+    return opened;
+}
+
+Result Host::playTestTone()
+{
+    if (impl->device != Device::system)
+        return Result::failed ("This engine plays on a clock, not on a sound card. There is nothing to hear.");
+
+    auto& manager = impl->engine.getDeviceManager().deviceManager;
+
+    if (manager.getCurrentAudioDevice() == nullptr)
+        return Result::failed ("No sound output is open.");
+
+    manager.playTestSound();
+    return {};
 }
 
 Result Host::load (const std::filesystem::path& file, Loaded& into)

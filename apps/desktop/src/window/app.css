@@ -181,3 +181,9 @@ ol {
   z-index: 5;
   max-width: 70%;
 }
+
+/* In a table, what is under a name is cut where the column ends. A sentence that says why is shown whole. */
+.pg .pg-whole {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

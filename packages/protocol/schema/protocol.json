@@ -909,6 +909,106 @@
         }
       }
     },
+    "AudioOutput": {
+      "description": "The sound output the engine plays on, with what it can be set to.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "output",
+        "sampleRate",
+        "bufferSize",
+        "sampleRates",
+        "bufferSizes"
+      ],
+      "properties": {
+        "type": {
+          "description": "The kind of output, as the system names it: its driver.",
+          "type": "string"
+        },
+        "output": {
+          "type": "string"
+        },
+        "sampleRate": {
+          "description": "In Hz. The output's own rate, which need not be the project's.",
+          "type": "number",
+          "minimum": 0
+        },
+        "bufferSize": {
+          "description": "In samples. How much sound is asked for at a time.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "sampleRates": {
+          "description": "The rates this output has.",
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "bufferSizes": {
+          "description": "The buffers this output has.",
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "AudioDevices": {
+      "description": "The sound outputs of this computer. They belong to the computer and not to a project: none of this is in a project file, and no command here changes one.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "current",
+        "types",
+        "fixed"
+      ],
+      "properties": {
+        "current": {
+          "description": "The output in use. null: none is open, and `problem` says why.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/definitions/AudioOutput"
+            }
+          ]
+        },
+        "types": {
+          "description": "What there is to choose from: each kind of output with the outputs it has.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "outputs"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "outputs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "fixed": {
+          "description": "true: this engine does not play on a sound card (it was started on a clock, as tests do), and there is nothing to choose.",
+          "type": "boolean"
+        },
+        "problem": {
+          "description": "Why no output is open.",
+          "type": "string"
+        }
+      }
+    },
     "Plugin": {
       "description": "An effect on a track. A bundled effect has all its parameters, each in its real unit, also the ones nobody has set. A third-party plugin has the type \"vst3\", says in `plugin` which one it is, and keeps its settings in `state`.",
       "type": "object",
@@ -5331,6 +5431,114 @@
       },
       "result": {
         "$ref": "#/definitions/Transport"
+      }
+    },
+    "audio.getDevices": {
+      "summary": "The sound output in use, and the ones this computer has. Needs no project.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "audio"
+        ],
+        "properties": {
+          "audio": {
+            "$ref": "#/definitions/AudioDevices"
+          }
+        }
+      }
+    },
+    "audio.setDevice": {
+      "summary": "Opens another sound output, or the one in use at another rate or buffer. What is left out stays as it is; another kind of output without a name opens that kind's default. A rate or a buffer the output does not have becomes the nearest it has: the answer says what is in use. If the output does not open, the one that was open is opened again. The choice is kept for the next start. Only the user can. Needs no project, and changes none.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "type": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400,
+            "description": "A kind of output, as audio.getDevices names it."
+          },
+          "output": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 400,
+            "description": "An output of that kind, as audio.getDevices names it."
+          },
+          "sampleRate": {
+            "description": "In Hz.",
+            "type": "number",
+            "minimum": 8000,
+            "maximum": 768000
+          },
+          "bufferSize": {
+            "description": "In samples.",
+            "type": "integer",
+            "minimum": 16,
+            "maximum": 16384
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "audio"
+        ],
+        "properties": {
+          "audio": {
+            "$ref": "#/definitions/AudioDevices"
+          }
+        }
+      }
+    },
+    "audio.testTone": {
+      "summary": "Plays a short tone on the output in use, beside whatever plays, so that the user hears that it is the right one. Only the user can. Needs no project.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "audio"
+        ],
+        "properties": {
+          "audio": {
+            "$ref": "#/definitions/AudioDevices"
+          }
+        }
       }
     },
     "render.export": {
