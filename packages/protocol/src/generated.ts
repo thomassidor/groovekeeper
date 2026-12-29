@@ -180,7 +180,7 @@ export type PluginId = string;
 /** Which effect a plugin is: one of the names plugin.list gives for the bundled effects, such as "eq", or "vst3" for a third-party plugin. */
 export type EffectType = string;
 
-/** A number in the unit its parameter names, true or false for a switch, one of the words a choice offers, or, for a parameter that names a track, that track's id or null for none. */
+/** A number in the unit its parameter names, true or false for a switch, one of the words a choice offers, or, for a parameter that names a track, that track's id or null for none. For a third-party plugin: a number from 0 to 1, or the text the plugin shows for the value that is wanted, such as "440 Hz". */
 export type ParameterValue = number | boolean | string | null;
 
 /** Values by parameter id, such as { "band3.gainDb": -2.5 }. */
@@ -203,6 +203,43 @@ export interface PluginState {
   bytes: number;
 }
 
+/** A parameter of a third-party plugin: "p" and the number the plugin itself gives it, which a plugin keeps from version to version. */
+export type ProfileParameterId = string;
+
+export interface ParameterText {
+  /** Where the parameter stands, from 0 to 1. */
+  value: number;
+  /** What the plugin shows there, with its unit: "440 Hz". */
+  text: string;
+}
+
+/** One parameter of a third-party plugin, as the engine read it off the plugin. */
+export interface ProfileParameter {
+  id: ProfileParameterId;
+  name: string;
+  /** As the plugin names it. Often empty: the texts then carry it. */
+  unit: string;
+  /** number: any value from 0 to 1. choice: one of a few steps, each with a text. toggle: off or on. */
+  kind: "number" | "choice" | "toggle";
+  /** How many places it has. 0: every value from 0 to 1. */
+  steps: number;
+  default: number;
+  /** What the plugin shows at some values, lowest first: for a choice every step, for a number eleven places from 0 to 1. */
+  texts: Array<ParameterText>;
+  /** true: one of the parameters an agent is shown and may set. The user says which; the engine makes a first guess. */
+  matters: boolean;
+}
+
+/** What the engine knows of a third-party plugin's parameters: their names, what the plugin shows for their values, and which of them matter. Made when the plugin is scanned, by loading it in a process of its own. */
+export interface PluginProfile {
+  plugin: ScannedPluginId;
+  name: string;
+  maker: string;
+  /** true: the user has said an agent may put this plugin on a track and set it. */
+  aiMayUse: boolean;
+  parameters: Array<ProfileParameter>;
+}
+
 /** A third-party plugin a scan found on this computer. */
 export interface ScannedPlugin {
   id: ScannedPluginId;
@@ -210,6 +247,10 @@ export interface ScannedPlugin {
   maker: string;
   format: "vst3";
   file: string;
+  /** true: the user has said an agent may use it. */
+  aiMayUse: boolean;
+  /** How many parameters its profile has. */
+  parameters: number;
 }
 
 /** A plugin file whose scan went wrong: it crashed, hung or held no plugin. It is not looked at again until plugin.scan is asked to retry, or the file changes. */
@@ -986,6 +1027,29 @@ export interface Commands {
       job: Job;
     };
   };
+  /** What the engine knows of a third-party plugin's parameters. Needs no project. */
+  "plugin.getProfile": {
+    params: {
+      meta: Meta;
+      plugin: ScannedPluginId;
+    };
+    result: {
+      profile: PluginProfile;
+    };
+  };
+  /** Says whether an agent may use a third-party plugin, and which of its parameters matter. Only the user can. Needs no project. */
+  "plugin.setProfile": {
+    params: {
+      meta: Meta;
+      plugin: ScannedPluginId;
+      aiMayUse?: boolean;
+      /** By parameter id: true for one an agent is shown and may set. */
+      matters?: Record<string, boolean>;
+    };
+    result: {
+      profile: PluginProfile;
+    };
+  };
   /** Puts an effect on a track. Parameters that are not given start at their defaults. A third-party plugin is put there with the type "vst3" and, in `plugin`, its id from plugin.list: it starts as it comes, and takes no parameters here. */
   "plugin.insert": {
     params: {
@@ -1031,7 +1095,7 @@ export interface Commands {
     };
     result: Changed;
   };
-  /** Sets some of an effect's parameters. The others stay as they are. All of them, or none. */
+  /** Sets some of an effect's parameters. The others stay as they are. All of them, or none. For a third-party plugin the ids are the ones its profile gives, and a value is a number from 0 to 1 or the text the plugin shows for what is wanted: the engine sets the plugin and saves its settings as a new state file. */
   "plugin.setParameters": {
     params: {
       meta: Meta;
@@ -1043,7 +1107,7 @@ export interface Commands {
       plugin: Plugin;
     };
   };
-  /** An effect with its values, and what each parameter can be set to. */
+  /** An effect with its values, and what each parameter can be set to. For a third-party plugin: the parameters of its profile that matter, with where each stands (`values`, 0 to 1) and what the plugin shows for it (`shown`). */
   "plugin.getParameters": {
     params: {
       meta: Meta;
@@ -1053,6 +1117,12 @@ export interface Commands {
       trackId: TrackId;
       plugin: Plugin;
       parameters: Array<ParameterInfo>;
+      /** Only for a third-party plugin: where each parameter stands, from 0 to 1. */
+      values?: Record<string, number>;
+      /** Only for a third-party plugin: what the plugin shows for each. */
+      shown?: Record<string, string>;
+      /** Only for a third-party plugin: the parameters, in place of `parameters`, which is empty. */
+      profile?: Array<ProfileParameter>;
     };
   };
   /** Gives a third-party plugin the settings in one of the project's state files, or with null the ones it comes with. The engine sends this itself, as the user, when something was changed in the plugin's own window: that is how such a change gets into the project, its log and its undo. */
@@ -1061,6 +1131,8 @@ export interface Commands {
       meta: Meta;
       pluginId: PluginId;
       state: null | PluginState;
+      /** What was changed, for the activity list: one line for each parameter, such as "Drive: 7.4 dB". */
+      changed?: Array<string>;
     };
     result: Changed;
   };
@@ -1245,6 +1317,8 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "clip.find": { changes: false },
   "plugin.list": { changes: false },
   "plugin.scan": { changes: false },
+  "plugin.getProfile": { changes: false },
+  "plugin.setProfile": { changes: false },
   "plugin.insert": { changes: true },
   "plugin.remove": { changes: true },
   "plugin.reorder": { changes: true },

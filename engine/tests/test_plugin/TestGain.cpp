@@ -45,6 +45,25 @@ public:
             std::_Exit (70);   // gone at once, as after a crash, without the system's crash dialog
 
         addParameter (gain = new juce::AudioParameterFloat (juce::ParameterID ("gain", 1), "Gain", 0.0f, 1.0f, 0.5f));
+
+        // Parameters as plugins have them, for the profile a scan makes. Drive and Invert are heard; the others
+        // are only kept. Each shows its value in its own way:
+        // a number with its unit beside it,
+        addParameter (drive = new juce::AudioParameterFloat (juce::ParameterID ("drive", 1), "Drive", juce::NormalisableRange<float> (0.0f, 24.0f), 0.0f,
+                                                             juce::AudioParameterFloatAttributes().withLabel ("dB").withStringFromValueFunction ([] (float value, int) { return juce::String (value, 1); })));
+        // a text that changes its unit on the way up, which the plugin reads back itself,
+        addParameter (cutoff = new juce::AudioParameterFloat (juce::ParameterID ("cutoff", 1), "Cutoff", juce::NormalisableRange<float> (20.0f, 20000.0f, 0.0f, 0.3f), 1000.0f,
+                                                              juce::AudioParameterFloatAttributes()
+                                                                  .withStringFromValueFunction ([] (float value, int) { return value < 999.5f ? juce::String (juce::roundToInt (value)) + " Hz" : juce::String (value / 1000.0f, 2) + " kHz"; })
+                                                                  .withValueFromStringFunction ([] (const juce::String& text) { return text.getFloatValue() * (text.containsIgnoreCase ("k") ? 1000.0f : 1.0f); })));
+        // a text the plugin can't read back, so that a host has to look for the place,
+        addParameter (width = new juce::AudioParameterFloat (juce::ParameterID ("width", 1), "Width", juce::NormalisableRange<float> (0.0f, 200.0f), 100.0f,
+                                                             juce::AudioParameterFloatAttributes()
+                                                                 .withStringFromValueFunction ([] (float value, int) { return juce::String (juce::roundToInt (value)) + " %"; })
+                                                                 .withValueFromStringFunction ([] (const juce::String&) { return 0.0f; })));
+        // one of a few words, and a switch
+        addParameter (mode = new juce::AudioParameterChoice (juce::ParameterID ("mode", 1), "Mode", juce::StringArray { "Clean", "Warm", "Hot" }, 0));
+        addParameter (invert = new juce::AudioParameterBool (juce::ParameterID ("invert", 1), "Invert", false));
         dieOnProcess = misbehaviour() == "die-on-process";
         late = misbehaviour() == "late";
 
@@ -81,7 +100,7 @@ public:
         if (dieOnProcess)
             std::_Exit (71);
 
-        buffer.applyGain (gain->get());
+        buffer.applyGain (gain->get() * juce::Decibels::decibelsToGain (drive->get()) * (invert->get() ? -1.0f : 1.0f));
 
         // The late one hands out what it was given 480 samples ago, and says so: a host makes up for it
         if (late)
@@ -99,17 +118,36 @@ public:
 
     void getStateInformation (juce::MemoryBlock& destination) override
     {
-        juce::MemoryOutputStream (destination, true).writeFloat (gain->get());
+        juce::MemoryOutputStream out (destination, true);
+        out.writeFloat (gain->get());
+        out.writeFloat (drive->get());
+        out.writeFloat (cutoff->get());
+        out.writeFloat (width->get());
+        out.writeInt (mode->getIndex());
+        out.writeBool (invert->get());
     }
 
     void setStateInformation (const void* data, int size) override
     {
-        if (size >= static_cast<int> (sizeof (float)))
-            *gain = juce::MemoryInputStream (data, static_cast<size_t> (size), false).readFloat();
+        juce::MemoryInputStream in (data, static_cast<size_t> (std::max (0, size)), false);
+
+        if (size >= 4)
+            *gain = in.readFloat();
+
+        if (size >= 21)
+        {
+            *drive = in.readFloat();
+            *cutoff = in.readFloat();
+            *width = in.readFloat();
+            *mode = in.readInt();
+            *invert = in.readBool();
+        }
     }
 
 private:
-    juce::AudioParameterFloat* gain = nullptr;
+    juce::AudioParameterFloat *gain = nullptr, *drive = nullptr, *cutoff = nullptr, *width = nullptr;
+    juce::AudioParameterChoice* mode = nullptr;
+    juce::AudioParameterBool* invert = nullptr;
     bool dieOnProcess = false, late = false;
     juce::AudioBuffer<float> held { 2, lateness };
     int at = 0;

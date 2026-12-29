@@ -18,7 +18,13 @@ namespace
 
     PluginLibrary::Found made (const std::string& name, const std::string& file)
     {
-        return { "VST3-" + name + "-" + std::to_string (std::hash<std::string>{} (file) % 100000) + "-1", name, "Nobody & Sons", "<PLUGIN name=\"" + name + "\"/>" };
+        // Two made-up parameters: a drive the engine guessed to matter, and a switch it guessed not to
+        const json parameters = json::array ({
+            { { "id", "p1" }, { "name", "Drive" }, { "unit", "dB" }, { "kind", "number" }, { "steps", 0 }, { "default", 0.5 }, { "matters", true },
+              { "texts", json::array ({ { { "value", 0.0 }, { "text", "0.0 dB" } }, { { "value", 1.0 }, { "text", "24.0 dB" } } }) } },
+            { { "id", "p2" }, { "name", "Oversampling" }, { "unit", "" }, { "kind", "toggle" }, { "steps", 2 }, { "default", 0.0 }, { "matters", false },
+              { "texts", json::array ({ { { "value", 0.0 }, { "text", "Off" } }, { { "value", 1.0 }, { "text", "On" } } }) } } });
+        return { "VST3-" + name + "-" + std::to_string (std::hash<std::string>{} (file) % 100000) + "-1", name, "Nobody & Sons", "<PLUGIN name=\"" + name + "\"/>", parameters };
     }
 
     fs::path pretendPluginFile (const fs::path& file, const std::string& content = "a plugin")
@@ -46,7 +52,8 @@ TEST_CASE ("the plugin library: what was found, what is blocked, and what a file
         REQUIRE (listed["plugins"].size() == 3);
         CHECK (listed["plugins"][0]["name"] == "Another Tape");
         CHECK (listed["plugins"][1]["name"] == "Tape");
-        CHECK (listed["plugins"][2] == json { { "id", made ("Verb", verb).id }, { "name", "Verb" }, { "maker", "Nobody & Sons" }, { "format", "vst3" }, { "file", verb } });
+        CHECK (listed["plugins"][2] == json { { "id", made ("Verb", verb).id }, { "name", "Verb" }, { "maker", "Nobody & Sons" }, { "format", "vst3" }, { "file", verb },
+                                              { "aiMayUse", false }, { "parameters", 2 } });
         CHECK (library.all()[1].description == "<PLUGIN name=\"Tape\"/>");
         CHECK_FALSE (sharedSchemas().checkResult ("plugin.list", { { "effects", json::array() }, { "plugins", listed["plugins"] }, { "blocked", listed["blocked"] } }).has_value());
     }
@@ -73,6 +80,67 @@ TEST_CASE ("the plugin library: what was found, what is blocked, and what a file
         library.found (bad, after, { made ("Bad", bad) });
         CHECK (library.listed()["blocked"].empty());
         CHECK (library.listed()["plugins"].size() == 1);
+    }
+
+    SECTION ("a plugin's profile: its parameters as they were read, and what the user says of them, which a new scan leaves alone")
+    {
+        const auto file = scratch.path / "plugins.json";
+        const auto id = made ("Tape", tape).id;
+        std::string problem, unknown;
+
+        {
+            PluginLibrary library (file);
+            CHECK_FALSE (library.profile (id).has_value());
+            CHECK_FALSE (library.choose (id, true, {}, unknown));   // not known yet
+            library.found (tape, "1", { made ("Tape", tape) });
+
+            const auto first = *library.profile (id);
+            CHECK_FALSE (sharedSchemas().checkResult ("plugin.getProfile", { { "profile", first } }).has_value());
+            CHECK (first["plugin"] == id);
+            CHECK (first["name"] == "Tape");
+            CHECK (first["aiMayUse"] == false);
+            REQUIRE (first["parameters"].size() == 2);
+            CHECK (first["parameters"][0]["matters"] == true);
+            CHECK (first["parameters"][1]["matters"] == false);
+            CHECK (first["parameters"][0]["texts"][1]["text"] == "24.0 dB");
+            CHECK_FALSE (library.aiMayUse (id));
+
+            // The user lets an agent use it, and says the switch matters and the drive does not
+            REQUIRE (library.choose (id, true, { { "p1", false }, { "p2", true } }, unknown));
+            CHECK (library.aiMayUse (id));
+            CHECK ((*library.profile (id))["aiMayUse"] == true);
+            CHECK ((*library.profile (id))["parameters"][0]["matters"] == false);
+            CHECK ((*library.profile (id))["parameters"][1]["matters"] == true);
+            CHECK (library.listed()["plugins"][0]["aiMayUse"] == true);
+
+            // One thing at a time, and the rest stays
+            REQUIRE (library.choose (id, {}, { { "p1", true } }, unknown));
+            CHECK ((*library.profile (id))["aiMayUse"] == true);
+            CHECK ((*library.profile (id))["parameters"][0]["matters"] == true);
+            CHECK ((*library.profile (id))["parameters"][1]["matters"] == true);
+
+            // A parameter it does not have: nothing is changed, and it is named
+            CHECK_FALSE (library.choose (id, false, { { "p2", false }, { "p9", true } }, unknown));
+            CHECK (unknown == "p9");
+            CHECK (library.aiMayUse (id));
+            CHECK ((*library.profile (id))["parameters"][1]["matters"] == true);
+            REQUIRE (library.save (problem));
+        }
+
+        // Read again, and scanned again: what the user said is still there
+        PluginLibrary again (file);
+        CHECK (again.aiMayUse (id));
+        CHECK ((*again.profile (id))["parameters"][1]["matters"] == true);
+        again.found (tape, "2", { made ("Tape", tape) });
+        CHECK (again.aiMayUse (id));
+        CHECK ((*again.profile (id))["parameters"][1]["matters"] == true);
+
+        // On the blocklist it is nobody's to use; found well again, the user's word holds
+        again.block (tape, "3", "It did not answer within 2 seconds. Its scan was stopped.", "2026-12-29T10:00:00Z");
+        CHECK_FALSE (again.aiMayUse (id));
+        CHECK_FALSE (again.profile (id).has_value());
+        again.found (tape, "4", { made ("Tape", tape) });
+        CHECK (again.aiMayUse (id));
     }
 
     SECTION ("a bundle, which is a folder, is stamped by what is in it; what is not there has no stamp")
@@ -121,7 +189,9 @@ TEST_CASE ("the plugin library: what was found, what is blocked, and what a file
     {
         const auto file = scratch.path / "plugins.json";
 
-        for (const std::string content : { "not json at all", "{\"version\":1,\"files\":{\"x\":{\"stamp\":3}},\"blocked\":{}}", "{\"version\":2,\"files\":{},\"blocked\":{}}", "[]" })
+        for (const std::string content : { "not json at all", "{\"version\":2,\"files\":{\"x\":{\"stamp\":3}},\"blocked\":{},\"choices\":{}}",
+                                           "{\"version\":2,\"files\":{\"x\":{\"stamp\":\"3\",\"plugins\":[{\"id\":\"a\",\"name\":\"a\",\"maker\":\"a\",\"description\":\"a\"}]}},\"blocked\":{},\"choices\":{}}",
+                                           "{\"version\":1,\"files\":{},\"blocked\":{}}", "{\"version\":3,\"files\":{},\"blocked\":{},\"choices\":{}}", "[]" })
         {
             CAPTURE (content);
             { std::ofstream (file, std::ios::binary) << content; }

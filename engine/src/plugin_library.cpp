@@ -12,7 +12,7 @@ namespace fs = std::filesystem;
 
 namespace
 {
-    const int version = 1;
+    const int version = 2;   // 2: with what was read of the parameters, and what the user said
 
     fs::path pathOf (const std::string& utf8)
     {
@@ -38,21 +38,98 @@ PluginLibrary::PluginLibrary (fs::path file) : path (std::move (file))
             File one { entry.at ("stamp").get<std::string>(), {} };
 
             for (const auto& plugin : entry.at ("plugins"))
+            {
+                if (! plugin.at ("parameters").is_array())
+                    throw json::other_error::create (0, "parameters", &plugin);
+
                 one.plugins.push_back ({ plugin.at ("id").get<std::string>(), plugin.at ("name").get<std::string>(), plugin.at ("maker").get<std::string>(),
-                                         plugin.at ("description").get<std::string>() });
+                                         plugin.at ("description").get<std::string>(), plugin.at ("parameters") });
+            }
 
             files[name] = std::move (one);
         }
 
         for (const auto& [name, entry] : read.at ("blocked").items())
             blocked[name] = { entry.at ("stamp").get<std::string>(), entry.at ("reason").get<std::string>(), entry.at ("since").get<std::string>() };
+
+        for (const auto& [id, entry] : read.at ("choices").items())
+            choices[id] = { entry.at ("aiMayUse").get<bool>(), entry.at ("matters").get<std::map<std::string, bool>>() };
     }
     catch (const json::exception&)
     {
         // Half a library is worse than none: a scan fills it again
         files.clear();
         blocked.clear();
+        choices.clear();
     }
+}
+
+const PluginLibrary::Found* PluginLibrary::find (const std::string& id) const
+{
+    for (const auto& [name, file] : files)
+        for (const auto& plugin : file.plugins)
+            if (plugin.id == id)
+                return &plugin;
+
+    return nullptr;
+}
+
+bool PluginLibrary::aiMayUse (const std::string& id) const
+{
+    const auto found = choices.find (id);
+    return found != choices.end() && found->second.aiMayUse && find (id) != nullptr;
+}
+
+std::optional<json> PluginLibrary::profile (const std::string& id) const
+{
+    const auto* plugin = find (id);
+
+    if (plugin == nullptr)
+        return {};
+
+    const auto chosen = choices.find (id);
+    auto parameters = plugin->parameters;
+
+    if (chosen != choices.end())
+        for (auto& parameter : parameters)
+            if (const auto said = chosen->second.matters.find (parameter.value ("id", std::string())); said != chosen->second.matters.end())
+                parameter["matters"] = said->second;
+
+    return json { { "plugin", plugin->id }, { "name", plugin->name }, { "maker", plugin->maker }, { "aiMayUse", chosen != choices.end() && chosen->second.aiMayUse },
+                  { "parameters", std::move (parameters) } };
+}
+
+bool PluginLibrary::choose (const std::string& id, std::optional<bool> mayUse, const std::map<std::string, bool>& matters, std::string& unknown)
+{
+    const auto* plugin = find (id);
+
+    if (plugin == nullptr)
+        return false;
+
+    for (const auto& [parameterId, said] : matters)
+        if (std::none_of (plugin->parameters.begin(), plugin->parameters.end(), [&] (const json& parameter) { return parameter.value ("id", std::string()) == parameterId; }))
+        {
+            unknown = parameterId;
+            return false;
+        }
+
+    auto& choice = choices[id];
+
+    if (mayUse)
+        choice.aiMayUse = *mayUse;
+
+    // Only what differs from the engine's guess is kept: a later scan may guess better for the rest
+    for (const auto& [parameterId, said] : matters)
+        for (const auto& parameter : plugin->parameters)
+            if (parameter.value ("id", std::string()) == parameterId)
+            {
+                if (parameter.value ("matters", false) == said)
+                    choice.matters.erase (parameterId);
+                else
+                    choice.matters[parameterId] = said;
+            }
+
+    return true;
 }
 
 std::vector<PluginLibrary::Found> PluginLibrary::all() const
@@ -78,7 +155,8 @@ json PluginLibrary::listed() const
             fileOf.try_emplace (plugin.id, name);
 
     for (const auto& plugin : all())
-        plugins.push_back ({ { "id", plugin.id }, { "name", plugin.name }, { "maker", plugin.maker }, { "format", "vst3" }, { "file", fileOf[plugin.id] } });
+        plugins.push_back ({ { "id", plugin.id }, { "name", plugin.name }, { "maker", plugin.maker }, { "format", "vst3" }, { "file", fileOf[plugin.id] },
+                             { "aiMayUse", aiMayUse (plugin.id) }, { "parameters", plugin.parameters.size() } });
 
     for (const auto& [name, entry] : blocked)
         block.push_back ({ { "file", name }, { "reason", entry.reason }, { "since", entry.since } });
@@ -176,14 +254,17 @@ bool PluginLibrary::save (std::string& problem) const
     if (path.empty())
         return true;
 
-    json all = { { "version", version }, { "files", json::object() }, { "blocked", json::object() } };
+    json all = { { "version", version }, { "files", json::object() }, { "blocked", json::object() }, { "choices", json::object() } };
+
+    for (const auto& [id, choice] : choices)
+        all["choices"][id] = { { "aiMayUse", choice.aiMayUse }, { "matters", choice.matters } };
 
     for (const auto& [name, file] : files)
     {
         json plugins = json::array();
 
         for (const auto& plugin : file.plugins)
-            plugins.push_back ({ { "id", plugin.id }, { "name", plugin.name }, { "maker", plugin.maker }, { "description", plugin.description } });
+            plugins.push_back ({ { "id", plugin.id }, { "name", plugin.name }, { "maker", plugin.maker }, { "description", plugin.description }, { "parameters", plugin.parameters } });
 
         all["files"][name] = { { "stamp", file.stamp }, { "plugins", std::move (plugins) } };
     }

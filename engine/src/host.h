@@ -2,11 +2,13 @@
 // stay inside host.cpp, so the program and the tests compile without them.
 #pragma once
 
-#include <nlohmann/json_fwd.hpp>
+#include <nlohmann/json.hpp>
 
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -304,6 +306,42 @@ public:
     /// Looks now, also at a plugin that was touched a moment ago. Otherwise it is looked at four times a second,
     /// when its window is open and what was moved there has come to rest.
     void savePluginStates();
+
+    /// The protocol's PluginProfile of a scanned plugin: its parameters as the scan read them, and what the user
+    /// has said of them. null if no scan found such a plugin.
+    nlohmann::json pluginProfile (const std::string& plugin) const;
+    /// What the user says of a scanned plugin: whether an agent may use it, and which parameters matter. false, and
+    /// nothing is changed, if the plugin is not known or, with its id in `unknown`, has no such parameter.
+    /// `problem`: it holds for this run, but could not be written to the library's file.
+    bool choosePluginProfile (const std::string& plugin, std::optional<bool> aiMayUse, const std::map<std::string, bool>& matters, std::string& unknown, std::string& problem);
+
+    /// Where a parameter of a third-party plugin stands, and what the plugin shows for it.
+    struct PluginValue
+    {
+        std::string id;   ///< as in its profile
+        double value = 0; ///< 0 to 1
+        std::string shown;
+    };
+
+    /// Every parameter of a third-party plugin of the project that is shown, as it stands.
+    Result pluginValues (const std::string& pluginId, std::vector<PluginValue>& into);
+
+    /// What came of setting parameters of a third-party plugin.
+    struct PluginChange
+    {
+        std::string code, at;        ///< refused: the protocol's error code, and where in the command
+        nlohmann::json data = nlohmann::json::object();   ///< what goes with the refusal: options, or the ends
+        bool changed = false;        ///< false: everything stood there already
+        std::string file;            ///< the settings it holds now, in the project's plugin-state folder
+        long long bytes = 0;
+        std::vector<std::string> lines;   ///< what was changed: "Drive: 7.4 dB"
+    };
+
+    /// Sets parameters of a third-party plugin of the project that is shown, all of them or none. `wanted`: by the
+    /// profile's id, a number from 0 to 1, true or false for a switch, or the text the plugin shows for the value
+    /// that is wanted. The engine writes the plugin's new settings into the project folder and counts them as its
+    /// own, as after a change in its window; who called puts them into the project with plugin.setState.
+    Result setPluginValues (const std::string& pluginId, const nlohmann::json& wanted, PluginChange& into);
 
     /// For tests: moves a parameter of a third-party plugin as a hand in its window would. 0 to 1.
     Result pokePlugin (const std::string& pluginId, int parameter, double value);

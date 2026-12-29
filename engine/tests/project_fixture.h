@@ -78,8 +78,11 @@ inline gk::AudioFileInfo probe (const fs::path& file)
 /// Two made-up third-party plugins, as a scan would have found them, and one file on the blocklist.
 inline json pretendPlugins()
 {
-    return { { "plugins", json::array ({ { { "id", "VST3-Made Up Tape-1a2b3c4d-5e6f7a8b" }, { "name", "Made Up Tape" }, { "maker", "Nobody & Sons" }, { "format", "vst3" }, { "file", "/plugins/Made Up Tape.vst3" } },
-                                         { { "id", "VST3-Made Up Verb-0badcafe-12345678" }, { "name", "Made Up Verb" }, { "maker", "Nobody & Sons" }, { "format", "vst3" }, { "file", "/plugins/Made Up Verb.vst3" } } }) },
+    // The user has let agents use the tape, and not the reverb
+    return { { "plugins", json::array ({ { { "id", "VST3-Made Up Tape-1a2b3c4d-5e6f7a8b" }, { "name", "Made Up Tape" }, { "maker", "Nobody & Sons" }, { "format", "vst3" }, { "file", "/plugins/Made Up Tape.vst3" },
+                                           { "aiMayUse", true }, { "parameters", 12 } },
+                                         { { "id", "VST3-Made Up Verb-0badcafe-12345678" }, { "name", "Made Up Verb" }, { "maker", "Nobody & Sons" }, { "format", "vst3" }, { "file", "/plugins/Made Up Verb.vst3" },
+                                           { "aiMayUse", false }, { "parameters", 30 } } }) },
              { "blocked", json::array ({ { { "file", "/plugins/Falls Over.vst3" }, { "reason", "Its scan stopped without a result (exit code 70)." }, { "since", "2026-12-29T10:00:00Z" } } }) } };
 }
 
