@@ -1,7 +1,7 @@
 // The window's store on a made-up bridge: what it shows when answers and events arrive in an order the engine
 // did not send them in, and when the engine is another one than before.
 import { describe, expect, test } from 'vitest';
-import type { EngineEvent, Job, LogEntry, Project, Transport } from '../../../packages/protocol/src/index.ts';
+import type { Analysis, EngineEvent, Job, LogEntry, Project, Transport } from '../../../packages/protocol/src/index.ts';
 import type { EngineState } from '../src/engine-state.ts';
 import type { Answer, Bridge, FlowView } from '../src/window/bridge.ts';
 import { follow } from '../src/window/store.ts';
@@ -24,7 +24,9 @@ function made() {
   let flowAsked: (flow: FlowView) => void = () => {};
   const held: Array<() => void> = [];
   const engine = {
-    project: { revision: 1, name: 'Song' } as unknown as Project | null,
+    project: { id: 'prj_1', revision: 1, name: 'Song', tracks: [] } as unknown as Project | null,
+    /** What the engine answers when it is asked to measure: a job, "busy", or null for "there is nothing to measure". */
+    measures: null as Job | 'busy' | null,
     transport: standing(false),
     /** While true, answers wait until the test lets them go. */
     holding: false,
@@ -64,6 +66,12 @@ function made() {
       const value = answerTo(name);
       const answer = (name === 'project.getState' && !engine.project ? { ok: false, refusal: { message: 'No project is open.', reason: 'NO_PROJECT', data: {} } } : { ok: true, value }) as Answer<never>;
       if (engine.refuses[name]) return Promise.resolve({ ok: false, refusal: { message: engine.refuses[name], reason: 'BUSY', data: {} } } as never);
+      if (name.startsWith('analyze.')) {
+        if (engine.measures === null) return Promise.resolve({ ok: false, refusal: { message: 'There is nothing to measure.', reason: 'INVALID', data: {} } } as never);
+        if (engine.measures === 'busy') return Promise.resolve({ ok: false, refusal: { message: 'A render is running.', reason: 'BUSY', data: {} } } as never);
+        return Promise.resolve({ ok: true, value: { job: { ...engine.measures } } } as never);
+      }
+      if (name === 'job.status') return Promise.resolve({ ok: true, value: { job: { ...(engine.measures as Job) } } } as never);
       if (!engine.holding) return Promise.resolve(answer);
       return new Promise((resolve) => held.push(() => resolve(answer)));
     },
@@ -100,7 +108,7 @@ describe('the window\'s store', () => {
   test('it starts with what the engine has', async () => {
     const m = made();
     const store = follow(m.bridge);
-    expect(store.get()).toEqual({ engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null });
+    expect(store.get()).toEqual({ engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null, measured: { mix: null, track: null }, measuring: false });
     await tick();
     expect(store.get().engine).toMatchObject({ phase: 'ready', pid: 100 });
     expect(store.get().project).toMatchObject({ name: 'Song', revision: 1 });
@@ -216,7 +224,7 @@ describe('the window\'s store', () => {
 
   test('a picked track stays picked until another is, or none, or it is no longer there', async () => {
     const m = made();
-    m.engine.project = { revision: 1, name: 'Song', tracks: [{ id: 'trk_a' }, { id: 'trk_b' }] } as unknown as Project;
+    m.engine.project = { id: 'prj_1', revision: 1, name: 'Song', tracks: [{ id: 'trk_a', kind: 'audio', clips: [] }, { id: 'trk_b', kind: 'audio', clips: [] }] } as unknown as Project;
     const store = follow(m.bridge);
     await tick();
     expect(store.get().selected).toBeNull();
@@ -252,7 +260,7 @@ describe('the window\'s store', () => {
     const asked = m.engine.asked.length;
 
     // The new engine has the project as its log left it
-    m.engine.project = { revision: 5, name: 'Song' } as unknown as Project;
+    m.engine.project = { id: 'prj_1', revision: 5, name: 'Song', tracks: [] } as unknown as Project;
     m.engine.transport = standing(false);
     m.state(ready(200, 1));
     await tick();
@@ -335,6 +343,122 @@ describe('the window\'s store', () => {
     expect(store.get().compareProgress).toBe(0.4);
     m.event({ name: 'job.progress', params: { job: { ...job, stage: 'done', progress: 1 } } });
     expect(store.get().compareProgress).toBeNull();
+  });
+
+  // A song with something on it, and an engine that measures at once
+  const analysis = (lufs: number): Analysis => ({ of: 'mix', loudness: { integratedLufs: lufs }, peaks: { trueDb: -1 }, spectrum: [], bandsHz: [] }) as unknown as Analysis;
+  const measuredJob = (revision: number, lufs: number, stage: Job['stage'] = 'done'): Job =>
+    ({ id: `job_${revision}_${stage}`, kind: 'analyze', stage, progress: stage === 'done' ? 1 : 0, revision, warnings: [], ...(stage === 'done' ? { analysis: analysis(lufs) } : {}) }) as Job;
+  const withClips = (revision: number): Project =>
+    ({ id: 'prj_1', revision, name: 'Song', tracks: [{ id: 'trk_voice', kind: 'audio', clips: [{}] }, { id: 'trk_master', kind: 'master', clips: [] }] }) as unknown as Project;
+  const quick = { measureAfterMs: 30, retryMs: 30 };
+  const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+  test('the mix is measured a moment after the project stands, and the picked track after that', async () => {
+    const m = made();
+    m.engine.project = withClips(1);
+    m.engine.measures = measuredJob(1, -14.2);
+    const store = follow(m.bridge, quick);
+    await tick();
+    // Wanted at once, asked for when the project has stood for a moment
+    expect(store.get().measuring).toBe(true);
+    expect(m.engine.asked.filter((name) => name.startsWith('analyze.'))).toEqual([]);
+    await wait(80);
+    expect(m.engine.asked.filter((name) => name.startsWith('analyze.'))).toEqual(['analyze.mix']);
+    expect(store.get().measured.mix).toMatchObject({ revision: 1, analysis: { loudness: { integratedLufs: -14.2 } } });
+    expect(store.get().measuring).toBe(false);
+
+    // A picked track: after its devices, then before them
+    store.select('trk_voice');
+    await wait(40);
+    expect(m.engine.asked.filter((name) => name.startsWith('analyze.'))).toEqual(['analyze.mix', 'analyze.track', 'analyze.track']);
+    expect(store.get().measured.track).toMatchObject({ trackId: 'trk_voice', revision: 1, beforeRevision: 1 });
+    expect(store.get().measuring).toBe(false);
+
+    // After a change, again: what was measured stays to be seen until the new is there
+    m.engine.measures = measuredJob(2, -12);
+    m.event({ name: 'project.changed', params: { fromRevision: 1, revision: 2, patch: [{ op: 'replace', path: '/revision', value: 2 }] } });
+    await tick();
+    expect(store.get().measuring).toBe(true);
+    expect(store.get().measured.mix!.revision).toBe(1);
+    await wait(120);
+    expect(store.get().measured.mix).toMatchObject({ revision: 2, analysis: { loudness: { integratedLufs: -12 } } });
+    expect(store.get().measured.track).toMatchObject({ revision: 2, beforeRevision: 2 });
+    expect(store.get().measuring).toBe(false);
+  });
+
+  test('a busy engine is asked again; what it will not measure is left until the project changes', async () => {
+    const m = made();
+    m.engine.project = withClips(1);
+    m.engine.measures = 'busy';
+    const store = follow(m.bridge, quick);
+    await wait(150);
+    const asked = m.engine.asked.filter((name) => name === 'analyze.mix').length;
+    expect(asked).toBeGreaterThan(1);
+    expect(store.get().measuring).toBe(true);
+    // Nobody pressed anything: it is not said
+    expect(store.get().refused).toBeNull();
+
+    m.engine.measures = null;
+    await wait(100);
+    const then = m.engine.asked.filter((name) => name === 'analyze.mix').length;
+    expect(store.get().measuring).toBe(false);
+    await wait(100);
+    expect(m.engine.asked.filter((name) => name === 'analyze.mix')).toHaveLength(then);
+
+    m.engine.measures = measuredJob(2, -9);
+    m.event({ name: 'project.changed', params: { fromRevision: 1, revision: 2, patch: [{ op: 'replace', path: '/revision', value: 2 }] } });
+    await wait(100);
+    expect(store.get().measured.mix?.revision).toBe(2);
+  });
+
+  test('a measurement that runs is waited for, and its end is news: also when the news comes before the answer', async () => {
+    const m = made();
+    m.engine.project = withClips(1);
+    m.engine.measures = measuredJob(1, -20, 'running');
+    const store = follow(m.bridge, quick);
+    await wait(80);
+    expect(store.get().measured.mix).toBeNull();
+    expect(store.get().measuring).toBe(true);
+    m.event({ name: 'job.progress', params: { job: { ...measuredJob(1, -20), id: 'job_1_running' } } });
+    await tick();
+    expect(store.get().measured.mix).toMatchObject({ revision: 1, analysis: { loudness: { integratedLufs: -20 } } });
+
+    // The news first, then the answer to the command that started it
+    m.engine.holding = true;
+    m.engine.measures = measuredJob(2, -18, 'running');
+    m.event({ name: 'project.changed', params: { fromRevision: 1, revision: 2, patch: [{ op: 'replace', path: '/revision', value: 2 }] } });
+    await wait(80);
+    m.event({ name: 'job.progress', params: { job: { ...measuredJob(2, -18), id: 'job_2_running' } } });
+    await m.release();
+    await wait(40);
+    await m.release();
+    expect(store.get().measured.mix).toMatchObject({ revision: 2, analysis: { loudness: { integratedLufs: -18 } } });
+
+    // A measurement that gave way is asked for again
+    m.engine.holding = false;
+    m.engine.measures = measuredJob(3, -16, 'running');
+    m.event({ name: 'project.changed', params: { fromRevision: 2, revision: 3, patch: [{ op: 'replace', path: '/revision', value: 3 }] } });
+    await wait(80);
+    m.engine.measures = measuredJob(3, -16);
+    m.event({ name: 'job.progress', params: { job: { ...measuredJob(3, -16, 'cancelled'), id: 'job_3_running' } } });
+    await wait(100);
+    expect(store.get().measured.mix).toMatchObject({ revision: 3, analysis: { loudness: { integratedLufs: -16 } } });
+  });
+
+  test('another project: nothing that was measured is of it', async () => {
+    const m = made();
+    m.engine.project = withClips(1);
+    m.engine.measures = measuredJob(1, -14);
+    const store = follow(m.bridge, quick);
+    await wait(80);
+    expect(store.get().measured.mix).not.toBeNull();
+    m.engine.project = { ...withClips(1), id: 'prj_2' } as Project;
+    m.engine.measures = null;
+    m.event({ name: 'project.opened', params: { summary: {} } } as unknown as EngineEvent);
+    await wait(100);
+    expect(store.get().project?.id).toBe('prj_2');
+    expect(store.get().measured.mix).toBeNull();
   });
 
   test('without a project there is none, and no playback', async () => {

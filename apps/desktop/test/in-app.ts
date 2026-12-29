@@ -113,6 +113,11 @@ export async function asAi<K extends keyof Commands>(app: ElectronApplication, n
   return answer.value;
 }
 
+/** Waits until the window has measured what it shows of the project as it stands. */
+export async function measured(page: Page, timeoutMs = 60000): Promise<void> {
+  await page.locator('[data-measuring="yes"]').waitFor({ state: 'detached', timeout: timeoutMs });
+}
+
 /**
  * Holds a part of the window against its kept picture (apps/desktop/screenshots/<system>). GK_UPDATE_SHOTS=1 keeps
  * the new one. Where none is kept for this system, the new one goes to out/shots to be looked at.
@@ -121,6 +126,9 @@ export async function asAi<K extends keyof Commands>(app: ElectronApplication, n
 export async function looksAsKept(page: Page, name: string, selector: string, first?: () => Promise<void>, covered: string[] = []): Promise<void> {
   await page.mouse.move(0, 0);
   await first?.();
+  // What the window shows of loudness and spectrum comes a moment after the project: the picture is of the window
+  // when it has them
+  await measured(page);
   // `covered`: parts that show what was measured while the test ran, which is never twice the same. They are
   // painted over with the ground colour.
   const shot = await page.locator(selector).screenshot({ animations: 'disabled', caret: 'hide', mask: covered.map((part) => page.locator(part)), maskColor: '#0E0F11' });

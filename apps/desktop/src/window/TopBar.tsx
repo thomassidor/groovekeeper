@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 import { TopBar as Bar, type Stage } from '../../../../packages/design/src/index.ts';
 import { loopFor, meterValue } from './transport.ts';
 import { theStore, useStore } from './use-store.ts';
-import { barBeat, beatsAt, duration, level, tempo, time } from './words.ts';
+import { barBeat, beatsAt, duration, level, loudness, tempo, time, truePeak } from './words.ts';
 
 // The four stages are the AI's, and it does not run yet: they stand as they are until it does
 const stages: Stage[] = ['Prepare', 'Arrange', 'Mix', 'Master'].map((name) => ({ name, state: 'todo', note: 'to come' }));
@@ -16,6 +16,7 @@ export function TopBar() {
   const transport = useStore((view) => view.transport);
   const meter = useStore((view) => view.meter);
   const peakDb = useStore((view) => view.peakDb);
+  const mix = useStore((view) => view.measured.mix);
   const engineReady = useStore((view) => view.engine?.phase === 'ready');
 
   const playing = !!transport?.playing;
@@ -48,6 +49,8 @@ export function TopBar() {
   }, []);
 
   const heard = playing && meter ? Math.max(meter.peakDb[0], meter.peakDb[1]) : -100;
+  const lufs = mix?.analysis.loudness.integratedLufs ?? null;
+  const truePeakDb = mix?.analysis.peaks.trueDb ?? null;
 
   return (
     <Bar
@@ -60,11 +63,12 @@ export function TopBar() {
       tempo={project ? tempo(project.tempoMap[0]?.bpm ?? 120) : `${dash} bpm`}
       musicalKey={project ? (project.key ? `${project.key.tonic} ${project.key.mode}` : 'key not set') : 'no project'}
       level={meterValue(heard)}
-      clipped={peakDb !== null && peakDb >= 0}
-      // Loudness and true peak are measured from milestone 5 on. Until then: the highest level, which is at hand.
-      loudness={null}
-      peak={peakDb === null ? null : level(peakDb)}
-      peakMeans="The highest level since playback started"
+      clipped={(peakDb !== null && peakDb >= 0) || (truePeakDb !== null && truePeakDb > 0)}
+      // The whole mix as the engine last measured it. Until there is a true peak: the highest level since playback
+      // started, which is at hand.
+      loudness={lufs === null ? null : loudness(lufs)}
+      peak={truePeakDb !== null ? truePeak(truePeakDb) : peakDb === null ? null : level(peakDb)}
+      peakMeans={truePeakDb !== null ? 'The true peak of the whole mix' : 'The highest level since playback started'}
       stages={stages}
       onPlay={can && length > 0 ? play : undefined}
       onStop={can ? stop : undefined}

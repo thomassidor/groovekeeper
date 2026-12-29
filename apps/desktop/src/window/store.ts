@@ -7,7 +7,9 @@
 import type { LogEntry, Project, Transport } from '../../../../packages/protocol/src/generated.ts';
 import { ProjectMirror, type ProjectSource } from '../../../../packages/protocol/src/mirror.ts';
 import type { Commands } from '../../../../packages/protocol/src/generated.ts';
+import type { Job } from '../../../../packages/protocol/src/generated.ts';
 import type { Answer, Bridge, EngineEvent, EngineState, FlowAction, FlowView, FromPage, Meter } from './bridge.ts';
+import { nothingMeasured, wantKey, wanted, withMeasured, type Measured } from './measured.ts';
 
 export interface View {
   engine: EngineState | null;
@@ -27,7 +29,18 @@ export interface View {
   compareProgress: number | null;
   /** Which page is shown, and what it holds: the main window, or one of the pages into a project and out of it. null: not told yet. */
   flow: FlowView | null;
+  /** What was measured of the mix and of the picked track. It follows the project, a moment behind. */
+  measured: Measured;
+  /** Something of the project as it stands is still to be measured, or is being measured. */
+  measuring: boolean;
 }
+
+/** How long the project has to stand unchanged before the window has it measured, and how long until a measurement that could not be made is asked for again. */
+export interface Pace {
+  measureAfterMs: number;
+  retryMs: number;
+}
+const usualPace: Pace = { measureAfterMs: 1200, retryMs: 1500 };
 
 /** How many steps of the log the window keeps to show. */
 export const historyKept = 200;
@@ -57,8 +70,8 @@ export interface Store {
 }
 
 /** Starts following the engine through the bridge. */
-export function follow(bridge: Bridge): Store {
-  let view: View = { engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null };
+export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
+  let view: View = { engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null, measured: nothingMeasured, measuring: false };
   const listeners = new Set<() => void>();
   const eventListeners: Array<(event: EngineEvent) => void> = [];
 
@@ -109,6 +122,85 @@ export function follow(bridge: Bridge): Store {
     historyAsked = false;
   };
 
+  // What the top bar and the detail panel show of loudness and spectrum is measured by the engine, a moment after
+  // the project last changed or another track was picked: one measurement at a time, the mix first. Each is asked for
+  // as one that gives way, so nothing the user or the AI asks of the engine waits for it; a measurement that gave
+  // way, or found the engine busy, is asked for again later. The engine keeps what it measured by the sound itself,
+  // so what the AI has just measured is there at once.
+  const givenUp = new Map<string, number>();
+  const jobsEnded = new Map<string, Job>();
+  const jobWaits = new Map<string, (job: Job | null) => void>();
+  let measureOut = false;
+  let measureTimer: ReturnType<typeof setTimeout> | null = null;
+  let changedAt = 0;
+  let measuredProject: string | null = null;
+
+  const jobEnded = (id: string): Promise<Job | null> =>
+    new Promise((resolve) => {
+      const seen = jobsEnded.get(id);
+      if (seen) return resolve(seen);
+      // News of the end can be lost, with an engine that went away: asked now and then
+      const poll = setInterval(() => {
+        void bridge.command('job.status', { jobId: id }).then((answer) => {
+          if (!answer.ok) settle(null);
+          else if (answer.value.job.stage !== 'running') settle(answer.value.job);
+        });
+      }, 2000);
+      const settle = (job: Job | null): void => {
+        clearInterval(poll);
+        jobWaits.delete(id);
+        resolve(job);
+      };
+      jobWaits.set(id, settle);
+    });
+
+  const measureSoon = (afterMs: number): void => {
+    if (measureTimer) clearTimeout(measureTimer);
+    measureTimer = setTimeout(() => void measureNow(), afterMs);
+  };
+
+  const measureNow = async (): Promise<void> => {
+    if (measureOut) return;
+    const project = view.project;
+    // Another project: nothing that was measured is of it
+    if ((project?.id ?? null) !== measuredProject) {
+      measuredProject = project?.id ?? null;
+      givenUp.clear();
+      set({ measured: nothingMeasured });
+    }
+    const want = wanted(project, view.selected, view.measured, givenUp);
+    if (view.measuring !== (want !== null)) set({ measuring: want !== null });
+    if (!want || !project) return;
+    // Not while it is still being changed
+    const quietFor = Date.now() - changedAt;
+    if (quietFor < pace.measureAfterMs) return measureSoon(pace.measureAfterMs - quietFor);
+
+    measureOut = true;
+    let again = 0;
+    try {
+      const answer = want.what === 'mix' ? await bridge.command('analyze.mix', { background: true }) : await bridge.command('analyze.track', { trackId: want.trackId, where: want.where, background: true });
+      if (!answer.ok) {
+        // Busy: later. Anything else: there is nothing to measure of it as the project stands.
+        if (answer.refusal.reason === 'BUSY' || answer.refusal.reason === null) again = pace.retryMs;
+        else givenUp.set(wantKey(want), project.revision);
+      } else {
+        const job = answer.value.job.stage === 'running' ? await jobEnded(answer.value.job.id) : answer.value.job;
+        if (job?.stage === 'done' && job.analysis) set({ measured: withMeasured(view.measured, want, job.revision, job.analysis) });
+        else if (job?.stage === 'failed') givenUp.set(wantKey(want), project.revision);
+        else again = pace.retryMs;
+      }
+    } finally {
+      measureOut = false;
+    }
+    measureSoon(again);
+  };
+
+  /** The project changed, or another track was picked. */
+  const measureAgain = (changed: boolean): void => {
+    if (changed) changedAt = Date.now();
+    void measureNow();
+  };
+
   // A new engine is another process, with the project opened anew: everything is fetched from it. While the engine
   // is away, the window keeps showing what it had.
   const engineChanged = async (engine: EngineState): Promise<void> => {
@@ -125,9 +217,11 @@ export function follow(bridge: Bridge): Store {
       mirror.onChange((project) => {
         set({ project, ...(view.selected && !project?.tracks.some((track) => track.id === view.selected) ? { selected: null } : {}) });
         void readHistory();
+        measureAgain(true);
       });
       set({ project: mirror.project });
     }
+    measureAgain(true);
     await Promise.all([readTransport(), readHistory()]);
   };
 
@@ -141,6 +235,13 @@ export function follow(bridge: Bridge): Store {
       set({ transport: event.params.transport, ...(event.params.transport.playing ? {} : { meter: null }), ...(started ? { peakDb: null } : {}) });
     }
     if (event.name === 'job.progress' && event.params.job.kind === 'compare') set({ compareProgress: event.params.job.stage === 'running' ? event.params.job.progress : null });
+    if (event.name === 'job.progress' && event.params.job.kind === 'analyze' && event.params.job.stage !== 'running') {
+      const job = event.params.job;
+      // The answer to the command that started it may come after this
+      jobsEnded.set(job.id, job);
+      if (jobsEnded.size > 20) jobsEnded.delete(jobsEnded.keys().next().value!);
+      jobWaits.get(job.id)?.(job);
+    }
     // What can be played follows the project
     if (event.name === 'project.opened' || event.name === 'project.changed') void readTransport();
   });
@@ -170,7 +271,10 @@ export function follow(bridge: Bridge): Store {
     },
     ask: (name, params) => bridge.command(name, params),
     dismiss: () => set({ refused: null }),
-    select: (trackId) => set({ selected: trackId }),
+    select: (trackId) => {
+      set({ selected: trackId });
+      measureAgain(false);
+    },
     act: (action) => void bridge.act(action),
     dropped: (files) => void bridge.dropped(files),
     async undoTo(seq) {

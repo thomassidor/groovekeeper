@@ -144,7 +144,17 @@ export function Timeline({ children }: { children?: ReactNode }) {
     return () => element.removeEventListener('wheel', onWheel);
   }, []);
 
-  const seek = (beats: number): void => void store.command('transport.seek', { at: { beats: Math.max(0, beats) } });
+  // Where playback was last sent, until the engine says where it stands: a second key that comes before the answer
+  // goes on from there, and not from the place the first one left
+  const sentTo = useRef<number | null>(null);
+  const answered = transport?.seconds;
+  useEffect(() => {
+    sentTo.current = null;
+  }, [answered]);
+  const seek = (beats: number): void => {
+    sentTo.current = Math.max(0, beats);
+    void store.command('transport.seek', { at: { beats: sentTo.current } });
+  };
 
   const onClick = (event: MouseEvent<HTMLCanvasElement>): void => {
     if (!can) return;
@@ -170,11 +180,13 @@ export function Timeline({ children }: { children?: ReactNode }) {
   // pick the track above or below, Escape none; + and − zoom about the playhead, 0 shows the whole song
   const onKeyDown = (event: KeyboardEvent<HTMLCanvasElement>): void => {
     if (!song || event.ctrlKey || event.metaKey || event.altKey) return;
-    const bars = playheadBeat / song.beatsPerBar;
+    const bars = (sentTo.current ?? playheadBeat) / song.beatsPerBar;
+    // The engine keeps its place to the sample, which can be a hair before the bar line it was sent to
+    const hair = 1e-3;
     const about = Math.max(0, Math.min(size.width, xOfBeat({ pxPerBeat, scrollX }, playheadBeat)));
     const does: Record<string, () => void> = {
-      ArrowRight: () => can && seek((Math.floor(bars + 1e-6) + 1) * song.beatsPerBar),
-      ArrowLeft: () => can && seek((Math.ceil(bars - 1e-6) - 1) * song.beatsPerBar),
+      ArrowRight: () => can && seek((Math.floor(bars + hair) + 1) * song.beatsPerBar),
+      ArrowLeft: () => can && seek((Math.ceil(bars - hair) - 1) * song.beatsPerBar),
       Home: () => can && seek(0),
       End: () => can && seek(song.endBeats),
       ArrowDown: () => pickBy(1),

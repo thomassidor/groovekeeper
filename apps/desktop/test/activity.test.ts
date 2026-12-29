@@ -169,7 +169,7 @@ describe.skipIf(!engineProgram)('the activity list and A/B, with a made-up song'
     const items = await mine();
     await link(items[2]!.seq, 'Show').click();
     await until('the guitar to be picked', () => detail().locator('.dt-title').textContent(), (title) => title === 'Guitar');
-    await expect(detail().locator('.c-card-title').allTextContents()).resolves.toEqual(['EQ', 'Levels']);
+    await expect(detail().locator('.c-card-title').allTextContents()).resolves.toEqual(['EQ', 'Levels', 'Before and after']);
     await expect(page.locator('.w-tl-rows .c-tr.is-selected .c-tr-name').textContent()).resolves.toBe('Guitar');
 
     // Of a step on several tracks, the first of them
