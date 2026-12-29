@@ -24,10 +24,12 @@
 #pragma once
 
 #include "host.h"
+#include "measure.h"
 #include "outline.h"
 #include "project.h"
 #include "schemas.h"
 
+#include <thread>
 #include <cstdint>
 #include <deque>
 #include <set>
@@ -48,6 +50,7 @@ class Rpc
 public:
     /// `scanner` is the program that looks at one plugin: this engine itself, when it runs as a program.
     explicit Rpc (Host& h, std::filesystem::path scannerProgram = {});
+    ~Rpc();
 
     /// An event for every client, as the text of a JSON-RPC notification.
     void onEvent (std::function<void (std::string)> send)      { sendEvent = std::move (send); }
@@ -115,6 +118,39 @@ private:
     nlohmann::json comparingNow() const;
 
     // The jobs: the one that runs and the last few that are over
+    // A measurement that is being made (analyze.* and asset.analyze). Its sounds are rendered one after the other.
+    // Each is measured on a thread beside the engine's, and what was measured is kept in the project's cache folder
+    // under a name of the sound, so that the same sound is not rendered or measured twice.
+    struct Measuring
+    {
+        struct Take
+        {
+            std::string name;               // which track or side it is
+            nlohmann::json state;           // the project to render, or null for an audio file that is read as it is
+            std::filesystem::path file;     // the render, or the audio file
+            double from = 0, to = -1;
+            std::string key;                // what its reading is kept under
+            std::vector<Stretch> sections;
+            bool timingAndKey = false;
+            nlohmann::json reading;         // null until it is there
+            bool kept = false;              // the reading was found, not made
+        };
+
+        std::string job, kind;              // kind: mix, track, masking, compare, asset
+        bool background = false;            // it gives way to whatever else needs to render
+        nlohmann::json about;               // what the answer says of what was asked
+        std::vector<Take> takes;
+        std::size_t at = 0;
+    };
+
+    std::unique_ptr<Measuring> measuring;
+    std::vector<std::thread> measurers;     // the threads that measure, joined before the next starts and at the end
+    nlohmann::json startMeasuring (std::unique_ptr<Measuring>);
+    void measureNext();
+    void measured (const std::string& job, std::size_t take, nlohmann::json reading);
+    void endMeasuring (const std::string& stage, const std::string& why);
+    void giveWay();
+
     std::deque<nlohmann::json> jobs;
     std::string runningJob;   // the render, or the renders of a comparison
     std::string stretchJob;   // the making of stretched audio

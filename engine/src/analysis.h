@@ -125,4 +125,17 @@ struct Masking
 /// How much `covered` is covered by `other`. Both as bandsOverTime gave them, with the same stretch for a row.
 Masking maskingOf (const BandsOverTime& covered, const BandsOverTime& other);
 
+/// Everything above but masking, of one sound, with the spectrum gone through once. `timingAndKey`: tempo, beats and
+/// key too.
+struct Measurements
+{
+    BandsOverTime bands;
+    Stereo stereo;
+    Problems problems;
+    Timing timing;
+    Tonality tonality;
+};
+
+Measurements measure (const Sound&, double secondsEach = 0.5, bool timingAndKey = false);
+
 } // namespace gk

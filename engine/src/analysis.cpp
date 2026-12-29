@@ -38,23 +38,32 @@ namespace
                 std::swap (a[i], a[j]);
         }
 
+        // The turns, worked out once for a length
+        static thread_local std::vector<std::complex<double>> turns;
+
+        if (turns.size() != n / 2)
+        {
+            turns.resize (n / 2);
+
+            for (std::size_t k = 0; k < n / 2; ++k)
+                turns[k] = std::polar (1.0, -2.0 * pi * static_cast<double> (k) / static_cast<double> (n));
+        }
+
         for (std::size_t length = 2; length <= n; length <<= 1)
         {
-            const auto angle = -2.0 * pi / static_cast<double> (length);
-            const std::complex<double> step (std::cos (angle), std::sin (angle));
+            const auto half = length / 2, stride = n / length;
 
             for (std::size_t i = 0; i < n; i += length)
-            {
-                std::complex<double> w (1.0, 0.0);
-
-                for (std::size_t k = 0; k < length / 2; ++k)
+                for (std::size_t k = 0; k < half; ++k)
                 {
-                    const auto u = a[i + k], v = a[i + k + length / 2] * w;
+                    const auto& w = turns[k * stride];
+                    const auto& x = a[i + k + half];
+                    // Written out: the multiplication of the library looks for infinities each time
+                    const std::complex<double> v (x.real() * w.real() - x.imag() * w.imag(), x.real() * w.imag() + x.imag() * w.real());
+                    const auto u = a[i + k];
                     a[i + k] = u + v;
-                    a[i + k + length / 2] = u - v;
-                    w *= step;
+                    a[i + k + half] = u - v;
                 }
-            }
         }
     }
 
@@ -72,6 +81,7 @@ namespace
             window[i] = 0.5 - 0.5 * std::cos (2.0 * pi * static_cast<double> (i) / static_cast<double> (size));
 
         std::vector<std::vector<std::complex<double>>> spectra (static_cast<std::size_t> (sound.channels), std::vector<std::complex<double>> (size));
+        std::vector<std::complex<double>> together (sound.channels == 2 ? size : 0);
         const auto hop = static_cast<long long> (size / 2);
 
         for (long long start = 0; start < sound.frames; start += hop)
@@ -83,19 +93,40 @@ namespace
             if (start > 0 && (have < size / 8 || (wholeOnly && have < size)))
                 break;
 
+            const auto two = sound.channels == 2;
+
             for (std::size_t i = 0; i < size; ++i)
             {
                 // Where the sound ends inside the piece, the window is drawn in to end with it. Cut off in the
                 // window's middle, the end would be a click in every band.
                 const auto w = have == size ? window[i] : i < have ? 0.5 - 0.5 * std::cos (2.0 * pi * static_cast<double> (i) / static_cast<double> (have)) : 0.0;
                 windowPower += w * w;
+                const auto* frame = sound.interleaved + (start + static_cast<long long> (i)) * sound.channels;
 
-                for (int c = 0; c < sound.channels; ++c)
-                    spectra[static_cast<std::size_t> (c)][i] = i < have ? w * static_cast<double> (sound.interleaved[(start + static_cast<long long> (i)) * sound.channels + c]) : 0.0;
+                // Two channels go through one transform: the left as the real part, the right as the imaginary
+                if (two)
+                    together[i] = i < have ? std::complex<double> (w * static_cast<double> (frame[0]), w * static_cast<double> (frame[1])) : std::complex<double>();
+                else
+                    spectra[0][i] = i < have ? w * static_cast<double> (frame[0]) : 0.0;
             }
 
-            for (auto& spectrum : spectra)
-                fft (spectrum);
+            if (two)
+            {
+                fft (together);
+
+                // Of sound that is real numbers, the upper half of a spectrum mirrors the lower. That takes the
+                // two apart again, for the half that is looked at.
+                for (std::size_t k = 0; k <= size / 2; ++k)
+                {
+                    const auto x = together[k], y = std::conj (together[(size - k) % size]);
+                    spectra[0][k] = 0.5 * (x + y);
+                    spectra[1][k] = std::complex<double> (0.0, -0.5) * (x - y);
+                }
+            }
+            else
+            {
+                fft (spectra[0]);
+            }
 
             // Both halves of the spectrum carry the sound: twice the half that is looked at
             each (spectra, start, static_cast<double> (size) * windowPower / 2.0);
@@ -161,53 +192,103 @@ const std::vector<double>& bandCentres()
 }
 
 //==============================================================================
-BandsOverTime bandsOverTime (const Sound& sound, double secondsEach)
+namespace
 {
-    BandsOverTime out;
-    out.secondsEach = secondsEach > 0 ? secondsEach : 0.5;
-
-    if (! sound.valid())
-        return out;
-
-    const auto size = sizeFor (sound.sampleRate, 16384);
-    const auto bandOf = bandOfEach (size, sound.sampleRate);
-    const auto bands = bandCentres().size();
-    const auto rows = static_cast<std::size_t> (std::max (1.0, std::ceil (static_cast<double> (sound.frames) / sound.sampleRate / out.secondsEach)));
-    std::vector<std::vector<double>> power (rows, std::vector<double> (bands, 0.0));
-    std::vector<int> counted (rows, 0);
-
-    pieces (sound, size, [&] (const std::vector<std::vector<std::complex<double>>>& spectra, long long start, double scale)
+    // What is read off the spectrum of a sound, in one pass over it
+    struct Pass
     {
-        // A piece belongs to the row its middle is in
-        const auto middle = std::min (static_cast<double> (sound.frames - 1), static_cast<double> (start) + static_cast<double> (size) / 2.0);
-        const auto row = std::min (rows - 1, static_cast<std::size_t> (middle / sound.sampleRate / out.secondsEach));
-        ++counted[row];
+        BandsOverTime bands;
+        std::vector<double> mid, side, both;   // the power in each band over the whole sound: of two channels only
+        std::vector<double> notes;             // how much of each of the twelve notes there is, C first
+    };
 
-        for (const auto& spectrum : spectra)
-            for (std::size_t k = 1; k < bandOf.size(); ++k)
-                if (bandOf[k] >= 0)
-                    power[row][static_cast<std::size_t> (bandOf[k])] += std::norm (spectrum[k]) / scale;
-    });
-
-    out.rows.assign (rows, std::vector<double> (bands, floorDb));
-
-    for (std::size_t r = 0; r < rows; ++r)
+    Pass spectralPass (const Sound& sound, double secondsEach)
     {
-        // A row no piece has its middle in is as the one before it: rows are shorter than pieces only when asked so
-        if (counted[r] == 0)
+        Pass pass;
+        const auto bands = bandCentres().size();
+        pass.bands.secondsEach = secondsEach > 0 ? secondsEach : 0.5;
+        pass.mid.assign (bands, 0.0);
+        pass.side.assign (bands, 0.0);
+        pass.both.assign (bands, 0.0);
+        pass.notes.assign (12, 0.0);
+
+        if (! sound.valid())
+            return pass;
+
+        const auto size = sizeFor (sound.sampleRate, 16384);
+        const auto bandOf = bandOfEach (size, sound.sampleRate);
+        std::vector<int> noteOf (size / 2 + 1, -1);
+
+        // From C2 to C7: below, the places of a spectrum are further apart than the notes
+        for (std::size_t k = 1; k < noteOf.size(); ++k)
         {
-            if (r > 0)
-                out.rows[r] = out.rows[r - 1];
+            const auto hz = static_cast<double> (k) * sound.sampleRate / static_cast<double> (size);
 
-            continue;
+            if (hz >= 63.0 && hz <= 2100.0)
+                noteOf[k] = ((static_cast<int> (std::lround (12.0 * std::log2 (hz / 440.0))) + 9) % 12 + 12) % 12;
         }
 
-        // A full-scale sine has a mean square of a half: twice it, so that such a sine reads 0 dB
-        for (std::size_t b = 0; b < bands; ++b)
-            out.rows[r][b] = toDb (2.0 * power[r][b] / counted[r]);
-    }
+        const auto rows = static_cast<std::size_t> (std::max (1.0, std::ceil (static_cast<double> (sound.frames) / sound.sampleRate / pass.bands.secondsEach)));
+        std::vector<std::vector<double>> power (rows, std::vector<double> (bands, 0.0));
+        std::vector<int> counted (rows, 0);
 
-    return out;
+        pieces (sound, size, [&] (const std::vector<std::vector<std::complex<double>>>& spectra, long long start, double scale)
+        {
+            // A piece belongs to the row its middle is in
+            const auto middle = std::min (static_cast<double> (sound.frames - 1), static_cast<double> (start) + static_cast<double> (size) / 2.0);
+            const auto row = std::min (rows - 1, static_cast<std::size_t> (middle / sound.sampleRate / pass.bands.secondsEach));
+            ++counted[row];
+            const auto two = spectra.size() == 2;
+
+            for (std::size_t k = 1; k < bandOf.size(); ++k)
+            {
+                const auto left = spectra[0][k];
+                const auto right = two ? spectra[1][k] : left;
+                const auto middleOfBoth = two ? 0.5 * (left + right) : left;
+
+                if (bandOf[k] >= 0)
+                {
+                    const auto b = static_cast<std::size_t> (bandOf[k]);
+                    power[row][b] += (std::norm (left) + (two ? std::norm (right) : 0.0)) / scale;
+
+                    if (two)
+                    {
+                        pass.mid[b] += std::norm (middleOfBoth) / scale;
+                        pass.side[b] += std::norm (0.5 * (left - right)) / scale;
+                        pass.both[b] += 0.5 * (std::norm (left) + std::norm (right)) / scale;
+                    }
+                }
+
+                if (noteOf[k] >= 0)
+                    pass.notes[static_cast<std::size_t> (noteOf[k])] += std::sqrt (std::norm (middleOfBoth) / scale);
+            }
+        });
+
+        pass.bands.rows.assign (rows, std::vector<double> (bands, floorDb));
+
+        for (std::size_t r = 0; r < rows; ++r)
+        {
+            // A row no piece has its middle in is as the one before it: rows are shorter than pieces only when asked so
+            if (counted[r] == 0)
+            {
+                if (r > 0)
+                    pass.bands.rows[r] = pass.bands.rows[r - 1];
+
+                continue;
+            }
+
+            // A full-scale sine has a mean square of a half: twice it, so that such a sine reads 0 dB
+            for (std::size_t b = 0; b < bands; ++b)
+                pass.bands.rows[r][b] = toDb (2.0 * power[r][b] / counted[r]);
+        }
+
+        return pass;
+    }
+}
+
+BandsOverTime bandsOverTime (const Sound& sound, double secondsEach)
+{
+    return spectralPass (sound, secondsEach).bands;
 }
 
 std::vector<double> spectrumOf (const BandsOverTime& bands, std::size_t first, std::size_t count)
@@ -230,66 +311,62 @@ std::vector<double> spectrumOf (const BandsOverTime& bands, std::size_t first, s
 }
 
 //==============================================================================
-Stereo stereoOf (const Sound& sound)
+namespace
 {
-    Stereo out;
-    const auto bands = bandCentres().size();
-    out.widthByBand.assign (bands, 0.0);
-    out.monoLossByBand.assign (bands, 0.0);
-
-    if (! sound.valid() || sound.channels != 2)
-        return out;
-
-    double ll = 0, rr = 0, lr = 0, mm = 0;
-
-    for (long long f = 0; f < sound.frames; ++f)
+    Stereo stereoFrom (const Sound& sound, const Pass& pass)
     {
-        const double l = sound.interleaved[f * 2], r = sound.interleaved[f * 2 + 1];
-        ll += l * l;
-        rr += r * r;
-        lr += l * r;
-        mm += 0.25 * (l + r) * (l + r);
-    }
+        Stereo out;
+        const auto bands = bandCentres().size();
+        out.widthByBand.assign (bands, 0.0);
+        out.monoLossByBand.assign (bands, 0.0);
 
-    const double quiet = 1.0e-10 * static_cast<double> (sound.frames);
+        if (! sound.valid() || sound.channels != 2)
+            return out;
 
-    if (ll > quiet && rr > quiet)
-    {
-        out.correlation = std::max (-1.0, std::min (1.0, lr / std::sqrt (ll * rr)));
-        out.balanceDb = 10.0 * std::log10 (ll / rr);
-    }
+        double ll = 0, rr = 0, lr = 0, mm = 0;
 
-    if (ll + rr > quiet)
-        out.monoLossDb = std::max (floorDb, 10.0 * std::log10 (std::max (1.0e-12, mm / ((ll + rr) / 2.0))));
-
-    const auto size = sizeFor (sound.sampleRate, 16384);
-    const auto bandOf = bandOfEach (size, sound.sampleRate);
-    std::vector<double> mid (bands, 0.0), side (bands, 0.0), both (bands, 0.0);
-
-    pieces (sound, size, [&] (const std::vector<std::vector<std::complex<double>>>& spectra, long long, double scale)
-    {
-        for (std::size_t k = 1; k < bandOf.size(); ++k)
-            if (bandOf[k] >= 0)
-            {
-                const auto b = static_cast<std::size_t> (bandOf[k]);
-                mid[b] += std::norm (0.5 * (spectra[0][k] + spectra[1][k])) / scale;
-                side[b] += std::norm (0.5 * (spectra[0][k] - spectra[1][k])) / scale;
-                both[b] += 0.5 * (std::norm (spectra[0][k]) + std::norm (spectra[1][k])) / scale;
-            }
-    });
-
-    // A band counts where there is sound in it: within 50 dB of the fullest band. Below that it holds what spills
-    // over from the others, and that says nothing of how wide the band is.
-    const auto fullest = *std::max_element (both.begin(), both.end());
-
-    for (std::size_t b = 0; b < bands; ++b)
-        if (both[b] > 1.0e-12 && both[b] > fullest * 1.0e-5)
+        for (long long f = 0; f < sound.frames; ++f)
         {
-            out.widthByBand[b] = side[b] / std::max (1.0e-20, mid[b] + side[b]);
-            out.monoLossByBand[b] = std::max (floorDb, 10.0 * std::log10 (std::max (1.0e-12, mid[b] / both[b])));
+            const double l = sound.interleaved[f * 2], r = sound.interleaved[f * 2 + 1];
+            ll += l * l;
+            rr += r * r;
+            lr += l * r;
+            mm += 0.25 * (l + r) * (l + r);
         }
 
-    return out;
+        const double quiet = 1.0e-10 * static_cast<double> (sound.frames);
+
+        if (ll > quiet && rr > quiet)
+        {
+            out.correlation = std::max (-1.0, std::min (1.0, lr / std::sqrt (ll * rr)));
+            out.balanceDb = 10.0 * std::log10 (ll / rr);
+        }
+
+        if (ll + rr > quiet)
+            out.monoLossDb = std::max (floorDb, 10.0 * std::log10 (std::max (1.0e-12, mm / ((ll + rr) / 2.0))));
+
+        const auto& mid = pass.mid;
+        const auto& side = pass.side;
+        const auto& both = pass.both;
+
+        // A band counts where there is sound in it: within 50 dB of the fullest band. Below that it holds what spills
+        // over from the others, and that says nothing of how wide the band is.
+        const auto fullest = *std::max_element (both.begin(), both.end());
+
+        for (std::size_t b = 0; b < bands; ++b)
+            if (both[b] > 1.0e-12 && both[b] > fullest * 1.0e-5)
+            {
+                out.widthByBand[b] = side[b] / std::max (1.0e-20, mid[b] + side[b]);
+                out.monoLossByBand[b] = std::max (floorDb, 10.0 * std::log10 (std::max (1.0e-12, mid[b] / both[b])));
+            }
+
+        return out;
+    }
+}
+
+Stereo stereoOf (const Sound& sound)
+{
+    return stereoFrom (sound, spectralPass (sound, 0.5));
 }
 
 //==============================================================================
@@ -425,7 +502,37 @@ Problems problemsOf (const Sound& sound)
 
     // Hum: a steady tone at the mains frequency and its multiples, standing well clear of what is beside it
     {
-        const auto mono = monoOf (sound);
+        // Hum is below 200 Hz: looked for in a copy of about a thousand samples a second. Each is the mean of what it
+        // stands for, taken three times over, which keeps what is above from folding down onto the hum.
+        const auto full = monoOf (sound);
+        const auto every = static_cast<std::size_t> (std::max (1.0, std::floor (sound.sampleRate / 1000.0)));
+        std::vector<double> smooth (full.begin(), full.end());
+
+        for (int times = 0; times < 3 && every > 1; ++times)
+        {
+            double sum = 0;
+            std::vector<double> next (smooth.size());
+
+            for (std::size_t i = 0; i < smooth.size(); ++i)
+            {
+                sum += smooth[i];
+
+                if (i >= every)
+                    sum -= smooth[i - every];
+
+                next[i] = sum / static_cast<double> (every);
+            }
+
+            smooth.swap (next);
+        }
+
+        std::vector<float> mono;
+        mono.reserve (smooth.size() / every + 1);
+
+        for (std::size_t i = 0; i < smooth.size(); i += every)
+            mono.push_back (static_cast<float> (smooth[i]));
+
+        const auto thinned = sound.sampleRate / static_cast<double> (every);
 
         for (const double mains : { 50.0, 60.0 })
         {
@@ -434,8 +541,8 @@ Problems problemsOf (const Sound& sound)
 
             for (const double times : { 1.0, 2.0, 3.0 })
             {
-                const auto at = powerNear (mono, sound.sampleRate, mains * times);
-                const auto beside = std::max (powerNear (mono, sound.sampleRate, mains * times - 3.0), powerNear (mono, sound.sampleRate, mains * times + 3.0));
+                const auto at = powerNear (mono, thinned, mains * times);
+                const auto beside = std::max (powerNear (mono, thinned, mains * times - 3.0), powerNear (mono, thinned, mains * times + 3.0));
 
                 if (at > 1.0e-8 && at > 30.0 * std::max (beside, 1.0e-14))
                 {
@@ -452,8 +559,21 @@ Problems problemsOf (const Sound& sound)
         }
     }
 
-    if (const auto stereo = stereoOf (sound); stereo.correlation && *stereo.correlation < -0.5)
-        out.found.push_back ({ "polarity", *stereo.correlation, "correlation", "The two sides are close to each other's opposite: added into one, most of the sound is lost.", 0, 0 });
+    if (sound.channels == 2)
+    {
+        double ll = 0, rr = 0, lr = 0;
+
+        for (long long f = 0; f < sound.frames; ++f)
+        {
+            const double l = sound.interleaved[f * 2], r = sound.interleaved[f * 2 + 1];
+            ll += l * l;
+            rr += r * r;
+            lr += l * r;
+        }
+
+        if (const auto quiet = 1.0e-10 * static_cast<double> (sound.frames); ll > quiet && rr > quiet && lr / std::sqrt (ll * rr) < -0.5)
+            out.found.push_back ({ "polarity", lr / std::sqrt (ll * rr), "correlation", "The two sides are close to each other's opposite: added into one, most of the sound is lost.", 0, 0 });
+    }
 
     return out;
 }
@@ -676,97 +796,96 @@ Timing timingOf (const Sound& sound)
 }
 
 //==============================================================================
+namespace
+{
+    Tonality tonalityFrom (const std::vector<double>& notes)
+    {
+        Tonality out;
+
+        const auto total = std::accumulate (notes.begin(), notes.end(), 0.0);
+
+        if (! (total > 1.0e-6))
+            return out;
+
+        // How much of each note a piece in a major and in a minor key has (Krumhansl and Kessler's ratings)
+        static const double major[12] = { 6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88 };
+        static const double minor[12] = { 6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17 };
+        static const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+
+        const auto fit = [&] (const double* profile, int tonic)
+        {
+            double meanA = 0, meanB = 0;
+
+            for (int i = 0; i < 12; ++i)
+            {
+                meanA += notes[static_cast<std::size_t> ((i + tonic) % 12)] / 12.0;
+                meanB += profile[i] / 12.0;
+            }
+
+            double ab = 0, aa = 0, bb = 0;
+
+            for (int i = 0; i < 12; ++i)
+            {
+                const auto a = notes[static_cast<std::size_t> ((i + tonic) % 12)] - meanA, b = profile[i] - meanB;
+                ab += a * b;
+                aa += a * a;
+                bb += b * b;
+            }
+
+            return aa > 0 && bb > 0 ? ab / std::sqrt (aa * bb) : 0.0;
+        };
+
+        double first = -2, second = -2;
+        std::string secondName;
+
+        for (int tonic = 0; tonic < 12; ++tonic)
+            for (const bool isMinor : { false, true })
+            {
+                const auto value = fit (isMinor ? minor : major, tonic);
+                const auto name = std::string (names[tonic]) + (isMinor ? " minor" : " major");
+
+                if (value > first)
+                {
+                    second = first;
+                    secondName = out.key;
+                    first = value;
+                    out.key = name;
+                    out.tonic = tonic;
+                    out.minor = isMinor;
+                }
+                else if (value > second)
+                {
+                    second = value;
+                    secondName = name;
+                }
+            }
+
+        out.second = secondName;
+        out.confidence = std::max (0.0, std::min (1.0, first)) * std::max (0.0, std::min (1.0, (first - second) / 0.15));
+        return out;
+    }
+}
+
 Tonality tonalityOf (const Sound& sound)
 {
-    Tonality out;
+    return sound.valid() ? tonalityFrom (spectralPass (sound, 0.5).notes) : Tonality();
+}
 
-    if (! sound.valid())
-        return out;
+Measurements measure (const Sound& sound, double secondsEach, bool timingAndKey)
+{
+    Measurements all;
+    const auto pass = spectralPass (sound, secondsEach);
+    all.bands = pass.bands;
+    all.stereo = stereoFrom (sound, pass);
+    all.problems = problemsOf (sound);
 
-    const auto mono = monoOf (sound);
-    const Sound one { mono.data(), sound.frames, 1, sound.sampleRate };
-    const auto size = sizeFor (sound.sampleRate, 16384);
-    std::vector<int> noteOf (size / 2 + 1, -1);
-
-    // From C2 to C7: below, the places of a spectrum are further apart than the notes
-    for (std::size_t k = 1; k < noteOf.size(); ++k)
+    if (timingAndKey && sound.valid())
     {
-        const auto hz = static_cast<double> (k) * sound.sampleRate / static_cast<double> (size);
-
-        if (hz >= 63.0 && hz <= 2100.0)
-            noteOf[k] = ((static_cast<int> (std::lround (12.0 * std::log2 (hz / 440.0))) + 9) % 12 + 12) % 12;
+        all.timing = timingOf (sound);
+        all.tonality = tonalityFrom (pass.notes);
     }
 
-    std::vector<double> notes (12, 0.0);
-
-    pieces (one, size, [&] (const std::vector<std::vector<std::complex<double>>>& spectra, long long, double scale)
-    {
-        for (std::size_t k = 1; k < noteOf.size(); ++k)
-            if (noteOf[k] >= 0)
-                notes[static_cast<std::size_t> (noteOf[k])] += std::sqrt (std::norm (spectra[0][k]) / scale);
-    });
-
-    const auto total = std::accumulate (notes.begin(), notes.end(), 0.0);
-
-    if (! (total > 1.0e-6))
-        return out;
-
-    // How much of each note a piece in a major and in a minor key has (Krumhansl and Kessler's ratings)
-    static const double major[12] = { 6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88 };
-    static const double minor[12] = { 6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17 };
-    static const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-
-    const auto fit = [&] (const double* profile, int tonic)
-    {
-        double meanA = 0, meanB = 0;
-
-        for (int i = 0; i < 12; ++i)
-        {
-            meanA += notes[static_cast<std::size_t> ((i + tonic) % 12)] / 12.0;
-            meanB += profile[i] / 12.0;
-        }
-
-        double ab = 0, aa = 0, bb = 0;
-
-        for (int i = 0; i < 12; ++i)
-        {
-            const auto a = notes[static_cast<std::size_t> ((i + tonic) % 12)] - meanA, b = profile[i] - meanB;
-            ab += a * b;
-            aa += a * a;
-            bb += b * b;
-        }
-
-        return aa > 0 && bb > 0 ? ab / std::sqrt (aa * bb) : 0.0;
-    };
-
-    double first = -2, second = -2;
-    std::string secondName;
-
-    for (int tonic = 0; tonic < 12; ++tonic)
-        for (const bool isMinor : { false, true })
-        {
-            const auto value = fit (isMinor ? minor : major, tonic);
-            const auto name = std::string (names[tonic]) + (isMinor ? " minor" : " major");
-
-            if (value > first)
-            {
-                second = first;
-                secondName = out.key;
-                first = value;
-                out.key = name;
-                out.tonic = tonic;
-                out.minor = isMinor;
-            }
-            else if (value > second)
-            {
-                second = value;
-                secondName = name;
-            }
-        }
-
-    out.second = secondName;
-    out.confidence = std::max (0.0, std::min (1.0, first)) * std::max (0.0, std::min (1.0, (first - second) / 0.15));
-    return out;
+    return all;
 }
 
 //==============================================================================

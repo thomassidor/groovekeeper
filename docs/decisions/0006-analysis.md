@@ -67,7 +67,50 @@ How much one sound is covered by another: for each band and each half second in 
 
 This is a plain measure of overlap, not a model of hearing: it knows nothing of how a loud sound covers the bands above it.
 
-## 9. What is not done, and what needs a person
+## 9. The commands
+
+Five commands, each a job (kind `analyze`) whose answer is on the job when it is done: `analysis`, `masking` or `comparison`.
+
+| Command | Measures | Answer |
+|---|---|---|
+| `analyze.mix` | the whole mix, now or at a checkpoint | `analysis`, with each section by itself |
+| `analyze.track` | one track alone, after its effects and fader (`output`) or before them (`source`) | `analysis` |
+| `analyze.masking` | 2 to 8 tracks, each alone, held against each other | `masking`: the 16 worst pairs |
+| `analyze.compare` | two checkpoints, or one and the project as it is | `comparison`: both in numbers, the differences, and a few plain lines |
+| `asset.analyze` | one of the project's audio files as it is | `analysis`, with tempo and key |
+
+SPEC's table has the four `analyze.` commands and `asset.analyze` by name and says nothing of their parameters or answers. **Mine, and yours to change:**
+
+- **They are jobs.** A song has to be rendered before it is measured, and that takes seconds. One measurement or render runs at a time; another is refused with `BUSY` and the id of the job. `job.cancel` ends one.
+- **Anyone may ask**: the user, the agent and MCP. A measurement changes nothing in the project.
+- **A stretch of time** (`from`, `to`) on all but `asset.analyze`, at least half a second.
+- **A track alone** is the track taken straight to a master that does nothing. An audio track or a bus is heard with what plays into it and without its sends, so a reverb on a return is not part of it. A return is heard with what is sent to it and nothing else: every other track plays into a bus that is turned all the way down. A muted track is measured as if it were not. The master is refused: that is `analyze.mix`.
+- **`analyze.masking` without a list** takes the audio tracks that have clips and are not muted, the first 8 of them.
+- **`analyze.compare` plays nothing.** `transport.compare` is for the ear, this for the numbers. The spectrum's difference is given as it is; the plain lines take the change in loudness out of it first, so that "6 dB louder" is not said thirty times.
+- **Tempo and key are unsure below 0.5**: `toConfirm` is true then, and SPEC says the user has to confirm before either is used. Nothing uses them yet; M7 will.
+
+**The cache.** SPEC: "All results are cached by content and settings." Each sound that is measured has a name made from everything in the project that reaches the sound: the tracks with their clips, levels, effects and automation, the audio files by their place and size, tempo, the stretch of time and the sections. Names of tracks, colours, "leave as is" and the history are left out. What was measured is kept under that name in the project's `cache/analysis` folder. Asked again of a sound that has not changed, the job is done at once and says `cached: true`. A track measured for `analyze.track` is not rendered again for `analyze.masking`, and the two mixes of a comparison are found if `analyze.mix` measured them before.
+
+- The name is two sums over the bytes, 32 letters. It is no cryptographic hash: nobody is defended against here.
+- A third-party plugin that sounds different each time it runs is measured once. **Open.**
+- Nothing clears the folder. A reading is some tens of kilobytes for a song. **Open.**
+
+**Size.** SPEC allows 2,000 tokens for a measurement. An `analysis` of a song with two sections is under 6,000 letters; with the most sections that are given (24) it comes to more. **Open:** whether sections should be asked for by name instead.
+
+## 10. In the window
+
+SPEC section 9 puts "loudness" in the top bar and names no place for a spectrum; the design has a graph card for one ("Before and after"). **Mine, and yours to change:**
+
+- **The top bar** shows the integrated loudness and the true peak of the whole mix, as the engine last measured them. Until there is a measurement it shows the highest level since playback started, as before, and says which of the two it is when the pointer rests on it. The meter beside them still moves with playback.
+- **The detail panel** has, for the picked track, its loudness and true peak alone under what is set in "Levels", and a card with its spectrum: before its devices and fader (dashed) and after them. For the master it is the spectrum of the mix. Both lines are on one scale, moved so that the fullest band stands just under the top: the graph's scale is fixed at 34 dB, and a track can be at any level. What is read off it is the shape and how the two lines differ.
+- **The window asks by itself.** A little over a second after the project last changed, or another track was picked, the window asks the engine for the mix, then for the picked track after its devices, then before them. One at a time. What was measured before stays to be seen until the new is there.
+- **Its measurements give way.** They are asked for with `background: true`: such a job is cancelled the moment anyone asks for a render or another measurement, which then is not refused. The window asks again later. So nothing the user or the AI asks of the engine waits for the window. Because the engine keeps what it measured by the sound, what the AI has just measured is in the window at once, and the other way round.
+- **Open:** nothing in the window says that a number is of the project a moment ago while the new one is on its way. The frame says so to the tests (`data-measuring`), not to the eye.
+- **Open:** masking, problems, the sections' loudness, tempo and key are measured and answered, and nothing in the window shows them yet. They are for the agent (M6, M7) first.
+
+## 11. What is not done, and what needs a person
 
 - **The EBU's own files** (section 4): someone has to download the set and run the test over it.
 - **Everything here was tested on made-up sounds with known answers.** Tempo, key, hum and masking on real recordings are untried.
+- **How long it takes**: three minutes of made-up stereo sound are measured in about 3.6 seconds on the PC this was written on, beside the render that comes first. Not measured on a real song. The spectrum is made by a plain FFT of this project's own; both channels go through one transform, and bands, stereo and key are read off the same pass.
+- **Per-section masking, and loudness or spectrum over time as a curve**, are not answered: the answers have one number for the whole and one for each section.

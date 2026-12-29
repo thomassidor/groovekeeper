@@ -552,10 +552,193 @@ export interface Transport {
   warnings: Array<string>;
 }
 
-/** Work that takes a while. It runs beside the commands and reports how far it is with the event job.progress. A render is started with render.export and can be cancelled. The two renders of a comparison (kind compare) are started with transport.compare and can be cancelled, which ends the comparison. A scan for plugins is started with plugin.scan and can be cancelled: what it found up to then is kept. Stretched audio (kind stretch) is made by the engine itself when a clip needs it: until it is done that clip is silent, which the transport's warnings say, and a render is refused with BUSY and the id of the job. It ends by itself if the stretch is taken back. */
+/** A number, or null where there is none to give: silence has no loudness. */
+export type MaybeNumber = number | null;
+
+/** One number for each of the 30 third-octave bands from 25 Hz to 20 kHz, lowest first. bandsHz beside it has their centres. */
+export type BandValues = Array<number>;
+
+/** Something wrong with a sound, in a line a person can act on, with the number behind it. */
+export interface AnalysisProblem {
+  /** clipping: samples cut off flat at full scale. dc-offset: the wave is off centre. hum: a tone at 50 or 60 Hz and its multiples. silence: a second or more with nothing in it. silent: there is no sound at all. polarity: the two sides are close to each other's opposite. */
+  kind: "clipping" | "dc-offset" | "hum" | "silence" | "silent" | "polarity";
+  amount: number;
+  unit: "samples" | "dB" | "seconds" | "correlation";
+  words: string;
+  /** Of a silence: where it is, from the start of what was measured. */
+  fromSeconds?: number;
+  toSeconds?: number;
+}
+
+/** One section of the song, measured by itself. */
+export interface AnalysisSection {
+  sectionId: SectionId;
+  name: Name;
+  /** From the start of what was measured. */
+  fromSeconds: number;
+  toSeconds: number;
+  integratedLufs: MaybeNumber;
+  shortTermMaxLufs: MaybeNumber;
+  spectrum: BandValues;
+}
+
+/** What was measured on one sound: the mix, a track alone, or one of the project's audio files. Numbers are rounded to what means something: a tenth of a dB. */
+export interface Analysis {
+  of: "mix" | "track" | "asset";
+  /** Of a mix: the checkpoint it is of, or null for the project as it was when the job began. */
+  checkpointId?: null | CheckpointId;
+  trackId?: TrackId;
+  /** Of a track. output: after its effects, fader and pan. source: before them. */
+  where?: "output" | "source";
+  assetId?: AssetId;
+  /** Where on the timeline what was measured starts. */
+  fromSeconds?: number;
+  /** Where it ends, or null for the end of the last clip. */
+  toSeconds?: number | null;
+  channels: number;
+  /** How long the sound is. */
+  seconds: number;
+  /** ITU-R BS.1770 and EBU R 128. Integrated: of the whole, gated. Range: EBU Tech 3342. The loudest 0.4 seconds (momentary) and the loudest 3 seconds (short-term). */
+  loudness: {
+    integratedLufs: MaybeNumber;
+    rangeLu: MaybeNumber;
+    momentaryMaxLufs: MaybeNumber;
+    shortTermMaxLufs: MaybeNumber;
+  };
+  /** The highest sample in dBFS, and the true peak in dBTP: the highest point of the wave between the samples too. */
+  peaks: {
+    sampleDb: MaybeNumber;
+    trueDb: MaybeNumber;
+  };
+  /** The level of the whole (RMS, dBFS), how far the highest sample is above it (crest), and how far the true peak is above the integrated loudness. */
+  dynamics: {
+    rmsDb: MaybeNumber;
+    crestDb: MaybeNumber;
+    peakToLoudnessDb: MaybeNumber;
+  };
+  /** The level in each band in dB, over the whole sound. A full-scale sine reads 0 on one channel and 3 on both. */
+  spectrum: BandValues;
+  /** The centre of each band. */
+  bandsHz: Array<number>;
+  /** How the sound is spread between the sides. correlation: 1 the same on both, 0 nothing in common, -1 opposites. balanceDb: left above right. monoLossDb: what is lost when the sides are added into one (0 for the same on both, -3 for nothing in common). widthByBand: how much of each band's energy is in the difference of the sides, from 0 to 1. Of one channel, or with one side silent, the numbers that need two sides are null. */
+  stereo: {
+    correlation: MaybeNumber;
+    balanceDb: MaybeNumber;
+    monoLossDb: MaybeNumber;
+    widthByBand: BandValues;
+    monoLossByBand: BandValues;
+  };
+  /** The level of the quietest tenth of what is not silence, in dBFS. Of a sound that never pauses, that is the sound itself. */
+  noiseFloorDb: MaybeNumber;
+  problems: Array<AnalysisProblem>;
+  /** Each section of the song that lies in what was measured, at most 24. Empty for an audio file. */
+  sections: Array<AnalysisSection>;
+  /** Of an audio file: its tempo as far as it can be told, how sure that is from 0 to 1, where a first beat is, how many starts of sounds were found and the first of them. toConfirm: the tempo is unsure, and the user has to say whether it is right before it is used. A tempo that comes from an Ableton Set is trusted over this. */
+  tempo?: {
+    bpm: MaybeNumber;
+    confidence: number;
+    firstBeatSeconds: MaybeNumber;
+    onsets: number;
+    firstOnsets: Array<number>;
+    toConfirm: boolean;
+  };
+  /** Of an audio file: its key as far as it can be told, how sure that is from 0 to 1, and the key that fits next best. toConfirm: the key is unsure, and the user has to say whether it is right before it is used. */
+  key?: {
+    key: string | null;
+    confidence: number;
+    second: string | null;
+    toConfirm: boolean;
+  };
+  /** This sound was measured before, and nothing was rendered for the answer. */
+  cached: boolean;
+}
+
+/** How much tracks cover each other. Each track is rendered alone; for every band and half second in which one is heard, the other covers it from 0 (10 dB or more below it) to 1 (as loud or louder). A plain measure of overlap, not a model of hearing. */
+export interface Masking {
+  trackIds: Array<TrackId>;
+  fromSeconds: number;
+  toSeconds: number | null;
+  bandsHz: Array<number>;
+  /** The pairs with the most covering first, at most 16, and none below 0.05. It is not the same both ways: a quiet track is covered by a loud one. */
+  pairs: Array<{
+    coveredTrackId: TrackId;
+    byTrackId: TrackId;
+    /** Over all bands and all the time, weighted by where the covered track has its energy. */
+    score: number;
+    /** The up to three bands in which the most is covered. */
+    worstBands: Array<{
+      hz: number;
+      score: number;
+    }>;
+    /** The four seconds in which the most is covered, from the start of what was measured. */
+    worst: {
+      fromSeconds: number;
+      toSeconds: number;
+      score: number;
+    };
+  }>;
+  /** How many more pairs there were. */
+  leftOut: number;
+  cached: boolean;
+}
+
+/** One side of a comparison in numbers: the whole mix at a checkpoint, or with null the project as it was when the job began. */
+export interface ComparedMix {
+  checkpointId: null | CheckpointId;
+  /** How long the sound is. */
+  seconds: number;
+  /** ITU-R BS.1770 and EBU R 128. Integrated: of the whole, gated. Range: EBU Tech 3342. The loudest 0.4 seconds (momentary) and the loudest 3 seconds (short-term). */
+  loudness: {
+    integratedLufs: MaybeNumber;
+    rangeLu: MaybeNumber;
+    momentaryMaxLufs: MaybeNumber;
+    shortTermMaxLufs: MaybeNumber;
+  };
+  /** The highest sample in dBFS, and the true peak in dBTP: the highest point of the wave between the samples too. */
+  peaks: {
+    sampleDb: MaybeNumber;
+    trueDb: MaybeNumber;
+  };
+  /** The level of the whole (RMS, dBFS), how far the highest sample is above it (crest), and how far the true peak is above the integrated loudness. */
+  dynamics: {
+    rmsDb: MaybeNumber;
+    crestDb: MaybeNumber;
+    peakToLoudnessDb: MaybeNumber;
+  };
+  /** The level in each band in dB, over the whole sound. A full-scale sine reads 0 on one channel and 3 on both. */
+  spectrum: BandValues;
+  correlation: MaybeNumber;
+  monoLossDb: MaybeNumber;
+}
+
+/** Two states of the project, each rendered and measured, and what is different between them. */
+export interface Comparison {
+  a: ComparedMix;
+  b: ComparedMix;
+  fromSeconds: number;
+  toSeconds: number | null;
+  bandsHz: Array<number>;
+  /** b less a. Null where one side has no such number. In spectrum a band that is next to empty on both sides is 0. */
+  difference: {
+    integratedLufs: MaybeNumber;
+    rangeLu: MaybeNumber;
+    shortTermMaxLufs: MaybeNumber;
+    truePeakDb: MaybeNumber;
+    crestDb: MaybeNumber;
+    monoLossDb: MaybeNumber;
+    correlation: MaybeNumber;
+    seconds: MaybeNumber;
+    spectrum: BandValues;
+  };
+  /** The differences that are large enough to say, each in a line. */
+  words: Array<string>;
+  cached: boolean;
+}
+
+/** Work that takes a while. It runs beside the commands and reports how far it is with the event job.progress. A render is started with render.export and can be cancelled. The two renders of a comparison (kind compare) are started with transport.compare and can be cancelled, which ends the comparison. A scan for plugins is started with plugin.scan and can be cancelled: what it found up to then is kept. Stretched audio (kind stretch) is made by the engine itself when a clip needs it: until it is done that clip is silent, which the transport's warnings say, and a render is refused with BUSY and the id of the job. It ends by itself if the stretch is taken back. A measurement (kind analyze) is started with analyze.mix, analyze.track, analyze.masking, analyze.compare or asset.analyze and can be cancelled. It renders what it measures, so it waits for a render like a render does, and when it is done its answer is in analysis, masking or comparison. */
 export interface Job {
   id: JobId;
-  kind: "render" | "stretch" | "scan" | "compare";
+  kind: "render" | "stretch" | "scan" | "compare" | "analyze";
   stage: "running" | "done" | "cancelled" | "failed";
   /** From 0 to 1. */
   progress: number;
@@ -568,6 +751,12 @@ export interface Job {
   result?: RenderResult;
   /** Of a scan, as far as it has come. */
   scan?: ScanResult;
+  /** Of analyze.mix, analyze.track and asset.analyze, when done. */
+  analysis?: Analysis;
+  /** Of analyze.masking, when done. */
+  masking?: Masking;
+  /** Of analyze.compare, when done. */
+  comparison?: Comparison;
 }
 
 /** The file a render wrote. It is there only when the job is done, never half written. */
@@ -783,6 +972,16 @@ export interface Commands {
       perSecond: number;
       /** One byte for each level, as base64. 0 is silence, 255 is full scale or more; a level that is not silence is at least 1. */
       peaks: string;
+    };
+  };
+  /** Measures one of the project's audio files as it is, as a job: what analyze.mix measures, and its tempo, where its sounds start and its key, each with how sure it is. An unsure tempo or key is marked toConfirm: the user has to say whether it is right. The answer is the job's analysis. One measurement or render runs at a time (BUSY). What was measured is kept in the project's cache folder by the sound itself: asked again of a sound that has not changed, the job is done at once. */
+  "asset.analyze": {
+    params: {
+      meta: Meta;
+      assetId: AssetId;
+    };
+    result: {
+      job: Job;
     };
   };
   /** Makes a part: one musical role, such as the bass, that holds its alternative recordings. */
@@ -1377,6 +1576,73 @@ export interface Commands {
       audio: AudioDevices;
     };
   };
+  /** Measures the whole mix, as a job: loudness, peaks, dynamics, spectrum, stereo, problems, and loudness and spectrum of each section. Of the project as it is, or of a checkpoint. The answer is the job's analysis. One measurement or render runs at a time (BUSY). What was measured is kept in the project's cache folder by the sound itself: asked again of a sound that has not changed, the job is done at once. */
+  "analyze.mix": {
+    params: {
+      meta: Meta;
+      /** null or left out: the project as it is now. */
+      checkpointId?: null | CheckpointId;
+      /** The start if left out. */
+      from?: Position;
+      /** The end of the last clip if left out. At least half a second after from. */
+      to?: Position;
+      /** The job gives way: it is cancelled as soon as anyone asks for a render or another measurement, which then is not refused with BUSY. For a view that keeps a readout up to date. Never for something that waits for the answer. */
+      background?: boolean;
+    };
+    result: {
+      job: Job;
+    };
+  };
+  /** Measures one track alone, as a job. An audio track or a bus is taken straight to a master that does nothing, with what plays into it and without its sends; a return with what is sent to it and nothing else. A muted track is measured as if it were not. The answer is the job's analysis. One measurement or render runs at a time (BUSY). What was measured is kept in the project's cache folder by the sound itself: asked again of a sound that has not changed, the job is done at once. */
+  "analyze.track": {
+    params: {
+      meta: Meta;
+      trackId: TrackId;
+      /** output: after the track's effects, fader and pan (if left out). source: before them. */
+      where?: "output" | "source";
+      /** The start if left out. */
+      from?: Position;
+      /** The end of the last clip if left out. At least half a second after from. */
+      to?: Position;
+      /** The job gives way: it is cancelled as soon as anyone asks for a render or another measurement, which then is not refused with BUSY. For a view that keeps a readout up to date. Never for something that waits for the answer. */
+      background?: boolean;
+    };
+    result: {
+      job: Job;
+    };
+  };
+  /** Measures how much tracks cover each other, as a job: each is rendered alone, as analyze.track does, and held against each other band by band over time. The answer is the job's masking. One measurement or render runs at a time (BUSY). What was measured is kept in the project's cache folder by the sound itself: asked again of a sound that has not changed, the job is done at once. */
+  "analyze.masking": {
+    params: {
+      meta: Meta;
+      /** From 2 to 8 tracks. If left out: the audio tracks that have clips and are not muted, the first 8 of them. */
+      trackIds?: Array<TrackId>;
+      /** The start if left out. */
+      from?: Position;
+      /** The end of the last clip if left out. At least half a second after from. */
+      to?: Position;
+    };
+    result: {
+      job: Job;
+    };
+  };
+  /** Measures two states of the project and says what is different, as a job: each a checkpoint, or with null the project as it is now. Nothing is played: transport.compare is for listening. The answer is the job's comparison. One measurement or render runs at a time (BUSY). What was measured is kept in the project's cache folder by the sound itself: asked again of a sound that has not changed, the job is done at once. */
+  "analyze.compare": {
+    params: {
+      meta: Meta;
+      /** null: the project as it is now. */
+      a: null | CheckpointId;
+      /** null: the project as it is now. */
+      b: null | CheckpointId;
+      /** The start if left out. */
+      from?: Position;
+      /** The end of the last clip if left out. At least half a second after from. */
+      to?: Position;
+    };
+    result: {
+      job: Job;
+    };
+  };
   /** Starts rendering the project to a WAV file, as a job. One render runs at a time. */
   "render.export": {
     params: {
@@ -1436,6 +1702,7 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "asset.import": { changes: true },
   "asset.list": { changes: false },
   "asset.getPeaks": { changes: false },
+  "asset.analyze": { changes: false },
   "part.create": { changes: true },
   "part.update": { changes: true },
   "part.delete": { changes: true },
@@ -1489,6 +1756,10 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "audio.getDevices": { changes: false },
   "audio.setDevice": { changes: false },
   "audio.testTone": { changes: false },
+  "analyze.mix": { changes: false },
+  "analyze.track": { changes: false },
+  "analyze.masking": { changes: false },
+  "analyze.compare": { changes: false },
   "render.export": { changes: false },
   "job.status": { changes: false },
   "job.cancel": { changes: false },
