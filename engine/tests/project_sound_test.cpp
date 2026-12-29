@@ -1046,7 +1046,9 @@ TEST_CASE ("stretched audio is made once, kept in the project's cache, and the s
     // Again: the file is used, not made again
     const auto second = song.render();
     CHECK (second.samples == first.samples);
-    CHECK (fs::last_write_time (file) == written);
+    // Compared outside the check: on macOS a file's time is a 128-bit number, which Catch2 can't print
+    const bool sameFile = fs::last_write_time (file) == written;
+    CHECK (sameFile);
 
     // A copy of the clip elsewhere plays the same file
     song.clip (song.track ("Copy"), song.project.state()["assets"][0]["id"].get<std::string>(), { { "seconds", 5 } });
