@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 #include <tracktion_engine/tracktion_engine.h>
+#include <tracktion_graph/tracktion_graph.h>
 
 #include <algorithm>
 #include <atomic>
@@ -2579,8 +2580,17 @@ void Host::Impl::applyLoop()
     const auto on = looping && loopFrom < length && loopTo > loopFrom;
     transport.looping = on;
 
+    const te::TimeRange range { te::TimePosition::fromSeconds (loopFrom), te::TimePosition::fromSeconds (std::min (loopTo, length)) };
+
     if (on)
-        transport.setLoopRange ({ te::TimePosition::fromSeconds (loopFrom), te::TimePosition::fromSeconds (std::min (loopTo, length)) });
+        transport.setLoopRange (range);
+
+    // Tracktion hands the loop to what plays only every fifth of a second or so. Until then the play head still has
+    // the old one, and holds a seek to it: the old stretch is played for that long. So it is given the loop here,
+    // at once. If the place that plays is outside the new loop, it goes to the loop's start, as it would have.
+    if (auto* context = transport.getCurrentPlaybackContext())
+        if (auto* head = context->getNodePlayHead())
+            head->setLoopRange (on, on ? tracktion::toSamples (range, context->getSampleRate()) : juce::Range<int64_t>());
 }
 
 Result Host::startStretching (std::function<void (const StretchState&)> report)
