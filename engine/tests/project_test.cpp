@@ -433,10 +433,16 @@ namespace
     // fit its file, the master asked to move. A refusal changes nothing and is part of the test.
     void randomCommand (gk::ProjectHost& host, std::mt19937& random, const fs::path& files)
     {
-        const auto pick = random() % 40;
+        const auto pick = random() % 48;
         const auto number = std::to_string (random() % 1000);
         const auto& state = host.state();
-        const auto tracks = ids (state, "tracks"), clips = ids (state, "clips"), assets = ids (state, "assets");
+        const auto tracks = ids (state, "tracks"), clips = ids (state, "clips"), assets = ids (state, "assets"), parts = ids (state, "parts");
+        std::vector<std::string> variants;
+
+        for (const auto& part : state["parts"])
+            for (const auto& variant : part["variants"])
+                variants.push_back (variant["id"].get<std::string>());
+
         const auto any = [&] (const std::vector<std::string>& of) { return of.empty() ? std::string ("trk_000000000000") : of[random() % of.size()]; };
         const auto amount = [&] (double from, double to) { return from + (to - from) * static_cast<double> (random() % 10001) / 10000.0; };
         const auto place = [&]() -> json
@@ -501,8 +507,33 @@ namespace
             else if (pick < 37)  run ("batch.apply", { { "commands", json::array ({ { { "command", "track.create" }, { "params", { { "kind", "audio" }, { "name", "Batch " + number } } } },
                                                                                      { { "command", "project.setBrief" }, { "params", { { "brief", "batch " + number } } } },
                                                                                      { { "command", "track.setVolume" }, { "params", { { "trackId", any (tracks) }, { "volumeDb", amount (-12, 0) } } } } }) } });
-            else if (pick < 38)  run ("history.undo", json::object());
+            else if (pick < 38)
+            {
+                run ("history.undo", json::object());
+
+                if (random() % 3 == 0)
+                    run ("history.redo", json::object());
+            }
             else if (pick < 39)  run ("history.redo", json::object());
+            else if (pick < 41)  run ("part.create", { { "name", "Part " + number }, { "role", random() % 2 == 0 ? "unknown" : "drums" } });
+            else if (pick < 42)  run ("part.update", { { "partId", any (parts) }, { "name", "Part renamed " + number } });
+            else if (pick < 43)  run ("part.delete", { { "partId", any (parts) } });
+            else if (pick < 45)  run ("part.assignVariant", { { "partId", any (parts) }, { "assetId", any (assets) }, { "offsetSeconds", amount (0, 2) } });
+            else if (pick < 46)  run ("part.removeVariant", { { "variantId", any (variants) } });
+            else if (pick < 47)
+            {
+                // Mostly one variant from each of two parts, so that some sets come about
+                json some = json::array();
+
+                for (const auto& part : state["parts"])
+                    if (! part["variants"].empty() && some.size() < 2 + random() % 2)
+                        some.push_back (part["variants"][random() % part["variants"].size()]["id"]);
+
+                if (some.empty() || random() % 5 == 0)
+                    some = json::array ({ any (variants) });
+
+                run ("part.linkVariantSet", { { "variantIds", some }, { "variantSetId", random() % 3 == 0 ? json (nullptr) : json ("set_00000000000" + std::to_string (random() % 3)) } });
+            }
             else if (random() % 2 == 0 || state["checkpoints"].empty())
                 run ("history.checkpoint", { { "name", "checkpoint " + number } });
             else

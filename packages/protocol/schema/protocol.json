@@ -1627,6 +1627,250 @@
         }
       }
     },
+    "part.create": {
+      "summary": "Makes a part: one musical role, such as the bass, that holds its alternative recordings.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "name"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "name": {
+            "$ref": "#/definitions/Name"
+          },
+          "role": {
+            "description": "What the part is in the song, such as \"bass\". \"unknown\" if left out.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "id": {
+            "$ref": "#/definitions/PartId"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "part"
+        ],
+        "properties": {
+          "revision": {
+            "$ref": "#/definitions/Revision"
+          },
+          "part": {
+            "$ref": "#/definitions/Part"
+          }
+        }
+      }
+    },
+    "part.update": {
+      "summary": "Renames a part or says what its role is.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "partId"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "partId": {
+            "$ref": "#/definitions/PartId"
+          },
+          "name": {
+            "$ref": "#/definitions/Name"
+          },
+          "role": {
+            "description": "What the part is in the song.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Changed"
+      }
+    },
+    "part.delete": {
+      "summary": "Removes a part with its variants. Tracks of the part stay, without a part, and sections no longer choose from it. The audio files stay in the project.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "partId"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "partId": {
+            "$ref": "#/definitions/PartId"
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Changed"
+      }
+    },
+    "part.assignVariant": {
+      "summary": "Adds a variant to a part: an imported file, or a stretch of one, as one of the part's alternative recordings.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "partId",
+          "assetId"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "partId": {
+            "$ref": "#/definitions/PartId"
+          },
+          "assetId": {
+            "$ref": "#/definitions/AssetId"
+          },
+          "name": {
+            "description": "The file's name if left out.",
+            "$ref": "#/definitions/Name"
+          },
+          "offsetSeconds": {
+            "description": "Where in the file the variant begins. 0 if left out.",
+            "type": "number",
+            "minimum": 0
+          },
+          "lengthSeconds": {
+            "description": "How much of the file it is. To the file's end if left out.",
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "id": {
+            "$ref": "#/definitions/VariantId"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "variant"
+        ],
+        "properties": {
+          "revision": {
+            "$ref": "#/definitions/Revision"
+          },
+          "variant": {
+            "$ref": "#/definitions/Variant"
+          }
+        }
+      }
+    },
+    "part.removeVariant": {
+      "summary": "Takes a variant out of its part. Sections that chose it no longer do. The audio file stays in the project.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "variantId"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "variantId": {
+            "$ref": "#/definitions/VariantId"
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Changed"
+      }
+    },
+    "part.linkVariantSet": {
+      "summary": "Links variants of different parts that belong together, such as the microphones of one drum take, so that they are chosen, moved and stretched as one. Or takes variants out of their set.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "variantIds"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "variantIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 64,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/definitions/VariantId"
+            }
+          },
+          "variantSetId": {
+            "description": "The set to put them in: one that is there, or a new id. null takes them out of their set. If left out, a new set is made, which needs two variants or more.",
+            "oneOf": [
+              {
+                "$ref": "#/definitions/VariantSetId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "variantSetId"
+        ],
+        "properties": {
+          "revision": {
+            "$ref": "#/definitions/Revision"
+          },
+          "variantSetId": {
+            "oneOf": [
+              {
+                "$ref": "#/definitions/VariantSetId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    },
     "track.create": {
       "summary": "Adds a track. The master is always there and always last.",
       "changes": true,

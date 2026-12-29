@@ -14,7 +14,7 @@ export const sourceFile = join(here, 'schema', 'protocol.json');
 export const generatedFile = join(here, 'src', 'generated.ts');
 
 // Keywords that narrow a value without changing its TypeScript type
-const narrowing = new Set(['description', 'pattern', 'minLength', 'maxLength', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minItems', 'maxItems']);
+const narrowing = new Set(['description', 'pattern', 'minLength', 'maxLength', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minItems', 'maxItems', 'uniqueItems']);
 const known = new Set([...narrowing, 'type', 'properties', 'required', 'additionalProperties', 'items', 'enum', 'const', 'oneOf', '$ref']);
 
 const comment = (text, indent) => (text ? `${indent}/** ${text.replaceAll('*/', '* /')} */\n` : '');

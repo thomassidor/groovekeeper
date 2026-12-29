@@ -476,6 +476,80 @@ export interface Commands {
       assets: Array<Asset>;
     };
   };
+  /** Makes a part: one musical role, such as the bass, that holds its alternative recordings. */
+  "part.create": {
+    params: {
+      meta: Meta;
+      name: Name;
+      /** What the part is in the song, such as "bass". "unknown" if left out. */
+      role?: string;
+      id?: PartId;
+    };
+    result: {
+      revision: Revision;
+      part: Part;
+    };
+  };
+  /** Renames a part or says what its role is. */
+  "part.update": {
+    params: {
+      meta: Meta;
+      partId: PartId;
+      name?: Name;
+      /** What the part is in the song. */
+      role?: string;
+    };
+    result: Changed;
+  };
+  /** Removes a part with its variants. Tracks of the part stay, without a part, and sections no longer choose from it. The audio files stay in the project. */
+  "part.delete": {
+    params: {
+      meta: Meta;
+      partId: PartId;
+    };
+    result: Changed;
+  };
+  /** Adds a variant to a part: an imported file, or a stretch of one, as one of the part's alternative recordings. */
+  "part.assignVariant": {
+    params: {
+      meta: Meta;
+      partId: PartId;
+      assetId: AssetId;
+      /** The file's name if left out. */
+      name?: Name;
+      /** Where in the file the variant begins. 0 if left out. */
+      offsetSeconds?: number;
+      /** How much of the file it is. To the file's end if left out. */
+      lengthSeconds?: number;
+      notes?: string;
+      id?: VariantId;
+    };
+    result: {
+      revision: Revision;
+      variant: Variant;
+    };
+  };
+  /** Takes a variant out of its part. Sections that chose it no longer do. The audio file stays in the project. */
+  "part.removeVariant": {
+    params: {
+      meta: Meta;
+      variantId: VariantId;
+    };
+    result: Changed;
+  };
+  /** Links variants of different parts that belong together, such as the microphones of one drum take, so that they are chosen, moved and stretched as one. Or takes variants out of their set. */
+  "part.linkVariantSet": {
+    params: {
+      meta: Meta;
+      variantIds: Array<VariantId>;
+      /** The set to put them in: one that is there, or a new id. null takes them out of their set. If left out, a new set is made, which needs two variants or more. */
+      variantSetId?: VariantSetId | null;
+    };
+    result: {
+      revision: Revision;
+      variantSetId: VariantSetId | null;
+    };
+  };
   /** Adds a track. The master is always there and always last. */
   "track.create": {
     params: {
@@ -757,6 +831,12 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "history.list": { changes: false },
   "asset.import": { changes: true },
   "asset.list": { changes: false },
+  "part.create": { changes: true },
+  "part.update": { changes: true },
+  "part.delete": { changes: true },
+  "part.assignVariant": { changes: true },
+  "part.removeVariant": { changes: true },
+  "part.linkVariantSet": { changes: true },
   "track.create": { changes: true },
   "track.update": { changes: true },
   "track.delete": { changes: true },

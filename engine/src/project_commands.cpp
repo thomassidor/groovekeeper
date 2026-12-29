@@ -186,6 +186,11 @@ namespace
                 if (clip["id"] == id)
                     return true;
 
+        for (const auto& part : state.at ("parts"))
+            for (const auto& variant : part["variants"])
+                if (variant["id"] == id || variant["variantSetId"] == id)
+                    return true;
+
         return false;
     }
 
@@ -397,6 +402,231 @@ namespace
         refuse ("NOT_FOUND", "There is no part " + partId.get<std::string>() + ".", { { "at", "/partId" }, { "options", options } });
     }
 
+    //==============================================================================
+    // Parts and their variants
+
+    json partsInBrief (const json& state)
+    {
+        json all = json::array();
+
+        for (const auto& part : state.at ("parts"))
+            all.push_back ({ { "id", part["id"] }, { "name", part["name"] }, { "role", part["role"] } });
+
+        return all;
+    }
+
+    json& partOf (json& state, const std::string& id)
+    {
+        for (auto& part : listOf (state, "parts"))
+            if (part["id"] == id)
+                return part;
+
+        refuse ("NOT_FOUND", "There is no part " + id + ".", { { "at", "/partId" }, { "options", partsInBrief (state) } });
+    }
+
+    // A part that is about to be changed: found, and not changed behind the sender's back
+    json& partToChange (json& state, Context& c, const std::string& id)
+    {
+        auto& part = partOf (state, id);
+        auto withoutVariants = part;
+        withoutVariants.erase ("variants");
+        c.basedOn (id, withoutVariants);
+        return part;
+    }
+
+    struct FoundVariant
+    {
+        json* part;
+        std::size_t index;
+        json& variant() const { return (*part)["variants"][index]; }
+    };
+
+    FoundVariant variantOf (json& state, const std::string& id, const std::string& at = "/variantId")
+    {
+        for (auto& part : listOf (state, "parts"))
+        {
+            auto& variants = part["variants"];
+
+            for (std::size_t i = 0; i < variants.size(); ++i)
+                if (variants[i]["id"] == id)
+                    return { &part, i };
+        }
+
+        refuse ("NOT_FOUND", "There is no variant " + id + ".", { { "at", at } });
+    }
+
+    // Sections choose a variant for a part. A choice whose part or variant is gone goes too.
+    void dropChoices (json& state, const std::string& field, const std::string& id)
+    {
+        for (auto& section : state["sections"])
+        {
+            auto& choices = section["choices"];
+            choices.erase (std::remove_if (choices.begin(), choices.end(), [&] (const json& choice) { return choice[field] == id; }), choices.end());
+        }
+    }
+
+    // A set of one is no set
+    void tidySets (json& state)
+    {
+        std::map<std::string, int> members;
+
+        for (const auto& part : state["parts"])
+            for (const auto& variant : part["variants"])
+                if (variant["variantSetId"].is_string())
+                    ++members[variant["variantSetId"].get<std::string>()];
+
+        for (auto& part : state["parts"])
+            for (auto& variant : part["variants"])
+                if (variant["variantSetId"].is_string() && members[variant["variantSetId"].get<std::string>()] < 2)
+                    variant["variantSetId"] = nullptr;
+    }
+
+    json createPart (json& state, Context& c)
+    {
+        const json part = { { "id", idFor (state, c, "id", "prt") }, { "name", c.params["name"] }, { "role", c.params.value ("role", "unknown") },
+                            { "variants", json::array() } };
+        state["parts"].push_back (part);
+        return { { "part", part } };
+    }
+
+    json updatePart (json& state, Context& c)
+    {
+        auto& part = partToChange (state, c, c.params["partId"].get<std::string>());
+
+        if (! c.params.contains ("name") && ! c.params.contains ("role"))
+            refuse ("INVALID", "Give a name or a role.", { { "at", "" } });
+
+        for (const char* field : { "name", "role" })
+            if (c.params.contains (field))
+                part[field] = c.params[field];
+
+        return json::object();
+    }
+
+    json deletePart (json& state, Context& c)
+    {
+        const auto id = c.params["partId"].get<std::string>();
+        partToChange (state, c, id);
+
+        // Tracks of the part are changed too: and may be marked "leave as is"
+        for (auto& track : state["tracks"])
+            if (track["partId"] == id)
+            {
+                leaveAsIs (track, c);
+                track["partId"] = nullptr;
+            }
+
+        dropChoices (state, "partId", id);
+        auto& parts = state["parts"];
+        parts.erase (std::find_if (parts.begin(), parts.end(), [&] (const json& p) { return p["id"] == id; }));
+        tidySets (state);
+        return json::object();
+    }
+
+    json assignVariant (json& state, Context& c)
+    {
+        auto& part = partToChange (state, c, c.params["partId"].get<std::string>());
+        const auto& asset = assetOf (state, c.params["assetId"].get<std::string>());
+        const auto whole = asset["lengthSeconds"].get<double>();
+        const auto offset = c.params.value ("offsetSeconds", 0.0);
+
+        if (offset >= whole - tiny)
+            refuse ("INVALID", "The file \"" + asset["name"].get<std::string>() + "\" is " + std::to_string (whole) + " seconds long: a variant can't begin there.",
+                    { { "at", "/offsetSeconds" }, { "range", { { "min", 0 }, { "max", whole } } } });
+
+        const auto length = c.params.value ("lengthSeconds", whole - offset);
+
+        if (offset + length > whole + tiny)
+            refuse ("INVALID", "The file \"" + asset["name"].get<std::string>() + "\" has " + std::to_string (whole - offset) + " seconds from there.",
+                    { { "at", "/lengthSeconds" }, { "range", { { "min", 0 }, { "max", whole - offset } } } });
+
+        const json variant = { { "id", idFor (state, c, "id", "var") }, { "assetId", asset["id"] }, { "offsetSeconds", offset }, { "lengthSeconds", length },
+                               { "name", c.params.contains ("name") ? c.params["name"] : asset["name"] }, { "notes", c.params.value ("notes", "") },
+                               { "variantSetId", nullptr } };
+        part["variants"].push_back (variant);
+        return { { "variant", variant } };
+    }
+
+    json removeVariant (json& state, Context& c)
+    {
+        const auto id = c.params["variantId"].get<std::string>();
+        const auto found = variantOf (state, id);
+        c.basedOn (id, found.variant());
+        auto& variants = (*found.part)["variants"];
+        variants.erase (variants.begin() + static_cast<std::ptrdiff_t> (found.index));
+        dropChoices (state, "variantId", id);
+        tidySets (state);
+        return json::object();
+    }
+
+    json linkVariantSet (json& state, Context& c)
+    {
+        const auto& ids = c.params["variantIds"];
+        const bool unlink = c.params.contains ("variantSetId") && c.params["variantSetId"].is_null();
+        std::vector<FoundVariant> found;
+
+        for (std::size_t i = 0; i < ids.size(); ++i)
+        {
+            const auto id = ids[i].get<std::string>();
+            found.push_back (variantOf (state, id, "/variantIds/" + std::to_string (i)));
+            c.basedOn (id, found.back().variant());
+        }
+
+        if (unlink)
+        {
+            for (const auto& f : found)
+                f.variant()["variantSetId"] = nullptr;
+
+            tidySets (state);
+            return { { "variantSetId", nullptr } };
+        }
+
+        std::string set;
+
+        if (c.params.contains ("variantSetId"))
+        {
+            set = c.params["variantSetId"].get<std::string>();
+
+            // An id that is in use for something else than a set is not a set
+            for (const char* list : { "assets", "parts", "sections", "tracks", "checkpoints" })
+                for (const auto& item : state.at (list))
+                    if (item["id"] == set)
+                        refuse ("EXISTS", "The id " + set + " is taken.", { { "at", "/variantSetId" } });
+        }
+        else
+        {
+            if (ids.size() < 2)
+                refuse ("INVALID", "A new set needs two variants or more.", { { "at", "/variantIds" }, { "range", { { "min", 2 }, { "max", 64 } } } });
+
+            set = c.newId ("set");
+        }
+
+        for (const auto& f : found)
+            f.variant()["variantSetId"] = set;
+
+        // One set holds at most one variant of a part: they are chosen together, and a section has one variant for a part
+        for (const auto& part : state["parts"])
+        {
+            int inSet = 0;
+
+            for (const auto& variant : part["variants"])
+                inSet += variant["variantSetId"] == set ? 1 : 0;
+
+            if (inSet > 1)
+                refuse ("INVALID", "Two variants of the part \"" + part["name"].get<std::string>() + "\" would be in one set. A set links variants of different parts.",
+                        { { "at", "/variantIds" }, { "partId", part["id"] } });
+        }
+
+        tidySets (state);
+
+        // Alone in a set that is not there yet: nothing was linked
+        if (! found.front().variant()["variantSetId"].is_string())
+            refuse ("INVALID", "A set needs two variants or more.", { { "at", "/variantIds" }, { "range", { { "min", 2 }, { "max", 64 } } } });
+
+        return { { "variantSetId", set } };
+    }
+
+    //==============================================================================
     void notTheMaster (const json& track, const char* what)
     {
         if (track["kind"] == "master")
@@ -809,6 +1039,12 @@ const std::map<std::string, Handler>& commandHandlers()
         { "project.setKey", setKey },
         { "project.setBrief", setBrief },
         { "asset.import", importAsset },
+        { "part.create", createPart },
+        { "part.update", updatePart },
+        { "part.delete", deletePart },
+        { "part.assignVariant", assignVariant },
+        { "part.removeVariant", removeVariant },
+        { "part.linkVariantSet", linkVariantSet },
         { "track.create", createTrack },
         { "track.update", updateTrack },
         { "track.delete", deleteTrack },

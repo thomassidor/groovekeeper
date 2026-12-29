@@ -14,10 +14,12 @@ namespace
 {
     // Ids the tests choose themselves, so the cases below can name them
     const std::string A = "ast_aaaaaaaaaaaa", M = "ast_mmmmmmmmmmmm", T1 = "trk_111111111111", T2 = "trk_222222222222",
-                      B1 = "trk_bbbbbbbbbbbb", R1 = "trk_rrrrrrrrrrrr", C1 = "clp_111111111111", C2 = "clp_222222222222";
+                      B1 = "trk_bbbbbbbbbbbb", R1 = "trk_rrrrrrrrrrrr", C1 = "clp_111111111111", C2 = "clp_222222222222",
+                      P1 = "prt_111111111111", P2 = "prt_222222222222", V1 = "var_111111111111", V2 = "var_222222222222";
 
     // A small project: a 12.5 second stereo file and a 3 second mono one; two audio tracks, a bus and a return.
     // On the first track one clip, from 4 to 8 seconds (beat 8 to 16 at 120 bpm), which starts 1 second into its file.
+    // Two parts with one variant each: "Bass" of the first file, and "Shaker" of the second, which the second track belongs to.
     struct Song
     {
         Song() : host (schemas, withProbe())
@@ -30,6 +32,11 @@ namespace
             run ("track.create", { { "kind", "bus" }, { "name", "Rhythm" }, { "id", B1 } });
             run ("track.create", { { "kind", "return" }, { "name", "Room" }, { "id", R1 } });
             run ("clip.add", { { "trackId", T1 }, { "assetId", A }, { "at", { { "beats", 8 } } }, { "offsetSeconds", 1 }, { "lengthSeconds", 4 }, { "id", C1 } });
+            run ("part.create", { { "name", "Bass" }, { "role", "bass" }, { "id", P1 } });
+            run ("part.create", { { "name", "Shaker" }, { "id", P2 } });
+            run ("part.assignVariant", { { "partId", P1 }, { "assetId", A }, { "id", V1 } });
+            run ("part.assignVariant", { { "partId", P2 }, { "assetId", M }, { "id", V2 } });
+            run ("track.update", { { "trackId", T2 }, { "partId", P2 } });
             master = host.state()["tracks"].back()["id"].get<std::string>();
         }
 
@@ -83,6 +90,13 @@ namespace
             { "project.setKey", { { "key", { { "tonic", "C" }, { "mode", "major" } } } }, { { "key", { { "tonic", "H" }, { "mode", "major" } } } }, "/key", "", "project.setKey", { { "key", { { "tonic", "D" }, { "mode", "minor" } } } } },
             { "project.setBrief", { { "brief", "Dry and close." } }, { { "brief", 5 } }, "/brief", "", "project.setBrief", { { "brief", "Wide." } } },
             { "asset.import", { { "path", file } }, { { "path", "bass take.wav" } }, "/path", "", nullptr, nullptr },
+            { "part.create", { { "name", "Keys" }, { "role", "keys" } }, { { "name", "" } }, "/name", "", nullptr, nullptr },
+            { "part.update", { { "partId", P1 }, { "name", "Bass DI" } }, { { "partId", P1 } }, "", "", "part.update", { { "partId", P1 }, { "role", "sub" } } },
+            { "part.delete", { { "partId", P2 } }, { { "partId", "prt_000000000000" } }, "/partId", T2, "part.update", { { "partId", P2 }, { "role", "percussion" } } },
+            { "part.assignVariant", { { "partId", P1 }, { "assetId", A }, { "name", "second half" }, { "offsetSeconds", 6 } }, { { "partId", P1 }, { "assetId", A }, { "offsetSeconds", 20 } }, "/offsetSeconds", "",
+              "part.update", { { "partId", P1 }, { "role", "sub" } } },
+            { "part.removeVariant", { { "variantId", V1 } }, { { "variantId", "var_000000000000" } }, "/variantId", "", "part.linkVariantSet", { { "variantIds", { V1, V2 } } } },
+            { "part.linkVariantSet", { { "variantIds", { V1, V2 } } }, { { "variantIds", { V1 } } }, "/variantIds", "", "part.linkVariantSet", { { "variantIds", { V1, V2 } } } },
             { "track.create", { { "kind", "audio" }, { "name", "Keys" } }, { { "kind", "audio" }, { "name", "Keys" }, { "index", 99 } }, "/index", "", nullptr, nullptr },
             { "track.update", { { "trackId", T1 }, { "name", "Bass DI" }, { "colour", "#3a7bd5" } }, { { "trackId", T1 } }, "", T1, "track.setVolume", volume },
             { "track.delete", { { "trackId", T1 } }, { { "trackId", song.master } }, "/trackId", T1, "track.setVolume", volume },
@@ -620,4 +634,126 @@ TEST_CASE ("a conflict is about the thing itself, not about everything near it")
     const auto gone = refusal ([&] { song.run ("clip.add", { { "trackId", T1 }, { "assetId", A }, { "at", { { "beats", 0 } } } }, { { "source", "agent" }, { "baseRevision", beforeDelete } }); });
     CHECK (gone.code == "CONFLICT");
     CHECK_FALSE (gone.data["current"].contains ("clips"));
+}
+
+TEST_CASE ("parts hold variants: stretches of imported files that are one role's alternatives")
+{
+    Song song;
+
+    SECTION ("a new part has the role unknown until someone says, and a variant is named after its file")
+    {
+        const auto part = song.run ("part.create", { { "name", "Something" } }).result["part"];
+        CHECK (part["role"] == "unknown");
+        CHECK (part["variants"].empty());
+        const auto variant = song.run ("part.assignVariant", { { "partId", part["id"] }, { "assetId", M } }).result["variant"];
+        CHECK (variant == json ({ { "id", variant["id"] }, { "assetId", M }, { "offsetSeconds", 0.0 }, { "lengthSeconds", 3.0 }, { "name", "shaker" }, { "notes", "" }, { "variantSetId", nullptr } }));
+        CHECK (song.host.state()["parts"].back()["variants"] == json::array ({ variant }));
+    }
+
+    SECTION ("a variant is a stretch of its file and never more than the file holds")
+    {
+        const auto variant = song.run ("part.assignVariant", { { "partId", P1 }, { "assetId", A }, { "offsetSeconds", 2 }, { "lengthSeconds", 4 }, { "notes", "The quiet one." } }).result["variant"];
+        CHECK (variant["lengthSeconds"] == 4.0);
+        CHECK (variant["notes"] == "The quiet one.");
+        CHECK (song.run ("part.assignVariant", { { "partId", P1 }, { "assetId", A }, { "offsetSeconds", 10 } }).result["variant"]["lengthSeconds"] == 2.5);
+
+        const auto tooLong = refusal ([&] { song.run ("part.assignVariant", { { "partId", P1 }, { "assetId", A }, { "offsetSeconds", 10 }, { "lengthSeconds", 5 } }); });
+        CHECK (tooLong.code == "INVALID");
+        CHECK (tooLong.data["at"] == "/lengthSeconds");
+        CHECK (tooLong.data["range"] == json ({ { "min", 0 }, { "max", 2.5 } }));
+        CHECK (refusal ([&] { song.run ("part.assignVariant", { { "partId", P1 }, { "assetId", "ast_000000000000" } }); }).code == "NOT_FOUND");
+
+        const auto noPart = refusal ([&] { song.run ("part.assignVariant", { { "partId", "prt_000000000000" }, { "assetId", A } }); });
+        CHECK (noPart.code == "NOT_FOUND");
+        CHECK (noPart.data["options"].size() == 2);   // the parts there are
+    }
+
+    SECTION ("removing a part leaves its tracks without one, and the files where they are")
+    {
+        song.run ("part.delete", { { "partId", P2 } });
+        CHECK (song.host.state()["parts"].size() == 1);
+        CHECK (song.track (T2)["partId"].is_null());
+        CHECK (song.host.state()["assets"].size() == 2);
+        song.run ("history.undo", json::object());
+        CHECK (song.track (T2)["partId"] == P2);
+        CHECK (song.host.state()["parts"][1]["variants"][0]["id"] == V2);
+    }
+
+    SECTION ("a track can only belong to a part that is there")
+    {
+        CHECK (refusal ([&] { song.run ("track.update", { { "trackId", T1 }, { "partId", "prt_000000000000" } }); }).code == "NOT_FOUND");
+        song.run ("track.update", { { "trackId", T1 }, { "partId", P1 } });
+        CHECK (song.track (T1)["partId"] == P1);
+    }
+
+    SECTION ("an id from outside has to be free, whatever it was used for")
+    {
+        CHECK (refusal ([&] { song.run ("part.assignVariant", { { "partId", P1 }, { "assetId", A }, { "id", V2 } }); }).code == "EXISTS");
+        CHECK (refusal ([&] { song.run ("part.create", { { "name", "Again" }, { "id", P2 } }); }).code == "EXISTS");
+    }
+}
+
+TEST_CASE ("variants of different parts are linked into a set, and a set of one is none")
+{
+    Song song;
+    const auto variantSet = [&] (const std::string& id)
+    {
+        for (const auto& part : song.host.state()["parts"])
+            for (const auto& variant : part["variants"])
+                if (variant["id"] == id)
+                    return variant["variantSetId"];
+
+        return json ("no such variant");
+    };
+
+    const auto set = song.run ("part.linkVariantSet", { { "variantIds", { V1, V2 } } }).result["variantSetId"];
+    REQUIRE (set.is_string());
+    CHECK (song.schemas.checkDefinition ("VariantSetId", set) == std::nullopt);
+    CHECK (variantSet (V1) == set);
+    CHECK (variantSet (V2) == set);
+
+    SECTION ("a third part's variant joins the set by its id")
+    {
+        song.run ("part.create", { { "name", "Room" }, { "id", "prt_333333333333" } });
+        song.run ("part.assignVariant", { { "partId", "prt_333333333333" }, { "assetId", A }, { "id", "var_333333333333" } });
+        CHECK (song.run ("part.linkVariantSet", { { "variantIds", { "var_333333333333" } }, { "variantSetId", set } }).result["variantSetId"] == set);
+        CHECK (variantSet ("var_333333333333") == set);
+    }
+
+    SECTION ("two variants of one part can't be in one set")
+    {
+        const auto other = song.run ("part.assignVariant", { { "partId", P1 }, { "assetId", A }, { "offsetSeconds", 6 } }).result["variant"]["id"];
+        const auto before = song.host.state();
+        const auto error = refusal ([&] { song.run ("part.linkVariantSet", { { "variantIds", { other } }, { "variantSetId", set } }); });
+        CHECK (error.code == "INVALID");
+        CHECK (error.data["partId"] == P1);
+        CHECK (song.host.state() == before);
+    }
+
+    SECTION ("taking one of two out ends the set")
+    {
+        CHECK (song.run ("part.linkVariantSet", { { "variantIds", { V1 } }, { "variantSetId", nullptr } }).result["variantSetId"].is_null());
+        CHECK (variantSet (V1).is_null());
+        CHECK (variantSet (V2).is_null());
+    }
+
+    SECTION ("so does removing a variant, or its part")
+    {
+        song.run ("part.removeVariant", { { "variantId", V1 } });
+        CHECK (variantSet (V2).is_null());
+        song.run ("history.undo", json::object());
+        CHECK (variantSet (V2) == set);
+        song.run ("part.delete", { { "partId", P1 } });
+        CHECK (variantSet (V2).is_null());
+    }
+
+    SECTION ("a set by an id from outside is made when it is new, and needs two members")
+    {
+        song.run ("part.linkVariantSet", { { "variantIds", { V1 } }, { "variantSetId", nullptr } });
+        CHECK (song.run ("part.linkVariantSet", { { "variantIds", { V1, V2 } }, { "variantSetId", "set_aaaaaaaaaaaa" } }).result["variantSetId"] == "set_aaaaaaaaaaaa");
+        CHECK (variantSet (V2) == "set_aaaaaaaaaaaa");
+        song.run ("part.linkVariantSet", { { "variantIds", { V1 } }, { "variantSetId", nullptr } });
+        CHECK (refusal ([&] { song.run ("part.linkVariantSet", { { "variantIds", { V1 } }, { "variantSetId", "set_bbbbbbbbbbbb" } }); }).code == "INVALID");
+        CHECK (refusal ([&] { song.run ("part.linkVariantSet", { { "variantIds", { V1, V2 } }, { "variantSetId", T1 } }); }).code == "INVALID");   // the schema: not a set id
+    }
 }
