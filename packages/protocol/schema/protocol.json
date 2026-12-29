@@ -3385,6 +3385,55 @@
         }
       }
     },
+    "asset.getPeaks": {
+      "summary": "The outline of one of the project's audio files, for drawing its waveform: the highest level of every fiftieth of a second, left and right taken together. It is made once, beside everything else, and kept in the project's cache folder. While it is being made, ready is false and peaks is empty: ask again.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "assetId"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "assetId": {
+            "$ref": "#/definitions/AssetId"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "assetId",
+          "ready",
+          "perSecond",
+          "peaks"
+        ],
+        "properties": {
+          "assetId": {
+            "$ref": "#/definitions/AssetId"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "perSecond": {
+            "description": "How many levels there are for a second of the file.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "peaks": {
+            "description": "One byte for each level, as base64. 0 is silence, 255 is full scale or more; a level that is not silence is at least 1.",
+            "type": "string",
+            "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+          }
+        }
+      }
+    },
     "part.create": {
       "summary": "Makes a part: one musical role, such as the bass, that holds its alternative recordings.",
       "changes": true,

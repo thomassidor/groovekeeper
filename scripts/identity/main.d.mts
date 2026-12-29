@@ -21,7 +21,17 @@ export interface Scene {
   transport: 'play' | 'stop';
   loop?: boolean;
   stages: Array<[name: string, state: 'now' | 'changed' | 'waiting' | 'kept' | 'reverted' | 'paused' | 'failed' | 'todo', note: string]>;
+  /** What the timeline shows: where the playhead is, as a bar. */
+  timeline: { playhead: number };
+  /** What the AI is doing to a track, or did, by the track's id. */
+  states?: Record<string, 'now' | 'changed' | 'waiting' | 'kept' | 'reverted' | 'paused' | 'failed'>;
+  /** The ids of the selected track and of the one that is soloed. */
+  selected?: string;
+  solo?: string;
+  toast?: string;
 }
 
 export function topBar(layout: Layout, scene: Scene): string;
+/** The timeline's panel: the track names on the left, the lanes with the drawn timeline on the right. */
+export function trackArea(layout: Layout, scene: Scene): string;
 export const scenes: Record<'idle' | 'working' | 'waiting' | 'ab' | 'crash' | 'limit', (layout: Layout) => Scene>;

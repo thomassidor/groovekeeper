@@ -43,7 +43,27 @@ namespace
     bool isEngineCommand (const std::string& name)
     {
         return name.rfind ("transport.", 0) == 0 || name.rfind ("render.", 0) == 0 || name.rfind ("job.", 0) == 0 || name == "plugin.scan" || name == "plugin.openWindow"
-               || name == "plugin.getProfile" || name == "plugin.setProfile";
+               || name == "plugin.getProfile" || name == "plugin.setProfile" || name == "asset.getPeaks";
+    }
+
+    // Bytes as text, the usual way (RFC 4648), for the few places where JSON has to carry them
+    std::string base64 (const std::vector<std::uint8_t>& bytes)
+    {
+        static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        std::string out;
+        out.reserve ((bytes.size() + 2) / 3 * 4);
+
+        for (std::size_t i = 0; i < bytes.size(); i += 3)
+        {
+            const auto left = bytes.size() - i;
+            const std::uint32_t three = (static_cast<std::uint32_t> (bytes[i]) << 16) | (left > 1 ? static_cast<std::uint32_t> (bytes[i + 1]) << 8 : 0u) | (left > 2 ? bytes[i + 2] : 0u);
+            out += letters[(three >> 18) & 63];
+            out += letters[(three >> 12) & 63];
+            out += left > 1 ? letters[(three >> 6) & 63] : '=';
+            out += left > 2 ? letters[three & 63] : '=';
+        }
+
+        return out;
     }
 
     ProjectOptions optionsWith (Host& host)
@@ -1000,6 +1020,34 @@ json Rpc::engineCommand (const std::string& command, const json& params)
 
     if (! project.isOpen())
         refuse ("NO_PROJECT", "No project is open.");
+
+    // The outline of an audio file. It changes nothing and waits for nothing: what is heard is left as it is.
+    if (command == "asset.getPeaks")
+    {
+        const auto id = params["assetId"].get<std::string>();
+        const json* found = nullptr;
+        auto options = json::array();
+
+        for (const auto& asset : project.state()["assets"])
+        {
+            if (asset["id"] == id)
+                found = &asset;
+
+            if (options.size() < 50)
+                options.push_back ({ { "id", asset["id"] }, { "name", asset["name"] } });
+        }
+
+        if (found == nullptr)
+            refuse ("NOT_FOUND", "The project has no audio file " + id + ". asset.list gives the ones it has.", { { "at", "/assetId" }, { "options", options } });
+
+        const auto file = std::filesystem::path (std::u8string (reinterpret_cast<const char8_t*> ((*found)["file"].get<std::string>().c_str())));
+        const auto outline = outlines.of (project.folder() / file, project.folder() / "cache" / "peaks" / (id + ".gko"));
+
+        if (! outline.error.empty())
+            refuse ("IO", outline.error, { { "at", "/assetId" } });
+
+        return { { "assetId", id }, { "ready", outline.ready }, { "perSecond", Outlines::perSecond }, { "peaks", base64 (outline.levels) } };
+    }
 
     show();
 

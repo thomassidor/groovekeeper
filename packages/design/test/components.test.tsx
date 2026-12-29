@@ -34,7 +34,9 @@ describe('the gallery of React components is the gallery of the drawings', () =>
   });
 
   for (const [i, group] of gallery.entries()) {
-    const cells = group.cells.map((cell, j) => ({ cell, drawing: drawn[i]?.cells[j] })).filter(({ cell }) => cell.body !== null);
+    // A cell that is painted on a canvas has no markup to hold against the drawing's: its picture is held
+    // against the drawing's picture, in gallery-page.test.ts
+    const cells = group.cells.map((cell, j) => ({ cell, drawing: drawn[i]?.cells[j] })).filter(({ cell }) => cell.body !== null && !cell.canvas);
     if (cells.length === 0) continue;
     test.each(cells.map(({ cell, drawing }) => [cell.label, cell, drawing] as const))(`${group.name}: %s`, (_label, cell, drawing) => {
       expect(lines(renderToStaticMarkup(cell.body), added)).toEqual(lines(drawing!.html, added));
@@ -44,16 +46,23 @@ describe('the gallery of React components is the gallery of the drawings', () =>
   test('what is not a React component is named, with the step that draws it', () => {
     const later = gallery.flatMap((group) => group.cells.filter((cell) => cell.body === null).map((cell) => `${group.name} / ${cell.label}: ${cell.later}`));
     expect(later).toEqual([
-      'Clip and automation / Clip: W4',
-      'Clip and automation / On a track left as is: W4',
-      'Clip and automation / Bus: the sum, fainter, no body: W4',
-      'Clip and automation / The AI is changing it: W4',
-      'Clip and automation / With automation: W4',
-      'Clip and automation / The AI is writing automation: W4',
-      'Timeline / With the AI at work on one lane, the bars it is measuring, a loop, and the playhead: W4',
       'Device card / The AI is changing it: W5',
       'Device card / Graph card: W5',
     ]);
+  });
+
+  test('the clips and the timeline are painted on a canvas, of the size their drawings have', () => {
+    const canvases = gallery.flatMap((group, i) =>
+      group.cells.flatMap((cell, j) => {
+        if (!cell.canvas) return [];
+        const size = /<svg class="[^"]*" width="(\d+)" height="(\d+)"/.exec(drawn[i]!.cells[j]!.html)!;
+        const markup = renderToStaticMarkup(cell.body);
+        expect(markup, cell.label).toContain(`style="width:${size[1]}px;height:${size[2]}px"`);
+        expect(markup, cell.label).toMatch(/^<canvas class="c-timeline[^"]*" role="img" aria-label="[^"]+"/);
+        return [`${group.name} / ${cell.label}`];
+      }),
+    );
+    expect(canvases).toHaveLength(7);
   });
 
   test('the page of them all is laid out as the drawn one', () => {

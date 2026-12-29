@@ -19,6 +19,8 @@ export interface View {
   peakDb: number | null;
   /** Why the last thing the user asked for did not happen, in the engine's words, until it is put away. */
   refused: string | null;
+  /** The track the user has picked, whose devices the detail panel shows. Only the window knows it. */
+  selected: string | null;
 }
 
 export interface Store {
@@ -26,13 +28,17 @@ export interface Store {
   subscribe(listener: () => void): () => void;
   /** Something the user asked for in the window. A refusal is shown; the answer comes back either way. */
   command<K extends keyof Commands>(name: K, params?: FromPage<K>): Promise<Answer<Commands[K]['result']>>;
+  /** Something the window asks by itself, to show it. A refusal is not said: nobody pressed anything. */
+  ask<K extends keyof Commands>(name: K, params?: FromPage<K>): Promise<Answer<Commands[K]['result']>>;
   /** Puts the refusal away. */
   dismiss(): void;
+  /** Picks a track, or none. */
+  select(trackId: string | null): void;
 }
 
 /** Starts following the engine through the bridge. */
 export function follow(bridge: Bridge): Store {
-  let view: View = { engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null };
+  let view: View = { engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null };
   const listeners = new Set<() => void>();
   const eventListeners: Array<(event: EngineEvent) => void> = [];
 
@@ -79,7 +85,8 @@ export function follow(bridge: Bridge): Store {
       await mirror.refresh();
     } else {
       mirror = await ProjectMirror.follow(source);
-      mirror.onChange((project) => set({ project }));
+      // A picked track that is no longer there is no longer picked
+      mirror.onChange((project) => set({ project, ...(view.selected && !project?.tracks.some((track) => track.id === view.selected) ? { selected: null } : {}) }));
       set({ project: mirror.project });
     }
     await readTransport();
@@ -111,6 +118,8 @@ export function follow(bridge: Bridge): Store {
       set({ refused: answer.ok ? null : answer.refusal.message });
       return answer;
     },
+    ask: (name, params) => bridge.command(name, params),
     dismiss: () => set({ refused: null }),
+    select: (trackId) => set({ selected: trackId }),
   };
 }

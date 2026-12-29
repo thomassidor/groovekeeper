@@ -2,5 +2,9 @@
 // The styles are in ../components.css and the values in ../tokens.css; a page loads both.
 export * from './components.tsx';
 export * from './window.tsx';
+export * from './timeline/scene.ts';
+export { paintFrom, paintTimeline, type Brush, type TimelinePaint } from './timeline/paint.ts';
+export { TimelineCanvas, painting, type TimelineCanvasProps } from './timeline/Timeline.tsx';
 export { Gallery, gallery, styleOf, type GalleryCell, type GalleryGroup } from './gallery.tsx';
 export { icons, mark, signs, stateWords, type AiState, type IconName } from './icons.ts';
+export { trackColour } from './track-colour.ts';

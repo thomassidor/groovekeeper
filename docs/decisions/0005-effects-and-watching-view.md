@@ -662,7 +662,52 @@ The timeline can't be dragged in, since the app has no editing by hand (SPEC sec
 - **Pictures of the window are kept** like those of the components: `apps/desktop/screenshots/<system>/top-bar.png` and `window.png`, with the real engine behind them. In the tests the page is given 1280 by 800 whatever the screen is, since a build machine's screen is smaller than the smallest window the design is drawn for.
 - **Not done:** a loop of bars of one's own choosing. It needs a way to choose bars in the timeline that is not a drag; **yours to say** whether a click on a section in the ruler should loop it (W4 could bring that).
 
-## 24. What is not done, and what needs a person
+## 24. The timeline
+
+Step W4. The lanes are now the drawn timeline, painted from the project the engine has, with the track names and their switches beside it.
+
+**A canvas, and it is the drawing.** `packages/design/src/timeline/paint.ts` paints a scene (sections, rows of clips, curves, the loop, the playhead) on a 2D canvas, shape for shape as `scripts/identity/timeline.mjs` draws it in SVG: a clip's body, its waveform in columns 2 pixels wide whose heights go in steps of 2 pixels, a dashed edge on a track that is left as is, a dotted line every few bars. The gallery's seven cells for clips and the timeline are now this painter, and the test of the gallery page holds each against its drawing in the browser the app has. A canvas and SVG are two painters: measured, 54 of the timeline's 763 059 pixels differ by more than 48 of 255, none of the clips'. The test allows 1 pixel in 2 000.
+
+**Only what is in view is painted**, the whole picture each time: a waveform is one path of the columns that can be seen. Columns count from their clip's own edge, so a waveform does not shimmer as it scrolls.
+
+**Measured** (the plan asks for 60 pictures a second while a 32-track song is scrolled and zoomed): on the owner's Windows PC, with a made-up song of 32 tracks, 92 bars and over 200 clips, zooming and scrolling for 360 frames in a row: a picture in every frame, a frame every 6.9 ms (the screen shows 144 a second), none late; painting one takes 1.1 ms, at most 4.2 ms. The test fails where painting takes over 8 ms, and on a person's computer where a frame takes over 17.5 ms; on a build machine, which has no graphics card, only the painting is held. Not measured: a screen with more than one picture pixel to a page pixel.
+
+**Waveforms come from the engine.** New command **`asset.getPeaks { assetId }`**, not in SPEC's table (the plan left it open: **yours to say**): the highest level of every fiftieth of a second of an audio file, left and right together, one byte each, as base64. The engine makes an outline on a thread of its own, one file after the other, and keeps it in the project's `cache/peaks/` (written under another name first, so a kept file is always a whole one; a file that is cut short or is something else is made anew). Asking for one that is not there says `ready: false` at once and starts it; the window asks again. Ten minutes at 96 kHz: asked for in 0.1 ms, made in 0.6 s. The window asks for an outline when its clip is first painted, and keeps each at every halving, so the highest level of any stretch takes a handful of steps.
+
+**What a row shows**
+
+| | |
+| --- | --- |
+| A clip | Its stretch of the file, with the clip's gain. Where it lies comes from the same sums as the engine's (`ClipTime`): plain, a time ratio, or markers through the tempo map. A test holds the window's sums against what the engine answers. |
+| A bus, a return, the master | One waveform: the sum of what plays into it, each source with its track's volume (and a send's level), added by power. An outline, not a measurement: effects, pans and automation are not in it. |
+| A curve | One to a row: the track's level if it is automated, else its pan, else a send, else the first automated parameter. A level in dB is drawn from 60 under to 6 over, a pan from left to right, a parameter over the stretch of its own values. The track's detail (W5) names them all. |
+| The colour | The project keeps `#rrggbb` or nothing. The window shows the nearest of the twelve track colours, a grey or no colour as the neutral: the rule of `scripts/tracks/nearest.mjs`, held against it by a test. |
+| The song's length | To the end of the last clip or section, in whole bars, and never less than 32 bars, so that a new project is not a blank. |
+
+**What the hand does**
+
+| | |
+| --- | --- |
+| Click, in the ruler or the lanes | `transport.seek` to that place. |
+| Wheel | Up and down through the tracks; sideways, or with Shift, through the song; with Ctrl, in and out about the pointer. No further in than a beat 96 pixels wide, no further out than the whole song. |
+| Keys, with the timeline in focus | Left and Right: a bar back or on. Home, End: the song's ends. `+`, `−`: in and out about the playhead; `0`: the whole song. Space plays, as everywhere. |
+| S, M on a track | `transport.setListening`: for listening only, never in the project. |
+| The switch on a track | `track.setLocked`: "leave as is". |
+| A track's name | Picks the track (only the window knows it); the detail panel will show it (W5). |
+
+While it plays, the playhead goes on between the engine's 20 frames a second, by at most a tenth of a second, and a playhead that leaves the picture takes the picture along, unless the wheel was used in the last 2.5 seconds.
+
+**Two presses in a row.** The engine takes a moment to make what is heard anew after a solo or a mute, and a second press could come before it had answered the first: the second then took the first back. Found by the test. Now the presses add up in the window, the buttons show the sum at once, and the engine is sent the sum as it stands each time it is free.
+
+- **"Follow AI" is "not now"** until there is an AI to follow (M6); its brackets and "measuring" are painted by the painter and shown in the gallery, but the app never asks for them yet.
+- **The master's S can't be pressed**: the engine refuses a solo of the master, which is everything. It is still drawn as the design has it. **Yours to say** whether it should go from the drawing or be shown as "not now".
+- **A mute that is part of the mix** (`track.setMute`) is not the M button and shows nowhere in the timeline yet; the track's detail (W5) will say it.
+- **The meters on the track names** of the large window need a level for each track, which the engine's meter frame does not carry. They are left out until it does (M5, with the other measurements).
+- **The time signature** is not written in the ruler after all: the drawing has no place for it. The bars follow it.
+- **Not done:** a loop by a click on a section (still yours to say, section 23), and the keys for the tracks (picking a track by keyboard comes with the detail panel).
+- **Kept pictures** of each gallery group are now taken with the group alone on the page: a group that ends between two pixels moved every later one by a part of a pixel. All 17 were written anew; `apps/desktop/screenshots/win32/` has `timeline.png` and `timeline-near.png` beside the window's.
+
+## 25. What is not done, and what needs a person
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
 - **Nobody has listened to a change while the song plays.** The numbers say no gap and no click (section 16). Whether twenty commands in a row sound like a hand on the desk is for the owner's ears.

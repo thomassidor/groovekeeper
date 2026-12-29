@@ -57,6 +57,8 @@ add_library(gk_engine STATIC
     src/exact_timers.h
     src/host.cpp
     src/host.h
+    src/outline.cpp
+    src/outline.h
     src/stretch.cpp
     src/stretch.h)
 target_include_directories(gk_engine PUBLIC src)
@@ -203,7 +205,7 @@ if(GK_BUILD_TESTS)
         GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(Catch2)
 
-    add_executable(gk_engine_tests tests/render_test.cpp tests/rpc_test.cpp tests/plugin_test.cpp tests/project_sound_test.cpp tests/plugin_project_test.cpp tests/compare_test.cpp)
+    add_executable(gk_engine_tests tests/render_test.cpp tests/rpc_test.cpp tests/plugin_test.cpp tests/project_sound_test.cpp tests/plugin_project_test.cpp tests/compare_test.cpp tests/outline_test.cpp)
     if(MSVC)
         target_compile_options(gk_engine_tests PRIVATE /utf-8)
     endif()
