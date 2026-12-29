@@ -1,4 +1,5 @@
-// Prints the report for one Live Set. It reads the Set where it is and writes nothing.
+// Prints the report for one Live Set, or what an import of it would carry over. It reads the Set where it is and
+// writes nothing.
 //
 //   node packages/ableton-import/src/cli.ts <file.als> [options]
 //
@@ -7,7 +8,9 @@ import { pathToFileURL } from 'node:url';
 import { LiveSetError } from './errors.ts';
 import { readLiveSet } from './read.ts';
 import type { ReadOptions } from './read.ts';
+import { formatImportReport, importReport, planLiveSetImport } from './plan.ts';
 import { formatReport } from './report.ts';
+import { listStems } from './run.ts';
 import { printable } from './text.ts';
 
 const USAGE = `Usage: node packages/ableton-import/src/cli.ts <file.als> [options]
@@ -20,19 +23,25 @@ Options:
                        May be given more than once.
   --max-mb <number>    Stop when the file unpacks to more than this. Default: 200.
   --json               Print the result as JSON, not as a report.
+  --plan               Print what an import would carry over, change and leave out. No project
+                       is made and no file is copied.
+  --stems <folder>     With --plan: a folder of tracks exported from Live ("Set plus stems").
+                       They are matched to the Set's tracks by name.
   --help               Show this text.
 `;
 
 interface Arguments {
   file: string | null;
   json: boolean;
+  plan: boolean;
+  stems: string | null;
   help: boolean;
   options: ReadOptions;
 }
 
 /** Reads the command line. Throws an Error with a message for the user when it makes no sense. */
 export function parseArguments(args: string[]): Arguments {
-  const result: Arguments = { file: null, json: false, help: false, options: {} };
+  const result: Arguments = { file: null, json: false, plan: false, stems: null, help: false, options: {} };
   const approved: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -43,6 +52,8 @@ export function parseArguments(args: string[]): Arguments {
     };
     if (arg === '--help' || arg === '-h') result.help = true;
     else if (arg === '--json') result.json = true;
+    else if (arg === '--plan') result.plan = true;
+    else if (arg === '--stems') result.stems = value();
     else if (arg === '--project') result.options.projectFolder = value();
     else if (arg === '--approve') approved.push(value());
     else if (arg === '--max-mb') {
@@ -54,6 +65,7 @@ export function parseArguments(args: string[]): Arguments {
     else result.file = arg;
   }
   if (approved.length) result.options.approvedFolders = approved;
+  if (result.stems !== null && !result.plan) throw new Error('--stems goes with --plan.');
   return result;
 }
 
@@ -76,6 +88,23 @@ export async function main(args: string[], out: (text: string) => void, err: (te
   }
   try {
     const summary = await readLiveSet(parsed.file, parsed.options);
+    if (parsed.plan) {
+      let stems: string[] = [];
+      if (parsed.stems !== null) {
+        try {
+          stems = listStems(parsed.stems);
+        } catch {
+          err(`Can't read the folder ${printable(parsed.stems, 400)}\n`);
+          return 1;
+        }
+      }
+      // The lengths of the files are the ones the Set notes: the files themselves are not opened
+      const plan = planLiveSetImport(summary, { projectFolder: summary.projectFolder, name: 'Song', stems });
+      const report = importReport(plan);
+      if (parsed.json) out(`${JSON.stringify(report, null, 2)}\n`);
+      else out(`What an import of this Set would do. No project is made.\n\n${formatImportReport(report)}`);
+      return 0;
+    }
     out(parsed.json ? `${JSON.stringify(summary, null, 2)}\n` : formatReport(summary));
     return 0;
   } catch (error) {

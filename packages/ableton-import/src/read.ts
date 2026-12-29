@@ -49,10 +49,13 @@ export async function readLiveSet(file: string, options: ReadOptions = {}): Prom
 
   const projectFolder = resolve(options.projectFolder ?? dirname(path));
   const checker = new SampleChecker(projectFolder, (options.approvedFolders ?? []).map((folder) => resolve(folder)));
-  const samples: Sample[] = [];
-  for (const sample of collected.samples) {
-    samples.push({ name: fileName(sample.relativePath ?? sample.absolutePath ?? ''), ...sample, status: await checker.check(sample) });
-  }
+  const located = async (list: Collected['samples']): Promise<Sample[]> => {
+    const samples: Sample[] = [];
+    for (const sample of list) samples.push({ name: fileName(sample.relativePath ?? sample.absolutePath ?? ''), ...sample, ...(await checker.locate(sample)) });
+    return samples;
+  };
+  const samples = await located(collected.samples);
+  const frozenSamples = await located(collected.frozenSamples);
 
   const warnings: string[] = [];
   const version = liveVersion(collected.root);
@@ -75,6 +78,7 @@ export async function readLiveSet(file: string, options: ReadOptions = {}): Prom
     locators: collected.locators,
     tracks: collected.tracks,
     samples,
+    frozenSamples,
     totals: totals(collected, samples),
     skipped: collected.skipped,
   };
@@ -158,7 +162,9 @@ function tempo(collected: Collected): LiveSetSummary['tempo'] {
   const { value, target } = collected.tempo;
   const envelope = target === null ? undefined : collected.envelopes.get(target);
   const changes = envelope && envelope.lowest !== envelope.highest ? { points: envelope.points, lowest: envelope.lowest, highest: envelope.highest } : null;
-  return { bpm: value, changes };
+  // The first point of an envelope stands far before the start: it is the value the Set begins with
+  const points = changes && envelope ? envelope.events.map((event) => ({ beat: Math.max(0, event.time), bpm: event.value })) : [];
+  return { bpm: value, changes, points };
 }
 
 function signature(collected: Collected, warnings: string[]): LiveSetSummary['timeSignature'] {

@@ -70,7 +70,7 @@ describe('a small made-up Set', () => {
   });
 
   it('reads the tempo with its changes, the time signature and the locators', () => {
-    expect(summary.tempo).toEqual({ bpm: 96, changes: { points: 3, lowest: 96, highest: 120 } });
+    expect(summary.tempo).toEqual({ bpm: 96, changes: { points: 3, lowest: 96, highest: 120 }, points: [{ beat: 0, bpm: 96 }, { beat: 16, bpm: 96 }, { beat: 32, bpm: 120 }] });
     expect(summary.timeSignature).toEqual({ numerator: 4, denominator: 4, changes: false });
     expect(summary.locators).toEqual([{ name: 'Verse', time: 16 }, { name: 'Intro', time: 0 }]);
   });
@@ -157,7 +157,7 @@ describe('other forms of a Set', () => {
     expect(summary.version.live).toEqual({ major: 12, minor: 3, patch: 0 });
     expect(summary.version.supported).toBe(true);
     expect(summary.tracks.map((t) => [t.kind, t.element, t.name])).toEqual([['audio', 'AudioTrack', 'One'], ['main', 'MainTrack', 'Main']]);
-    expect(summary.tempo).toEqual({ bpm: 133.5, changes: null });
+    expect(summary.tempo).toEqual({ bpm: 133.5, changes: null, points: [] });
     expect(summary.warnings).toEqual([]);
     expect(summary.skipped).toEqual([]);
   });
@@ -264,6 +264,67 @@ describe('a Live version the reader is not made for', () => {
     const summary = await readLiveSet(await project.writeSet('made-up-no-version.als', liveSet({ root: 'Creator="Something else"' })));
     expect(summary.version).toMatchObject({ live: null, supported: false });
     expect(summary.warnings[0]).toMatch(/does not say which Live version/);
+  });
+});
+
+describe('what an import needs of a Set', () => {
+  let summary: LiveSetSummary;
+
+  beforeAll(async () => {
+    await project.writeSample('Samples/Recorded/kick.wav');
+    await project.writeSample('Samples/Processed/Freeze/Freeze Keys.wav');
+    const kick = { type: 3, relative: 'Samples/Recorded/kick.wav' };
+    summary = await readLiveSet(await project.writeSet('made-up-detail.als', liveSet({
+      tracks: [
+        track({
+          id: 1, name: 'Kick', volume: 0.5, pan: -0.25, on: false, sends: [0.1, 0.0003162], volumeAutomation: [1, 0.5],
+          arrangement: [
+            audioClip({ name: 'warped', start: 8, end: 16, warped: true, markerList: [{ seconds: 0, beats: 0 }, { seconds: 2.5, beats: 4 }], loop: { start: 1, end: 9, startRelative: 0.5, on: true }, pitch: -3, fine: 25, volume: 1.25, fadeIn: 0.5, warpMode: 4, frames: 96000, sample: kick }),
+            audioClip({ name: 'plain', start: 16, end: 20, disabled: true, sample: kick }),
+          ],
+        }),
+        // One value at every point: an envelope that changes nothing
+        track({ id: 2, name: 'Still', volumeAutomation: [0.5, 0.5] }),
+        track({ element: 'MidiTrack', id: 3, name: 'Keys', frozen: true, frozenClips: [audioClip({ name: 'rendered by Live', start: 0, end: 32, sample: { type: 3, relative: 'Samples/Processed/Freeze/Freeze Keys.wav' } })] }),
+      ],
+      main: mainTrack({ tempo: 100, tempoEvents: [{ time: -63072000, value: 100 }, { time: 8, value: 100 }, { time: 12, value: 140 }], volume: 0.8 }),
+    })));
+  });
+
+  it('reads what of its file a clip plays, its warp markers, fades, pitch and level', () => {
+    const [warped, plain] = summary.tracks[0]!.arrangementClips;
+    expect(warped!.detail).toEqual({
+      loop: { start: 1, end: 9, startRelative: 0.5, on: true },
+      markers: [{ seconds: 0, beats: 0 }, { seconds: 2.5, beats: 4 }],
+      fades: { inLength: 0.5, outLength: 0, on: true, defaultIn: false, defaultOut: true },
+      pitchCoarse: -3, pitchFine: 25, volume: 1.25, disabled: false, warpMode: 4, sampleFrames: 96000, sampleRate: 48000,
+    });
+    expect(warped!.warpMarkers).toBe(2);
+    expect(plain!.detail).toMatchObject({ loop: { start: 0, end: null, startRelative: null, on: false }, markers: [], disabled: true, sampleFrames: null });
+  });
+
+  it('reads the track\'s volume, pan, sends and whether it is switched off', () => {
+    expect(summary.tracks[0]!.mixer).toEqual({ volume: 0.5, pan: -0.25, on: false, sends: [{ level: 0.1, active: true }, { level: 0.0003162, active: true }] });
+    expect(summary.tracks[1]!.mixer).toEqual({ volume: 1, pan: 0, on: true, sends: [] });
+    expect(summary.tracks.at(-1)!.mixer.volume).toBe(0.8);
+  });
+
+  it('counts the settings that are automated: an envelope with one value at every point changes nothing', () => {
+    expect(summary.tracks[0]!.automation).toEqual({ settings: 1, volume: true, pan: false });
+    expect(summary.tracks[1]!.automation).toEqual({ settings: 0, volume: false, pan: false });
+  });
+
+  it('reads the points of the tempo, with the first one at the start', () => {
+    expect(summary.tempo.points).toEqual([{ beat: 0, bpm: 100 }, { beat: 8, bpm: 100 }, { beat: 12, bpm: 140 }]);
+  });
+
+  it('says where a found file is, and keeps what Live rendered for a frozen track apart', () => {
+    expect(summary.samples.map((sample) => [sample.name, sample.status, sample.path === null])).toEqual([['kick.wav', 'found', false]]);
+    expect(summary.samples[0]!.path!.replaceAll('\\', '/')).toMatch(/Samples\/Recorded\/kick\.wav$/);
+    const keys = summary.tracks[2]!;
+    expect(keys.frozenClips.map((clip) => [clip.name, clip.start, clip.end, clip.sample])).toEqual([['rendered by Live', 0, 32, 0]]);
+    expect(summary.frozenSamples.map((sample) => [sample.name, sample.status, sample.clips])).toEqual([['Freeze Keys.wav', 'found', 1]]);
+    expect(summary.totals.audioClips.arrangement).toBe(2);
   });
 });
 

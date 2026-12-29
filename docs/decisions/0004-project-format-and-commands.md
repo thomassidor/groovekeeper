@@ -270,4 +270,75 @@ That is M3's "a stretched tone keeps its pitch and lands on its markers". How it
 
 Not yet: stretching the variants of a set together (the commands for choosing variants are M5), and a choice of character for the stretch (drums, voice, whole mix).
 
-Sections to come: the import report.
+## 21. Sections and the import report
+
+Two things an import leaves behind had no command yet. Both are in the log like everything else.
+
+- **`section.create`, `section.delete`.** A section is a named run of bars. Sections do not overlap and are kept in the order of their bars. Which variant plays in which section is the arrangement's (M5): a new section has no choices.
+- **`project.setImportReport`.** The report is three lists, each item a kind, a name and a note: what was carried over, what was changed on the way, what was left out. `null` takes it away. Each list holds up to 5000 items.
+
+A warp marker may now lie beyond the end of its file, as Live writes them, and a clip may hold 20000 of them.
+
+## 22. Import from a Live Set
+
+`packages/ableton-import` reads the Set (decision 0003, part 4) and turns what it read into commands with the source `import`. The Set and its samples are never changed. The engine copies the files it is given into the new project.
+
+**The steps**, in `runLiveSetImport`:
+
+1. `project.create`, with the source `ableton`.
+2. Every sample that was found, and every exported file that is used, through `asset.import`. Only after this is it known how long each file really is, and which ones the engine can't read.
+3. The plan is made again with those lengths, and sent: tempo, tracks, sends, clips, variants, sections, the master's volume.
+4. The report, through `project.setImportReport`.
+
+**One thing that can't be taken does not stop the import.** The commands for one thing (a track with its mix, a clip with its stretch and fades) are a step. Steps go in batches of up to 500 commands. When the engine refuses a batch, its steps are sent again one by one: the one at fault is left out and listed with the engine's reason, the rest goes through.
+
+**What becomes what**
+
+| In the Set | Here |
+|---|---|
+| Tempo | The tempo map. Where the tempo glides between two points, it changes in steps a beat apart, each at the tempo of its middle. Measured on a made-up glide of 40 BPM over 4 beats: the end is reached 1.2 ms from where the glide reaches it |
+| Time signature | The one the Set starts with. Changes along the song are listed as left out |
+| Locators | Sections. Each runs to the next locator, the last to the end of the last clip. A locator inside a bar is moved to the nearest bar line and that is said |
+| Audio track | An audio track, and a part with the track's name. The role is guessed from the name as in plain file import |
+| Group | A bus. The tracks in it play into it. A group with nothing in it that is carried over is left out |
+| Return track | A return track. **Muted when it had devices**: without them it would only make what is sent to it louder |
+| Volume, pan | The volume and pan that give the same level on each side. Live's law is sine curves with 0 dB in the middle and 3 dB up at a side (its manual); here it is linear (section 17). So a track panned in Live is up to 3 dB lower here, and sounds the same |
+| Track switched off | Mute |
+| Sends | Sends, from audio tracks and groups. A send at Live's lowest setting is no send. A send from one return to another is listed as left out |
+| Main track volume | The master's volume |
+| Arrangement clip, not warped | A clip that plays the same seconds of the file. Transposed, Live plays it faster or slower as a tape would: here it is stretched and shifted by as much (`timeRatio` and `pitchSemitones`) |
+| Arrangement clip, warped | A clip with the Set's warp markers as its stretch, and its transposition as a pitch shift. What it plays of the file is worked out through the markers |
+| Looped clip | One clip for each time round, up to 150 |
+| Clip gain | The clip's gain |
+| Fades | Fades in seconds, straight. Live's default fades of a few milliseconds are not carried over |
+| Clip of Session View, clip in a take lane | A variant of its track's part: a stretch of a file. Its warp markers are not kept: a variant has none |
+| Clip that is switched off | Left out and listed |
+| MIDI track | Left out and listed, with what to do: Freeze and Flatten, or export it and use "Set plus stems" |
+| Audio track with no audio | Left out and listed |
+| Plugins | Listed by name and format, one by one. Not loaded |
+| Live's own devices, racks, Max for Live | Listed in one line for each track |
+| Automation | Listed for each track, with whether its volume or pan is among it. Not carried over: automation is not in the project yet |
+| Missing file, file outside the project folder, file the engine can't read | Its clips are left out. The file is listed by name with how many clips that is and on which tracks. Nothing is put in its place |
+| Track colours | Not carried over yet. Live stores a number, and which colour each number stands for has not been looked up |
+
+A clip that begins before its file does, or runs on past its end, is cut to what the file has. That is said when it is more than a tenth of a second.
+
+**Set plus stems.** The user also gives a folder of tracks exported from Live. A file belongs to the track it is named after: its name is the track's, or ends with a space and the track's, since Live puts the Set's name in front. The longest name wins.
+
+- A track with a file becomes an audio track that plays the file from the start, at 0 dB and in the middle. This is how a MIDI track comes along.
+- Its sends are kept. A send is taken after the track's volume in Live and here, so the file sends what its track sent.
+- A return track with a file becomes an audio track too, and nothing sends to it: what it gave back is in the file.
+- A group's file is not used when the tracks in the group are carried over themselves.
+- Tracks without a file are carried over from their clips as above. Files that fit no track are listed.
+
+**What is assumed and not yet seen.** Ableton does not document the format. The four real Sets the reader was tried on have warped and plain clips, a few loops and take lanes. They have no fades that are not Live's default, no sends in use, no frozen tracks, no tempo changes, and no group that holds audio. So:
+
+- **Fade lengths are read as beats.** The planner says so in the report whenever a clip has a fade.
+- **Exported files are taken to start at the start of the song** and to hold each track's volume and pan. That is how Live exports "All Individual Tracks" from the start; an export of a selection would be placed wrong.
+- **Frozen tracks.** SPEC section 5 asks whether the audio Live rendered for a frozen track can be used. The reader now keeps a frozen track's rendered clips and their files apart (`frozenClips`, `frozenSamples`), but the import does not use them: none of the real Sets has a frozen track, so there is nothing to check the idea against. A frozen audio track plays its own clips without its devices, and the report says so. To settle it, a Set with a frozen track made in Live is needed.
+- The made-up Sets in the tests say what the importer does with what the reader gives it. They can't say that Live means by its numbers what is assumed here. That needs Sets made in Live by a person (SPEC section 16), and the check against Live's own export (section 23).
+
+**For the owner to confirm:** muting a return track whose devices are left out; a part for every audio track; that clips of Session View and take lanes lose their warp markers when they become variants; that an audio track with no audio on it is left out.
+
+**Trying it without making anything:** `node packages/ableton-import/src/cli.ts <file.als> --plan [--stems <folder>]` prints the report an import would write. No engine runs and no file is copied.
+
