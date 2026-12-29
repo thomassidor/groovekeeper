@@ -86,6 +86,25 @@ ipcMain.handle('gk:command', async (event, name: unknown, params: unknown) => {
   }
 });
 
+// For the app's own tests, and only when whoever starts the app asks for it: a way to send a command as someone
+// other than the user, as the AI will once it is in the app. It is a function in this process. The page cannot
+// reach it; a test reaches it through Playwright, which started the app. Places on the disk are not taken here
+// either.
+if (process.env.GK_TEST_DOOR === '1') {
+  (globalThis as { gkDoor?: unknown }).gkDoor = async (name: unknown, params: unknown): Promise<unknown> => {
+    try {
+      if (typeof name !== 'string' || !Object.hasOwn(COMMANDS, name)) throw new Error('That is not a command.');
+      if (typeof params !== 'object' || params === null || Array.isArray(params)) throw new Error('A command takes its values by name.');
+      if (namesAPlace.has(name) || (Object.hasOwn(placeIn, name) && placeIn[name]! in params)) throw new Error('The door does not choose places on the disk.');
+      if (!supervisor) throw new Error(noEngine.message!);
+      const command = name as keyof Commands;
+      return { ok: true, value: await supervisor.command(command, params as Commands[typeof command]['params']) };
+    } catch (error) {
+      return { ok: false, refusal: refusalOf(error) };
+    }
+  };
+}
+
 async function startEngine(): Promise<void> {
   if (!supervisor) return;
   try {

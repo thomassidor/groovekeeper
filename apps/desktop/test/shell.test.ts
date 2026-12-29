@@ -205,6 +205,10 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     expect(await page.locator('.w-top .c-stage-note').allTextContents()).toEqual(['to come', 'to come', 'to come', 'to come']);
     await page.evaluate('document.fonts.ready.then(() => undefined)');
     await looksAsKept('top-bar', '.w-top');
+    // The times of day in the list are written as one that never changes, so that the picture is the same at any hour
+    await page.locator('.c-act-time').evaluateAll((all) => {
+      for (const one of all) one.textContent = '14:31';
+    });
     await looksAsKept('window', '[data-gk="frame"]');
 
     // The fonts are the design system's, loaded from the app's own files, and the four panels have their sizes

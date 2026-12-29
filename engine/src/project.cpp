@@ -62,6 +62,36 @@ namespace
 
     const std::set<std::string> folders { "audio", "runs", "plugin-state", "cache", "exports" };
 
+    // An id as the engine makes them: three letters, a line, twelve letters and digits
+    bool looksLikeId (const std::string& text)
+    {
+        if (text.size() != 16 || text[3] != '_')
+            return false;
+
+        for (std::size_t i = 0; i < text.size(); ++i)
+            if (i != 3 && ! ((text[i] >= 'a' && text[i] <= 'z') || (i > 3 && text[i] >= '0' && text[i] <= '9')))
+                return false;
+
+        return true;
+    }
+
+    void idsIn (const json& value, std::vector<std::string>& found)
+    {
+        if (value.is_string())
+        {
+            const auto text = value.get<std::string>();
+
+            if (looksLikeId (text) && std::find (found.begin(), found.end(), text) == found.end())
+                found.push_back (text);
+        }
+        else if (value.is_structured())
+        {
+            for (const auto& [key, inner] : value.items())
+                if (key != "meta" && key != "name" && key != "brief")   // the words of a person are not looked through
+                    idsIn (inner, found);
+        }
+    }
+
     struct Entry
     {
         long long seq = 0, revision = 0, undoes = 0, redoes = 0;
@@ -104,6 +134,19 @@ namespace
             return e;
         }
     };
+
+    // The ids of what a step named or made: tracks, clips, effects, sections and so on, in the order they come
+    std::vector<std::string> idsOf (const Entry& e)
+    {
+        std::vector<std::string> found;
+        idsIn (e.params, found);
+
+        for (const auto& id : e.made)
+            if (std::find (found.begin(), found.end(), id) == found.end())
+                found.push_back (id);
+
+        return found;
+    }
 
     json summaryOf (const json& s)
     {
@@ -709,8 +752,55 @@ struct ProjectHost::Impl
         {
             const auto& e = log[static_cast<std::size_t> (seq - 1)];
             const auto& meta = e.params.at ("meta");
+            const auto in = [&] (const std::vector<long long>& steps) { return std::find (steps.begin(), steps.end(), e.seq) != steps.end(); };
+            // A step is in effect while it can be taken back. One that was taken back, and after which something
+            // else was done, can't be brought forward again: it is undone for good.
+            const bool step = e.undoes == 0 && e.redoes == 0 && e.command != "history.checkpoint" && e.command != "project.create";
             json item = { { "seq", e.seq }, { "revision", e.revision }, { "command", e.command }, { "source", meta.at ("source") }, { "at", e.at },
-                          { "undone", std::find (redoable.begin(), redoable.end(), e.seq) != redoable.end() } };
+                          { "undone", step && ! in (undoable) }, { "redoable", in (redoable) }, { "ids", idsOf (e) } };
+
+            if (e.command == "batch.apply")
+            {
+                item["commands"] = json::array();
+
+                for (const auto& one : e.params.at ("commands"))
+                    item["commands"].push_back (one.at ("command"));
+            }
+
+            if (e.undoes != 0 || e.redoes != 0)
+                item["step"] = e.undoes != 0 ? e.undoes : e.redoes;
+
+            if (params.value ("detail", false))
+            {
+                // What was asked for. A very long one, such as the whole state of a plugin, is left out.
+                auto asked = e.params;
+                asked.erase ("meta");
+
+                if (asked.dump().size() <= 20000)
+                    item["params"] = std::move (asked);
+
+                // The plain values the step put something else in place of: what taking it back would bring back.
+                // A place without a value was not there before the step.
+                json was = json::array();
+
+                if (e.undo.is_array())
+                {
+                    for (const auto& op : e.undo)
+                    {
+                        if (was.size() >= 200 || ! op.is_object() || ! op.contains ("path"))
+                            break;
+
+                        const auto kind = op.value ("op", "");
+
+                        if (kind == "remove")
+                            was.push_back ({ { "path", op["path"] } });
+                        else if (op.contains ("value") && op["value"].is_primitive())
+                            was.push_back ({ { "path", op["path"] }, { "value", op["value"] } });
+                    }
+                }
+
+                item["was"] = std::move (was);
+            }
 
             if (meta.contains ("runId"))
                 item["runId"] = meta["runId"];

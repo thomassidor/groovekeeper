@@ -2,6 +2,8 @@
 #include "project.h"
 #include "project_fixture.h"
 
+#include <map>
+#include <memory>
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
@@ -279,6 +281,124 @@ TEST_CASE ("undo takes back the latest step, redo brings it forward, and a new c
     CHECK (list["entries"][0]["command"] == "history.undo");
     CHECK (list["canUndo"] == false);
     CHECK (list["canRedo"] == true);
+}
+
+// What the window's activity list is made of: for each step whether it is in effect, whether it can be brought
+// forward again, and what it named or made
+TEST_CASE ("the list of the log says of each step whether it is in effect, and what it touched")
+{
+    const gk::Schemas& schemas = gkt::sharedSchemas();
+    Scratch scratch;
+    auto host = std::make_unique<gk::ProjectHost> (schemas);
+    create (*host, scratch.path);                                                             // 1
+    const json agent = { { "source", "agent" }, { "runId", "run_0123456789ab" }, { "reason", "Room for the vocal" } };
+
+    const auto track = host->execute ("track.create", { { "meta", user }, { "kind", "audio" }, { "name", "trk_aaaaaaaaaaaa" } }).result["track"]["id"].get<std::string>();   // 2
+    const auto bus = host->execute ("track.create", { { "meta", user }, { "kind", "bus" }, { "name", "Bus" } }).result["track"]["id"].get<std::string>();                    // 3
+    host->execute ("batch.apply", { { "meta", agent }, { "commands", json::array ({
+        { { "command", "track.setVolume" }, { "params", { { "trackId", track }, { "volumeDb", -3.0 } } } },
+        { { "command", "track.routeTo" }, { "params", { { "trackId", track }, { "outputTrackId", bus } } } },
+        { { "command", "plugin.insert" }, { "params", { { "trackId", bus }, { "type", "eq" } } } } }) } });                                                               // 4
+    const auto checkpoint = host->execute ("history.checkpoint", { { "meta", user }, { "name", "Before" } }).result["checkpoint"]["id"].get<std::string>();                 // 5
+    host->execute ("track.setPan", { { "meta", user }, { "trackId", track }, { "pan", 0.5 } });                                                                              // 6
+    host->execute ("track.setPan", { { "meta", user }, { "trackId", track }, { "pan", -0.5 } });                                                                             // 7
+
+    const auto entries = [&]
+    {
+        const auto list = host->execute ("history.list", { { "meta", user } }).result;
+        CHECK_FALSE (schemas.checkResult ("history.list", list).has_value());
+        std::map<long long, json> bySeq;
+
+        for (const auto& entry : list["entries"])
+            bySeq[entry["seq"].get<long long>()] = entry;
+
+        return bySeq;
+    };
+    const auto states = [&]
+    {
+        std::string all;
+
+        for (const auto& [seq, entry] : entries())
+            all += entry["undone"].get<bool>() ? (entry["redoable"].get<bool>() ? "r" : "x") : "-";
+
+        return all;
+    };
+
+    // What each named or made, with what it made last. A name that looks like an id is not taken for one.
+    auto now = entries();
+    CHECK (now[2]["ids"] == json::array ({ track }));
+    CHECK (now[3]["ids"] == json::array ({ bus }));
+    CHECK (now[4]["ids"].size() == 3);
+    CHECK (now[4]["ids"][0] == track);
+    CHECK (now[4]["ids"][1] == bus);
+    CHECK (now[4]["ids"][2].get<std::string>().rfind ("plg_", 0) == 0);
+    CHECK (now[4]["commands"] == json::array ({ "track.setVolume", "track.routeTo", "plugin.insert" }));
+    CHECK (now[4]["reason"] == "Room for the vocal");
+    CHECK_FALSE (now[6].contains ("commands"));
+    CHECK (now[5]["ids"] == json::array ({ checkpoint }));
+    // (making the project made the project itself and its master)
+    CHECK (now[1]["ids"].size() == 2);
+    CHECK (now[1]["ids"][0].get<std::string>().rfind ("prj_", 0) == 0);
+    CHECK (states() == "-------");
+
+    // Taken back: undone, and can be brought forward. The undo itself is no step.
+    host->execute ("history.undo", { { "meta", user } });   // 8 takes back 7
+    host->execute ("history.undo", { { "meta", user } });   // 9 takes back 6
+    CHECK (states() == "-----rr--");
+    now = entries();
+    CHECK (now[8]["step"] == 7);
+    CHECK (now[9]["step"] == 6);
+    CHECK_FALSE (now[7].contains ("step"));
+
+    host->execute ("history.redo", { { "meta", user } });   // 10 brings 6 forward
+    CHECK (states() == "------r---");
+    CHECK (entries()[10]["step"] == 6);
+
+    // Something else is done: what was taken back can't come forward any more, and still is not in effect
+    host->execute ("track.setMute", { { "meta", user }, { "trackId", track }, { "mute", true } });   // 11
+    CHECK (states() == "------x----");
+    CHECK (refusal ([&] { host->execute ("history.redo", { { "meta", user } }); }).code == "NOTHING_TO_UNDO");
+
+    // With detail: what was asked for, and the plain values from before. Without: neither.
+    CHECK_FALSE (now[6].contains ("params"));
+    CHECK_FALSE (now[6].contains ("was"));
+    {
+        const auto list = host->execute ("history.list", { { "meta", user }, { "detail", true } }).result;
+        CHECK_FALSE (schemas.checkResult ("history.list", list).has_value());
+        std::map<long long, json> detailed;
+
+        for (const auto& entry : list["entries"])
+            detailed[entry["seq"].get<long long>()] = entry;
+
+        CHECK (detailed[6]["params"] == json ({ { "trackId", track }, { "pan", 0.5 } }));
+        REQUIRE (detailed[6]["was"].size() == 1);
+        CHECK (detailed[6]["was"][0]["path"].get<std::string>().rfind ("/pan") != std::string::npos);
+        CHECK (detailed[6]["was"][0]["value"] == 0.0);
+        CHECK (detailed[7]["was"][0]["value"] == 0.5);
+
+        // The batch: its commands as they were asked, and of what it changed the values from before. The effect it
+        // put in was not there before: a place without a value.
+        CHECK (detailed[4]["params"]["commands"].size() == 3);
+        CHECK (detailed[4]["params"]["commands"][0]["params"]["volumeDb"] == -3.0);
+        bool volume = false, added = false;
+
+        for (const auto& one : detailed[4]["was"])
+        {
+            const auto path = one["path"].get<std::string>();
+            volume = volume || (path.size() > 9 && path.compare (path.size() - 9, 9, "/volumeDb") == 0 && one["value"] == 0.0);
+            added = added || (path.find ("/plugins/") != std::string::npos && ! one.contains ("value"));
+        }
+
+        CHECK (volume);
+        CHECK (added);
+    }
+
+    // And after the project was closed and opened it is the same
+    host.reset();
+    host = std::make_unique<gk::ProjectHost> (schemas);
+    host->execute ("project.open", { { "meta", user }, { "folder", text (scratch.path) } });
+    CHECK (states() == "------x----");
+    CHECK (entries()[4]["ids"][0] == track);
 }
 
 TEST_CASE ("what can be undone is still known after the project was closed")

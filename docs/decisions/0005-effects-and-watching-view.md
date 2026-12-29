@@ -742,7 +742,7 @@ The panel under the timeline shows the picked track: a card for each of its effe
 
 - **"Bypassed by you at 14:40. The AI leaves a bypassed device alone."** The drawing says who and when, and that the AI leaves it alone. The engine has no such rule: an agent may switch a bundled effect on again. The card says only "Bypassed. Its settings are kept." **Yours to say** whether the rule should be made (it would be a change to the command layer).
 - **A track's own level** ("Peak now" and the meter) and **how far a compressor or the limiter turns down** ("Reducing"): the engine measures the mix and nothing else yet. They come with the measurements of M5.
-- **"Clip gain", takes and "Changed in Mix · 2 edits"** of the drawn scenes belong to the AI's stages (M6) and to the activity list (W6).
+- **"Clip gain", takes and "Changed in Mix · 2 edits"** of the drawn scenes belong to the AI's stages (M6).
 - **The window can't switch an effect off**, or on again but for one that stopped the engine: the design has no control for it, and the spec asks before any control for editing by hand is added.
 - **An automated band of the EQ** is drawn where its values stand in the project, not where the lane has it at the playhead.
 
@@ -750,7 +750,61 @@ The panel under the timeline shows the picked track: a card for each of its effe
 
 **The app's tests keep what is the app's in a folder of their own** from here on (`--user-data-dir`): the engine's list of plugins there is the test's and not the person's. Until now a test started the app on the person's own folder, where the engine made its file of marks and would have read the person's list of plugins.
 
-## 26. What is not done, and what needs a person
+## 26. The activity list and A/B
+
+The panel on the right now has the list of what was done to the project, and the detail panel shows two versions side by side while they are compared. Step W6 of the plan.
+
+**The list is the project's command log, in words.** Each step that changed the project is one item, the newest at the bottom: who and what ("Guitar · EQ", "You · Lead vocal · mute"), the reason its sender gave, what it set, and the time of day. Checkpoints, undo and redo are not items: they are what the items' states and links come from. The words are made by one function without a page (`apps/desktop/src/window/activity/items.ts`), which names things by the project as it is now. What is no longer there is "A track".
+
+**What the engine's log says more of, for this** (`history.list`, no new command):
+
+| | |
+| --- | --- |
+| `undone` | Now true for every step that is not in effect. Before, it went back to false once a taken-back step could no longer be brought forward, which read as "in effect". |
+| `redoable` | Whether a redo can still bring the step forward. |
+| `ids` | The ids of what the command named or made. |
+| `commands` | For a batch: the commands inside it. |
+| `step` | For an undo or redo: the step it took back or brought forward. |
+| `detail: true` | Asked for by the window only: each entry then has `params`, what was asked for, and `was`, the plain values the step put something else in place of. Without it the list is as short as before, which is what an AI that reads it pays for. Very long `params`, such as the whole state of a plugin, are left out. |
+
+**The third line of an item says what the step set**, and from what where the log leaves no doubt: "Volume −6.5 to −3.0 dB". The value from before is said when the step set that kind of value once. A batch that sets the volume of two tracks says both new values and neither old one, because the log's places are places in the project as it was then, and the window does not replay the log to find out which is which. **The spec asks for the measured effect here** ("Overlap 2–4 kHz 0.62 to 0.41"). That comes with the measurements of M5; until then the line says what was set.
+
+**Undo from the list takes back that step and every step after it**, so that the project is as it was before the step: "Undo" on the latest step in effect, "Undo to here" on an older one. "Redo" and "Redo to here" bring them forward again, the one taken back last first, until something else is done. The engine takes back one step at a time, the latest first, and the window asks it as often as needed. **Taking back one step in the middle and keeping the later ones is not there:** a later step may stand on the earlier one, and the engine has no rule for that. **Yours to say** if it is wanted: it would be a change to the command layer.
+
+**"Show" picks the track** the step was done to, which brings it into the picture in the timeline and into the detail panel. Of a step on several tracks, the first.
+
+**The agent panel is the drawn one** (`Agent` in `packages/design/src/window.tsx`, held against all six drawn scenes at both sizes), with what M4 has to put in it:
+
+- **The brief** of the project, or that there is none yet.
+- **A plugin that stopped the engine** and is still switched off: the drawn banner with "Try it again" and "Keep it bypassed". The second puts the banner away; the plugin's card still says what happened.
+- **The stream** scrolls when there is more than fits, and stays at its newest item unless one has scrolled up to read. What the engine has to say (a problem with the sound device, a clip that can't be heard) stands there under the name "The engine", where the AI's words will stand.
+- **The foot** has the engine's state and "Compare A/B". **There is nowhere to write**: there is no AI in the app to write to until M6, and a field that does nothing would be a lie. The buttons of a run (Start mix, Stop, Approve) come with the runs.
+
+**A/B takes the detail panel's place while a comparison is on**, whoever started it: the window's button, or another client of the engine. It shows what `transport.compare` and `transport.hear` give (section 21):
+
+- **A and B**, each with the version it is, its measured loudness, and what it is turned down by. The one that is heard says "playing".
+- **The line on top**: "Matched loudness · B played 3.7 dB quieter", "both are equally loud" when they differ by less than can be written, "Not matched · one of them is silent" as a warning, and while the two are being rendered how far that is.
+- **A click on A or B, or the A and B keys**, switches sides. "Close" ends it, and so does any change to the project, as the engine has it.
+- **"Compare A/B"** starts with the latest checkpoint as A and the project as it is as B. Without a checkpoint the button is "not now" and says why.
+- **What changed**: how many steps in effect lie between the two versions and how many tracks they name, from the log the window holds (its newest 200 entries), and over which stretch the loudness was measured.
+
+**Where this goes beyond the drawings or falls short of them:**
+
+- **The choice of a version opens the system's own list.** The closed field is the drawn one; the design has no drawing of an open list yet, so the system's own is laid over it, which also gives it the keyboard. **Yours to say** whether a list of our own should be drawn.
+- **Range, true peak, the spectrum of A against B, "Vocal overlap"** of the drawn comparison are measurements: M5.
+- **The window can't make a checkpoint.** The AI makes them (and a script, in M4's check). A button for it is not in the design.
+- **Items are "Kept" or "Reverted".** "Working", "Waiting" and "Failed" belong to an AI that is at work: M6.
+
+**The app's tests can act as the AI.** Started with `GK_TEST_DOOR=1`, the app's main process has one function that sends a command to its engine with the sender and the reason the test gives. The page cannot reach it; a test reaches it through Playwright, which started the app. It takes no places on the disk. Without it every command a test sent came from the window and was the user's, and the list could not be shown with reasons.
+
+**Found on the way:**
+
+- **"A played 0.0 dB quieter"**: two versions that differ by a hundredth of a dB. Now "both are equally loud".
+- **The project's count of log entries (`seq`) never goes back**, like its revision: a test that held the project after an undo against the project before the step has to leave both out.
+
+**Pictures that show a time of day** are taken with every time written as "14:31", so that they are the same at any hour.
+
+## 27. What is not done, and what needs a person
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
 - **Nobody has listened to a change while the song plays.** The numbers say no gap and no click (section 16). Whether twenty commands in a row sound like a hand on the desk is for the owner's ears.

@@ -1,7 +1,7 @@
 // The window's store on a made-up bridge: what it shows when answers and events arrive in an order the engine
 // did not send them in, and when the engine is another one than before.
 import { describe, expect, test } from 'vitest';
-import type { EngineEvent, Project, Transport } from '../../../packages/protocol/src/index.ts';
+import type { EngineEvent, Job, LogEntry, Project, Transport } from '../../../packages/protocol/src/index.ts';
 import type { EngineState } from '../src/engine-state.ts';
 import type { Answer, Bridge } from '../src/window/bridge.ts';
 import { follow } from '../src/window/store.ts';
@@ -27,13 +27,37 @@ function made() {
     asked: [] as string[],
     /** Commands the engine refuses, each with its words. */
     refuses: {} as Record<string, string>,
+    /** The steps of its log that are in effect, and those that were taken back, each the latest last. */
+    kept: [] as number[],
+    back: [] as number[],
+  };
+  // The log as the engine lists it: newest first
+  const listed = (): LogEntry[] =>
+    [...engine.kept, ...engine.back]
+      .sort((one, two) => two - one)
+      .map((seq) => ({ seq, revision: seq, command: 'track.setVolume', source: 'agent', at: '', undone: engine.back.includes(seq), redoable: engine.back.includes(seq), ids: [] }));
+  const answerTo = (name: string): unknown => {
+    if (name === 'transport.get') return { ...engine.transport };
+    if (name === 'history.list') return { entries: listed(), canUndo: engine.kept.length > 0, canRedo: engine.back.length > 0 };
+    if (name === 'history.undo') {
+      const seq = engine.kept.pop()!;
+      engine.back.push(seq);
+      return { revision: 0, seq };
+    }
+    if (name === 'history.redo') {
+      const seq = engine.back.pop()!;
+      engine.kept.push(seq);
+      return { revision: 0, seq };
+    }
+    return { detail: 'full', project: engine.project ? { ...engine.project } : undefined };
   };
 
   const bridge: Bridge = {
     command: (name) => {
       engine.asked.push(name);
       // What the engine has at the moment of asking
-      const value = name === 'transport.get' ? { ...engine.transport } : { detail: 'full', project: engine.project ? { ...engine.project } : undefined };
+      if (name === 'history.undo' && !engine.kept.length) return Promise.resolve({ ok: false, refusal: { message: 'There is nothing to take back.', reason: 'NOTHING_TO_UNDO', data: {} } } as never);
+      const value = answerTo(name);
       const answer = (name === 'project.getState' && !engine.project ? { ok: false, refusal: { message: 'No project is open.', reason: 'NO_PROJECT', data: {} } } : { ok: true, value }) as Answer<never>;
       if (engine.refuses[name]) return Promise.resolve({ ok: false, refusal: { message: engine.refuses[name], reason: 'BUSY', data: {} } } as never);
       if (!engine.holding) return Promise.resolve(answer);
@@ -62,7 +86,7 @@ describe('the window\'s store', () => {
   test('it starts with what the engine has', async () => {
     const m = made();
     const store = follow(m.bridge);
-    expect(store.get()).toEqual({ engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null });
+    expect(store.get()).toEqual({ engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null });
     await tick();
     expect(store.get().engine).toMatchObject({ phase: 'ready', pid: 100 });
     expect(store.get().project).toMatchObject({ name: 'Song', revision: 1 });
@@ -219,12 +243,84 @@ describe('the window\'s store', () => {
     m.state(ready(200, 1));
     await tick();
     expect(store.get().project!.revision).toBe(5);
-    expect(m.engine.asked.slice(asked)).toEqual(['project.getState', 'transport.get']);
+    // The project, where playback stands, and the log
+    const fetched = m.engine.asked.slice(asked);
+    expect(fetched.filter((name) => name !== 'history.list')).toEqual(['project.getState', 'transport.get']);
+    expect(fetched).toContain('history.list');
 
     // The same engine saying "ready" again is no reason to fetch
     m.state(ready(200, 1));
     await tick();
-    expect(m.engine.asked.slice(asked)).toHaveLength(2);
+    expect(m.engine.asked.slice(asked)).toHaveLength(fetched.length);
+  });
+
+  test('the log is read at the start and after every change, one question at a time', async () => {
+    const m = made();
+    m.engine.kept = [2, 3];
+    const store = follow(m.bridge);
+    await tick();
+    expect(store.get().history!.map((entry) => entry.seq)).toEqual([3, 2]);
+
+    // Five changes while the first question is still out: one more question, not five
+    m.engine.holding = true;
+    const asked = m.engine.asked.length;
+    for (let revision = 2; revision <= 6; revision++) {
+      m.engine.kept.push(revision + 2);
+      m.event({ name: 'project.changed', params: { fromRevision: revision - 1, revision, patch: [{ op: 'replace', path: '/revision', value: revision }] } });
+    }
+    await m.release();
+    m.engine.holding = false;
+    await m.release();
+    await tick();
+    expect(store.get().project!.revision).toBe(6);
+    expect(store.get().history!.map((entry) => entry.seq)).toEqual([8, 7, 6, 5, 4, 3, 2]);
+    expect(m.engine.asked.slice(asked).filter((name) => name === 'history.list').length).toBeLessThanOrEqual(2);
+  });
+
+  test('undo to a step takes back that step and all after it, the latest first; redo brings them forward again', async () => {
+    const m = made();
+    m.engine.kept = [2, 3, 4, 5];
+    const store = follow(m.bridge);
+    await tick();
+
+    await store.undoTo(3);
+    expect(m.engine.kept).toEqual([2]);
+    expect(m.engine.back).toEqual([5, 4, 3]);
+    expect(store.get().refused).toBeNull();
+
+    // What was taken back last comes forward first
+    await store.redoTo(4);
+    expect(m.engine.kept).toEqual([2, 3, 4]);
+    expect(m.engine.back).toEqual([5]);
+
+    await store.undoTo(4);
+    expect(m.engine.kept).toEqual([2, 3]);
+  });
+
+  test('an undo that the engine refuses ends it, and is said', async () => {
+    const m = made();
+    m.engine.kept = [4, 5];
+    const store = follow(m.bridge);
+    await tick();
+    // The step asked for is no longer in the log's reach: the engine runs out of steps to take back
+    await store.undoTo(2);
+    expect(m.engine.kept).toEqual([]);
+    expect(store.get().refused).toBe('There is nothing to take back.');
+    expect(m.engine.asked.filter((name) => name === 'history.undo')).toHaveLength(3);
+  });
+
+  test('how far the two versions of a comparison are', async () => {
+    const m = made();
+    const store = follow(m.bridge);
+    await tick();
+    const job: Job = { id: 'job_1', kind: 'compare', stage: 'running', progress: 0.4, revision: 1, warnings: [] };
+    m.event({ name: 'job.progress', params: { job } });
+    expect(store.get().compareProgress).toBe(0.4);
+    // Another kind of job is not it
+    m.event({ name: 'job.progress', params: { job: { ...job, kind: 'render', progress: 0.9 } } });
+    expect(store.get().compareProgress).toBe(0.4);
+    m.event({ name: 'job.progress', params: { job: { ...job, stage: 'done', progress: 1 } } });
+    expect(store.get().compareProgress).toBeNull();
   });
 
   test('without a project there is none, and no playback', async () => {

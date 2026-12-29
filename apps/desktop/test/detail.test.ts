@@ -432,6 +432,20 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     expect(await detail().locator('.dt-body > .c-card').first().evaluate((card) => card.classList.contains('is-crashed'))).toBe(true);
     await looksAsKept(page, 'detail-stopped', '.w-detail');
 
+    // The agent panel says it too, in the words of the design, and what the engine did about it stands in the list
+    const banner = page.locator('.w-agent > .c-banner');
+    await expect(banner.locator('b').textContent()).resolves.toBe('A plugin stopped working');
+    await expect(banner.locator('div > span').first().textContent()).resolves.toBe('GK Test Gain on Tape. The engine restarted and your project is as it was. The plugin is bypassed, so Tape sounds different until it is back.');
+    await expect(banner.locator('.c-btn').allTextContents()).resolves.toEqual(['Try it again', 'Keep it bypassed']);
+    const last = page.locator('[data-gk="step"]').last();
+    await expect(last.locator('.c-act-what').textContent()).resolves.toBe('You \u00b7 Tape \u00b7 GK Test Gain');
+    await expect(last.locator('.c-act-meas').textContent()).resolves.toBe('Bypassed');
+    await expect(last.locator('.c-act-reason').textContent()).resolves.toMatch(/^The engine stopped while it was running this plugin\./);
+    // "Keep it bypassed" puts the banner away; the card still says what happened
+    await banner.locator('.c-btn', { hasText: 'Keep it bypassed' }).click();
+    await until('the banner to go', () => banner.count(), (count) => count === 0);
+    expect((await cards())[0]!.labs).toContain('Stopped working');
+
     await detail().locator('.c-btn', { hasText: 'Try it again' }).click();
     const again = await until('the plugin switched on again', async () => (await cards())[0]!, (card) => !card.labs.includes('Stopped working') && card.buttons.join() === 'Open its window');
     expect(again.title).toBe('GK Test Gain');

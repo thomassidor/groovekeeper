@@ -4,7 +4,7 @@
 // Answers and events reach the window by different roads, and not always in the order the engine sent them. So
 // nothing here trusts the order: the project goes by its revision, and playback is read again when an event came
 // while an answer was on its way.
-import type { Project, Transport } from '../../../../packages/protocol/src/generated.ts';
+import type { LogEntry, Project, Transport } from '../../../../packages/protocol/src/generated.ts';
 import { ProjectMirror, type ProjectSource } from '../../../../packages/protocol/src/mirror.ts';
 import type { Commands } from '../../../../packages/protocol/src/generated.ts';
 import type { Answer, Bridge, EngineEvent, EngineState, FromPage, Meter } from './bridge.ts';
@@ -21,7 +21,14 @@ export interface View {
   refused: string | null;
   /** The track the user has picked, whose devices the detail panel shows. Only the window knows it. */
   selected: string | null;
+  /** The newest steps of the project's command log, newest first, as they stand now. null: not read yet. */
+  history: LogEntry[] | null;
+  /** How far the two renders of a comparison are, from 0 to 1, while they are being made. */
+  compareProgress: number | null;
 }
+
+/** How many steps of the log the window keeps to show. */
+export const historyKept = 200;
 
 export interface Store {
   get(): View;
@@ -34,11 +41,18 @@ export interface Store {
   dismiss(): void;
   /** Picks a track, or none. */
   select(trackId: string | null): void;
+  /**
+   * Takes back a step of the log and every step after it: the project is then as it was before that step. The
+   * engine takes back one step at a time, the latest first. A refusal on the way is shown, and ends it.
+   */
+  undoTo(seq: number): Promise<void>;
+  /** Brings a step that was taken back forward again, with those taken back before it. */
+  redoTo(seq: number): Promise<void>;
 }
 
 /** Starts following the engine through the bridge. */
 export function follow(bridge: Bridge): Store {
-  let view: View = { engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null };
+  let view: View = { engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null };
   const listeners = new Set<() => void>();
   const eventListeners: Array<(event: EngineEvent) => void> = [];
 
@@ -73,6 +87,22 @@ export function follow(bridge: Bridge): Store {
     }
   };
 
+  // The log is read again after every change. Changes can come faster than answers: one question is out at a
+  // time, and one more is asked when something changed while it was.
+  let historyAsked = false;
+  let historyWanted = false;
+  const readHistory = async (): Promise<void> => {
+    historyWanted = true;
+    if (historyAsked) return;
+    historyAsked = true;
+    while (historyWanted) {
+      historyWanted = false;
+      const answer = await bridge.command('history.list', { limit: historyKept, detail: true });
+      set({ history: answer.ok ? (answer.value.entries ?? null) : null });
+    }
+    historyAsked = false;
+  };
+
   // A new engine is another process, with the project opened anew: everything is fetched from it. While the engine
   // is away, the window keeps showing what it had.
   const engineChanged = async (engine: EngineState): Promise<void> => {
@@ -86,10 +116,13 @@ export function follow(bridge: Bridge): Store {
     } else {
       mirror = await ProjectMirror.follow(source);
       // A picked track that is no longer there is no longer picked
-      mirror.onChange((project) => set({ project, ...(view.selected && !project?.tracks.some((track) => track.id === view.selected) ? { selected: null } : {}) }));
+      mirror.onChange((project) => {
+        set({ project, ...(view.selected && !project?.tracks.some((track) => track.id === view.selected) ? { selected: null } : {}) });
+        void readHistory();
+      });
       set({ project: mirror.project });
     }
-    await readTransport();
+    await Promise.all([readTransport(), readHistory()]);
   };
 
   bridge.onEngineState((engine) => void engineChanged(engine));
@@ -101,6 +134,7 @@ export function follow(bridge: Bridge): Store {
       const started = event.params.transport.playing && !view.transport?.playing;
       set({ transport: event.params.transport, ...(event.params.transport.playing ? {} : { meter: null }), ...(started ? { peakDb: null } : {}) });
     }
+    if (event.name === 'job.progress' && event.params.job.kind === 'compare') set({ compareProgress: event.params.job.stage === 'running' ? event.params.job.progress : null });
     // What can be played follows the project
     if (event.name === 'project.opened' || event.name === 'project.changed') void readTransport();
   });
@@ -121,5 +155,20 @@ export function follow(bridge: Bridge): Store {
     ask: (name, params) => bridge.command(name, params),
     dismiss: () => set({ refused: null }),
     select: (trackId) => set({ selected: trackId }),
+    async undoTo(seq) {
+      // No more steps than there are to take back: the log may have gone on while this was on its way
+      for (let left = historyKept; left > 0; left--) {
+        const answer = await bridge.command('history.undo');
+        set({ refused: answer.ok ? null : answer.refusal.message });
+        if (!answer.ok || answer.value.seq <= seq) return;
+      }
+    },
+    async redoTo(seq) {
+      for (let left = historyKept; left > 0; left--) {
+        const answer = await bridge.command('history.redo');
+        set({ refused: answer.ok ? null : answer.refusal.message });
+        if (!answer.ok || answer.value.seq >= seq) return;
+      }
+    },
   };
 }
