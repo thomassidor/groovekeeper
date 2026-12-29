@@ -195,6 +195,10 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     await until('the tempo', () => text('tempo'), (value) => value === '122.5 BPM');
     expect(await text('key')).toBe('G minor');
 
+    // A device on a track
+    await done('plugin.insert', { trackId: bassId, type: 'eq', parameters: { 'band2.on': true, 'band2.gainDb': -3 } });
+    await until('the device to be counted', () => page.locator(`[data-track-id="${bassId}"] [data-gk="lane"]`).textContent(), (lane) => lane === '1 clip1 device');
+
     // A batch, and its undo
     await done('batch.apply', { commands: [{ command: 'track.delete', params: { trackId: track.id } }, { command: 'track.create', params: { kind: 'return', name: 'Room' } }] });
     await until('the batch', trackNames, (names) => names.join() === 'Bass DI,Drums,Room,Master');
