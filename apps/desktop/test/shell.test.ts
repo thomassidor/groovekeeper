@@ -73,7 +73,9 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
   test('the window is locked down: isolated, sandboxed, no Node in the page', async () => {
     const settings = await app.evaluate(({ BrowserWindow }) => {
       const window = BrowserWindow.getAllWindows()[0]!;
-      const preferences = window.webContents.getLastWebPreferences()!;
+      // Electron has this and does not list it in its types
+      const contents = window.webContents as unknown as { getLastWebPreferences(): Electron.WebPreferences | null };
+      const preferences = contents.getLastWebPreferences()!;
       return {
         windows: BrowserWindow.getAllWindows().length,
         contextIsolation: preferences.contextIsolation,
@@ -85,7 +87,7 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     expect(settings).toEqual({ windows: 1, contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true });
 
     const inPage = await page.evaluate(() => {
-      const w = window as unknown as Record<string, unknown>;
+      const w = globalThis as unknown as Record<string, unknown>;
       return { require: typeof w.require, process: typeof w.process, engine: Object.keys(w.engine as object).sort() };
     });
     expect(inPage).toEqual({ require: 'undefined', process: 'undefined', engine: ['getState', 'onMeter', 'onState', 'play', 'position', 'stop'] });
@@ -144,9 +146,11 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
   // longer be driven. From here on the main process is asked instead.
   test('the page can neither open a window nor go elsewhere', async () => {
     enginePid = Number(await text('pid'));
-    expect(await page.evaluate(() => window.open('https://example.com') === null)).toBe(true);
+    // The page's own window, which this file's types do not know: it is checked as Node code
+    type PageWindow = { open(url: string): unknown; location: { href: string } };
+    expect(await page.evaluate(() => (globalThis as unknown as PageWindow).open('https://example.com') === null)).toBe(true);
     await page.evaluate(() => {
-      window.location.href = 'https://example.com/';
+      (globalThis as unknown as PageWindow).location.href = 'https://example.com/';
     });
     await sleep(500);
     const after = await app.evaluate(({ BrowserWindow }) => ({
