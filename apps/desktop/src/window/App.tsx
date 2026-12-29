@@ -13,6 +13,7 @@ import { AgentPanel } from './activity/Agent.tsx';
 import { Compare } from './compare/Compare.tsx';
 import { TrackDetail } from './detail/Detail.tsx';
 import { Export } from './pages/Export.tsx';
+import { Settings } from './pages/Settings.tsx';
 import { CheckFiles, OpenSet, Report, Working } from './pages/Import.tsx';
 import { Welcome } from './pages/Welcome.tsx';
 import { Timeline } from './timeline/Timeline.tsx';
@@ -139,6 +140,7 @@ export function App() {
       {screen.at === 'working' && <Working screen={screen} />}
       {screen.at === 'report' && <Report screen={screen} />}
       {screen.at === 'export' && <Export screen={screen} />}
+      {screen.at === 'settings' && <Settings screen={screen} />}
       <Problem />
     </div>
   );

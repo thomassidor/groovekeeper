@@ -7,7 +7,6 @@ import { cpSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
-import { build } from 'vite';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { EFFECTS, EngineClient, startEngine, type EngineEvent, type Meta, type Project, type Track } from '../../../packages/protocol/src/index.ts';
 import { testPluginFolder } from '../../../packages/protocol/test/find-engine.ts';
@@ -112,8 +111,6 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
   }
 
   beforeAll(async () => {
-    await build({ configFile: join(appFolder, 'vite.config.ts') });
-
     folder = mkdtempSync(join(tmpdir(), 'gk-detail-'));
     project = join(folder, 'Paper Boats');
     const plugins = join(folder, 'plugins');

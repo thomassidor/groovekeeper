@@ -1,7 +1,7 @@
 // The app's main process. It keeps the engine running and is the only one that talks to it: the window asks through
 // a narrow bridge (window/preload.cjs) and is told what the engine says. The page itself gets no Node and no files.
 import { app, BrowserWindow, dialog, ipcMain, Menu, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { COMMANDS, EngineError, type Commands } from '../../../packages/protocol/src/index.ts';
 import { EngineSupervisor, type EngineState } from './engine-supervisor.ts';
@@ -54,6 +54,8 @@ const flow = supervisor
       },
       userData: app.getPath('userData'),
       projects: process.env.GK_PROJECTS_DIR || join(app.getPath('documents'), 'Groovekeeper'),
+      // The system's usual VST3 folders, unless the one who started the app named others (as its tests do)
+      pluginFolders: process.env.GK_PLUGIN_FOLDERS ? process.env.GK_PLUGIN_FOLDERS.split(delimiter).filter((place) => place !== '') : null,
       changed: (view) => send('gk:flow', view),
     })
   : null;
@@ -166,6 +168,8 @@ function menu(): MenuItemConstructorOptions[] {
       { id: 'open', label: 'Open or import\u2026', accelerator: 'CmdOrCtrl+O', click: () => void flow?.act({ do: 'welcome' }) },
       { id: 'report', label: 'Import report', click: () => void flow?.act({ do: 'report' }) },
       { id: 'export', label: 'Export\u2026', accelerator: 'CmdOrCtrl+E', click: () => void flow?.act({ do: 'export' }) },
+      { type: 'separator' },
+      { id: 'settings', label: 'Settings', accelerator: 'CmdOrCtrl+,', click: () => void flow?.act({ do: 'settings' }) },
       { type: 'separator' },
       { role: 'quit' },
     ],

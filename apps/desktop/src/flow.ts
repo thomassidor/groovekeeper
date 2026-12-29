@@ -1,14 +1,15 @@
 // The way into a project and out of it: opening one, making one from an Ableton project or a folder of recordings,
-// the import report, and the export. The main process keeps this, because all of it is about places on the disk,
-// and the page does not choose places: each one comes from a dialog of the system, asked for here.
+// the import report, and the export. And the settings, as far as there are any: the plugins. The main process
+// keeps this, because all of it is about places on the disk, and the page does not choose places: each one comes
+// from a dialog of the system, asked for here.
 //
 // Nothing in here needs Electron: the dialog and the engine are handed in, and the tests run it under Node.
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { listStems, matchStems, planLiveSetImport, readLiveSet, runLiveSetImport, type LiveSetSummary } from '../../../packages/ableton-import/src/index.ts';
 import { AUDIO_ENDINGS, ROLE_NAMES, listFiles, propose, runFileImport, type Proposal } from '../../../packages/file-import/src/index.ts';
-import type { Commands, EngineClient } from '../../../packages/protocol/src/index.ts';
-import type { FilesRow, FlowAction, FlowView, NeedsAudio, RecentView, Screen, TaskView } from './flow-view.ts';
+import type { AudioDevices, Commands, EngineClient } from '../../../packages/protocol/src/index.ts';
+import type { AudioView, FilesRow, FlowAction, FlowView, NeedsAudio, PluginRow, RecentView, ScanView, Screen, TaskView } from './flow-view.ts';
 
 export interface FlowDeps {
   /** A command to the engine. */
@@ -19,8 +20,16 @@ export interface FlowDeps {
   userData: string;
   /** Where new projects are made, each in a folder of its own. */
   projects: string;
+  /** Where a scan looks for plugins. null: the system's usual VST3 folders, which the engine knows. */
+  pluginFolders: string[] | null;
   /** Told whenever what the page shows has changed. */
   changed(view: FlowView): void;
+}
+
+/** A row of the settings' list of plugins, with what the page is not told: what the engine calls it and where it is. */
+interface KnownPlugin extends PluginRow {
+  id: string | null;
+  file: string | null;
 }
 
 interface Recent {
@@ -118,6 +127,14 @@ export class Flow {
   private files: PendingFiles | null = null;
   private set: PendingSet | null = null;
   private exporting: Exporting | null = null;
+  /** The rows of the settings' list of plugins, each with what the engine calls it. */
+  private plugins: KnownPlugin[] = [];
+  /** Kept beside the page: a scan goes on when the settings are closed. */
+  private scan: ScanView & { jobId: string | null } = { state: 'idle', looked: 0, found: 0, blocked: 0, skipped: 0, message: null, jobId: null };
+  /** The sound outputs, as the engine last gave them. */
+  private audio: AudioDevices | null = null;
+  /** The page the settings were opened from. */
+  private settingsFrom: 'welcome' | 'project' = 'welcome';
   /** One thing at a time: what is pressed while a dialog is up, or an import runs, is not taken. */
   private busy = false;
 
@@ -138,6 +155,7 @@ export class Flow {
     // These two are for while something runs
     if (asked.do === 'dismiss') return this.show({ problem: null });
     if (asked.do === 'export-cancel') return this.cancelExport();
+    if (asked.do === 'scan-stop') return this.stopScan();
     if (this.busy) return;
     this.busy = true;
     try {
@@ -309,6 +327,61 @@ export class Flow {
       case 'export-run':
         if (at === 'export' && this.exporting && this.exporting.state !== 'running') return this.runExport(this.exporting);
         return;
+      case 'settings': {
+        if (at !== 'welcome' && at !== 'project') return;
+        this.settingsFrom = at;
+        [this.audio, this.plugins] = [(await this.deps.command('audio.getDevices', { meta: user })).audio, await this.readPlugins()];
+        return this.show({ screen: this.settingsScreen(), problem: null });
+      }
+      case 'settings-close': {
+        if (at !== 'settings') return;
+        return this.show({ screen: this.settingsFrom === 'project' && this.open ? { at: 'project' } : { at: 'welcome' }, problem: null });
+      }
+      case 'scan': {
+        if (at !== 'settings' || this.scan.state === 'running') return;
+        return this.runScan(this.deps.pluginFolders, false);
+      }
+      case 'scan-again': {
+        const row = this.plugins[asked.row];
+        if (at !== 'settings' || this.scan.state === 'running' || row?.state !== 'blocked' || !row.file) return;
+        return this.runScan([row.file], true);
+      }
+      case 'audio-type':
+      case 'audio-output':
+      case 'audio-rate':
+      case 'audio-buffer': {
+        if (at !== 'settings' || !this.audio || this.audio.fixed) return;
+        // Only what the engine itself offered is asked for
+        const types = this.audio.types;
+        const now = this.audio.current;
+        let choice: { type?: string; output?: string; sampleRate?: number; bufferSize?: number } | null = null;
+        if (asked.do === 'audio-type' && types.some((one) => one.name === asked.type)) choice = { type: asked.type };
+        if (asked.do === 'audio-output' && types.find((one) => one.name === now?.type)?.outputs.includes(asked.output)) choice = { type: now!.type, output: asked.output };
+        if (asked.do === 'audio-rate' && now?.sampleRates.includes(asked.hz)) choice = { sampleRate: asked.hz };
+        if (asked.do === 'audio-buffer' && now?.bufferSizes.includes(asked.samples)) choice = { bufferSize: asked.samples };
+        if (!choice) return;
+        try {
+          this.audio = (await this.deps.command('audio.setDevice', { meta: user, ...choice })).audio;
+        } catch (error) {
+          // What is in use now is to be shown as it is, whatever was asked for
+          this.audio = (await this.deps.command('audio.getDevices', { meta: user })).audio;
+          this.show({ screen: this.settingsScreen() });
+          throw error;
+        }
+        return this.show({ screen: this.settingsScreen(), problem: null });
+      }
+      case 'test-tone': {
+        if (at !== 'settings' || !this.audio?.current) return;
+        await this.deps.command('audio.testTone', { meta: user });
+        return;
+      }
+      case 'ai-may-use': {
+        const row = this.plugins[asked.row];
+        if (at !== 'settings' || row?.state !== 'ready' || !row.id || typeof asked.on !== 'boolean') return;
+        const { profile } = await this.deps.command('plugin.setProfile', { meta: user, plugin: row.id, aiMayUse: asked.on });
+        Object.assign(row, { aiMayUse: profile.aiMayUse, shown: profile.aiMayUse ? profile.parameters.filter((one) => one.matters).length : null });
+        return this.show({ screen: this.settingsScreen() });
+      }
       default:
         return;
     }
@@ -528,6 +601,103 @@ export class Flow {
     }
     this.exporting = null;
     this.show({ screen: this.open ? { at: 'project' } : { at: 'welcome' }, problem: null });
+  }
+
+  //============================================================================
+  // Settings: the plugins
+
+  private settingsScreen(): Screen {
+    const { jobId: _jobId, ...scan } = this.scan;
+    const plugins = this.plugins.map(({ id: _id, file: _file, ...row }) => row);
+    const devices = this.audio;
+    const now = devices?.current ?? null;
+    const audio: AudioView = {
+      types: devices?.types.map((one) => one.name) ?? [],
+      type: now?.type ?? null,
+      outputs: devices?.types.find((one) => one.name === now?.type)?.outputs ?? [],
+      output: now?.output ?? null,
+      sampleRates: now?.sampleRates ?? [],
+      sampleRate: now?.sampleRate ?? null,
+      bufferSizes: now?.bufferSizes ?? [],
+      bufferSize: now?.bufferSize ?? null,
+      fixed: devices?.fixed ?? true,
+      problem: devices?.problem ?? null,
+    };
+    return { at: 'settings', audio, plugins, scan, places: this.deps.pluginFolders?.length ?? null };
+  }
+
+  /** What the scans have found and what they blocked, and what the open project uses that is not here. */
+  private async readPlugins(): Promise<KnownPlugin[]> {
+    const listed = await this.deps.command('plugin.list', { meta: user });
+    const byName = (a: KnownPlugin, b: KnownPlugin): number => a.name.localeCompare(b.name);
+    const ready: KnownPlugin[] = [];
+    for (const plugin of listed.plugins) {
+      // Which of its settings matter is only asked where it says something: for a plugin the AI may use
+      const shown = plugin.aiMayUse ? (await this.deps.command('plugin.getProfile', { meta: user, plugin: plugin.id })).profile.parameters.filter((one) => one.matters).length : null;
+      ready.push({ id: plugin.id, file: plugin.file, name: plugin.name, maker: plugin.maker, state: 'ready', reason: null, aiMayUse: plugin.aiMayUse, settings: plugin.parameters, shown });
+    }
+    const blocked: KnownPlugin[] = listed.blocked.map((one) => ({
+      id: null, file: one.file, name: basename(one.file).replace(/\.vst3$/i, ''), maker: '', state: 'blocked', reason: one.reason, aiMayUse: false, settings: 0, shown: null,
+    }));
+    const missing = new Map<string, KnownPlugin>();
+    if (this.open) {
+      const { project } = await this.deps.command('project.getState', { meta: user, detail: 'full' });
+      for (const track of project?.tracks ?? []) {
+        for (const { plugin } of track.plugins) {
+          if (!plugin || listed.plugins.some((one) => one.id === plugin.id)) continue;
+          missing.set(plugin.id, { id: null, file: null, name: plugin.name, maker: plugin.maker, state: 'missing', reason: null, aiMayUse: false, settings: 0, shown: null });
+        }
+      }
+    }
+    return [...ready.sort(byName), ...blocked.sort(byName), ...[...missing.values()].sort(byName)];
+  }
+
+  /** Starts a scan and follows it. `retry`: files on the blocklist are looked at again. */
+  private async runScan(folders: string[] | null, retry: boolean): Promise<void> {
+    const { job } = await this.deps.command('plugin.scan', { meta: user, ...(folders ? { folders } : {}), ...(retry ? { retry } : {}) });
+    const scan = this.scan;
+    Object.assign(scan, { state: 'running', looked: 0, found: 0, blocked: 0, skipped: 0, message: null, jobId: job.id });
+    const showIt = (): void => {
+      if (this.screen.at === 'settings') this.show({ screen: this.settingsScreen() });
+    };
+    this.show({ screen: this.settingsScreen(), problem: null });
+
+    void (async () => {
+      let now = job;
+      try {
+        while (now.stage === 'running') {
+          await sleep(150);
+          now = (await this.deps.command('job.status', { meta: user, jobId: job.id })).job;
+          const counted = now.scan;
+          if (counted && (counted.looked !== scan.looked || counted.found !== scan.found || counted.blocked !== scan.blocked || counted.skipped !== scan.skipped)) {
+            Object.assign(scan, counted);
+            if (now.stage === 'running') showIt();
+          }
+        }
+        if (now.stage === 'done') Object.assign(scan, { state: 'done', message: now.warnings.length ? now.warnings.join(' ') : null });
+        else if (now.stage === 'cancelled') Object.assign(scan, { state: 'stopped', message: null });
+        else Object.assign(scan, { state: 'failed', message: now.error ?? 'The scan did not go through.' });
+      } catch (error) {
+        Object.assign(scan, { state: 'failed', message: words(error) });
+      }
+      scan.jobId = null;
+      if (this.screen.at !== 'settings') return;
+      try {
+        this.plugins = await this.readPlugins();
+      } catch (error) {
+        scan.message = words(error);
+      }
+      showIt();
+    })();
+  }
+
+  private async stopScan(): Promise<void> {
+    if (this.screen.at !== 'settings' || this.scan.state !== 'running' || !this.scan.jobId) return;
+    try {
+      await this.deps.command('job.cancel', { meta: user, jobId: this.scan.jobId });
+    } catch (error) {
+      this.show({ problem: words(error) });
+    }
   }
 
   //============================================================================

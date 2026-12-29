@@ -2,7 +2,7 @@
 // lengths, sizes and days.
 import { describe, expect, test } from 'vitest';
 import type { ReportItem } from '../../../packages/protocol/src/index.ts';
-import { MOST_LINES, clock, opened, reportLines, roleWord, wavSize } from '../src/window/pages/words.ts';
+import { MOST_LINES, bufferTime, clock, opened, rateWords, reportLines, roleWord, scanLine, settingsOf, wavSize } from '../src/window/pages/words.ts';
 
 const item = (kind: string, name: string, note = ''): ReportItem => ({ kind, name, note });
 
@@ -69,4 +69,28 @@ test('when a project was last open: the time today, the day before that, the yea
 
 test('a role reads with a capital', () => {
   expect(roleWord('backing vocals')).toBe('Backing vocals');
+});
+
+test('what is said of a scan for plugins, and of a plugin\u2019s settings', () => {
+  const none = { looked: 0, found: 0, blocked: 0, skipped: 0, message: null };
+  expect(scanLine({ state: 'idle', ...none }, null)).toBe('The system\u2019s VST3 folders are searched. A plugin is tested in its own process first.');
+  expect(scanLine({ state: 'idle', ...none }, 1)).toBe('1 place is searched, as GK_PLUGIN_FOLDERS says. A plugin is tested in its own process first.');
+  expect(scanLine({ state: 'idle', ...none }, 3)).toMatch(/^3 places are searched/);
+  expect(scanLine({ state: 'running', ...none, looked: 12, found: 9 }, null)).toBe('Scanning: looked at 12 files \u00b7 found 9 plugins so far.');
+  expect(scanLine({ state: 'done', looked: 1, found: 1, blocked: 0, skipped: 0, message: null }, null)).toBe('Looked at 1 file \u00b7 found 1 plugin.');
+  expect(scanLine({ state: 'done', looked: 40, found: 37, blocked: 2, skipped: 1, message: 'One folder could not be read.' }, null)).toBe('Looked at 40 files \u00b7 found 37 plugins \u00b7 2 blocked \u00b7 1 left alone, blocked before. One folder could not be read.');
+  expect(scanLine({ state: 'stopped', ...none, looked: 3, found: 2 }, null)).toBe('Stopped. Looked at 3 files \u00b7 found 2 plugins, and that is kept.');
+  expect(scanLine({ state: 'failed', ...none, message: 'The scanner did not start.' }, null)).toBe('The scan did not go through. The scanner did not start.');
+
+  expect(settingsOf({ settings: 31, shown: null })).toBe('31 settings');
+  expect(settingsOf({ settings: 1, shown: null })).toBe('1 setting');
+  expect(settingsOf({ settings: 31, shown: 9 })).toBe('9 of 31 settings');
+});
+
+test('a sample rate and a buffer in words', () => {
+  expect(rateWords(44100)).toBe('44.1 kHz');
+  expect(rateWords(48000)).toBe('48 kHz');
+  expect(rateWords(88200)).toBe('88.2 kHz');
+  expect(bufferTime(256, 48000)).toBe('5.3 ms');
+  expect(bufferTime(480, 48000)).toBe('10.0 ms');
 });

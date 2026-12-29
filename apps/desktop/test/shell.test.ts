@@ -5,7 +5,6 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
-import { build } from 'vite';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { EngineClient, startEngine, type Commands, type Meta } from '../../../packages/protocol/src/index.ts';
 import { pixelsApart, readPng } from '../../../packages/design/test/png.ts';
@@ -105,7 +104,6 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
 
   beforeAll(async () => {
     // The window's page, built as the app loads it
-    await build({ configFile: join(appFolder, 'vite.config.ts') });
 
     // A project made ahead, with an engine of the test's own: the window can't make or open one by itself yet
     folder = mkdtempSync(join(tmpdir(), 'gk-shell-'));

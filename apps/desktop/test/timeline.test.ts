@@ -6,7 +6,6 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
-import { build } from 'vite';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import tokens from '../../../packages/design/tokens.json' with { type: 'json' };
 import { pixelsApart, readPng } from '../../../packages/design/test/png.ts';
@@ -130,8 +129,6 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
   }
 
   beforeAll(async () => {
-    await build({ configFile: join(appFolder, 'vite.config.ts') });
-
     folder = mkdtempSync(join(tmpdir(), 'gk-timeline-'));
     const project = join(folder, 'Harbour Lights');
     const own = await startEngine({ program: engineProgram!, device: 'clock' });

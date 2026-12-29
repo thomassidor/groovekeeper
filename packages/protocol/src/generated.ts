@@ -280,6 +280,36 @@ export interface PluginWindow {
   height: number;
 }
 
+/** The sound output the engine plays on, with what it can be set to. */
+export interface AudioOutput {
+  /** The kind of output, as the system names it: its driver. */
+  type: string;
+  output: string;
+  /** In Hz. The output's own rate, which need not be the project's. */
+  sampleRate: number;
+  /** In samples. How much sound is asked for at a time. */
+  bufferSize: number;
+  /** The rates this output has. */
+  sampleRates: Array<number>;
+  /** The buffers this output has. */
+  bufferSizes: Array<number>;
+}
+
+/** The sound outputs of this computer. They belong to the computer and not to a project: none of this is in a project file, and no command here changes one. */
+export interface AudioDevices {
+  /** The output in use. null: none is open, and `problem` says why. */
+  current: null | AudioOutput;
+  /** What there is to choose from: each kind of output with the outputs it has. */
+  types: Array<{
+    name: string;
+    outputs: Array<string>;
+  }>;
+  /** true: this engine does not play on a sound card (it was started on a clock, as tests do), and there is nothing to choose. */
+  fixed: boolean;
+  /** Why no output is open. */
+  problem?: string;
+}
+
 /** An effect on a track. A bundled effect has all its parameters, each in its real unit, also the ones nobody has set. A third-party plugin has the type "vst3", says in `plugin` which one it is, and keeps its settings in `state`. */
 export interface Plugin {
   id: PluginId;
@@ -1312,6 +1342,41 @@ export interface Commands {
     };
     result: Transport;
   };
+  /** The sound output in use, and the ones this computer has. Needs no project. */
+  "audio.getDevices": {
+    params: {
+      meta: Meta;
+    };
+    result: {
+      audio: AudioDevices;
+    };
+  };
+  /** Opens another sound output, or the one in use at another rate or buffer. What is left out stays as it is; another kind of output without a name opens that kind's default. A rate or a buffer the output does not have becomes the nearest it has: the answer says what is in use. If the output does not open, the one that was open is opened again. The choice is kept for the next start. Only the user can. Needs no project, and changes none. */
+  "audio.setDevice": {
+    params: {
+      meta: Meta;
+      /** A kind of output, as audio.getDevices names it. */
+      type?: string;
+      /** An output of that kind, as audio.getDevices names it. */
+      output?: string;
+      /** In Hz. */
+      sampleRate?: number;
+      /** In samples. */
+      bufferSize?: number;
+    };
+    result: {
+      audio: AudioDevices;
+    };
+  };
+  /** Plays a short tone on the output in use, beside whatever plays, so that the user hears that it is the right one. Only the user can. Needs no project. */
+  "audio.testTone": {
+    params: {
+      meta: Meta;
+    };
+    result: {
+      audio: AudioDevices;
+    };
+  };
   /** Starts rendering the project to a WAV file, as a job. One render runs at a time. */
   "render.export": {
     params: {
@@ -1421,6 +1486,9 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "transport.compare": { changes: false },
   "transport.hear": { changes: false },
   "transport.get": { changes: false },
+  "audio.getDevices": { changes: false },
+  "audio.setDevice": { changes: false },
+  "audio.testTone": { changes: false },
   "render.export": { changes: false },
   "job.status": { changes: false },
   "job.cancel": { changes: false },

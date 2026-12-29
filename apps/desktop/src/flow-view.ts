@@ -42,8 +42,62 @@ export interface TaskView {
   of?: number;
 }
 
+/** A third-party plugin, as the settings list it. Which file it is on the disk is not the page's to know. */
+export interface PluginRow {
+  name: string;
+  /** Who made it. Empty for a file that could not be read. */
+  maker: string;
+  /** ready: a scan found it. blocked: its scan went wrong. missing: the open project uses it, and no scan has found it here. */
+  state: 'ready' | 'blocked' | 'missing';
+  /** Why it is blocked, in the engine's words. */
+  reason: string | null;
+  aiMayUse: boolean;
+  /** How many settings it has. */
+  settings: number;
+  /** How many of them the AI is shown and may set. null: not asked, because the AI may not use it. */
+  shown: number | null;
+}
+
+/** The sound output, as the settings show it: what is in use and what there is to choose from. */
+export interface AudioView {
+  /** The kinds of output this computer has (its drivers), and the one in use. */
+  types: string[];
+  type: string | null;
+  /** The outputs of the kind in use. */
+  outputs: string[];
+  output: string | null;
+  /** In Hz. */
+  sampleRates: number[];
+  sampleRate: number | null;
+  /** In samples. */
+  bufferSizes: number[];
+  bufferSize: number | null;
+  /** true: the engine does not play on a sound card, and there is nothing to choose. */
+  fixed: boolean;
+  /** Why no output is open. */
+  problem: string | null;
+}
+
+/** A scan for plugins: how far it is, or how the last one of this run of the app ended. */
+export interface ScanView {
+  state: 'idle' | 'running' | 'done' | 'stopped' | 'failed';
+  looked: number;
+  found: number;
+  blocked: number;
+  skipped: number;
+  message: string | null;
+}
+
 export type Screen =
   | { at: 'welcome' }
+  | {
+      at: 'settings';
+      audio: AudioView;
+      plugins: PluginRow[];
+      scan: ScanView;
+      /** How many places a scan searches. null: the system's usual VST3 folders. */
+      places: number | null;
+    }
   | { at: 'files'; name: string; folder: string; rows: FilesRow[]; bpm: number; skipped: number }
   | {
       at: 'set';
@@ -112,4 +166,15 @@ export type FlowAction =
   | { do: 'bit-depth'; bits: 16 | 24 | 32 }
   | { do: 'export-run' }
   | { do: 'export-cancel' }
+  | { do: 'settings' }
+  | { do: 'settings-close' }
+  | { do: 'scan' }
+  | { do: 'scan-stop' }
+  | { do: 'scan-again'; row: number }
+  | { do: 'ai-may-use'; row: number; on: boolean }
+  | { do: 'audio-type'; type: string }
+  | { do: 'audio-output'; output: string }
+  | { do: 'audio-rate'; hz: number }
+  | { do: 'audio-buffer'; samples: number }
+  | { do: 'test-tone' }
   | { do: 'dismiss' };

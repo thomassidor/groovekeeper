@@ -7,7 +7,6 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
-import { build } from 'vite';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { EngineClient, startEngine, type Meta, type Project, type Transport } from '../../../packages/protocol/src/index.ts';
 import { matchWords } from '../src/window/compare/words.ts';
@@ -61,7 +60,6 @@ describe.skipIf(!engineProgram)('the activity list and A/B, with a made-up song'
   const detail = () => page.locator('.w-detail');
 
   beforeAll(async () => {
-    await build({ configFile: join(appFolder, 'vite.config.ts') });
     folder = mkdtempSync(join(tmpdir(), 'gk-activity-'));
     const project = join(folder, 'Tin Roof');
 

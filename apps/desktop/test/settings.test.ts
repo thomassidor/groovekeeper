@@ -1,0 +1,161 @@
+// The settings, in the real window with the real engine: a scan of a made-up folder of plugins that finds one and
+// blocks a file that is none, the switch that lets the AI use a plugin, and the way there and back. The engine of a
+// test plays on a clock, so the choice of sound output is only held against its drawing here, with made-up outputs
+// shown to the page: choosing a real one needs a computer with a sound card, and a person to hear it.
+import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { engineProgram, testPluginFolder } from '../../../packages/protocol/test/find-engine.ts';
+import type { FlowView } from '../src/flow-view.ts';
+import { appFolder, done, launch, looksAsKept, menu, until, type Running } from './in-app.ts';
+
+const built = existsSync(join(appFolder, 'dist', 'window', 'index.html'));
+
+describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in the window', () => {
+  let folder: string;
+  let running: Running;
+
+  const at = (name: string) => running.page.locator(`[data-gk="page"][data-at="${name}"]`);
+  const shown = async (name: string): Promise<void> => {
+    await at(name).waitFor({ timeout: 30000 });
+  };
+  const button = (name: string) => running.page.getByRole('button', { name, exact: true });
+  const rows = () => running.page.locator('[data-gk="set-plugins"] .c-table-row');
+  const scan = () => running.page.locator('[data-gk="scan"]');
+  const scanned = (): Promise<string | null> => until('the scan to end', () => scan().getAttribute('data-state'), (state) => state !== 'running' && state !== 'idle', 90000);
+
+  beforeAll(async () => {
+    folder = mkdtempSync(join(tmpdir(), 'gk-settings-'));
+    mkdirSync(join(folder, 'plugins'));
+    cpSync(join(testPluginFolder!, 'GK Test Gain.vst3'), join(folder, 'plugins', 'GK Test Gain.vst3'), { recursive: true });
+    writeFileSync(join(folder, 'plugins', 'Broken.vst3'), 'made up: this is no plugin');
+    running = await launch({ userData: join(folder, 'user'), projects: join(folder, 'projects'), plugins: join(folder, 'plugins'), engine: engineProgram! });
+  }, 60000);
+
+  afterAll(async () => {
+    await running?.app.close();
+    rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+  });
+
+  test('from the welcome page: no plugins yet, and the output the engine plays on', async () => {
+    const { page } = running;
+    await shown('welcome');
+    await until('the engine', () => page.evaluate(() => (globalThis as unknown as { gk: { engineState(): Promise<{ phase: string }> } }).gk.engineState()), (state) => state.phase === 'ready', 30000);
+    await button('Settings').click();
+    await shown('settings');
+    await expect(page.locator('.w-title').textContent()).resolves.toBe('Settings');
+    await expect(page.locator('.c-tab').allTextContents()).resolves.toEqual(['Audio', 'Plugins']);
+    await expect(page.locator('[data-gk="set-audio"] .c-kv').textContent()).resolves.toContain('clock (no sound card)');
+    await expect(page.locator('[data-gk="set-audio"] select').count()).resolves.toBe(0);
+    await expect(page.locator('[data-gk="set-plugins"]').textContent()).resolves.toContain('No VST3 effects are known yet.');
+    await expect(scan().textContent()).resolves.toBe('1 place is searched, as GK_PLUGIN_FOLDERS says. A plugin is tested in its own process first.');
+    await looksAsKept(page, 'settings-empty', '[data-gk="page"]');
+  }, 60000);
+
+  test('a scan finds the plugin and blocks the file that is none; the AI may use the plugin once the switch says so', async () => {
+    const { page } = running;
+    await button('Scan for plugins').click();
+    await expect(scanned()).resolves.toBe('done');
+    await expect(scan().textContent()).resolves.toBe('Looked at 2 files \u00b7 found 1 plugin \u00b7 1 blocked.');
+    await until('the rows', () => rows().count(), (count) => count === 2);
+    await expect(rows().locator('b').allTextContents()).resolves.toEqual(['GK Test Gain', 'Broken']);
+    await expect(rows().locator('.c-tag').allTextContents()).resolves.toEqual(['Ready', 'Blocked']);
+    await expect(page.locator('.c-tab .c-tag').allTextContents()).resolves.toEqual(['1 blocked']);
+    // Where the files are is not in the page
+    await expect(page.locator('[data-gk="page"]').innerHTML()).resolves.not.toMatch(/\.vst3|gk-settings-/);
+
+    const allow = page.getByRole('switch', { name: 'The AI may use GK Test Gain' });
+    await expect(allow.getAttribute('aria-checked')).resolves.toBe('false');
+    const before = await done(page, 'plugin.list');
+    expect(before.plugins.map((one) => one.aiMayUse)).toEqual([false]);
+    await allow.click();
+    await until('the switch', () => allow.getAttribute('aria-checked'), (on) => on === 'true');
+    expect((await done(page, 'plugin.list')).plugins.map((one) => one.aiMayUse)).toEqual([true]);
+    await expect(rows().first().textContent()).resolves.toMatch(/\d+ of \d+ settings?/);
+    await looksAsKept(page, 'settings-plugins', '[data-gk="page"]');
+
+    // With the keyboard too: the switch is reached and turned
+    await allow.focus();
+    await page.keyboard.press('Space');
+    await until('the switch', () => allow.getAttribute('aria-checked'), (on) => on === 'false');
+    expect((await done(page, 'plugin.list')).plugins.map((one) => one.aiMayUse)).toEqual([false]);
+
+    // The file that is none is looked at again when asked, and is what it was
+    await button('Try it again').click();
+    await until('the second scan', () => scan().textContent(), (words) => words === 'Looked at 1 file \u00b7 found 0 plugins \u00b7 1 blocked.', 90000);
+    await expect(rows().count()).resolves.toBe(2);
+    await button('Scan again').click();
+    await until('the third scan', () => scan().textContent(), (words) => words === 'Looked at 1 file \u00b7 found 1 plugin \u00b7 1 left alone, blocked before.', 90000);
+  }, 240000);
+
+  test('closed, it is the page it came from; the menu opens it too', async () => {
+    const { page, app } = running;
+    await button('Close').click();
+    await shown('welcome');
+    await menu(app, 'settings');
+    await shown('settings');
+    await expect(rows().count()).resolves.toBe(2);
+    // The menu's other entries do nothing from here
+    await menu(app, 'export');
+    await menu(app, 'report');
+    await shown('settings');
+    await button('Close').click();
+    await shown('welcome');
+    expect(running.pageErrors).toEqual([]);
+  }, 60000);
+
+  test('the choice of sound output, as drawn, with made-up outputs', async () => {
+    const { page, app } = running;
+    const view: FlowView = {
+      screen: {
+        at: 'settings',
+        audio: {
+          types: ['Windows Audio', 'Windows Audio (Exclusive Mode)', 'DirectSound'],
+          type: 'Windows Audio',
+          outputs: ['Speakers (Made-up Audio 2x2)', 'Headphones (Made-up Audio 2x2)'],
+          output: 'Speakers (Made-up Audio 2x2)',
+          sampleRates: [44100, 48000, 96000],
+          sampleRate: 48000,
+          bufferSizes: [128, 256, 512, 1024],
+          bufferSize: 256,
+          fixed: false,
+          problem: null,
+        },
+        plugins: [
+          { name: 'Vintage Plate', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: true, settings: 31, shown: 9 },
+          { name: 'Tilt', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: false, settings: 12, shown: null },
+          { name: 'Tape Deck 2', maker: '', state: 'blocked', reason: 'Its scan stopped without a result (exit code 70).', aiMayUse: false, settings: 0, shown: null },
+          { name: 'Wide Boy', maker: 'Northfield Audio', state: 'missing', reason: null, aiMayUse: false, settings: 0, shown: null },
+        ],
+        scan: { state: 'done', looked: 3, found: 2, blocked: 1, skipped: 0, message: null },
+        places: null,
+      },
+      recent: [],
+      problem: null,
+      roles: [],
+      open: null,
+    };
+    // Shown to the page as the main process would show it. The app itself is still on its welcome page.
+    await app.evaluate(({ BrowserWindow }, shownView) => BrowserWindow.getAllWindows()[0]!.webContents.send('gk:flow', shownView), view);
+    await shown('settings');
+    const picked = (name: string): Promise<string> => page.locator(`select[data-gk="${name}"]`).inputValue();
+    await expect(picked('audio-type')).resolves.toBe('Windows Audio');
+    await expect(picked('audio-output')).resolves.toBe('Speakers (Made-up Audio 2x2)');
+    await expect(picked('audio-rate')).resolves.toBe('48000');
+    await expect(picked('audio-buffer')).resolves.toBe('256');
+    await expect(page.locator('select[data-gk="audio-rate"] option').allTextContents()).resolves.toEqual(['44.1 kHz', '48 kHz', '96 kHz']);
+    await expect(page.locator('[data-gk="set-audio"]').textContent()).resolves.toContain('5.3 ms');
+    await expect(button('Play a test tone').count()).resolves.toBe(1);
+    await expect(rows().locator('.c-tag').allTextContents()).resolves.toEqual(['Ready', 'Ready', 'Blocked', 'Not installed']);
+    await expect(scan().textContent()).resolves.toBe('Looked at 3 files \u00b7 found 2 plugins \u00b7 1 blocked.');
+    await looksAsKept(page, 'settings', '[data-gk="page"]');
+
+    // The main process is on its welcome page: what is pressed on a page it did not show is not taken
+    await page.locator('select[data-gk="audio-rate"]').selectOption('96000');
+    await button('Play a test tone').click();
+    await button('Close').click();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.send('gk:flow', null));
+    expect(running.pageErrors).toEqual([]);
+  }, 60000);
+});

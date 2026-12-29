@@ -43,7 +43,7 @@ namespace
     bool isEngineCommand (const std::string& name)
     {
         return name.rfind ("transport.", 0) == 0 || name.rfind ("render.", 0) == 0 || name.rfind ("job.", 0) == 0 || name == "plugin.scan" || name == "plugin.openWindow"
-               || name == "plugin.getProfile" || name == "plugin.setProfile" || name == "asset.getPeaks";
+               || name == "plugin.getProfile" || name == "plugin.setProfile" || name == "asset.getPeaks" || name.rfind ("audio.", 0) == 0;
     }
 
     // Bytes as text, the usual way (RFC 4648), for the few places where JSON has to carry them
@@ -900,6 +900,43 @@ json Rpc::engineCommand (const std::string& command, const json& params)
             host.cancelScan();     // it ends when the plugin it is looking at has been let go
 
         return { { "job", *job (id) } };
+    }
+
+    if (command.rfind ("audio.", 0) == 0)
+    {
+        // Which sound card plays, and a tone on it, are for the person at the computer
+        if (command != "audio.getDevices" && params["meta"]["source"] != "user")
+            refuse ("UNSUPPORTED", "Only the user chooses the sound output and plays a test tone on it.", { { "at", "/meta/source" } });
+
+        if (command == "audio.setDevice")
+        {
+            Host::AudioChoice choice;
+            choice.type = params.value ("type", std::string());
+            choice.output = params.value ("output", std::string());
+            choice.sampleRate = params.value ("sampleRate", 0.0);
+            choice.bufferSize = params.value ("bufferSize", 0);
+
+            std::string unknown;
+            const auto chosen = host.chooseAudioDevice (choice, unknown);
+
+            if (! chosen.ok)
+            {
+                if (! unknown.empty())
+                    refuse ("NOT_FOUND", chosen.error + " audio.getDevices has what there is.", { { "at", "/" + unknown } });
+
+                refuse (host.audioDevices().value ("fixed", false) ? "UNSUPPORTED" : "IO", chosen.error);
+            }
+        }
+
+        if (command == "audio.testTone")
+        {
+            const auto played = host.playTestTone();
+
+            if (! played.ok)
+                refuse ("UNSUPPORTED", played.error);
+        }
+
+        return { { "audio", host.audioDevices() } };
     }
 
     if (command == "plugin.getProfile" || command == "plugin.setProfile")

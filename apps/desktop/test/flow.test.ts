@@ -1,7 +1,8 @@
 // The way into a project and out of it, as the main process keeps it (src/flow.ts), with the real engine: a
 // made-up folder of recordings and a made-up Ableton project, each to a project that plays, the list of projects
-// that were open, the import report, and the export. The system's dialog is a list of answers here.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+// that were open, the import report, and the export. And the settings: a scan of a made-up folder of plugins.
+// The system's dialog is a list of answers here.
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -9,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { bursts, writeWav } from '../../../packages/ableton-import/test/audio.ts';
 import { audioClip, liveSet, mainTrack, midiClip, track } from '../../../packages/ableton-import/test/made-up.ts';
 import { EngineClient, startEngine, type Project, type RunningEngine } from '../../../packages/protocol/src/index.ts';
-import { engineProgram } from '../../../packages/protocol/test/find-engine.ts';
+import { engineProgram, testPluginFolder } from '../../../packages/protocol/test/find-engine.ts';
 import { writeTone } from '../../../packages/protocol/test/tone.ts';
 import { Flow, LEFT_OUT, safeName } from '../src/flow.ts';
 import type { FlowView, Screen } from '../src/flow-view.ts';
@@ -50,6 +51,7 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
       },
       userData: join(scratch, 'user'),
       projects: join(scratch, 'projects'),
+      pluginFolders: [join(scratch, 'plugins')],
       changed: (view) => views.push(view),
     });
 
@@ -411,4 +413,113 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     for (const not of [null, [], [7], 'a path', ['']]) await flow.dropped(not);
     screen('welcome');
   });
+
+  test.skipIf(!testPluginFolder)('settings: a scan finds a plugin and blocks a file that is none, the AI may use one only when the user says so, and what a project uses that is not here is said', async () => {
+    const scanned = async (): Promise<At<'settings'>> => {
+      for (let i = 0; i < 600 && screen('settings').scan.state === 'running'; i += 1) await sleep(150);
+      return screen('settings');
+    };
+    mkdirSync(join(scratch, 'plugins'));
+    cpSync(join(testPluginFolder!, 'GK Test Gain.vst3'), join(scratch, 'plugins', 'GK Test Gain.vst3'), { recursive: true });
+    writeFileSync(join(scratch, 'plugins', 'Broken.vst3'), 'made up: this is no plugin');
+
+    await flow.act({ do: 'welcome' });
+    screen('welcome');
+    await flow.act({ do: 'settings' });
+    let settings = screen('settings');
+    expect(settings).toMatchObject({ plugins: [], places: 1, scan: { state: 'idle', looked: 0 } });
+
+    // This engine plays on a clock: there is no output to choose, and what is asked for all the same is not taken
+    expect(settings.audio).toMatchObject({ fixed: true, types: [], type: null, outputs: [], output: null, sampleRates: [], bufferSizes: [] });
+    expect(settings.audio.problem).toMatch(/clock/);
+    const before = views.length;
+    await flow.act({ do: 'audio-type', type: 'Windows Audio' });
+    await flow.act({ do: 'audio-output', output: 'Speakers' });
+    await flow.act({ do: 'audio-rate', hz: 48000 });
+    await flow.act({ do: 'audio-buffer', samples: 256 });
+    await flow.act({ do: 'test-tone' });
+    expect(views.length).toBe(before);
+    expect(flow.view.problem).toBeNull();
+
+    await flow.act({ do: 'scan' });
+    expect(screen('settings').scan.state).toBe('running');
+    // A second one is not started beside it
+    await flow.act({ do: 'scan' });
+    expect(flow.view.problem).toBeNull();
+    settings = await scanned();
+    expect(settings.scan).toMatchObject({ state: 'done', looked: 2, found: 1, blocked: 1, skipped: 0 });
+    expect(settings.plugins.map((one) => [one.name, one.state, one.aiMayUse, one.shown])).toEqual([['GK Test Gain', 'ready', false, null], ['Broken', 'blocked', false, null]]);
+    const [gain, broken] = settings.plugins as [At<'settings'>['plugins'][number], At<'settings'>['plugins'][number]];
+    expect(gain.maker).not.toBe('');
+    expect(gain.settings).toBeGreaterThan(0);
+    expect(broken.reason).toBeTruthy();
+    // Where a plugin is on the disk is not the page's to know
+    expect(JSON.stringify(flow.view)).not.toMatch(/\.vst3|gk-flow-/);
+
+    // The AI may use it only once the user has said so, and then the page says how many of its settings it is shown
+    await flow.act({ do: 'ai-may-use', row: 0, on: true });
+    const allowed = screen('settings').plugins[0]!;
+    expect(allowed.aiMayUse).toBe(true);
+    expect(allowed.shown).toBeGreaterThanOrEqual(0);
+    expect(allowed.shown).toBeLessThanOrEqual(allowed.settings);
+    const listed = await client.command('plugin.list', { meta: user });
+    expect(listed.plugins.map((one) => one.aiMayUse)).toEqual([true]);
+    // A file that is blocked has no such switch, and a row that is not there has nothing
+    await flow.act({ do: 'ai-may-use', row: 1, on: true });
+    await flow.act({ do: 'ai-may-use', row: 7, on: true });
+    await flow.act({ do: 'scan-again', row: 0 });
+    expect(screen('settings').scan.state).toBe('done');
+    expect(flow.view.problem).toBeNull();
+
+    // "Try it again" looks at that one file again, and it is what it was
+    await flow.act({ do: 'scan-again', row: 1 });
+    expect((await scanned()).scan).toMatchObject({ state: 'done', looked: 1, found: 0, blocked: 1 });
+    // A scan of everything leaves a blocked file alone
+    await flow.act({ do: 'scan' });
+    settings = await scanned();
+    expect(settings.scan).toMatchObject({ state: 'done', looked: 1, found: 1, blocked: 0, skipped: 1 });
+    expect(settings.plugins.map((one) => [one.name, one.state, one.aiMayUse])).toEqual([['GK Test Gain', 'ready', true], ['Broken', 'blocked', false]]);
+
+    // Closed, it is the page it was opened from
+    await flow.act({ do: 'settings-close' });
+    screen('welcome');
+    await flow.act({ do: 'open-recent', index: 0 });
+    screen('project');
+    await flow.act({ do: 'settings' });
+    expect(screen('settings').plugins).toHaveLength(2);
+    await flow.act({ do: 'settings-close' });
+    screen('project');
+
+    // The project gets the plugin. An engine that has never scanned (another computer, as it were) opens the same
+    // project: the plugin is listed as not installed.
+    const project = await projectNow();
+    const track = project.tracks.find((one) => one.kind === 'audio')!;
+    await client.command('plugin.insert', { meta: user, trackId: track.id, type: 'vst3', plugin: listed.plugins[0]!.id });
+    const folder = (JSON.parse(readFileSync(join(scratch, 'user', 'recent.json'), 'utf8')) as { projects: Array<{ folder: string }> }).projects[0]!.folder;
+    const other = await startEngine({ program: engineProgram!, device: 'clock' });
+    const otherClient = await EngineClient.connect(other.port, other.token);
+    try {
+      const elsewhere = new Flow({
+        command: (name, params) => otherClient.command(name, params),
+        pickFolder: async () => null,
+        userData: join(scratch, 'user elsewhere'),
+        projects: join(scratch, 'projects'),
+        pluginFolders: [join(scratch, 'Empty')],
+        changed: () => {},
+      });
+      await elsewhere.openFolder(folder);
+      expect(elsewhere.view.screen.at).toBe('project');
+      await elsewhere.act({ do: 'settings' });
+      const there = elsewhere.view.screen as At<'settings'>;
+      expect(there.plugins).toEqual([{ name: 'GK Test Gain', maker: gain.maker, state: 'missing', reason: null, aiMayUse: false, settings: 0, shown: null }]);
+      // Nothing of it can be switched or scanned again
+      await elsewhere.act({ do: 'ai-may-use', row: 0, on: true });
+      await elsewhere.act({ do: 'scan-again', row: 0 });
+      expect((elsewhere.view.screen as At<'settings'>).plugins[0]).toMatchObject({ state: 'missing', aiMayUse: false });
+      expect(elsewhere.view.problem).toBeNull();
+    } finally {
+      otherClient.close();
+      await other.stop();
+    }
+  }, 240000);
 });

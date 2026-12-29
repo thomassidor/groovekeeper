@@ -857,13 +857,33 @@ SPEC section 15 gives M4 one check: "a scripted list of commands builds a mix li
 
 **What it does not show.** There is no AI in it: the "AI" is the script. Nothing is heard, so it says nothing of how the mix sounds, and the made-up recordings are tones. The film is of the page: the system's own frame, menu and dialogs are not in it.
 
-## 29. What is not done, and what needs a person
+## 29. Settings: the plugins and the sound output
+
+Choice 9 of the plan: "Settings come with what they set: audio device and plugins in M4, Claude in M6, MCP in M8." The page is drawn in `docs/identity.html` with all four. It is built with the two that have something to set today, and the other two are not shown as if they were there. It opens from the welcome page and from the menu (File, Settings), and closes back to where it was opened from.
+
+**Plugins.** The list is what the scans found, what they blocked, and what the open project uses that no scan has found here ("Not installed"). "Scan for plugins" searches the system's usual VST3 folders, which the engine knows; the page never names a folder. While a scan runs the button stops it, and what was found up to then is kept. A blocked file has "Try it again", which looks at that one file again. A plugin that was found has the switch "The AI may use it": off until the user turns it on, as the engine has had it since E7. Beside a plugin that is on, the page says how many of its settings the AI is shown.
+
+- **Where a scan looks can be said by whoever starts the app**, with `GK_PLUGIN_FOLDERS` (a list of places, as `PATH` is one). The tests use it: a test never scans the system's own folders, where the plugins of whoever owns the computer are. The page says so when it is set.
+- **There is no page to choose which settings of a plugin matter.** The engine decides that when it scans, and `plugin.setProfile` can change it. The drawing's "Make a profile" has no button for that reason: every plugin that was found has a profile.
+
+**The sound output** has three commands, which are new against SPEC's table: `audio.getDevices`, `audio.setDevice` and `audio.testTone`. They are about the computer and not about a project: nothing of them is in a project file, none of them changes a project or makes a step in the log, and only the user may choose an output or play the tone (an agent may read what there is). The choice is written down beside the list of plugins (`audio.json` in the engine's settings folder) and opened again at the next start. If the output that was written down is not there that day, the system's default is opened and the file is left as it is, so that the choice holds again when the output is back. If an output that is asked for does not open, the one that was open is opened again.
+
+- **A rate or a buffer the output does not have becomes the nearest it has**, and the answer says what is in use. JUCE does it that way, and the page only offers what the output says it has.
+- **No input is opened.** Nothing is recorded in v1, and an open input would light the microphone's lamp for nothing.
+- **The engine's hello still says which output it started on.** The settings page asks `audio.getDevices`, which is what holds after a change.
+
+**What is tested.** With the real engine on a clock: the commands' answers, who may ask, what the schema refuses. In the real window: the scan of a made-up folder with one plugin and one file that is none, the switch with mouse and keyboard, "Try it again", the way there and back, and that no place on the disk is in the page. The page against three kept pictures, one of them with made-up outputs shown to the page.
+
+**What is not tested: the sound output with a sound card.** The computer this was built on showed the engine no output it could open during this work, and the machines of CI have none. The test for it is written and passes over what it can't do there. So nobody has seen a real output chosen, heard the tone, or heard playback go on after a change. That is for the owner, at a computer with its sound card connected.
+
+## 30. What is not done, and what needs a person
 
 - **Nobody has watched the film or the script running.** The test reads the window at each step. Whether it reads as a mix being built is for the owner's eyes: that is M4's check, on Windows.
 
 - **Nobody has dropped a file on the window**, and nobody has used the system's dialogs or the menu by hand: the tests answer the dialog themselves and choose the menu's items by their ids.
 - **Reading a large Live Set, or listing a large folder, holds the main process** while it runs: the window does not answer for that moment. Measured on nothing large yet.
-- **No settings page.** Choice 9 of the plan names the audio device and the plugins for M4. Neither has a page. The sound device is the system's default, and the engine has no command to list the devices or to pick one. The window can't start a scan for plugins or say that the AI may use one: both are commands (`plugin.scan`, `plugin.setProfile`) that so far only the tests send. Until there is a page, a third-party plugin can't be brought into a project from the window.
+- **The sound output was never chosen on a real sound card**, and the test tone was never heard (section 29).
+- **The settings have no Claude and no MCP yet** (they come with M6 and M8), and no page for which of a plugin's settings matter.
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
 - **Nobody has listened to a change while the song plays.** The numbers say no gap and no click (section 16). Whether twenty commands in a row sound like a hand on the desk is for the owner's ears.
