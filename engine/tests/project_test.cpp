@@ -524,9 +524,30 @@ namespace
                 const auto one = plugins.empty() ? std::string ("plg_000000000000") : plugins[random() % plugins.size()];
                 const auto band = "band" + std::to_string (1 + random() % 8);
 
-                if (pick < 52 || plugins.empty())
+                // The third-party plugins among them, and one of those
+                std::vector<std::string> thirdParty;
+
+                for (const auto& track : state["tracks"])
+                    for (const auto& plugin : track["plugins"])
+                        if (plugin["type"] == "vst3")
+                            thirdParty.push_back (plugin["id"].get<std::string>());
+
+                if ((pick < 52 || plugins.empty()) && random() % 4 == 0)
+                    run ("plugin.insert", { { "trackId", any (tracks) }, { "type", "vst3" }, { "plugin", pretendPlugins()["plugins"][random() % 2]["id"] } });
+                else if (pick < 52 || plugins.empty())
                     run ("plugin.insert", { { "trackId", any (tracks) }, { "type", "eq" }, { "index", static_cast<int> (random() % 3) },
                                             { "parameters", { { band + ".on", true }, { band + ".gainDb", amount (-12, 12) } } } });
+                else if (pick == 55 && random() % 2 == 0)
+                {
+                    // Settings of a third-party plugin: a file in the project, as the engine would have written it.
+                    // Now and then for an effect that keeps none, which is refused.
+                    const auto bytes = 1 + random() % 9;
+                    const auto name = "plugin-state/made-up-" + std::to_string (bytes) + ".bin";
+                    fs::create_directories (host.folder() / "plugin-state");
+                    { std::ofstream (host.folder() / name, std::ios::binary) << std::string (bytes, 'x'); }
+                    run ("plugin.setState", { { "pluginId", thirdParty.empty() || random() % 8 == 0 ? one : thirdParty[random() % thirdParty.size()] },
+                                              { "state", random() % 4 == 0 ? json (nullptr) : json ({ { "file", name }, { "bytes", bytes } }) } });
+                }
                 else if (pick < 53)  run ("plugin.remove", { { "pluginId", one } });
                 else if (pick < 54)
                 {
@@ -662,7 +683,8 @@ namespace
         catch (const gk::CommandError& error)
         {
             INFO (error.code << ": " << error.message);
-            REQUIRE ((error.code == "NOTHING_TO_UNDO" || error.code == "INVALID" || error.code == "NOT_FOUND"));
+            // UNSUPPORTED: a parameter or a lane of a third-party plugin
+            REQUIRE ((error.code == "NOTHING_TO_UNDO" || error.code == "INVALID" || error.code == "NOT_FOUND" || error.code == "UNSUPPORTED"));
         }
     }
 }
@@ -729,6 +751,10 @@ TEST_CASE ("replaying a command log recreates the same state")
             try
             {
                 replayed.execute (line["command"].get<std::string>(), params);
+
+                // The settings of third-party plugins are files of the project, as its audio is: they come along
+                if (line["command"] == "project.create" && fs::is_directory (scratch.path / "plugin-state"))
+                    fs::copy (scratch.path / "plugin-state", other.path / "plugin-state", fs::copy_options::recursive);
             }
             catch (const gk::CommandError& error)
             {

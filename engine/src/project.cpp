@@ -286,7 +286,8 @@ struct ProjectHost::Impl
 
     Context contextFor (const json& params, const json& meta)
     {
-        Context c { params, meta.at ("source").get<std::string>(), {}, {}, folder, options.probeAudio, {} };
+        Context c { params, meta.at ("source").get<std::string>(), {}, {}, folder, options.probeAudio, {},
+                    [this] { return options.scannedPlugins ? options.scannedPlugins().value ("plugins", json::array()) : json::array(); } };
 
         c.basedOn = [this, meta] (const std::string& key, const json& current)
         {
@@ -869,7 +870,9 @@ Outcome ProjectHost::execute (const std::string& command, const json& params)
     if (command == "plugin.list")
     {
         const auto revision = impl->open ? impl->state["revision"].get<long long>() : 0;
-        return { { { "effects", bundledEffects() } }, false, false, revision, revision, json::array() };
+        const auto scanned = impl->options.scannedPlugins ? impl->options.scannedPlugins() : json::object();
+        return { { { "effects", bundledEffects() }, { "plugins", scanned.value ("plugins", json::array()) }, { "blocked", scanned.value ("blocked", json::array()) } },
+                 false, false, revision, revision, json::array() };
     }
 
     if (! impl->schemas.changesProject (command))

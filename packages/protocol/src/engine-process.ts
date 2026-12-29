@@ -10,6 +10,8 @@ export interface EngineOptions {
   program: string;
   /** "system" plays on the default output. "clock" needs no sound card: for tests and CI. */
   device?: 'system' | 'clock';
+  /** A folder, as a full path, where the engine keeps what it knows of this computer: the plugins its scans found. Without it that is forgotten. */
+  settings?: string;
   /** Origins a web page may connect from. Clients that send no Origin header only need the token. */
   allowOrigins?: string[];
   /** How long to wait for the engine to say it is ready. */
@@ -36,6 +38,7 @@ export function newToken(): string {
 
 export function startEngine(options: EngineOptions): Promise<RunningEngine> {
   const args = ['--serve', '--device', options.device ?? 'system'];
+  if (options.settings) args.push('--settings', options.settings);
   for (const origin of options.allowOrigins ?? []) args.push('--allow-origin', origin);
 
   const token = newToken();

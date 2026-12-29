@@ -9,6 +9,8 @@ export type { EnginePhase, EngineState };
 export interface SupervisorOptions {
   program: string;
   device: 'system' | 'clock';
+  /** Where the engine keeps what it knows of this computer between runs. */
+  settings?: string;
   onState?: (state: EngineState) => void;
   onMeter?: (meter: Meter) => void;
   /** What the engine says without being asked: the project changed, another one is open, playback moved, a job went on. */
@@ -83,7 +85,7 @@ export class EngineSupervisor {
 
   private async bringUp(): Promise<void> {
     const generation = ++this.generation;
-    const engine = await startEngine({ program: this.options.program, device: this.options.device });
+    const engine = await startEngine({ program: this.options.program, device: this.options.device, settings: this.options.settings });
     if (this.stopping || generation !== this.generation) {
       await engine.stop();
       return;

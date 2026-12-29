@@ -1,6 +1,7 @@
 #include "host.h"
 #include "effect_plugin.h"
 #include "exact_timers.h"
+#include "plugin_library.h"
 
 #include "project_commands.h"
 #include "stretch.h"
@@ -204,6 +205,25 @@ namespace
         const auto utf8 = std::filesystem::absolute (path).u8string();
         return juce::File (juce::String::fromUTF8 (reinterpret_cast<const char*> (utf8.data()), static_cast<int> (utf8.size())));
     }
+
+    std::filesystem::path fsPathOf (const juce::String& path)
+    {
+        const auto utf8 = path.toStdString();
+        return std::filesystem::path (std::u8string (utf8.begin(), utf8.end()));
+    }
+
+    // What a plugin's settings are told apart by
+    juce::String hashOf (const juce::MemoryBlock& data)
+    {
+        // FNV-1a, 64 bits, with the size: enough to tell one plugin's settings from its others
+        std::uint64_t hash = 14695981039346656037ull ^ static_cast<std::uint64_t> (data.getSize());
+        const auto* bytes = static_cast<const unsigned char*> (data.getData());
+
+        for (std::size_t i = 0; i < data.getSize(); ++i)
+            hash = (hash ^ bytes[i]) * 1099511628211ull;
+
+        return juce::String::toHexString (static_cast<juce::int64> (hash)).paddedLeft ('0', 16);
+    }
 }
 
 // With GK_ENGINE_LOG set, what JUCE and Tracktion Engine log goes to the error output, with the time in milliseconds.
@@ -370,6 +390,7 @@ struct Host::Impl : private juce::Timer
         nextSlice.reset();   // its thread first: it posts to this
         stopTimer();
         stretching.reset();
+        scanning.reset();
 
         if (rendering != nullptr)
             endRender (RenderState::Stage::cancelled, {});
@@ -403,6 +424,10 @@ struct Host::Impl : private juce::Timer
     {
         if (edit == nullptr)
             return;
+
+        // Four times a second: what was changed in a plugin's own window
+        if (++stateTick % 5 == 0)
+            lookAtPluginStates (false);
 
         auto& transport = edit->getTransport();
 
@@ -505,6 +530,59 @@ struct Host::Impl : private juce::Timer
     // value can be changed there while it plays. The pointers are the edit's own and go with it.
     struct Live
     {
+        // A third-party plugin of the song: one that was loaded, or the place of one that could not be
+        struct Outside : juce::AudioProcessorListener
+        {
+            ~Outside() override { detach(); }
+
+            // From here on it says when something of it was moved
+            void watch (juce::AudioPluginInstance& instance)
+            {
+                watched = &instance;
+                instance.addListener (this);
+            }
+
+            // Before its edit goes: the window is closed and nothing of the plugin is touched again
+            void detach()
+            {
+                if (plugin != nullptr)
+                {
+                    plugin->windowState->closeWindowExplicitly();
+
+                    if (watched != nullptr && plugin->getAudioPluginInstance() == watched)
+                        watched->removeListener (this);
+                }
+
+                watched = nullptr;
+                plugin = nullptr;
+            }
+
+            // These come on any thread
+            void audioProcessorParameterChanged (juce::AudioProcessor*, int, float) override { touch(); }
+            void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override { touch(); }
+
+            void touch()
+            {
+                const auto now = juce::Time::getMillisecondCounter();
+                touchedLast = now;
+
+                if (! touched.exchange (true))
+                    touchedFirst = now;
+            }
+
+            te::ExternalPlugin* plugin = nullptr;   // the edit's own. nullptr: it could not be loaded
+            juce::AudioPluginInstance* watched = nullptr;
+            std::string name, why;                  // what it is called, and why it is not there
+            std::string stateFile;                  // the state file of the project it holds. Empty: as it came
+            juce::MemoryBlock asItCame;             // what it held when it was made
+            juce::String held;                      // the hash of what it holds, as it last said
+            std::atomic<bool> touched { false };
+            std::atomic<juce::uint32> touchedFirst { 0 }, touchedLast { 0 };
+            bool windowWasOpen = false;
+        };
+
+        std::map<std::string, std::unique_ptr<Outside>> outside;   // by the plugin's id. First here: it goes last
+
         struct Track
         {
             te::AudioTrack* track = nullptr;                    // nullptr for the master
@@ -547,6 +625,343 @@ struct Host::Impl : private juce::Timer
     Live live;
     bool looping = false;
     double loopFrom = 0, loopTo = 0;
+
+    // --- third-party plugins ---
+    PluginLibrary library;
+    std::function<void (const std::string&, const std::string&, long long)> pluginStateChanged;
+    int stateTick = 0;
+
+    juce::AudioProcessorParameter* parameterOf (const std::string& pluginId, int parameter)
+    {
+        const auto found = live.outside.find (pluginId);
+        auto* instance = found != live.outside.end() && found->second->plugin != nullptr ? found->second->plugin->getAudioPluginInstance() : nullptr;
+        return instance != nullptr && parameter >= 0 && parameter < instance->getParameters().size() ? instance->getParameters()[parameter] : nullptr;
+    }
+
+    // The engine's own list of plugins it can make, from the library
+    void refreshKnown()
+    {
+        auto& known = engine.getPluginManager().knownPluginList;
+        known.clear();
+
+        for (const auto& one : library.all())
+            if (const auto xml = juce::parseXML (juce::String::fromUTF8 (one.description.c_str())))
+                if (juce::PluginDescription description; description.loadFromXml (*xml))
+                    known.addType (description);
+    }
+
+    // The scanned plugin a project means: the one with that id, or, where the same plugin was found in another
+    // place than on the computer the project comes from, the one of that name by that maker
+    std::optional<juce::PluginDescription> knownPlugin (const nlohmann::json& which)
+    {
+        const auto types = engine.getPluginManager().knownPluginList.getTypes();
+        const auto id = juce::String::fromUTF8 (which.at ("id").get<std::string>().c_str()), name = juce::String::fromUTF8 (which.at ("name").get<std::string>().c_str()),
+                   maker = juce::String::fromUTF8 (which.at ("maker").get<std::string>().c_str());
+
+        for (const auto& type : types)
+            if (type.createIdentifierString() == id)
+                return type;
+
+        for (const auto& type : types)
+            if (type.name == name && type.manufacturerName == maker)
+                return type;
+
+        return {};
+    }
+
+    // Gives a plugin the settings in a state file of the project, or with null the ones it came with
+    static bool giveState (Live::Outside& one, const juce::File& folder, const nlohmann::json& state, std::string& problem)
+    {
+        auto* instance = one.plugin != nullptr ? one.plugin->getAudioPluginInstance() : nullptr;
+
+        if (instance == nullptr)
+            return false;
+
+        juce::MemoryBlock data = one.asItCame;
+        std::string name;
+
+        if (! state.is_null())
+        {
+            name = state.at ("file").get<std::string>();
+            const auto file = folder.getChildFile (juce::String::fromUTF8 (name.c_str()));
+            data.reset();
+
+            if (! file.existsAsFile() || file.getSize() != state.at ("bytes").get<juce::int64>() || ! file.loadFileAsData (data))
+            {
+                problem = "The settings of \"" + one.name + "\" are not in the project folder as the project says (" + name + ").";
+                return false;
+            }
+        }
+
+        instance->setStateInformation (data.getData(), static_cast<int> (data.getSize()));
+        juce::MemoryBlock holds;
+        instance->getStateInformation (holds);
+        one.held = hashOf (holds);
+        one.touched = false;
+        one.stateFile = name;
+        return true;
+    }
+
+    // Settings that were changed in a plugin's own window are written into the project folder and told about.
+    // `all`: also of a plugin that a hand is still on.
+    void lookAtPluginStates (bool all)
+    {
+        if (edit == nullptr || ! live.shown || live.outside.empty())
+            return;
+
+        struct Told
+        {
+            std::string id, file;
+            long long bytes;
+        };
+
+        std::vector<Told> tell;
+        const auto now = juce::Time::getMillisecondCounter();
+
+        for (auto& [id, entry] : live.outside)
+        {
+            auto& one = *entry;
+            auto* instance = one.plugin != nullptr ? one.plugin->getAudioPluginInstance() : nullptr;
+
+            if (instance == nullptr)
+                continue;
+
+            const bool open = one.plugin->windowState->isWindowShowing();
+            const bool closedNow = std::exchange (one.windowWasOpen, open) && ! open;
+
+            // Only what a hand did in its window: a plugin that moves by itself while it plays is not followed
+            if (! open && ! closedNow)
+            {
+                one.touched = false;
+                continue;
+            }
+
+            if (! one.touched.load() && ! closedNow)
+                continue;
+
+            // While a hand is on it: when it has been still for 0.4 seconds, and after 1.5 seconds whatever happens
+            if (! all && ! closedNow && now - one.touchedLast.load() < 400 && now - one.touchedFirst.load() < 1500)
+                continue;
+
+            // What was moved a moment ago may not have reached the plugin's own settings yet: a plugin takes a
+            // change with its next block of sound. Such a one is looked at again.
+            if (now - one.touchedLast.load() < 100)
+                one.touchedFirst = now;
+            else
+                one.touched = false;
+
+            juce::MemoryBlock holds;
+            instance->getStateInformation (holds);
+            const auto hash = hashOf (holds);
+
+            if (hash == one.held)
+                continue;
+
+            const auto name = "plugin-state/" + id + "-" + hash.toStdString() + ".bin";
+            const auto file = live.folder.getChildFile (juce::String (name));
+            const auto there = file.existsAsFile() && file.getSize() == static_cast<juce::int64> (holds.getSize());
+
+            if (! there && ! (file.getParentDirectory().createDirectory().wasOk() && file.replaceWithData (holds.getData(), holds.getSize())))
+            {
+                const auto problem = "What was changed in the window of \"" + one.name + "\" could not be written to the project folder. It is not saved.";
+
+                if (std::find (live.problems.begin(), live.problems.end(), problem) == live.problems.end())
+                    live.problems.push_back (problem);
+
+                continue;
+            }
+
+            one.held = hash;
+            one.stateFile = name;
+            tell.push_back ({ id, name, static_cast<long long> (holds.getSize()) });
+        }
+
+        if (pluginStateChanged)
+            for (const auto& one : tell)
+                pluginStateChanged (one.id, one.file, one.bytes);
+    }
+
+    /// A scan for plugins, beside everything else.
+    struct Scanning : private juce::Timer
+    {
+        // What came of one plugin file
+        struct Outcome
+        {
+            juce::String file;
+            std::string stamp;
+            bool skipped = false;
+            juce::String problem;   // not empty: the file goes on the blocklist
+            std::vector<juce::PluginDescription> found;
+        };
+
+        Scanning (ScanRequest asked, PluginLibrary known, std::function<void (const ScanState&)> tell)
+            : request (std::move (asked)), library (std::move (known)), report (std::move (tell))
+        {
+            thread = std::thread ([this]
+            {
+                run();
+                over = true;
+            });
+            startTimerHz (10);
+        }
+
+        ~Scanning() override
+        {
+            stopTimer();
+            cancel = true;
+            thread.join();
+        }
+
+        void run()
+        {
+            // Finding the files opens none of them
+            juce::VST3PluginFormat format;
+            juce::StringArray files;
+
+            if (request.places.empty())
+                files = format.searchPathsForPlugins (format.getDefaultLocationsToSearch(), true, false);
+
+            for (const auto& place : request.places)
+            {
+                const auto where = fileOf (place);
+
+                if (where.hasFileExtension ("vst3"))
+                    files.add (where.getFullPathName());
+                else
+                    files.addArray (format.searchPathsForPlugins (juce::FileSearchPath (where.getFullPathName()), true, false));
+            }
+
+            files.removeDuplicates (false);
+            total = files.size();
+
+            for (const auto& file : files)
+            {
+                if (cancel.load())
+                    return;
+
+                Outcome one;
+                one.file = file;
+                one.stamp = PluginLibrary::stampOf (fsPathOf (file));
+
+                if (! request.retry && library.isBlocked (file.toStdString(), one.stamp))
+                    one.skipped = true;
+                else if (! look (one))
+                    return;
+
+                {
+                    const std::lock_guard<std::mutex> lock (mutex);
+                    outcomes.push_back (std::move (one));
+                }
+
+                ++done;
+            }
+        }
+
+        // Opens the file in a process of its own. false if the scan is to end here: it was cancelled while the file
+        // was looked at, which the file is not blamed for, or no process could be started at all.
+        bool look (Outcome& one)
+        {
+            const auto result = juce::File::createTempFile (".gkscan");
+            juce::ChildProcess child;
+
+            if (! child.start (juce::StringArray { fileOf (request.scanner).getFullPathName(), "--scan-plugin", one.file, result.getFullPathName() }, 0))
+            {
+                failure = "The scanner could not be started.";
+                return false;
+            }
+
+            const auto started = juce::Time::getMillisecondCounterHiRes();
+
+            while (! child.waitForProcessToFinish (50))
+            {
+                const auto tooLong = juce::Time::getMillisecondCounterHiRes() - started > request.timeoutSeconds * 1000.0;
+
+                if (! tooLong && ! cancel.load())
+                    continue;
+
+                child.kill();
+                child.waitForProcessToFinish (2000);
+                result.deleteFile();
+
+                if (! tooLong)
+                    return false;
+
+                one.problem = "It did not answer within " + juce::String (request.timeoutSeconds, 0) + " seconds. Its scan was stopped.";
+                return true;
+            }
+
+            const auto exitCode = child.getExitCode();
+            const auto xml = juce::parseXML (result);
+            result.deleteFile();
+
+            if (exitCode != 0 || xml == nullptr)
+            {
+                one.problem = "Its scan stopped without a result (exit code " + juce::String (static_cast<int> (exitCode)) + ").";
+                return true;
+            }
+
+            for (auto* entry : xml->getChildIterator())
+                if (juce::PluginDescription description; description.loadFromXml (*entry))
+                    one.found.push_back (description);
+
+            if (one.found.empty())
+                one.problem = "No plugin was found in it.";
+
+            return true;
+        }
+
+        void timerCallback() override
+        {
+            const bool isOver = over.load();   // asked first: what is taken below is then all there will be
+            std::vector<Outcome> ready;
+
+            {
+                const std::lock_guard<std::mutex> lock (mutex);
+                ready.swap (outcomes);
+            }
+
+            if (! ready.empty() && took)
+                took (ready, state);
+
+            const auto all = total.load();
+            state.progress = all > 0 ? std::min (1.0, static_cast<double> (done.load()) / static_cast<double> (all)) : 0.0;
+
+            if (! isOver)
+            {
+                report (state);
+                return;
+            }
+
+            stopTimer();
+            thread.join();
+            thread = std::thread ([] {});   // so that the destructor has one to join
+            state.stage = ! failure.empty() ? ScanState::Stage::failed : cancel.load() ? ScanState::Stage::cancelled : ScanState::Stage::done;
+            state.error = failure;
+
+            if (state.stage == ScanState::Stage::done)
+                state.progress = 1.0;
+
+            const auto end = std::move (ended);   // it may be the end of this
+
+            if (end)
+                end (state, report);
+        }
+
+        const ScanRequest request;
+        const PluginLibrary library;   // as it was when the scan began: the thread asks it what is blocked
+        std::function<void (const ScanState&)> report;
+        std::function<void (const std::vector<Outcome>&, ScanState&)> took;
+        std::function<void (ScanState, std::function<void (const ScanState&)>)> ended;
+        ScanState state;
+        std::mutex mutex;
+        std::vector<Outcome> outcomes;
+        std::string failure;   // written by the thread before `over`
+        std::atomic<int> total { 0 }, done { 0 };
+        std::atomic<bool> cancel { false }, over { false };
+        std::thread thread;
+    };
+
+    std::unique_ptr<Scanning> scanning;
 
     void renderSlice();
     void endRender (RenderState::Stage, std::string error);
@@ -1386,6 +1801,11 @@ static nlohmann::json structureOf (const nlohmann::json& project)
 
             json plug = { { "id", plugin.at ("id") }, { "type", type }, { "listensTo", listensTo } };
 
+            // Which third-party plugin it is. Its settings and whether it is switched on are changed in place:
+            // Tracktion keeps the delay of a late one when it is switched off.
+            if (const auto which = plugin.find ("plugin"); which != plugin.end())
+                plug["which"] = which->at ("id");
+
             // Switching an effect on or off is done in place, unless that changes how the tracks are tied or timed
             if (late || ! listensTo.empty())
                 plug["bypass"] = plugin.at ("bypass");
@@ -1399,12 +1819,23 @@ static nlohmann::json structureOf (const nlohmann::json& project)
     return structure;
 }
 
+// Makes a third-party plugin of the project, with its settings; or nothing, having said why
+using ThirdParty = std::function<te::Plugin::Ptr (const nlohmann::json& plugin, const nlohmann::json& track)>;
+
 static void addEffects (te::Edit& edit, te::PluginList& list, int at, const nlohmann::json& track, const Timeline& timeline, std::vector<std::string>& problems, std::vector<Listening>& listening,
-                        std::map<std::string, EffectPlugin*>* made_ = nullptr)
+                        const ThirdParty& thirdParty, std::map<std::string, EffectPlugin*>* made_ = nullptr)
 {
     for (const auto& plugin : track.at ("plugins"))
     {
         const auto type = plugin.at ("type").get<std::string>();
+
+        if (type == "vst3")
+        {
+            if (auto outside = thirdParty (plugin, track))
+                list.insertPlugin (outside, at++, nullptr);
+
+            continue;
+        }
         const auto* table = bundledEffect (type);
         auto effect = table != nullptr ? makeEffect (type) : nullptr;
         auto made = effect != nullptr ? edit.getPluginCache().createNewPlugin (EffectPlugin::xmlTypeName, {}) : te::Plugin::Ptr();
@@ -1449,6 +1880,69 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
     const Timeline timeline (project);
     const auto& tracks = project.at ("tracks");
     auto built = te::Edit::createSingleTrackEdit (engine);
+
+    // If this does not get to its end, the edit goes before the record of what is in it: nothing of it is touched then
+    struct LetGo
+    {
+        Live& of;
+        bool armed = true;
+
+        ~LetGo()
+        {
+            if (armed)
+                for (auto& [id, one] : of.outside)
+                    one->detach();
+        }
+    } letGo { kept };
+
+    const ThirdParty thirdParty = [&] (const json& plugin, const json& track) -> te::Plugin::Ptr
+    {
+        const auto id = plugin.at ("id").get<std::string>();
+        const auto& which = plugin.at ("plugin");
+        const auto name = which.at ("name").get<std::string>(), on = track.at ("name").get<std::string>();
+        auto one = std::make_unique<Live::Outside>();
+        one->name = name;
+
+        const auto placeholder = [&] (const std::string& why)
+        {
+            one->why = why;
+            problems.push_back (why + " The sound passes it unchanged.");
+            kept.outside[id] = std::move (one);
+            return te::Plugin::Ptr();
+        };
+
+        const auto description = knownPlugin (which);
+
+        if (! description)
+            return placeholder ("The plugin \"" + name + "\" by " + which.at ("maker").get<std::string>() + ", which is on \"" + on + "\", is not among the plugins found on this computer.");
+
+        auto made = built->getPluginCache().createNewPlugin (te::ExternalPlugin::xmlTypeName, *description);
+        auto* external = dynamic_cast<te::ExternalPlugin*> (made.get());
+        auto* instance = external != nullptr ? external->getAudioPluginInstance() : nullptr;
+
+        if (instance == nullptr)
+        {
+            const auto reason = external != nullptr ? external->getLoadError().toStdString() : std::string();
+            return placeholder ("The plugin \"" + name + "\", which is on \"" + on + "\", did not load" + (reason.empty() ? std::string (".") : ": " + reason));
+        }
+
+        one->plugin = external;
+        instance->getStateInformation (one->asItCame);
+        one->held = hashOf (one->asItCame);
+
+        if (std::string problem; ! plugin.at ("state").is_null() && ! giveState (*one, fileOf (folder), plugin.at ("state"), problem))
+            problems.push_back (problem + " It plays as it comes.");
+
+        external->flushPluginStateToValueTree();   // should Tracktion make it again, it is made with these
+        external->setEnabled (! plugin.at ("bypass").get<bool>());
+
+        // Only the song that is shown is watched for what happens in a plugin's window
+        if (into != nullptr)
+            one->watch (*instance);
+
+        kept.outside[id] = std::move (one);
+        return made;
+    };
 
     // Tempo and time signature, for what follows them: plugins and, later, the metronome. Clips are placed in
     // seconds, worked out from the project's own tempo map, so nothing depends on how Tracktion counts beats.
@@ -1620,7 +2114,7 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
         }
 
         // The track's effects, in their order: after what comes in, before the track's own volume and pan
-        addEffects (*built, track->pluginList, effectsFrom, model, timeline, problems, listening, &here.effects);
+        addEffects (*built, track->pluginList, effectsFrom, model, timeline, problems, listening, thirdParty, &here.effects);
 
         if (ride != nullptr)
             track->pluginList.insertPlugin (ride, juce::jmax (0, track->pluginList.indexOf (track->getVolumePlugin())), nullptr);
@@ -1771,7 +2265,7 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
 
         // The master's effects come before its volume: Tracktion plays the master's plugins first
         auto& here = kept.tracks[track.at ("id").get<std::string>()];
-        addEffects (*built, built->getMasterPluginList(), 0, track, timeline, problems, listening, &here.effects);
+        addEffects (*built, built->getMasterPluginList(), 0, track, timeline, problems, listening, thirdParty, &here.effects);
 
         // Its volume and pan, automated: after its effects, as the plain ones are
         auto ride = rideOf (*built, track, timeline);
@@ -1805,6 +2299,7 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
         one.plugin->guessSidechainRouting();
     }
 
+    letGo.armed = false;
     return built;
 }
 
@@ -1879,6 +2374,25 @@ void Host::Impl::changeInPlace (const nlohmann::json& project)
         for (const auto& fx : model.at ("plugins"))
         {
             const auto pluginId = fx.at ("id").get<std::string>();
+
+            // A third-party plugin: switched on or off, and given other settings, where it stands
+            if (const auto outside = live.outside.find (pluginId); outside != live.outside.end())
+            {
+                auto& theirs = *outside->second;
+
+                if (theirs.plugin != nullptr)
+                {
+                    theirs.plugin->setEnabled (! fx.at ("bypass").get<bool>());
+                    const auto wanted = fx.at ("state").is_null() ? std::string() : fx.at ("state").at ("file").get<std::string>();
+
+                    if (std::string problem; wanted != theirs.stateFile && ! giveState (theirs, live.folder, fx.at ("state"), problem))
+                        if (std::find (live.problems.begin(), live.problems.end(), problem) == live.problems.end())
+                            live.problems.push_back (problem);
+                }
+
+                continue;
+            }
+
             const auto effect = one.effects.find (pluginId);
             const auto* table = bundledEffect (fx.at ("type").get<std::string>());
             const auto pluginWas = pluginsBefore.find (pluginId);
@@ -1981,9 +2495,17 @@ Result Host::showProject (const nlohmann::json& project, const std::filesystem::
             return {};
         }
 
+        std::unique_ptr<te::Edit> edit;   // before the record of what is in it, so that it goes after it
         Impl::Live live;
         const auto problemsBefore = problems.size();
-        auto edit = impl->build (project, folder, problems, &live, when);
+        edit = impl->build (project, folder, problems, &live, when);
+
+        // The plugin windows that are open are opened again on the song that is built anew
+        std::vector<std::string> windows;
+
+        for (const auto& [id, one] : impl->live.outside)
+            if (one->plugin != nullptr && one->plugin->windowState->isWindowShowing())
+                windows.push_back (id);
 
         if (shown != nullptr)
         {
@@ -2031,6 +2553,13 @@ Result Host::showProject (const nlohmann::json& project, const std::filesystem::
 
         if (impl->device != Device::none)
             impl->edit->getTransport().ensureContextAllocated();
+
+        for (const auto& id : windows)
+            if (const auto found = impl->live.outside.find (id); found != impl->live.outside.end() && found->second->plugin != nullptr)
+            {
+                found->second->plugin->windowState->showWindowExplicitly();
+                found->second->windowWasOpen = true;
+            }
 
         return {};
     }
@@ -2283,6 +2812,7 @@ Result Host::scanPlugins (const std::filesystem::path& path, const std::filesyst
     for (const auto& file : files)
     {
         const auto failed = [&] (const juce::String& reason) { into.failed.push_back ({ file.toStdString(), reason.toStdString() }); };
+        std::vector<PluginLibrary::Found> inFile;
         const auto result = juce::File::createTempFile (".gkscan");
         juce::ChildProcess child;
 
@@ -2320,14 +2850,217 @@ Result Host::scanPlugins (const std::filesystem::path& path, const std::filesyst
             {
                 known.addType (description);
                 into.found.push_back (infoOf (description));
+                inFile.push_back ({ into.found.back().id, into.found.back().name, into.found.back().maker, description.createXml()->toString().toStdString() });
                 ++count;
             }
         }
 
         if (count == 0)
             failed ("No plugin was found in it.");
+        else
+            impl->library.found (file.toStdString(), PluginLibrary::stampOf (fsPathOf (file)), inFile);
     }
 
+    return {};
+}
+
+//==============================================================================
+// Third-party plugins in a project
+
+Result Host::usePluginLibrary (const std::filesystem::path& file)
+{
+    impl->library = PluginLibrary (file);
+    impl->library.forgetMissing();
+    impl->refreshKnown();
+    return {};
+}
+
+nlohmann::json Host::pluginLibrary() const
+{
+    return impl->library.listed();
+}
+
+std::vector<std::filesystem::path> Host::usualPluginFolders()
+{
+    std::vector<std::filesystem::path> folders;
+    const auto usual = juce::VST3PluginFormat().getDefaultLocationsToSearch();
+
+    for (int i = 0; i < usual.getNumPaths(); ++i)
+        folders.push_back (fsPathOf (usual[i].getFullPathName()));
+
+    return folders;
+}
+
+Result Host::startScan (const ScanRequest& request, std::function<void (const ScanState&)> report)
+{
+    if (impl->scanning != nullptr)
+        return Result::failed ("A scan for plugins is running already.");
+
+    if (! (request.timeoutSeconds >= 1.0 && request.timeoutSeconds <= 600.0))
+        return Result::failed ("The time allowed for one plugin has to be between 1 and 600 seconds.");
+
+    if (request.scanner.empty() || ! fileOf (request.scanner).existsAsFile())
+        return Result::failed ("This engine has no scanner program.");
+
+    for (const auto& place : request.places)
+        if (! fileOf (place).exists())
+            return Result::failed (fileOf (place).getFullPathName().toStdString() + " does not exist.");
+
+    impl->library.forgetMissing();
+    impl->refreshKnown();
+    impl->scanning = std::make_unique<Impl::Scanning> (request, impl->library, std::move (report));
+
+    impl->scanning->took = [this] (const std::vector<Impl::Scanning::Outcome>& ready, ScanState& state)
+    {
+        const auto now = juce::Time::getCurrentTime().toISO8601 (true).toStdString();
+
+        for (const auto& one : ready)
+        {
+            const auto file = one.file.toStdString();
+
+            if (one.skipped)
+            {
+                ++state.skipped;
+                continue;
+            }
+
+            ++state.looked;
+
+            if (one.problem.isNotEmpty())
+            {
+                impl->library.block (file, one.stamp, one.problem.toStdString(), now);
+                ++state.blocked;
+                continue;
+            }
+
+            std::vector<PluginLibrary::Found> inFile;
+
+            for (const auto& description : one.found)
+            {
+                const auto info = infoOf (description);
+                inFile.push_back ({ info.id, info.name, info.maker, description.createXml()->toString().toStdString() });
+            }
+
+            impl->library.found (file, one.stamp, inFile);
+            state.found += static_cast<int> (inFile.size());
+        }
+
+        impl->refreshKnown();
+    };
+
+    impl->scanning->ended = [this] (ScanState state, std::function<void (const ScanState&)> tell)
+    {
+        if (std::string problem; ! impl->library.save (problem))
+            state.warning = problem;
+
+        // This is called from inside it: it ends when the message loop comes round again
+        std::shared_ptr<Impl::Scanning> over = std::move (impl->scanning);
+        juce::MessageManager::callAsync ([over] {});
+
+        if (tell)
+            tell (state);
+    };
+
+    return {};
+}
+
+void Host::cancelScan()
+{
+    if (impl->scanning != nullptr)
+        impl->scanning->cancel = true;
+}
+
+bool Host::scanning() const
+{
+    return impl->scanning != nullptr;
+}
+
+Result Host::showPluginWindow (const std::string& pluginId, bool show, PluginWindow& into)
+{
+    const auto found = impl->live.outside.find (pluginId);
+
+    if (impl->edit == nullptr || found == impl->live.outside.end())
+        return Result::failed ("No third-party plugin with that id is in the song that is shown.");
+
+    auto& one = *found->second;
+    into = {};
+
+    if (one.plugin == nullptr)
+        return Result::failed (one.why);
+
+    auto& state = *one.plugin->windowState;
+
+    if (show)
+        state.showWindowExplicitly();
+    else
+        state.closeWindowExplicitly();
+
+    if (auto* window = state.pluginWindow.get())
+    {
+        into.showing = window->isShowing() && window->isOnDesktop() && window->getPeer() != nullptr;
+        into.width = window->getWidth();
+        into.height = window->getHeight();
+        into.title = window->getName().toStdString();
+    }
+
+    if (show && ! into.showing)
+        return Result::failed ("The window of \"" + one.name + "\" did not open.");
+
+    if (show)
+        one.windowWasOpen = true;
+    else
+        impl->lookAtPluginStates (true);   // what was changed in it, now that it is closed
+
+    return {};
+}
+
+bool Host::pluginWindowShowing (const std::string& pluginId) const
+{
+    const auto found = impl->live.outside.find (pluginId);
+    return found != impl->live.outside.end() && found->second->plugin != nullptr && found->second->plugin->windowState->isWindowShowing();
+}
+
+int Host::pluginsNotLoaded() const
+{
+    int count = 0;
+
+    for (const auto& [id, one] : impl->live.outside)
+        count += one->plugin == nullptr ? 1 : 0;
+
+    return count;
+}
+
+void Host::onPluginState (std::function<void (const std::string&, const std::string&, long long)> callback)
+{
+    impl->pluginStateChanged = std::move (callback);
+}
+
+void Host::savePluginStates()
+{
+    impl->lookAtPluginStates (true);
+}
+
+Result Host::pokePlugin (const std::string& pluginId, int parameter, double value)
+{
+    auto* found = impl->parameterOf (pluginId, parameter);
+
+    if (found == nullptr)
+        return Result::failed ("No such parameter of a loaded third-party plugin.");
+
+    found->beginChangeGesture();
+    found->setValueNotifyingHost (static_cast<float> (value));
+    found->endChangeGesture();
+    return {};
+}
+
+Result Host::pluginParameter (const std::string& pluginId, int parameter, double& into)
+{
+    auto* found = impl->parameterOf (pluginId, parameter);
+
+    if (found == nullptr)
+        return Result::failed ("No such parameter of a loaded third-party plugin.");
+
+    into = found->getValue();
     return {};
 }
 

@@ -1,17 +1,34 @@
 // GK Test Gain: the engine's test plugin. See CMakeLists.txt beside this file.
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <thread>
+#include <utility>
 
 namespace
 {
 
+// What this copy of the plugin is to do: said by the environment, or by where its own file is. A copy of the plugin
+// in a file or folder with one of these words in its name does that, so that one scan can meet a good plugin, one
+// that dies and one that hangs.
 juce::String misbehaviour()
 {
-    return juce::SystemStats::getEnvironmentVariable ("GK_TEST_PLUGIN", {});
+    if (const auto asked = juce::SystemStats::getEnvironmentVariable ("GK_TEST_PLUGIN", {}); asked.isNotEmpty())
+        return asked;
+
+    const auto where = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName();
+
+    for (const auto& [word, what] : { std::pair<const char*, const char*> { "GK Hangs", "hang-on-load" }, { "GK Dies", "die-on-load" }, { "GK Falls", "die-on-process" }, { "GK Late", "late" } })
+        if (where.contains (word))
+            return what;
+
+    return {};
 }
+
+// How late the late one is, in samples
+constexpr int lateness = 480;
 
 class TestGain : public juce::AudioProcessor
 {
@@ -29,6 +46,10 @@ public:
 
         addParameter (gain = new juce::AudioParameterFloat (juce::ParameterID ("gain", 1), "Gain", 0.0f, 1.0f, 0.5f));
         dieOnProcess = misbehaviour() == "die-on-process";
+        late = misbehaviour() == "late";
+
+        if (late)
+            setLatencySamples (lateness);
     }
 
     const juce::String getName() const override { return "GK Test Gain"; }
@@ -47,7 +68,12 @@ public:
         return out == layouts.getMainInputChannelSet() && (out == juce::AudioChannelSet::mono() || out == juce::AudioChannelSet::stereo());
     }
 
-    void prepareToPlay (double, int) override {}
+    void prepareToPlay (double, int) override
+    {
+        held.setSize (2, lateness);
+        held.clear();
+        at = 0;
+    }
     void releaseResources() override {}
 
     void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&) override
@@ -56,6 +82,16 @@ public:
             std::_Exit (71);
 
         buffer.applyGain (gain->get());
+
+        // The late one hands out what it was given 480 samples ago, and says so: a host makes up for it
+        if (late)
+            for (int i = 0; i < buffer.getNumSamples(); ++i)
+            {
+                for (int c = 0; c < std::min (2, buffer.getNumChannels()); ++c)
+                    std::swap (buffer.getWritePointer (c)[i], held.getWritePointer (c)[at]);
+
+                at = (at + 1) % lateness;
+            }
     }
 
     bool hasEditor() const override { return true; }
@@ -74,7 +110,9 @@ public:
 
 private:
     juce::AudioParameterFloat* gain = nullptr;
-    bool dieOnProcess = false;
+    bool dieOnProcess = false, late = false;
+    juce::AudioBuffer<float> held { 2, lateness };
+    int at = 0;
 };
 
 } // namespace
