@@ -1,60 +1,15 @@
 // The app's frame: one window, four panels, always in the same places (docs/design.md, section 5): the top bar, the
 // timeline with the track names on its left, the detail panel under it, and the agent panel on the right.
 //
-// This is the frame and what the engine has, in plain words. The components that belong in each panel (transport,
-// track headers, the timeline itself, device cards, the activity list) come in the steps after this one.
+// The frame and the top bar are the drawn ones (packages/design). Under the top bar the panels still say what the
+// engine has in plain words: the timeline, the track detail and the activity list come in the steps after this one.
+import { useEffect } from 'react';
+import { Toast } from '../../../../packages/design/src/index.ts';
 import type { Project, Track } from '../../../../packages/protocol/src/generated.ts';
 import type { EngineState } from './bridge.ts';
-import { useStore } from './use-store.ts';
-import { barBeat, beatsAt, count, tempo, time } from './words.ts';
-
-function TopBar({ project }: { project: Project | null }) {
-  const transport = useStore((view) => view.transport);
-  const meter = useStore((view) => view.meter);
-  const seconds = transport?.playing && meter ? meter.seconds : (transport?.seconds ?? 0);
-
-  return (
-    <header className="top-bar" aria-label="Project">
-      <h1 className="project-name" data-gk="project-name">
-        {project ? project.name : 'Groovekeeper'}
-      </h1>
-      {project && (
-        <>
-          <dl className="facts">
-            <div>
-              <dt>Tempo</dt>
-              <dd data-gk="tempo">{tempo(project.tempoMap[0]?.bpm ?? 120)}</dd>
-            </div>
-            <div>
-              <dt>Time</dt>
-              <dd data-gk="time-signature">
-                {project.timeSignature.numerator}/{project.timeSignature.denominator}
-              </dd>
-            </div>
-            <div>
-              <dt>Key</dt>
-              <dd data-gk="key">{project.key ? `${project.key.tonic} ${project.key.mode}` : 'not set'}</dd>
-            </div>
-          </dl>
-          <dl className="facts position" aria-label="Position">
-            <div>
-              <dt>Bar</dt>
-              <dd data-gk="bar">{barBeat(beatsAt(project.tempoMap, seconds), project.timeSignature)}</dd>
-            </div>
-            <div>
-              <dt>Time</dt>
-              <dd data-gk="time">{time(seconds)}</dd>
-            </div>
-            <div>
-              <dt>Playback</dt>
-              <dd data-gk="playback">{transport?.playing ? 'playing' : 'stopped'}</dd>
-            </div>
-          </dl>
-        </>
-      )}
-    </header>
-  );
-}
+import { TopBar } from './TopBar.tsx';
+import { theStore, useStore } from './use-store.ts';
+import { count } from './words.ts';
 
 const kinds: Record<Track['kind'], string> = { audio: '', bus: 'bus', return: 'return', master: 'master' };
 
@@ -81,23 +36,43 @@ function TrackRow({ track }: { track: Track }) {
   );
 }
 
-function Timeline({ project }: { project: Project | null }) {
-  if (!project) {
-    return (
-      <section className="timeline empty" aria-label="Timeline">
-        <p data-gk="no-project">No project is open.</p>
-      </section>
-    );
-  }
+// Why the last thing asked for did not happen, in the engine's words. It goes away by itself.
+function Refused() {
+  const refused = useStore((view) => view.refused);
+  useEffect(() => {
+    if (!refused) return;
+    const later = setTimeout(() => theStore().dismiss(), 8000);
+    return () => clearTimeout(later);
+  }, [refused]);
 
+  if (!refused) return null;
   return (
-    <section className="timeline" aria-label="Timeline">
-      <div className="ruler" />
-      <ol className="tracks" data-gk="tracks">
-        {project.tracks.map((track) => (
-          <TrackRow key={track.id} track={track} />
-        ))}
-      </ol>
+    <div className="w-toast" data-gk="refused">
+      <Toast kind="warn" action="Close" onAction={() => theStore().dismiss()}>
+        {refused}
+      </Toast>
+    </div>
+  );
+}
+
+function Timeline({ project }: { project: Project | null }) {
+  return (
+    <section className="w-tl" aria-label="Timeline">
+      {project ? (
+        <div className="tracks-for-now">
+          <div className="ruler" />
+          <ol className="tracks" data-gk="tracks">
+            {project.tracks.map((track) => (
+              <TrackRow key={track.id} track={track} />
+            ))}
+          </ol>
+        </div>
+      ) : (
+        <div className="tracks-for-now empty">
+          <p data-gk="no-project">No project is open.</p>
+        </div>
+      )}
+      <Refused />
     </section>
   );
 }
@@ -115,7 +90,7 @@ function AgentPanel() {
   const warnings = useStore((view) => view.transport?.warnings);
 
   return (
-    <aside className="agent-panel" aria-label="The AI">
+    <aside className="w-agent" aria-label="The AI">
       <p className="quiet">No run yet.</p>
       <div className="engine" role="status">
         <p data-gk="engine" data-phase={engine?.phase ?? 'starting'} data-pid={engine?.pid ?? ''} data-restarts={engine?.restarts ?? 0}>
@@ -137,14 +112,12 @@ export function App() {
   const project = useStore((view) => view.project);
 
   return (
-    <div className="frame" data-gk="frame" data-revision={project?.revision ?? ''}>
-      <TopBar project={project} />
-      <main className="work">
-        <Timeline project={project} />
-        <section className="detail-panel" aria-label="Detail">
-          <p className="quiet">Nothing is selected.</p>
-        </section>
-      </main>
+    <div className="gk w-main" data-gk="frame" data-revision={project?.revision ?? ''}>
+      <TopBar />
+      <Timeline project={project} />
+      <section className="w-detail" aria-label="Detail">
+        <p className="quiet">Nothing is selected.</p>
+      </section>
       <AgentPanel />
     </div>
   );

@@ -6,7 +6,8 @@
 // while an answer was on its way.
 import type { Project, Transport } from '../../../../packages/protocol/src/generated.ts';
 import { ProjectMirror, type ProjectSource } from '../../../../packages/protocol/src/mirror.ts';
-import type { Bridge, EngineEvent, EngineState, Meter } from './bridge.ts';
+import type { Commands } from '../../../../packages/protocol/src/generated.ts';
+import type { Answer, Bridge, EngineEvent, EngineState, FromPage, Meter } from './bridge.ts';
 
 export interface View {
   engine: EngineState | null;
@@ -14,16 +15,24 @@ export interface View {
   transport: Transport | null;
   /** The last meter frame while something plays: where playback is, and how loud. */
   meter: Meter | null;
+  /** The highest level of either side since playback last started, in dBFS. null: nothing has played. */
+  peakDb: number | null;
+  /** Why the last thing the user asked for did not happen, in the engine's words, until it is put away. */
+  refused: string | null;
 }
 
 export interface Store {
   get(): View;
   subscribe(listener: () => void): () => void;
+  /** Something the user asked for in the window. A refusal is shown; the answer comes back either way. */
+  command<K extends keyof Commands>(name: K, params?: FromPage<K>): Promise<Answer<Commands[K]['result']>>;
+  /** Puts the refusal away. */
+  dismiss(): void;
 }
 
 /** Starts following the engine through the bridge. */
 export function follow(bridge: Bridge): Store {
-  let view: View = { engine: null, project: null, transport: null, meter: null };
+  let view: View = { engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null };
   const listeners = new Set<() => void>();
   const eventListeners: Array<(event: EngineEvent) => void> = [];
 
@@ -81,12 +90,14 @@ export function follow(bridge: Bridge): Store {
     for (const listener of eventListeners) listener(event);
     if (event.name === 'transport.changed') {
       transportNews++;
-      set({ transport: event.params.transport, ...(event.params.transport.playing ? {} : { meter: null }) });
+      // A new start is a new count of the highest level; after a stop, the last count stays to be read
+      const started = event.params.transport.playing && !view.transport?.playing;
+      set({ transport: event.params.transport, ...(event.params.transport.playing ? {} : { meter: null }), ...(started ? { peakDb: null } : {}) });
     }
     // What can be played follows the project
     if (event.name === 'project.opened' || event.name === 'project.changed') void readTransport();
   });
-  bridge.onMeter((meter) => set({ meter }));
+  bridge.onMeter((meter) => set({ meter, peakDb: Math.max(view.peakDb ?? -Infinity, meter.peakDb[0], meter.peakDb[1]) }));
   void bridge.engineState().then(engineChanged);
 
   return {
@@ -95,5 +106,11 @@ export function follow(bridge: Bridge): Store {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    async command(name, params) {
+      const answer = await bridge.command(name, params);
+      set({ refused: answer.ok ? null : answer.refusal.message });
+      return answer;
+    },
+    dismiss: () => set({ refused: null }),
   };
 }

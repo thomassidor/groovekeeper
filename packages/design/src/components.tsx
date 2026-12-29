@@ -63,14 +63,30 @@ export function Sign({ state, size = 14 }: { state: AiState; size?: number }) {
 
 // ---------------------------------------------------------------- small pieces
 
+/** What a piece of text can carry beside its words: a name the tests find it by, and a tooltip. */
+interface TextProps {
+  children: ReactNode;
+  className?: string;
+  title?: string;
+  'data-gk'?: string;
+}
+
 /** A small label, set in capitals by the style. */
-export function Lab({ children, className }: { children: ReactNode; className?: string }) {
-  return <span className={cx('lab', className)}>{children}</span>;
+export function Lab({ children, className, ...rest }: TextProps) {
+  return (
+    <span className={cx('lab', className)} {...rest}>
+      {children}
+    </span>
+  );
 }
 
 /** A number with its unit, a time or a position: in the face where every digit has the same width. */
-export function Num({ children, className }: { children: ReactNode; className?: string }) {
-  return <span className={cx('num', className)}>{children}</span>;
+export function Num({ children, className, ...rest }: TextProps) {
+  return (
+    <span className={cx('num', className)} {...rest}>
+      {children}
+    </span>
+  );
 }
 
 export interface ButtonProps {

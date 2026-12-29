@@ -55,7 +55,7 @@ export function spectrumGraph(w, h, { mode = 'now', band = '11', both = true, se
 
 // ---------------------------------------------------------------- the window's parts
 
-function topBar(L, s) {
+export function topBar(L, s) {
   const t = s.transport;
   return `<header class="w-top">
     <div class="w-brand">${mark(24, s.stages.some((x) => x[1] === 'now'))}<span class="w-proj">${SONG.name}</span></div>

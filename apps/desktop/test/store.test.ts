@@ -25,6 +25,8 @@ function made() {
     /** While true, answers wait until the test lets them go. */
     holding: false,
     asked: [] as string[],
+    /** Commands the engine refuses, each with its words. */
+    refuses: {} as Record<string, string>,
   };
 
   const bridge: Bridge = {
@@ -33,6 +35,7 @@ function made() {
       // What the engine has at the moment of asking
       const value = name === 'transport.get' ? { ...engine.transport } : { detail: 'full', project: engine.project ? { ...engine.project } : undefined };
       const answer = (name === 'project.getState' && !engine.project ? { ok: false, refusal: { message: 'No project is open.', reason: 'NO_PROJECT', data: {} } } : { ok: true, value }) as Answer<never>;
+      if (engine.refuses[name]) return Promise.resolve({ ok: false, refusal: { message: engine.refuses[name], reason: 'BUSY', data: {} } } as never);
       if (!engine.holding) return Promise.resolve(answer);
       return new Promise((resolve) => held.push(() => resolve(answer)));
     },
@@ -47,7 +50,7 @@ function made() {
     engine,
     state: (state: EngineState) => onState(state),
     event: (event: EngineEvent) => onEvent(event),
-    meter: (seconds: number) => onMeter({ seconds, peakDb: [-20, -20] }),
+    meter: (seconds: number, peakDb: [number, number] = [-20, -20]) => onMeter({ seconds, peakDb }),
     async release() {
       while (held.length) held.shift()!();
       await tick();
@@ -59,7 +62,7 @@ describe('the window\'s store', () => {
   test('it starts with what the engine has', async () => {
     const m = made();
     const store = follow(m.bridge);
-    expect(store.get()).toEqual({ engine: null, project: null, transport: null, meter: null });
+    expect(store.get()).toEqual({ engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null });
     await tick();
     expect(store.get().engine).toMatchObject({ phase: 'ready', pid: 100 });
     expect(store.get().project).toMatchObject({ name: 'Song', revision: 1 });
@@ -109,6 +112,52 @@ describe('the window\'s store', () => {
     m.event({ name: 'transport.changed', params: { transport: standing(false, 1.3) } });
     expect(store.get().meter).toBeNull();
     expect(store.get().transport!.seconds).toBe(1.3);
+  });
+
+  test('the highest level is kept from the start of playback until the next start', async () => {
+    const m = made();
+    const store = follow(m.bridge);
+    await tick();
+    expect(store.get().peakDb).toBeNull();
+
+    m.event({ name: 'transport.changed', params: { transport: standing(true) } });
+    m.meter(0.1, [-12, -30]);
+    m.meter(0.2, [-20, -6.5]);
+    m.meter(0.3, [-40, -40]);
+    expect(store.get().peakDb).toBe(-6.5);
+
+    // News of playback that goes on is not a new start
+    m.event({ name: 'transport.changed', params: { transport: standing(true, 0.3) } });
+    expect(store.get().peakDb).toBe(-6.5);
+
+    // After the stop it stays to be read
+    m.event({ name: 'transport.changed', params: { transport: standing(false, 0.4) } });
+    expect(store.get().peakDb).toBe(-6.5);
+
+    m.event({ name: 'transport.changed', params: { transport: standing(true, 0.4) } });
+    expect(store.get().peakDb).toBeNull();
+    m.meter(0.5, [-18, -18]);
+    expect(store.get().peakDb).toBe(-18);
+  });
+
+  test('a refusal of what the user asked for is kept to be shown, until it is put away or something goes through', async () => {
+    const m = made();
+    const store = follow(m.bridge);
+    await tick();
+    m.engine.refuses['transport.play'] = 'A render is running. Wait for it, or cancel it.';
+
+    const refused = await store.command('transport.play');
+    expect(refused.ok).toBe(false);
+    expect(store.get().refused).toBe('A render is running. Wait for it, or cancel it.');
+    store.dismiss();
+    expect(store.get().refused).toBeNull();
+
+    await store.command('transport.play');
+    expect(store.get().refused).not.toBeNull();
+    const done = await store.command('transport.stop');
+    expect(done.ok).toBe(true);
+    expect(store.get().refused).toBeNull();
+    expect(m.engine.asked.slice(-3)).toEqual(['transport.play', 'transport.play', 'transport.stop']);
   });
 
   test('while the engine is away the project stays; from a new engine everything is fetched anew', async () => {

@@ -628,7 +628,41 @@ The 9 cells that are not held are named in the test, each with the step that bri
 - **Not done here:** selecting a track by keyboard (it comes with the track list, W4, as a list worked by the arrow keys), and a select's list of options (it comes with the first screen that needs one, W7).
 - **The Windows screenshots are for the owner to approve**; they are from this PC. The Linux ones are made in CI. None exists for macOS.
 
-## 23. What is not done, and what needs a person
+## 23. The top bar
+
+Step W3. The window's frame is now the drawn one (`.w-main` and its panels, from `packages/design/components.css`), and its top bar is the drawn top bar with the engine behind it.
+
+**Two halves.** `TopBar` in `packages/design/src/window.tsx` shows what it is given and says what was pressed. It is held against the drawn top bar in all six scenes of `docs/identity.html`, at both sizes, by its markup. `apps/desktop/src/window/TopBar.tsx` gives it the project, the place and the level from the store, and turns a press into a command. The parts of the window that follow (timeline, track detail, activity list) are built the same way.
+
+**What a press does**
+
+| Press | What the engine is asked |
+| --- | --- |
+| Play | `transport.play`, from where playback stands. At the end of the song: from the start. |
+| Stop | `transport.stop`. Pressed where playback already stands: `transport.seek` to the start. |
+| Loop | `transport.setLoop` with the section playback stands in, from its first bar to the bar after its last. Outside every section, or in a song without sections: the whole song. Pressed while a loop is on: the loop is taken away. |
+| Space | Play or stop, wherever the pointer is, unless a part that takes keys of its own has the focus. |
+
+The timeline can't be dragged in, since the app has no editing by hand (SPEC section 2), so the Loop button has to choose its stretch itself. A button with nothing to do is "not now": Play in a song with nothing in it, all three while the engine is away.
+
+**Loudness, until milestone 5.** The plan leaves measuring (loudness, true peak) to M5. Until then the top bar shows what is at hand, and says what is not there:
+
+- **The meter** shows the level of what plays, the louder of left and right, 20 times a second: 60 dB from end to end, amber above −12 dB. Its last step turns red when a level reaches full scale, and stays red until playback is started again.
+- **The number beside it** is the highest level since playback started, in dB, where the drawing has the true peak in dBTP. It stays to be read after a stop. Its tooltip says what it is.
+- **LUFS shows a dash**, with "Not measured yet" as its tooltip. The target mark on the meter comes with the loudness it belongs to.
+
+**The meter reads what goes out.** It sat among the master's plugins, and Tracktion puts the master's own volume, pan and mute after them: a master turned down by 12 dB read 12 dB too high. The engine now puts those on top of what it measured. Tested in the engine (volume, pan, mute) and through the window (12 dB down shows 12 dB less).
+
+**The stages stand still**: all four "to come", until the AI runs (M6). The mark's late square lights up with the first of them.
+
+**A refusal is shown**, in the engine's words, as a toast over the lower left of the timeline, for 8 seconds or until closed. The store keeps it; it goes when the next thing asked for goes through.
+
+- **A tempo is written "104 bpm"**, as the drawings have it; before, the frame wrote "BPM".
+- **The time signature is not in the top bar**: the drawing has none there. It comes back with the timeline's ruler (W4).
+- **Pictures of the window are kept** like those of the components: `apps/desktop/screenshots/<system>/top-bar.png` and `window.png`, with the real engine behind them. In the tests the page is given 1280 by 800 whatever the screen is, since a build machine's screen is smaller than the smallest window the design is drawn for.
+- **Not done:** a loop of bars of one's own choosing. It needs a way to choose bars in the timeline that is not a drag; **yours to say** whether a click on a section in the ruler should loop it (W4 could bring that).
+
+## 24. What is not done, and what needs a person
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
 - **Nobody has listened to a change while the song plays.** The numbers say no gap and no click (section 16). Whether twenty commands in a row sound like a hand on the desk is for the owner's ears.

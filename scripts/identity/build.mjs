@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { css as tokenCss } from '../../packages/design/build.mjs';
+import { smallMarkSvg } from '../brand/art.mjs';
 import { STATES, iconInner, kitCss, signInner, tk } from './kit.mjs';
 import { mainCss } from './main.mjs';
 import { page, pageCss } from './page.mjs';
@@ -107,6 +108,14 @@ ${tk('input.c-in-v,textarea.c-in-v{font:inherit;color:inherit;background:none;bo
 `;
 }
 
+// The mark at the size the top bar has it: where its nine squares sit, and which is the late one
+function markSquares(tile) {
+  const svg = smallMarkSvg(tile, { line: 'line', point: 'point' });
+  const squares = [...svg.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="[\d.]+" fill="(line|point)"\/>/g)].map((m) => [Number(m[1]), Number(m[2]), m[4] === 'point']);
+  if (squares.length !== 9 || squares.filter((q) => q[2]).length !== 1) throw new Error('The small mark is not nine squares with one late one.');
+  return { tile, square: Number(/width="([\d.]+)" height="[\d.]+" fill/.exec(svg)[1]), squares };
+}
+
 export function iconsModule() {
   const names = readdirSync(join(root, 'packages/design/icons/lucide')).filter((file) => file.endsWith('.svg')).map((file) => file.slice(0, -4)).sort();
   const entry = (name, inner) => `  ${JSON.stringify(name)}: ${JSON.stringify(inner)},`;
@@ -130,6 +139,9 @@ export type AiState = keyof typeof stateWords;
 export const signs: Record<AiState, string> = {
 ${Object.keys(STATES).map((state) => entry(state, signInner(state))).join('\n')}
 };
+
+/** The mark as the top bar has it: the side of its picture and of a square, and each square's place. The third of each is whether it is the late one. */
+export const mark: { tile: number; square: number; squares: ReadonlyArray<readonly [number, number, boolean]> } = ${JSON.stringify(markSquares(24))};
 `;
 }
 

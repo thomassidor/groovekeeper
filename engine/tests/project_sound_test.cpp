@@ -2042,6 +2042,41 @@ TEST_CASE ("a project plays: the transport moves and the master's meter shows it
     REQUIRE (host.stop().ok);
     CHECK_FALSE (host.transport().playing);
 
+    SECTION ("the meter shows what goes out: with the master's own volume, pan and mute")
+    {
+        const auto master = project.state()["tracks"].back()["id"];
+        float left = -100.0f, right = -100.0f;
+        host.onMeter ([&] (const gk::Meter& meter) { left = meter.peakDb[0]; right = meter.peakDb[1]; });
+
+        // Played from 1.5 s each time, for half a second: the last frame is the level as it stands
+        const auto shown = [&] (const char* command, const json& values)
+        {
+            auto params = with (values, user);
+            params["trackId"] = master;
+            project.execute (command, params);
+            REQUIRE (host.showProject (project.state(), project.folder(), problems).ok);
+            REQUIRE (host.play (1.5).ok);
+
+            for (int i = 0; i < 100 && host.transport().seconds < 2.0; ++i)
+                host.pump (20);
+
+            REQUIRE (host.stop().ok);
+        };
+
+        shown ("track.setVolume", { { "volumeDb", -12 } });
+        CHECK (left == Approx (-18.06).margin (0.1));
+        CHECK (right == Approx (-18.06).margin (0.1));
+
+        // Panned half to the left: the left side at one and a half (3.5 dB over), the right at half (6 dB under)
+        shown ("track.setPan", { { "pan", -0.5 } });
+        CHECK (left == Approx (-14.54).margin (0.1));
+        CHECK (right == Approx (-24.08).margin (0.1));
+
+        shown ("track.setMute", { { "mute", true } });
+        CHECK (left == Approx (-100.0f));
+        CHECK (right == Approx (-100.0f));
+    }
+
     SECTION ("seek moves it, playing or not, and never past the end")
     {
         REQUIRE (host.seek (0.5).ok);

@@ -480,8 +480,16 @@ struct Host::Impl : private juce::Timer
             Meter m;
             m.seconds = transport.getPosition().inSeconds();
 
+            // The meter is the last of the master's plugins, and Tracktion puts the master's own volume, pan and
+            // mute after them all. What goes out is the measured level with those on top. (While the volume moves
+            // to a new value, over 50 ms, this is ahead of the sound by a part of that.)
+            float gain[2] = { 1.0f, 1.0f };
+
+            if (auto master = edit->getMasterVolumePlugin())
+                te::getGainsFromVolumeFaderPositionAndPan (master->getSliderPos(), master->getPan(), master->getPanLaw(), gain[0], gain[1]);
+
             for (int c = 0; c < 2; ++c)
-                m.peakDb[c] = juce::jlimit (-100.0f, 100.0f, levels.getAndClearAudioLevel (c).dB);
+                m.peakDb[c] = juce::jlimit (-100.0f, 100.0f, levels.getAndClearAudioLevel (c).dB + juce::Decibels::gainToDecibels (gain[c], -200.0f));
 
             if (meterCallback)
                 meterCallback (m);
