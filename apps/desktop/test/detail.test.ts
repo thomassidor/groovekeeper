@@ -176,9 +176,10 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     await insert('Guitar', 'eq', { 'band3.on': true, 'band3.frequencyHz': 400, 'band3.gainDb': -2.5, 'band3.q': 1 });
     await insert('Guitar', 'saturation', { driveDb: 9 });
     ids.guitarPlugin = await insert('Guitar', 'vst3', undefined, well.id);
-    // The one that falls is switched off until its test: played, it takes the engine with it
-    ids.tapePlugin = await insert('Tape', 'vst3', undefined, falls.id);
-    await client.command('plugin.bypass', { meta: user, pluginId: ids.tapePlugin, bypass: true });
+    // The one that falls is switched off until its test: played, it takes the engine with it. It comes in switched
+    // off, in one command: put in first and switched off after, it was once asked for sound in between (the engine
+    // of this setup went away in one of three runs of all the tests at once).
+    ids.tapePlugin = (await client.command('plugin.insert', { meta: user, trackId: ids.Tape!, type: 'vst3', plugin: falls.id, bypass: true })).plugin.id;
     await insert('Vocals', 'busCompressor', { thresholdDb: -14, ratio: 2 });
     await insert('Vocals', 'stereoWidth', { widthPercent: 120, 'monoBelow.on': true, 'monoBelow.frequencyHz': 150 });
     ids.busEq = await insert('Vocals', 'eq', { 'highPass.on': true });

@@ -1,6 +1,6 @@
 // What the tests that drive the app through Playwright share: starting it on a project, asking the engine through
 // the page's own bridge, waiting, and holding a part of the window against its kept picture.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
@@ -39,11 +39,13 @@ export interface Running {
  * The built app with a project open, its window at the design's small size, and its engine on the clock.
  * `userData`: where the app keeps what is its own, and its engine the plugins it has found. A folder of the test's,
  * so that nothing of the person's is read or changed.
+ * `video`: a folder to record the window into, as a film. It is whole once the app is closed (see `keepVideo`).
  */
-export async function launch(options: { project?: string; userData: string; engine: string; projects?: string }): Promise<Running> {
+export async function launch(options: { project?: string; userData: string; engine: string; projects?: string; video?: string }): Promise<Running> {
   const app = await electron.launch({
     executablePath: electronProgram(),
     args: [appFolder, `--user-data-dir=${options.userData}`, '--force-device-scale-factor=1', '--disable-lcd-text'],
+    ...(options.video ? { recordVideo: { dir: options.video, size: { width: 1280, height: 800 } } } : {}),
     env: {
       ...(process.env as Record<string, string>), GK_ENGINE: options.engine, GK_ENGINE_DEVICE: 'clock', GK_TEST_DOOR: '1',
       // Without a project the app starts on its welcome page. New projects go where the test says, never into the person's documents.
@@ -107,11 +109,14 @@ export async function asAi<K extends keyof Commands>(app: ElectronApplication, n
 /**
  * Holds a part of the window against its kept picture (apps/desktop/screenshots/<system>). GK_UPDATE_SHOTS=1 keeps
  * the new one. Where none is kept for this system, the new one goes to out/shots to be looked at.
+ * `first` is done just before the picture is taken.
  */
-export async function looksAsKept(page: Page, name: string, selector: string, first?: () => Promise<void>): Promise<void> {
+export async function looksAsKept(page: Page, name: string, selector: string, first?: () => Promise<void>, covered: string[] = []): Promise<void> {
   await page.mouse.move(0, 0);
   await first?.();
-  const shot = await page.locator(selector).screenshot({ animations: 'disabled', caret: 'hide' });
+  // `covered`: parts that show what was measured while the test ran, which is never twice the same. They are
+  // painted over with the ground colour.
+  const shot = await page.locator(selector).screenshot({ animations: 'disabled', caret: 'hide', mask: covered.map((part) => page.locator(part)), maskColor: '#0E0F11' });
   const file = join(keptShots, `${name}.png`);
   const write = (into: string): void => {
     mkdirSync(into, { recursive: true });
@@ -173,4 +178,19 @@ export async function stillPaths(page: Page, folder: string, as: string): Promis
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     for (let node = walk.nextNode(); node; node = walk.nextNode()) if (node.nodeValue.includes(from)) node.nodeValue = node.nodeValue.split(from).join(to);
   })()`);
+}
+
+/**
+ * Closes the app and keeps the film of its window (see `launch`) as apps/desktop/out/video/<system>/<name>.webm.
+ * Gives back where it is, or null if nothing was recorded.
+ */
+export async function closeAndKeepVideo(running: Running, name: string): Promise<string | null> {
+  const video = running.page.video();
+  await running.app.close();
+  if (!video) return null;
+  const into = join(appFolder, 'out', 'video', process.platform);
+  mkdirSync(into, { recursive: true });
+  const file = join(into, `${name}.webm`);
+  copyFileSync(await video.path(), file);
+  return file;
 }

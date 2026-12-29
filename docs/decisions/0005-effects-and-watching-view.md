@@ -841,7 +841,25 @@ The window now gets into a project and out of it by itself. Step W7 of the plan.
 
 **Dropping on the window** is taken by the welcome page: a project folder, an Ableton project folder, a Live Set, a folder of recordings, or audio files. The places of dropped files are read by the preload script and sent to the main process without the page seeing them; a file the page makes up itself has no place. **What happens to a list of dropped places is tested; the dropping itself is not**, since a test can't drop a file of the system on the window.
 
-## 28. What is not done, and what needs a person
+## 28. The check: a script builds a mix while the window follows
+
+SPEC section 15 gives M4 one check: "a scripted list of commands builds a mix live on screen". Step X of the plan.
+
+**The script is a list** (`apps/desktop/test/mix-script.ts`): 31 commands, each with the reason its sender gives, and between them what a person at the window does (starts the song, clicks a track's name, stops it). It gives every id itself, so it reads from top to bottom without knowing what the engine answered. From an empty project with six made-up recordings in it, it makes three sections, six tracks with twenty clips, a drum bus and a room, a balance, an EQ and a compressor on the voice, sends, a rise of the voice for the chorus, an EQ on the bass, a bus compressor, a limiter and a checkpoint.
+
+**It is sent as the AI will send it**: through the door the app opens for its tests (section 26), as source "agent" with a run and a reason. The recordings are in the project before it starts, because bringing a file in names a place on the disk, and that is not for a command from outside the app.
+
+**What the test holds the window to** (`mix.test.ts`), step by step: after each command the window is at the revision the engine answered with; a new track is in the list of names; the curve of the voice's EQ is another after each of its three steps; the song is still playing after every change made while it plays, and its playhead has moved on. At the end: the tracks in order, the voice's cards and values in the detail panel, one item in the list of what was done for each step with its reason, the project in the engine as the script describes it, and the whole window against a kept picture (`mix.png`; the loudness in the top bar is covered, since it is what was heard on the way).
+
+**It is filmed.** Playwright records the window while the script runs (`apps/desktop/out/video/<system>/mix.webm`, about 17 seconds, with three stills beside it). In CI the film is kept with the screenshots. Playwright records with an ffmpeg build of its own, fetched by its own installer; no browser is fetched.
+
+**To watch it live**: `npm run demo:mix` runs the same test with two seconds for each step and leaves the window open for a minute. Nothing is heard: it plays on the clock, as every test does.
+
+**What it does not show.** There is no AI in it: the "AI" is the script. Nothing is heard, so it says nothing of how the mix sounds, and the made-up recordings are tones. The film is of the page: the system's own frame, menu and dialogs are not in it.
+
+## 29. What is not done, and what needs a person
+
+- **Nobody has watched the film or the script running.** The test reads the window at each step. Whether it reads as a mix being built is for the owner's eyes: that is M4's check, on Windows.
 
 - **Nobody has dropped a file on the window**, and nobody has used the system's dialogs or the menu by hand: the tests answer the dialog themselves and choose the menu's items by their ids.
 - **Reading a large Live Set, or listing a large folder, holds the main process** while it runs: the window does not answer for that moment. Measured on nothing large yet.
