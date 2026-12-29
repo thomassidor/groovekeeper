@@ -2,19 +2,25 @@
 
 An AI-first DAW for Windows, macOS and Linux. You open an Ableton Live project or a folder of recordings and say what you want. An AI agent arranges, mixes and masters it with plugins and automation, while you watch, steer in words and approve each stage.
 
-**Status: nothing runs yet.** The specification is written and the first milestones are under way.
+**Status: the engine and the window run; the AI is not in the app yet.** You can bring in an Ableton project or a folder of recordings, watch and hear the project, and export it. Every change goes through a command, and a script of commands can build a mix while the window follows. The agent that sends those commands by itself comes in a later milestone. Tested on Windows and Linux; macOS is not being tested at the moment.
 
 | Milestone | What | Where |
 |---|---|---|
 | M0 | The tool loop the agent runs on | The separate KeeperKit repository |
 | M1 | Visual identity and design system | Here: [the rules](docs/design.md), [the page that shows them, with every screen](docs/identity.html), [the plan](docs/plans/M1-identity.md). Done: approved by the owner on 2026-12-28 |
+| M2 | The risky parts: an engine in its own process, the link to it, reading a Live Set | [Decisions](docs/decisions/0003-engine-and-shell.md). Done |
+| M3 | The project format, the command layer, import | [Decisions](docs/decisions/0004-project-format-and-commands.md). Done |
+| M4 | The watching view and the bundled effects | [Decisions](docs/decisions/0005-effects-and-watching-view.md). Built; waiting for the owner to watch its check |
 
 ## Where things are
 
 - [docs/SPEC.md](docs/SPEC.md): the build specification. It is the authority.
 - [docs/design.md](docs/design.md): the design system's rules and decisions. [docs/identity.html](docs/identity.html) shows them; open it in a browser, it needs no network.
 - [packages/design/](packages/design/): the design tokens (one JSON file, with generated CSS variables and TypeScript constants), the fonts and the icons.
-- [packages/ableton-import/](packages/ableton-import/): reads an Ableton Live Set and reports what it holds. A probe for M2, not the importer.
+- [engine/](engine/): the audio engine, a C++ program of its own (JUCE and Tracktion Engine). It owns the project and takes commands over a local WebSocket.
+- [packages/protocol/](packages/protocol/): the commands, as one schema with generated types, and the client that sends them.
+- [apps/desktop/](apps/desktop/): the app. An Electron main process that keeps the engine running, and the window.
+- [packages/ableton-import/](packages/ableton-import/): reads an Ableton Live Set and makes a project of it. [packages/file-import/](packages/file-import/) does the same for a folder of recordings.
 - [assets/brand/](assets/brand/): the mark, the wordmark and the app icons.
 - [docs/plans/](docs/plans/): one plan per milestone.
 - [docs/decisions/](docs/decisions/): choices that were made, with reasons.
@@ -38,6 +44,25 @@ The TypeScript packages need `npm ci` first. Then:
 npm run typecheck
 npm test
 ```
+
+## Running it
+
+The engine needs CMake 3.22 or later and a C++20 compiler. Its first build compiles JUCE and Tracktion Engine, which takes a while. On Linux, JUCE needs some system packages first: the workflow in [.github/workflows/ci.yml](.github/workflows/ci.yml) lists them.
+
+Tracktion Engine names its JUCE submodule by an SSH address. Without an SSH key at GitHub, run `git -c url."https://github.com/".insteadOf="git@github.com:" submodule update --init --recursive` for the first line.
+
+```
+git submodule update --init --recursive
+cmake -S engine -B engine/build -DCMAKE_BUILD_TYPE=Release
+cmake --build engine/build --config Release --parallel 4
+npm ci
+npx --no install-electron
+npm start --workspace apps/desktop
+```
+
+The app starts on its welcome page. New projects are made in a folder called Groovekeeper in your documents.
+
+`npm run demo:mix` shows the check of M4: a script of commands builds a mix of a made-up song while the window follows. Nothing is heard: it plays on a clock in place of the sound card.
 
 ## Licence
 
