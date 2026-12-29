@@ -499,7 +499,43 @@ What this leaves:
 - **M2's probes are still there.** `plugins.scan` and `probe.plugin.*`, which are not in the protocol, scan a path they are given and put one plugin on the probe's one track. They are what M2's tests and its agent run use, and only a client that holds the engine's token reaches them. They go when the agent gets its tools from the protocol (M5); until then the rule about who says where to look holds for the protocol's `plugin.scan` only.
 - **State files are never removed.** Every change by hand leaves one, so that undo finds it. A way to clear out the ones no checkpoint or log line needs is not there yet.
 
-## 19. What is not done, and what needs a person
+## 19. Profiles: what a third-party plugin's parameters are
+
+Step E8. SPEC section 7: a VST3 plugin's parameters go from 0 to 1 and are often poorly named, so for each plugin there is a profile, with the parameters' names, what the plugin shows for sampled values, and which of them matter. An agent uses a third-party plugin only if the user has switched it on for AI and a profile exists.
+
+- **The profile is made by the scan.** The scanner process, which already opens each plugin file where a crash costs nothing, now also makes each plugin once and reads its parameters. A plugin that is found but can't be made goes on the blocklist with the plugin's own reason: before, that was only found out when it was put on a track.
+- **What is read of a parameter:** the id the plugin gives it (`p` and the plugin's number, which a plugin keeps from version to version), its name and unit, whether it is a number, one of a few places (`choice`, up to 64) or a switch, its default, and the text the plugin shows: at eleven places from 0 to 1 for a number, at every place for the others. The unit is put behind the text where the plugin keeps it apart. The 2,080 parameters that JUCE's plugin wrapper adds for MIDI controllers are left out.
+- **Which ones matter is a guess the user can change.** The engine's guess: what can be automated, not the plugin's own bypass, and the first 32 of those. `plugin.setProfile` changes it for one parameter or many, and says whether an agent may use the plugin at all. Both are the user's alone: from an agent it is refused. They are kept beside the scan's results and stay when the plugin is scanned again; only what differs from the guess is written down.
+- **`plugin.getProfile`** gives a plugin's profile. It needs no project. It is what M8 hands out as a read-only tool (SPEC section 9).
+- **An agent and a third-party plugin.** Without the user's word an agent can't put the plugin on a track, set its parameters or give it other settings, and `plugin.list` says for each plugin whether it may. With it, the agent sets the parameters that matter. A track marked "leave as is" is said before anything of the plugin is moved. Reading stays open.
+- **`plugin.setParameters` on a third-party plugin** takes the profile's ids. A value is a number from 0 to 1, true or false for a switch, or **the text the plugin shows for the value that is wanted**: `"6.0 dB"`, `"440 Hz"`, `"Warm"`. For a text the engine asks the plugin first; where the plugin can't read its own text back, the engine looks for the stretch of values that shows that number and takes its middle. What the plugin has no place for is refused with what it does show: the two ends, or the words of a choice. All of them, or none.
+- **What gets into the project is the plugin's settings, not the parameters.** The engine sets the plugin that is loaded, waits until the plugin has taken the change into its settings (it does with its next block of sound; half a second at most), writes them as a new state file and puts that into the project with `plugin.setState`, as the one who asked and with one line for each change (`"Drive: 6.0 dB"`) in the command's new field `changed`. So the log, undo and redo are the same as for a change made in the plugin's window, and the project has one way of keeping a third-party plugin, not two. What stood there already is no command.
+- **`plugin.getParameters` on a third-party plugin** gives the parameters that matter (`profile`), where each stands (`values`) and what the plugin shows there (`shown`).
+- **Automation of a third-party plugin's parameters stays refused.** A lane needs a value in a unit the project can keep; a place from 0 to 1 in somebody else's plugin is not one. Not in v1 unless the owner wants it.
+
+**The two commands are new against SPEC's table** (`plugin.getProfile`, `plugin.setProfile`), as is the field `changed` on `plugin.setState`. SPEC names the profile and the switch, not their commands. The owner's to say, with the ones in section 18.
+
+Measured on Windows 11:
+
+| What | Result |
+|---|---|
+| The plan's check: **CHOW Tape Model**, as installed on this computer, scanned by its file | 54 parameters, 32 guessed to matter. In real units: Input Gain from "-30.00 dB" to "6.00 dB", Input Low Cut from "20.00 Hz" to "2.00 kHz", Compression Release from "10.00 ms" to "1.00 s", Dry/Wet in %, Tape Mode as six words. Set by text and read back: "-6.00 dB", "100 Hz", "250 ms", "NR4" and a switch each landed where asked, and the settings came back with the project |
+| The test plugin: a unit beside the number, a unit that changes on the way up, a text the plugin can't read back, a choice, a switch | each set by its text and shown as asked |
+| Drive set to "6.0 dB" by text, rendered | 6 dB louder, within 0.005 of full scale |
+| An agent before the user's word: insert, set parameters, set state | each refused |
+| What the user said, after the engine is started again and the plugin scanned again | still there |
+
+The CHOW check is a test that runs only where it is asked for by name (`GK_CHOW_TAPE` names the plugin's file): the plugin is not in the repository and not on the build machines. It was run once, on the owner's computer, on 2026-12-29. Of the owner's plugins only this one was opened, by its file; the usual plugin folders have still not been scanned.
+
+What this leaves:
+
+- **A change is refused when no sound is running.** A plugin takes a host's change into its settings with its next block of sound. With an audio device that is always soon. Without one (a render-only engine), and once right after an offline render in a test, the half second passed: the parameters are put back and the command says so.
+- **A text whose number does not rise or fall all the way** (a plugin that shows "950 Hz" and then "1.0 kHz") is found only if the plugin reads its own text back. CHOW Tape Model does. Otherwise the command is refused with the two ends, and a number from 0 to 1 still works.
+- **"Program" is a parameter like the others** to a host. Setting it changes the whole preset. The guess leaves it alone only because it comes late in a plugin's list.
+- **The guess is crude.** The first 32 that can be automated is not "the ones that matter". A better guess needs to know plugins; the user's switch is what holds.
+- **Nothing in the window shows a profile yet.** That is the track detail and the settings, steps W5 and later.
+
+## 20. What is not done, and what needs a person
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
 - **Nobody has listened to a change while the song plays.** The numbers say no gap and no click (section 16). Whether twenty commands in a row sound like a hand on the desk is for the owner's ears.

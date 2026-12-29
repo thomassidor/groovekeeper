@@ -1,11 +1,14 @@
-// What the scans found on this computer: the third-party plugins, by the file they are in, and the files whose
-// scan went wrong (the blocklist). Kept in one JSON file between runs, when it is given one. No JUCE here.
+// What the scans found on this computer: the third-party plugins, by the file they are in, each with what was read
+// of its parameters; the files whose scan went wrong (the blocklist); and what the user has said of each plugin:
+// whether an agent may use it, and which of its parameters matter. Kept in one JSON file between runs, when it is
+// given one. No JUCE here.
 #pragma once
 
 #include <nlohmann/json.hpp>
 
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -16,9 +19,12 @@ class PluginLibrary
 {
 public:
     /// A plugin a file holds. `description` is what the engine needs to make it again: kept as it is, never read here.
+    /// `parameters` is what was read of its parameters when it was scanned: the protocol's ProfileParameter, with
+    /// the engine's guess in `matters`.
     struct Found
     {
         std::string id, name, maker, description;
+        nlohmann::json parameters = nlohmann::json::array();
     };
 
     /// With a file: reads it. One that can't be read, or is of another version, counts as empty.
@@ -40,6 +46,15 @@ public:
     void found (const std::string& file, const std::string& stamp, const std::vector<Found>& plugins);
     /// A scan of it went wrong. What was known of the file is forgotten.
     void block (const std::string& file, const std::string& stamp, const std::string& reason, const std::string& since);
+    /// The protocol's PluginProfile of a plugin: its parameters as they were read, with what the user said of them.
+    std::optional<nlohmann::json> profile (const std::string& id) const;
+    /// true if the user has said an agent may use it.
+    bool aiMayUse (const std::string& id) const;
+    /// What the user says of a plugin. `matters`: by parameter id. Nothing is changed and false comes back if the
+    /// plugin is not known, or with the id in `unknown` if it has no such parameter. What is said stays when the
+    /// plugin is scanned again.
+    bool choose (const std::string& id, std::optional<bool> aiMayUse, const std::map<std::string, bool>& matters, std::string& unknown);
+
     /// Forgets the files that are no longer there. Returns how many.
     int forgetMissing();
 
@@ -57,6 +72,15 @@ private:
     {
         std::string stamp, reason, since;
     };
+
+    struct Choice
+    {
+        bool aiMayUse = false;
+        std::map<std::string, bool> matters;
+    };
+
+    const Found* find (const std::string& id) const;
+    std::map<std::string, Choice> choices;   // by plugin id
 
     std::filesystem::path path;
     std::map<std::string, File> files;

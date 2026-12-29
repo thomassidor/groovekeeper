@@ -592,7 +592,7 @@
       "pattern": "^[a-z][A-Za-z0-9]{1,30}$"
     },
     "ParameterValue": {
-      "description": "A number in the unit its parameter names, true or false for a switch, one of the words a choice offers, or, for a parameter that names a track, that track's id or null for none.",
+      "description": "A number in the unit its parameter names, true or false for a switch, one of the words a choice offers, or, for a parameter that names a track, that track's id or null for none. For a third-party plugin: a number from 0 to 1, or the text the plugin shows for the value that is wanted, such as \"440 Hz\".",
       "oneOf": [
         {
           "type": "number"
@@ -603,7 +603,7 @@
         {
           "type": "string",
           "minLength": 1,
-          "maxLength": 60
+          "maxLength": 120
         },
         {
           "type": "null"
@@ -667,6 +667,125 @@
         }
       }
     },
+    "ProfileParameterId": {
+      "description": "A parameter of a third-party plugin: \"p\" and the number the plugin itself gives it, which a plugin keeps from version to version.",
+      "type": "string",
+      "pattern": "^p[0-9]{1,10}$"
+    },
+    "ParameterText": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "text"
+      ],
+      "properties": {
+        "value": {
+          "description": "Where the parameter stands, from 0 to 1.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "text": {
+          "description": "What the plugin shows there, with its unit: \"440 Hz\".",
+          "type": "string",
+          "maxLength": 120
+        }
+      }
+    },
+    "ProfileParameter": {
+      "description": "One parameter of a third-party plugin, as the engine read it off the plugin.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "unit",
+        "kind",
+        "steps",
+        "default",
+        "texts",
+        "matters"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/ProfileParameterId"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "unit": {
+          "description": "As the plugin names it. Often empty: the texts then carry it.",
+          "type": "string",
+          "maxLength": 40
+        },
+        "kind": {
+          "description": "number: any value from 0 to 1. choice: one of a few steps, each with a text. toggle: off or on.",
+          "enum": [
+            "number",
+            "choice",
+            "toggle"
+          ]
+        },
+        "steps": {
+          "description": "How many places it has. 0: every value from 0 to 1.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "default": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "texts": {
+          "description": "What the plugin shows at some values, lowest first: for a choice every step, for a number eleven places from 0 to 1.",
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/definitions/ParameterText"
+          }
+        },
+        "matters": {
+          "description": "true: one of the parameters an agent is shown and may set. The user says which; the engine makes a first guess.",
+          "type": "boolean"
+        }
+      }
+    },
+    "PluginProfile": {
+      "description": "What the engine knows of a third-party plugin's parameters: their names, what the plugin shows for their values, and which of them matter. Made when the plugin is scanned, by loading it in a process of its own.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plugin",
+        "name",
+        "maker",
+        "aiMayUse",
+        "parameters"
+      ],
+      "properties": {
+        "plugin": {
+          "$ref": "#/definitions/ScannedPluginId"
+        },
+        "name": {
+          "type": "string"
+        },
+        "maker": {
+          "type": "string"
+        },
+        "aiMayUse": {
+          "description": "true: the user has said an agent may put this plugin on a track and set it.",
+          "type": "boolean"
+        },
+        "parameters": {
+          "type": "array",
+          "maxItems": 4000,
+          "items": {
+            "$ref": "#/definitions/ProfileParameter"
+          }
+        }
+      }
+    },
     "ScannedPlugin": {
       "description": "A third-party plugin a scan found on this computer.",
       "type": "object",
@@ -676,7 +795,9 @@
         "name",
         "maker",
         "format",
-        "file"
+        "file",
+        "aiMayUse",
+        "parameters"
       ],
       "properties": {
         "id": {
@@ -695,6 +816,15 @@
         },
         "file": {
           "type": "string"
+        },
+        "aiMayUse": {
+          "description": "true: the user has said an agent may use it.",
+          "type": "boolean"
+        },
+        "parameters": {
+          "description": "How many parameters its profile has.",
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -4236,6 +4366,81 @@
         }
       }
     },
+    "plugin.getProfile": {
+      "summary": "What the engine knows of a third-party plugin's parameters. Needs no project.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "plugin"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "plugin": {
+            "$ref": "#/definitions/ScannedPluginId"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": {
+            "$ref": "#/definitions/PluginProfile"
+          }
+        }
+      }
+    },
+    "plugin.setProfile": {
+      "summary": "Says whether an agent may use a third-party plugin, and which of its parameters matter. Only the user can. Needs no project.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "plugin"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "plugin": {
+            "$ref": "#/definitions/ScannedPluginId"
+          },
+          "aiMayUse": {
+            "type": "boolean"
+          },
+          "matters": {
+            "description": "By parameter id: true for one an agent is shown and may set.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "maxProperties": 4000
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": {
+            "$ref": "#/definitions/PluginProfile"
+          }
+        }
+      }
+    },
     "plugin.insert": {
       "summary": "Puts an effect on a track. Parameters that are not given start at their defaults. A third-party plugin is put there with the type \"vst3\" and, in `plugin`, its id from plugin.list: it starts as it comes, and takes no parameters here.",
       "changes": true,
@@ -4373,7 +4578,7 @@
       }
     },
     "plugin.setParameters": {
-      "summary": "Sets some of an effect's parameters. The others stay as they are. All of them, or none.",
+      "summary": "Sets some of an effect's parameters. The others stay as they are. All of them, or none. For a third-party plugin the ids are the ones its profile gives, and a value is a number from 0 to 1 or the text the plugin shows for what is wanted: the engine sets the plugin and saves its settings as a new state file.",
       "changes": true,
       "params": {
         "type": "object",
@@ -4413,7 +4618,7 @@
       }
     },
     "plugin.getParameters": {
-      "summary": "An effect with its values, and what each parameter can be set to.",
+      "summary": "An effect with its values, and what each parameter can be set to. For a third-party plugin: the parameters of its profile that matter, with where each stands (`values`, 0 to 1) and what the plugin shows for it (`shown`).",
       "changes": false,
       "params": {
         "type": "object",
@@ -4451,6 +4656,27 @@
             "items": {
               "$ref": "#/definitions/ParameterInfo"
             }
+          },
+          "values": {
+            "description": "Only for a third-party plugin: where each parameter stands, from 0 to 1.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "shown": {
+            "description": "Only for a third-party plugin: what the plugin shows for each.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "profile": {
+            "description": "Only for a third-party plugin: the parameters, in place of `parameters`, which is empty.",
+            "type": "array",
+            "items": {
+              "$ref": "#/definitions/ProfileParameter"
+            }
           }
         }
       }
@@ -4482,6 +4708,15 @@
                 "$ref": "#/definitions/PluginState"
               }
             ]
+          },
+          "changed": {
+            "description": "What was changed, for the activity list: one line for each parameter, such as \"Drive: 7.4 dB\".",
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "maxLength": 300
+            }
           }
         }
       },

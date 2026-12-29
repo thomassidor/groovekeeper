@@ -1570,11 +1570,12 @@ namespace
 
     const char* const thirdParty = "vst3";
 
-    // A third-party plugin's parameters are not the project's to set yet
+    // A third-party plugin's parameters are in the plugin, not in the project: the engine sets them in the plugin
+    // that is loaded and saves its settings as a state file. Here, without it, there is nothing to set.
     [[noreturn]] void refuseThirdParty (const json& plugin, const char* at)
     {
-        refuse ("UNSUPPORTED", "\"" + plugin["plugin"]["name"].get<std::string>() + "\" is a third-party plugin. Its parameters can't be read, set or automated by command yet: "
-                               "it is set in its own window, which plugin.openWindow opens.",
+        refuse ("UNSUPPORTED", "\"" + plugin["plugin"]["name"].get<std::string>() + "\" is a third-party plugin. Its parameters are kept in the plugin, not in the project: "
+                               "they can't be automated, and they are set only while the engine has the plugin loaded.",
                 { { "at", at } });
     }
 
@@ -1588,13 +1589,23 @@ namespace
         const auto all = c.scannedPlugins ? c.scannedPlugins() : json::array();
         json options = json::array();
 
+        // An agent takes only what the user has let it use
+        const auto byAgent = fromAi (c);
+
+        for (const auto& one : all)
+            if ((! byAgent || one.value ("aiMayUse", false)) && options.size() < 50)
+                options.push_back ({ { "id", one["id"] }, { "name", one["name"] }, { "maker", one["maker"] } });
+
         for (const auto& one : all)
         {
-            if (one["id"] == id)
-                return { { "id", one["id"] }, { "name", one["name"] }, { "maker", one["maker"] } };
+            if (one["id"] != id)
+                continue;
 
-            if (options.size() < 50)
-                options.push_back ({ { "id", one["id"] }, { "name", one["name"] }, { "maker", one["maker"] } });
+            if (byAgent && ! one.value ("aiMayUse", false))
+                refuse ("UNSUPPORTED", "The user has not let agents use \"" + one["name"].get<std::string>() + "\". Use a bundled effect, or ask the user to allow it.",
+                        { { "at", "/plugin" }, { "options", options } });
+
+            return { { "id", one["id"] }, { "name", one["name"] }, { "maker", one["maker"] } };
         }
 
         refuse ("NOT_FOUND", all.empty() ? "No third-party plugin is known on this computer. plugin.scan looks for them."
@@ -1727,6 +1738,18 @@ namespace
 
         if (plugin["type"] != thirdParty)
             refuse ("INVALID", "Only a third-party plugin keeps its settings in a state file. A bundled effect has parameters: plugin.setParameters.", { { "at", "/pluginId" } });
+
+        // An agent changes only a plugin the user has let agents use
+        if (fromAi (c))
+        {
+            bool allowed = false;
+
+            for (const auto& one : c.scannedPlugins ? c.scannedPlugins() : json::array())
+                allowed = allowed || (one["id"] == plugin["plugin"]["id"] && one.value ("aiMayUse", false));
+
+            if (! allowed)
+                refuse ("UNSUPPORTED", "The user has not let agents use \"" + plugin["plugin"]["name"].get<std::string>() + "\". Its settings stay as they are.", { { "at", "/pluginId" } });
+        }
 
         if (const auto& wanted = c.params["state"]; ! wanted.is_null())
         {

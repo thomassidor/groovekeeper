@@ -158,9 +158,42 @@ describe.skipIf(!engineProgram || !testPluginFolder)('third-party plugins in a p
     expect(opened.window.width).toBeGreaterThan(50);
     const closed = await run.client.command('plugin.openWindow', { meta: user, pluginId, open: false });
     expect(closed.window.open).toBe(false);
+  });
 
-    const parameters = await run.client.command('plugin.setParameters', { meta: user, pluginId, parameters: { gain: 1 } }).catch((error: unknown) => error);
-    expect((parameters as EngineError).reason).toBe('UNSUPPORTED');
+  test('its parameters are read in the plugin\'s own units, and an agent sets them once the user has said so', async () => {
+    const agent: Meta = { source: 'agent', runId: 'run_0123456789ab', reason: 'More drive on the tone.' };
+    const { profile } = await run.client.command('plugin.getProfile', { meta: agent, plugin: scannedId });
+    expect(profile).toMatchObject({ plugin: scannedId, name: 'GK Test Gain', aiMayUse: false });
+    const drive = profile.parameters.find((parameter) => parameter.name === 'Drive')!;
+    expect(drive).toMatchObject({ kind: 'number', unit: 'dB', matters: true });
+    expect(drive.texts.at(0)).toEqual({ value: 0, text: '0.0 dB' });
+    expect(drive.texts.at(-1)).toEqual({ value: 1, text: '24.0 dB' });
+    expect(profile.parameters.find((parameter) => parameter.name === 'Mode')!.texts.map((one) => one.text)).toEqual(['Clean', 'Warm', 'Hot']);
+
+    // Not before the user's word, and the word is not an agent's to give
+    const early = await run.client.command('plugin.setParameters', { meta: agent, pluginId, parameters: { [drive.id]: '6.0 dB' } }).catch((error: unknown) => error);
+    expect((early as EngineError).reason).toBe('UNSUPPORTED');
+    const notTheirs = await run.client.command('plugin.setProfile', { meta: agent, plugin: scannedId, aiMayUse: true }).catch((error: unknown) => error);
+    expect((notTheirs as EngineError).reason).toBe('UNSUPPORTED');
+    expect((await run.client.command('plugin.setProfile', { meta: user, plugin: scannedId, aiMayUse: true })).profile.aiMayUse).toBe(true);
+
+    run.events = [];
+    const set = await run.client.command('plugin.setParameters', { meta: agent, pluginId, parameters: { [drive.id]: '6.0 dB' } });
+    expect(set.plugin.state).not.toBeNull();
+    expect(run.events.filter((event) => event.name === 'project.changed')).toHaveLength(1);
+    const got = await run.client.command('plugin.getParameters', { meta: agent, pluginId });
+    expect(got.parameters).toEqual([]);
+    expect(got.shown![drive.id]).toBe('6.0 dB');
+    expect(got.profile!.every((parameter) => parameter.matters)).toBe(true);
+    expect(await run.renderedLevel()).toBeCloseTo(plain - 6.02 + 6, 1);
+
+    const noPlace = await run.client.command('plugin.setParameters', { meta: agent, pluginId, parameters: { [drive.id]: '30 dB' } }).catch((error: unknown) => error);
+    expect((noPlace as EngineError).reason).toBe('INVALID');
+    expect((noPlace as EngineError).message).toContain('"24.0 dB" at 1');
+
+    await run.client.command('history.undo', { meta: user });
+    expect((await run.client.command('plugin.getParameters', { meta: user, pluginId })).shown![drive.id]).toBe('0.0 dB');
+    expect(await run.renderedLevel()).toBeCloseTo(plain - 6.02, 1);
   });
 
   test('the next run of the engine knows the plugin without a scan, and plays the project with it', async () => {
@@ -168,6 +201,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('third-party plugins in a p
     run = await Run.start(settings);
     const listed = await run.client.command('plugin.list', { meta: user });
     expect(listed.plugins.map((plugin) => plugin.id)).toEqual([scannedId]);
+    expect(listed.plugins[0]!.aiMayUse).toBe(true); // what the user said is kept too
 
     await run.client.command('project.open', { meta: user, folder });
     expect((await run.client.command('transport.get', { meta: user })).warnings).toEqual([]);

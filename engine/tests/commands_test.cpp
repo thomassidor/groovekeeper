@@ -1378,6 +1378,17 @@ TEST_CASE ("a third-party plugin on a track: one a scan found, kept with its nam
         REQUIRE (unknown.data["options"].size() == 2);
         CHECK (unknown.data["options"][0] == json { { "id", tape }, { "name", "Made Up Tape" }, { "maker", "Nobody & Sons" } });
 
+        // An agent takes only what the user has let agents use, and is told which those are
+        const auto notAllowed = refusal ([&] { song.run ("plugin.insert", { { "trackId", T1 }, { "type", "vst3" }, { "plugin", "VST3-Made Up Verb-0badcafe-12345678" } }, agent); });
+        CHECK (notAllowed.code == "UNSUPPORTED");
+        CHECK (notAllowed.data["at"] == "/plugin");
+        CHECK (notAllowed.message.find ("has not let agents use \"Made Up Verb\"") != std::string::npos);
+        REQUIRE (notAllowed.data["options"].size() == 1);
+        CHECK (notAllowed.data["options"][0]["name"] == "Made Up Tape");
+        CHECK (plugins (T1).size() == 2);
+        CHECK_NOTHROW (song.run ("plugin.insert", { { "trackId", T1 }, { "type", "vst3" }, { "plugin", tape } }, agent));
+        song.run ("history.undo", json::object());
+
         const auto nameless = insert ({ { "type", "vst3" } });
         CHECK (nameless.code == "INVALID");
         CHECK (nameless.data["at"] == "/plugin");
@@ -1399,13 +1410,13 @@ TEST_CASE ("a third-party plugin on a track: one a scan found, kept with its nam
         CHECK (nothing.message.find ("No third-party plugin is known") != std::string::npos);
     }
 
-    SECTION ("its parameters are not the project's to set, read or automate yet")
+    SECTION ("its parameters are in the plugin, not in the project: here, without an engine that has it loaded, they are not set, and they are never automated")
     {
         const auto set = refusal ([&] { song.run ("plugin.setParameters", { { "pluginId", X1 }, { "parameters", { { "drive", 3 } } } }); });
         CHECK (set.code == "UNSUPPORTED");
         CHECK (set.data["at"] == "/pluginId");
         CHECK (set.message.find ("Made Up Tape") != std::string::npos);
-        CHECK (set.message.find ("plugin.openWindow") != std::string::npos);
+        CHECK (set.message.find ("kept in the plugin, not in the project") != std::string::npos);
 
         const auto lane = refusal ([&] { song.run ("automation.setPoints", { { "trackId", B1 }, { "target", { { "kind", "parameter" }, { "pluginId", X1 }, { "parameterId", "drive" } } },
                                                                              { "points", json::array ({ { { "beat", 0 }, { "value", 1 } } }) } }); });
@@ -1416,6 +1427,21 @@ TEST_CASE ("a third-party plugin on a track: one a scan found, kept with its nam
         CHECK (asked["plugin"]["plugin"]["name"] == "Made Up Tape");
         CHECK (asked["parameters"].empty());
         CHECK_FALSE (song.schemas.checkResult ("plugin.getParameters", asked).has_value());
+    }
+
+    SECTION ("an agent gives other settings only to a plugin the user has let agents use")
+    {
+        // The fixture's plugin is the tape, which the user allowed
+        CHECK_NOTHROW (song.run ("plugin.setState", { { "pluginId", X1 }, { "state", nullptr }, { "changed", { "Drive: 0.0 dB" } } }, agent));
+        CHECK (song.run ("plugin.getParameters", { { "pluginId", X1 } }).result["plugin"]["state"].is_null());
+
+        // The reverb is not allowed: by hand it goes on a track, and there an agent leaves it be
+        const auto verb = song.run ("plugin.insert", { { "trackId", T1 }, { "type", "vst3" }, { "plugin", "VST3-Made Up Verb-0badcafe-12345678" } }).result["plugin"]["id"].get<std::string>();
+        const auto notAllowed = refusal ([&] { song.run ("plugin.setState", { { "pluginId", verb }, { "state", nullptr } }, agent); });
+        CHECK (notAllowed.code == "UNSUPPORTED");
+        CHECK (notAllowed.data["at"] == "/pluginId");
+        CHECK (notAllowed.message.find ("has not let agents use \"Made Up Verb\"") != std::string::npos);
+        CHECK_NOTHROW (song.run ("plugin.setState", { { "pluginId", verb }, { "state", nullptr } }));
     }
 
     SECTION ("its settings are a file in the project's plugin-state folder, which has to be there and as long as said")

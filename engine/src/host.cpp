@@ -367,6 +367,9 @@ private:
     std::thread thread;   // last: it uses the others
 };
 
+// What the scanner wrote of one plugin. false if it is not one. (Further down, with the scanner.)
+static bool readScanned (const juce::XmlElement& entry, juce::PluginDescription& description, nlohmann::json& parameters, juce::String& problem);
+
 struct Host::Impl : private juce::Timer
 {
     explicit Impl (Device d)
@@ -792,6 +795,7 @@ struct Host::Impl : private juce::Timer
             bool skipped = false;
             juce::String problem;   // not empty: the file goes on the blocklist
             std::vector<juce::PluginDescription> found;
+            std::vector<nlohmann::json> parameters;   // of each of them
         };
 
         Scanning (ScanRequest asked, PluginLibrary known, std::function<void (const ScanState&)> tell)
@@ -901,8 +905,23 @@ struct Host::Impl : private juce::Timer
             }
 
             for (auto* entry : xml->getChildIterator())
-                if (juce::PluginDescription description; description.loadFromXml (*entry))
-                    one.found.push_back (description);
+            {
+                juce::PluginDescription description;
+                nlohmann::json parameters;
+                juce::String problem;
+
+                if (! readScanned (*entry, description, parameters, problem))
+                    continue;
+
+                if (problem.isNotEmpty())
+                {
+                    one.problem = "It was found, but did not load: " + problem;
+                    return true;
+                }
+
+                one.found.push_back (description);
+                one.parameters.push_back (std::move (parameters));
+            }
 
             if (one.found.empty())
                 one.problem = "No plugin was found in it.";
@@ -2768,6 +2787,219 @@ Result Host::trackGainDb (double& into)
     return {};
 }
 
+//==============================================================================
+// A third-party plugin's parameters: what they are called, what the plugin shows for their values, and the way
+// from such a text back to a value.
+namespace
+{
+    // The profile's id of a parameter: "p" and the number the plugin itself gives it
+    std::string profileIdOf (juce::AudioProcessorParameter& parameter)
+    {
+        if (auto* hosted = dynamic_cast<juce::HostedAudioProcessorParameter*> (&parameter))
+            if (const auto id = hosted->getParameterID(); id.isNotEmpty() && id.containsOnly ("0123456789") && id.length() <= 10)
+                return "p" + id.toStdString();
+
+        return "p" + std::to_string (parameter.getParameterIndex());
+    }
+
+    // What the plugin shows at a value, with its unit
+    juce::String shownAt (const juce::AudioProcessorParameter& parameter, double value)
+    {
+        auto text = parameter.getText (static_cast<float> (juce::jlimit (0.0, 1.0, value)), 100).trim();
+        const auto unit = parameter.getLabel().trim();
+
+        if (unit.isNotEmpty() && ! text.endsWithIgnoreCase (unit))
+            text << " " << unit;
+
+        return text.substring (0, 120);
+    }
+
+    // How many places it has. 0: every value from 0 to 1.
+    int stepsOf (const juce::AudioProcessorParameter& parameter)
+    {
+        return parameter.isDiscrete() ? juce::jmax (0, parameter.getNumSteps()) : 0;
+    }
+
+    bool startsWithNumber (const juce::String& text)
+    {
+        const auto t = text.trimStart();
+        const auto digit = [&] (int at) { return at < t.length() && juce::CharacterFunctions::isDigit (t[at]); };
+        const int from = t.startsWithChar ('-') || t.startsWithChar ('+') ? 1 : 0;
+        return digit (from) || (from < t.length() && t[from] == '.' && digit (from + 1));
+    }
+
+    // What follows the number a text starts with: its unit
+    juce::String afterNumber (const juce::String& text)
+    {
+        const auto t = text.trimStart();
+        int at = t.startsWithChar ('-') || t.startsWithChar ('+') ? 1 : 0;
+
+        while (at < t.length() && (juce::CharacterFunctions::isDigit (t[at]) || t[at] == '.'))
+            ++at;
+
+        return t.substring (at).trim();
+    }
+
+    // The protocol's ProfileParameter of each parameter, with a first guess at which of them matter
+    nlohmann::json parametersOf (juce::AudioPluginInstance& instance)
+    {
+        using nlohmann::json;
+        auto all = json::array();
+        int mattering = 0;
+
+        for (auto* parameter : instance.getParameters())
+        {
+            const auto name = parameter->getName (200).trim();
+
+            // What JUCE's plugin wrapper adds for MIDI controllers, 2080 of them, is no setting of the plugin
+            if (name.startsWith ("MIDI CC ") || all.size() >= 4000)
+                continue;
+
+            const auto steps = stepsOf (*parameter);
+            const std::string kind = steps == 2 ? "toggle" : steps > 2 && steps <= 64 ? "choice" : "number";
+            const int places = kind == "number" ? 11 : steps;
+            auto texts = json::array();
+
+            for (int i = 0; i < places; ++i)
+            {
+                const auto value = i / (places - 1.0);
+                texts.push_back ({ { "value", value }, { "text", shownAt (*parameter, value).toStdString() } });
+            }
+
+            // The guess: what a hand could automate, and not more of them than can be read at a glance
+            const bool matters = parameter->isAutomatable() && name.isNotEmpty() && ! name.containsIgnoreCase ("bypass") && mattering < 32;
+            mattering += matters ? 1 : 0;
+
+            all.push_back ({ { "id", profileIdOf (*parameter) }, { "name", name.toStdString() }, { "unit", parameter->getLabel().trim().substring (0, 40).toStdString() },
+                             { "kind", kind }, { "steps", steps }, { "default", juce::jlimit (0.0, 1.0, static_cast<double> (parameter->getDefaultValue())) },
+                             { "texts", std::move (texts) }, { "matters", matters } });
+        }
+
+        return all;
+    }
+
+    struct WantedValue
+    {
+        bool ok = false;
+        double value = 0;
+        std::string problem;
+        nlohmann::json data = nlohmann::json::object();
+    };
+
+    // Where a parameter has to stand for what is asked: a number from 0 to 1, true or false for a switch, or the
+    // text the plugin shows for the value that is wanted
+    WantedValue valueFor (const juce::AudioProcessorParameter& parameter, const nlohmann::json& wanted)
+    {
+        const auto steps = stepsOf (parameter);
+        const auto name = parameter.getName (200).trim();
+        const auto no = [] (const juce::String& why, nlohmann::json data = nlohmann::json::object()) { return WantedValue { false, 0, why.toStdString(), std::move (data) }; };
+        const auto yes = [] (double value) { return WantedValue { true, juce::jlimit (0.0, 1.0, value), {}, {} }; };
+        const auto example = shownAt (parameter, parameter.getDefaultValue());
+
+        if (wanted.is_boolean())
+            return steps == 2 ? yes (wanted.get<bool>() ? 1.0 : 0.0)
+                              : no ("\"" + name + "\" is not a switch. Give a number from 0 to 1, or the text the plugin shows for the value that is wanted, such as \"" + example + "\".");
+
+        if (wanted.is_number())
+        {
+            const auto value = wanted.get<double>();
+
+            if (! (value >= 0.0 && value <= 1.0))
+                return no ("A third-party plugin's parameter goes from 0 to 1. For a value in its own unit, give the text the plugin shows for it, such as \"" + example + "\".",
+                           { { "min", 0 }, { "max", 1 } });
+
+            return yes (steps >= 2 ? std::round (value * (steps - 1)) / (steps - 1) : value);
+        }
+
+        if (! wanted.is_string())
+            return no ("\"" + name + "\" takes a number from 0 to 1, or the text the plugin shows for the value that is wanted, such as \"" + example + "\".");
+
+        const auto text = juce::String::fromUTF8 (wanted.get<std::string>().c_str()).trim();
+
+        // One of a few places: the one the plugin shows this text for
+        if (steps >= 2 && steps <= 64)
+        {
+            auto options = nlohmann::json::array();
+
+            for (int i = 0; i < steps; ++i)
+            {
+                const auto value = i / (steps - 1.0);
+                const auto shown = shownAt (parameter, value);
+
+                if (shown.equalsIgnoreCase (text) || parameter.getText (static_cast<float> (value), 100).trim().equalsIgnoreCase (text))
+                    return yes (value);
+
+                options.push_back (shown.toStdString());
+            }
+
+            return no ("\"" + name + "\" has no \"" + text + "\".", { { "options", options } });
+        }
+
+        const auto lowest = shownAt (parameter, 0.0), highest = shownAt (parameter, 1.0);
+        const auto notThere = [&] { return no ("The plugin has no place for \"" + name + "\" that it shows as \"" + text + "\". It shows \"" + lowest + "\" at 0 and \"" + highest + "\" at 1.",
+                                               { { "lowest", lowest.toStdString() }, { "highest", highest.toStdString() } }); };
+
+        if (! startsWithNumber (text))
+            return notThere();
+
+        const auto target = text.getDoubleValue();
+        const auto unit = afterNumber (text);
+        const bool ends = startsWithNumber (lowest) && startsWithNumber (highest);
+        const auto low = lowest.getDoubleValue(), high = highest.getDoubleValue();
+        const auto tolerance = std::max ({ 0.01 * std::abs (target), ends ? 0.005 * std::abs (high - low) : 0.0, 1.0e-9 });
+
+        const auto fits = [&] (double value)
+        {
+            if (! (value >= 0.0 && value <= 1.0))
+                return false;
+
+            const auto shown = shownAt (parameter, value);
+            return startsWithNumber (shown) && std::abs (shown.getDoubleValue() - target) <= tolerance && (unit.isEmpty() || afterNumber (shown).equalsIgnoreCase (unit));
+        };
+
+        // The plugin's own answer first: with the unit, and without
+        for (const auto& asked : { text, text.dropLastCharacters (unit.length()).trim() })
+            if (const auto value = static_cast<double> (parameter.getValueForText (asked)); fits (value))
+                return yes (value);
+
+        // Otherwise it is looked for, which finds it where what the plugin shows rises or falls all the way
+        if (ends && target >= std::min (low, high) - tolerance && target <= std::max (low, high) + tolerance)
+        {
+            const bool rising = high >= low;
+            const auto numberAt = [&] (double value) { return shownAt (parameter, value).getDoubleValue(); };
+
+            const auto firstWhere = [] (const std::function<bool (double)>& reached)
+            {
+                if (reached (0.0))
+                    return 0.0;
+
+                if (! reached (1.0))
+                    return 1.0;
+
+                double before = 0.0, at = 1.0;
+
+                for (int i = 0; i < 40; ++i)
+                {
+                    const auto middle = (before + at) / 2.0;
+                    (reached (middle) ? at : before) = middle;
+                }
+
+                return at;
+            };
+
+            // The stretch over which the plugin shows this number, and its middle
+            const auto from = firstWhere ([&] (double value) { return rising ? numberAt (value) >= target : numberAt (value) <= target; });
+            const auto to = firstWhere ([&] (double value) { return rising ? numberAt (value) > target : numberAt (value) < target; });
+
+            for (const auto value : { (from + to) / 2.0, from, to })
+                if (fits (value))
+                    return yes (value);
+        }
+
+        return notThere();
+    }
+}
+
 Result Host::describePluginFile (const std::filesystem::path& file, const std::filesystem::path& output)
 {
    #if JUCE_WINDOWS
@@ -2783,13 +3015,45 @@ Result Host::describePluginFile (const std::filesystem::path& file, const std::f
 
     juce::XmlElement list ("PLUGINS");
 
+    // Each plugin is made once, here, where a crash costs nothing: to read what its parameters are, and to know
+    // that it loads at all before it is ever put on a track
     for (auto* description : found)
-        list.addChildElement (description->createXml().release());
+    {
+        auto* entry = description->createXml().release();
+        list.addChildElement (entry);
+        auto* profile = entry->createNewChildElement ("GKPROFILE");
+        juce::String problem;
+
+        if (auto instance = format.createInstanceFromDescription (*description, 48000.0, 512, problem))
+            profile->addTextElement (juce::String::fromUTF8 (parametersOf (*instance).dump (-1, ' ', false, nlohmann::json::error_handler_t::replace).c_str()));
+        else
+            profile->setAttribute ("problem", problem.isEmpty() ? juce::String ("It gave no reason.") : problem);
+    }
 
     if (! fileOf (output).replaceWithText (list.toString()))
         return Result::failed ("Can't write the scan's result.");
 
     return {};
+}
+
+// What the scanner wrote of one plugin. false if it is not one.
+static bool readScanned (const juce::XmlElement& entry, juce::PluginDescription& description, nlohmann::json& parameters, juce::String& problem)
+{
+    if (! description.loadFromXml (entry))
+        return false;
+
+    parameters = nlohmann::json::array();
+
+    if (const auto* profile = entry.getChildByName ("GKPROFILE"))
+    {
+        problem = profile->getStringAttribute ("problem");
+        const auto read = nlohmann::json::parse (profile->getAllSubText().toStdString(), nullptr, false);
+
+        if (read.is_array())
+            parameters = read;
+    }
+
+    return true;
 }
 
 Result Host::scanPlugins (const std::filesystem::path& path, const std::filesystem::path& scanner, double timeoutSeconds, ScanReport& into)
@@ -2842,20 +3106,32 @@ Result Host::scanPlugins (const std::filesystem::path& path, const std::filesyst
 
         int count = 0;
 
+        juce::String notLoaded;
+
         for (auto* entry : xml->getChildIterator())
         {
             juce::PluginDescription description;
+            nlohmann::json parameters;
+            juce::String problem;
 
-            if (description.loadFromXml (*entry))
+            if (! readScanned (*entry, description, parameters, problem))
+                continue;
+
+            if (problem.isNotEmpty())
             {
-                known.addType (description);
-                into.found.push_back (infoOf (description));
-                inFile.push_back ({ into.found.back().id, into.found.back().name, into.found.back().maker, description.createXml()->toString().toStdString() });
-                ++count;
+                notLoaded = problem;
+                continue;
             }
+
+            known.addType (description);
+            into.found.push_back (infoOf (description));
+            inFile.push_back ({ into.found.back().id, into.found.back().name, into.found.back().maker, description.createXml()->toString().toStdString(), parameters });
+            ++count;
         }
 
-        if (count == 0)
+        if (notLoaded.isNotEmpty())
+            failed ("It was found, but did not load: " + notLoaded);
+        else if (count == 0)
             failed ("No plugin was found in it.");
         else
             impl->library.found (file.toStdString(), PluginLibrary::stampOf (fsPathOf (file)), inFile);
@@ -2935,10 +3211,10 @@ Result Host::startScan (const ScanRequest& request, std::function<void (const Sc
 
             std::vector<PluginLibrary::Found> inFile;
 
-            for (const auto& description : one.found)
+            for (std::size_t i = 0; i < one.found.size(); ++i)
             {
-                const auto info = infoOf (description);
-                inFile.push_back ({ info.id, info.name, info.maker, description.createXml()->toString().toStdString() });
+                const auto info = infoOf (one.found[i]);
+                inFile.push_back ({ info.id, info.name, info.maker, one.found[i].createXml()->toString().toStdString(), one.parameters[i] });
             }
 
             impl->library.found (file, one.stamp, inFile);
@@ -3038,6 +3314,161 @@ void Host::onPluginState (std::function<void (const std::string&, const std::str
 void Host::savePluginStates()
 {
     impl->lookAtPluginStates (true);
+}
+
+nlohmann::json Host::pluginProfile (const std::string& plugin) const
+{
+    const auto profile = impl->library.profile (plugin);
+    return profile ? *profile : nlohmann::json();
+}
+
+bool Host::choosePluginProfile (const std::string& plugin, std::optional<bool> aiMayUse, const std::map<std::string, bool>& matters, std::string& unknown, std::string& problem)
+{
+    if (! impl->library.choose (plugin, aiMayUse, matters, unknown))
+        return false;
+
+    impl->library.save (problem);   // a problem is told, and what was said holds for this run
+    return true;
+}
+
+Result Host::pluginValues (const std::string& pluginId, std::vector<PluginValue>& into)
+{
+    const auto found = impl->live.outside.find (pluginId);
+
+    if (impl->edit == nullptr || found == impl->live.outside.end())
+        return Result::failed ("No third-party plugin with that id is in the song that is shown.");
+
+    auto* instance = found->second->plugin != nullptr ? found->second->plugin->getAudioPluginInstance() : nullptr;
+
+    if (instance == nullptr)
+        return Result::failed (found->second->why);
+
+    for (auto* parameter : instance->getParameters())
+        into.push_back ({ profileIdOf (*parameter), static_cast<double> (parameter->getValue()), shownAt (*parameter, parameter->getValue()).toStdString() });
+
+    return {};
+}
+
+Result Host::setPluginValues (const std::string& pluginId, const nlohmann::json& wanted, PluginChange& into)
+{
+    into = {};
+    const auto refused = [&] (std::string code, std::string at, const std::string& why)
+    {
+        into.code = std::move (code);
+        into.at = std::move (at);
+        return Result::failed (why);
+    };
+
+    const auto found = impl->live.outside.find (pluginId);
+
+    if (impl->edit == nullptr || found == impl->live.outside.end())
+        return refused ("NOT_FOUND", "/pluginId", "No third-party plugin with that id is in the song that is shown.");
+
+    auto& one = *found->second;
+    auto* instance = one.plugin != nullptr ? one.plugin->getAudioPluginInstance() : nullptr;
+
+    if (instance == nullptr)
+        return refused ("UNSUPPORTED", "/pluginId", one.why);
+
+    struct Move
+    {
+        juce::AudioProcessorParameter* parameter;
+        float from, to;
+    };
+
+    std::vector<Move> moves;
+
+    // All of them, or none: nothing is moved before each is known to have a place
+    for (const auto& [id, value] : wanted.items())
+    {
+        juce::AudioProcessorParameter* parameter = nullptr;
+
+        for (auto* candidate : instance->getParameters())
+            if (profileIdOf (*candidate) == id)
+                parameter = candidate;
+
+        if (parameter == nullptr)
+            return refused ("NOT_FOUND", "/parameters/" + id, "\"" + one.name + "\" has no parameter " + id + ". plugin.getParameters gives the ones it has.");
+
+        const auto to = valueFor (*parameter, value);
+
+        if (! to.ok)
+        {
+            into.data = to.data;
+            return refused ("INVALID", "/parameters/" + id, to.problem);
+        }
+
+        if (std::abs (to.value - parameter->getValue()) > 1.0e-6)
+            moves.push_back ({ parameter, parameter->getValue(), static_cast<float> (to.value) });
+    }
+
+    if (moves.empty())
+        return {};
+
+    juce::MemoryBlock holds;
+    instance->getStateInformation (holds);
+    const auto was = hashOf (holds);
+
+    const auto move = [&] (bool back)
+    {
+        for (const auto& each : moves)
+        {
+            each.parameter->beginChangeGesture();
+            each.parameter->setValueNotifyingHost (back ? each.from : each.to);
+            each.parameter->endChangeGesture();
+        }
+    };
+
+    move (false);
+
+    // A plugin takes a change into its settings with its next block of sound. That is waited for, half a second
+    // at most; and then a little longer, for what the block after it brings.
+    auto hash = was;
+
+    for (int waited = 0; waited < 500 && hash == was; waited += 10)
+    {
+        juce::Thread::sleep (10);
+        holds.reset();
+        instance->getStateInformation (holds);
+        hash = hashOf (holds);
+    }
+
+    if (hash == was)
+    {
+        move (true);
+        one.touched = false;
+        return refused ("UNSUPPORTED", "/parameters", "\"" + one.name + "\" did not take the change into its settings within half a second, so it could not be saved, and its parameters "
+                                                      "were put back. A plugin takes a change with its next block of sound: is an audio device running?");
+    }
+
+    juce::Thread::sleep (60);
+    holds.reset();
+    instance->getStateInformation (holds);
+    hash = hashOf (holds);
+
+    const auto name = "plugin-state/" + pluginId + "-" + hash.toStdString() + ".bin";
+    const auto file = impl->live.folder.getChildFile (juce::String (name));
+    const auto there = file.existsAsFile() && file.getSize() == static_cast<juce::int64> (holds.getSize());
+
+    if (! there && ! (file.getParentDirectory().createDirectory().wasOk() && file.replaceWithData (holds.getData(), holds.getSize())))
+    {
+        move (true);
+        one.touched = false;
+        return refused ("IO", "/pluginId", "The new settings of \"" + one.name + "\" could not be written to the project folder. Its parameters were put back.");
+    }
+
+    // They are the plugin's from now on: a project that says the same changes nothing
+    one.held = hash;
+    one.stateFile = name;
+    one.touched = false;
+    into.changed = true;
+    into.file = name;
+    into.bytes = static_cast<long long> (holds.getSize());
+
+    for (const auto& each : moves)
+        into.lines.push_back ((each.parameter->getName (200).trim() + ": " + shownAt (*each.parameter, each.parameter->getValue())).toStdString());
+
+    return {};
 }
 
 Result Host::pokePlugin (const std::string& pluginId, int parameter, double value)

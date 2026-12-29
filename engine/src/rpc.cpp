@@ -40,7 +40,8 @@ namespace
 
     bool isEngineCommand (const std::string& name)
     {
-        return name.rfind ("transport.", 0) == 0 || name.rfind ("render.", 0) == 0 || name.rfind ("job.", 0) == 0 || name == "plugin.scan" || name == "plugin.openWindow";
+        return name.rfind ("transport.", 0) == 0 || name.rfind ("render.", 0) == 0 || name.rfind ("job.", 0) == 0 || name == "plugin.scan" || name == "plugin.openWindow"
+               || name == "plugin.getProfile" || name == "plugin.setProfile";
     }
 
     ProjectOptions optionsWith (Host& host)
@@ -439,6 +440,134 @@ json* Rpc::job (const std::string& id)
     return nullptr;
 }
 
+// true for plugin.getParameters and plugin.setParameters on a third-party plugin: its parameters are in the plugin
+// the engine has loaded, not in the project
+bool Rpc::forThirdParty (const std::string& command, const json& params) const
+{
+    if ((command != "plugin.getParameters" && command != "plugin.setParameters") || ! project.isOpen() || ! params.is_object()
+        || ! params.contains ("pluginId") || ! params["pluginId"].is_string())
+        return false;
+
+    for (const auto& track : project.state()["tracks"])
+        for (const auto& plugin : track["plugins"])
+            if (plugin["id"] == params["pluginId"])
+                return plugin["type"] == "vst3";
+
+    return false;
+}
+
+json Rpc::thirdPartyParameters (const std::string& command, const json& params)
+{
+    const auto id = params["pluginId"].get<std::string>();
+    json mine, onTrack;
+
+    for (const auto& track : project.state()["tracks"])
+        for (const auto& plugin : track["plugins"])
+            if (plugin["id"] == id)
+            {
+                mine = plugin;
+                onTrack = track;
+            }
+
+    const auto name = mine["plugin"]["name"].get<std::string>();
+    const auto profile = host.pluginProfile (mine["plugin"]["id"].get<std::string>());
+    const auto parameters = profile.is_null() ? json::array() : profile["parameters"];
+
+    if (command == "plugin.getParameters")
+    {
+        // What the project says of it, and from the plugin itself the parameters that matter, as they stand
+        auto result = project.execute (command, params).result;
+        result["profile"] = json::array();
+        std::set<std::string> mattering;
+
+        for (const auto& parameter : parameters)
+            if (parameter["matters"] == true)
+            {
+                result["profile"].push_back (parameter);
+                mattering.insert (parameter["id"].get<std::string>());
+            }
+
+        if (std::vector<Host::PluginValue> values; host.pluginValues (id, values).ok)
+        {
+            result["values"] = json::object();
+            result["shown"] = json::object();
+
+            for (const auto& value : values)
+                if (mattering.count (value.id) != 0)
+                {
+                    result["values"][value.id] = value.value;
+                    result["shown"][value.id] = value.shown;
+                }
+        }
+
+        return result;
+    }
+
+    // An agent sets only a plugin the user has let agents use, and of it the parameters that matter
+    if (const auto source = params["meta"]["source"].get<std::string>(); source == "agent" || source == "mcp")
+    {
+        // Said here as the project would say it, before anything of the plugin is moved
+        if (onTrack["locked"] == true)
+            refuse ("LOCKED", "The track \"" + onTrack["name"].get<std::string>() + "\" is marked \"leave as is\".", { { "trackId", onTrack["id"] }, { "name", onTrack["name"] } });
+
+        if (profile.is_null() || profile["aiMayUse"] != true)
+            refuse ("UNSUPPORTED", "The user has not let agents use \"" + name + "\". Its parameters stay as they are: use a bundled effect, or ask the user to allow it.", { { "at", "/pluginId" } });
+
+        json options = json::array();
+
+        for (const auto& parameter : parameters)
+            if (parameter["matters"] == true && options.size() < 50)
+                options.push_back ({ { "id", parameter["id"] }, { "name", parameter["name"] } });
+
+        for (const auto& [wanted, value] : params["parameters"].items())
+        {
+            const auto found = std::find_if (parameters.begin(), parameters.end(), [&] (const json& parameter) { return parameter["id"] == wanted; });
+
+            if (found == parameters.end())
+                refuse ("NOT_FOUND", "\"" + name + "\" has no parameter " + wanted + ". plugin.getParameters gives the ones an agent may set.", { { "at", "/parameters/" + wanted }, { "options", options } });
+
+            if ((*found)["matters"] != true)
+                refuse ("UNSUPPORTED", "\"" + (*found)["name"].get<std::string>() + "\" of \"" + name + "\" is not among the parameters the user lets agents set.",
+                        { { "at", "/parameters/" + wanted }, { "options", options } });
+        }
+    }
+
+    Host::PluginChange change;
+
+    if (const auto done = host.setPluginValues (id, params["parameters"], change); ! done.ok)
+    {
+        json data = change.data.is_object() ? change.data : json::object();
+        data["at"] = change.at;
+        refuse (change.code.empty() ? "INTERNAL" : change.code, done.error, data);
+    }
+
+    // Everything stood there already: nothing for the log
+    if (! change.changed)
+        return { { "revision", project.state()["revision"] }, { "plugin", mine } };
+
+    // The plugin holds its new settings, and the engine has written them into the project folder. Into the project
+    // they go as the one who asked: in the log, undone and redone like everything else.
+    try
+    {
+        const auto outcome = project.execute ("plugin.setState", { { "meta", params["meta"] }, { "pluginId", id },
+                                                                   { "state", { { "file", change.file }, { "bytes", change.bytes } } }, { "changed", change.lines } });
+        projectChanged();
+        event ("project.changed", { { "fromRevision", outcome.fromRevision }, { "revision", outcome.revision }, { "patch", outcome.patch } });
+
+        for (const auto& track : project.state()["tracks"])
+            for (const auto& plugin : track["plugins"])
+                if (plugin["id"] == id)
+                    mine = plugin;
+
+        return { { "revision", outcome.revision }, { "plugin", mine } };
+    }
+    catch (const CommandError&)
+    {
+        projectChanged();   // the plugin gets back the settings the project still says
+        throw;
+    }
+}
+
 json Rpc::engineCommand (const std::string& command, const json& params)
 {
     if (const auto problem = schemas.checkParams (command, params))
@@ -462,6 +591,40 @@ json Rpc::engineCommand (const std::string& command, const json& params)
             host.cancelScan();     // it ends when the plugin it is looking at has been let go
 
         return { { "job", *job (id) } };
+    }
+
+    if (command == "plugin.getProfile" || command == "plugin.setProfile")
+    {
+        const auto plugin = params["plugin"].get<std::string>();
+        const auto unknownPlugin = [&] { refuse ("NOT_FOUND", "No scan has found a plugin " + plugin + ". plugin.list gives the ones that were found.", { { "at", "/plugin" } }); };
+
+        if (command == "plugin.setProfile")
+        {
+            // What an agent may use is not an agent's to say
+            if (params["meta"]["source"] != "user")
+                refuse ("UNSUPPORTED", "Only the user says which plugins an agent may use, and which of their parameters matter.", { { "at", "/meta/source" } });
+
+            std::string unknown, problem;
+            const auto matters = params.value ("matters", json::object()).get<std::map<std::string, bool>>();
+
+            if (! host.choosePluginProfile (plugin, params.contains ("aiMayUse") ? std::optional<bool> (params["aiMayUse"].get<bool>()) : std::nullopt, matters, unknown, problem))
+            {
+                if (unknown.empty())
+                    unknownPlugin();
+
+                refuse ("NOT_FOUND", "The plugin has no parameter " + unknown + ". plugin.getProfile gives the ones it has.", { { "at", "/matters/" + unknown } });
+            }
+
+            if (! problem.empty())
+                refuse ("IO", "It holds for now, but could not be written down, so it is forgotten when the engine ends: " + problem);
+        }
+
+        const auto profile = host.pluginProfile (plugin);
+
+        if (profile.is_null())
+            unknownPlugin();
+
+        return { { "profile", profile } };
     }
 
     if (command == "plugin.scan")
@@ -574,6 +737,9 @@ json Rpc::engineCommand (const std::string& command, const json& params)
 
         return { { "window", { { "open", window.showing }, { "title", window.title }, { "width", window.width }, { "height", window.height } } } };
     }
+
+    if (command == "plugin.getParameters" || command == "plugin.setParameters")
+        return thirdPartyParameters (command, params);
 
     const Timeline timeline (project.state());
     const auto secondsOf = [&] (const json& position) { return timeline.secondsAt (timeline.beatsOf (position)); };
@@ -817,7 +983,7 @@ std::string Rpc::handle (const std::string& message)
 
         try
         {
-            if (isEngineCommand (method))
+            if (isEngineCommand (method) || forThirdParty (method, params))
             {
                 const json result = engineCommand (method, params);
                 return hasId ? text ({ { "jsonrpc", "2.0" }, { "id", id }, { "result", result } }) : std::string();

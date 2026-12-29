@@ -84,6 +84,8 @@ private:
     void projectChanged();
     void show (Show how = Show::asNeeded);
     void stretchWhatWaits();
+    bool forThirdParty (const std::string& command, const nlohmann::json& params) const;
+    nlohmann::json thirdPartyParameters (const std::string& command, const nlohmann::json& params);
     void pluginStateSaved (const std::string& pluginId, const std::string& file, long long bytes);
     nlohmann::json heard();
     nlohmann::json transportNow();

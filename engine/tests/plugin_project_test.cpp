@@ -11,6 +11,8 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <iostream>
 #include <regex>
 #include <string>
 #include <vector>
@@ -616,7 +618,7 @@ namespace
     // The engine's commands, as a client sends them
     struct Link
     {
-        Link() : rpc (host, scanner)
+        explicit Link (gk::Device device = gk::Device::none) : host (device), rpc (host, scanner)
         {
             rpc.onEvent ([this] (std::string event) { events.push_back (json::parse (event)); });
         }
@@ -725,7 +727,7 @@ TEST_CASE ("third-party plugins by command: the scan is a job, the window opens,
     const auto track = link.ok ("track.create", { { "kind", "audio" }, { "name", "Tone" } })["track"]["id"].get<std::string>();
     link.ok ("clip.add", { { "trackId", track }, { "assetId", asset }, { "at", { { "beats", 0 } } } });
     const auto eq = link.ok ("plugin.insert", { { "trackId", track }, { "type", "eq" } })["plugin"]["id"].get<std::string>();
-    const auto plugin = link.ok ("plugin.insert", { { "trackId", track }, { "type", "vst3" }, { "plugin", scanned } }, agent)["plugin"]["id"].get<std::string>();
+    const auto plugin = link.ok ("plugin.insert", { { "trackId", track }, { "type", "vst3" }, { "plugin", scanned } })["plugin"]["id"].get<std::string>();
     CHECK (link.ok ("transport.get")["warnings"].empty());
 
     // --- its window ---
@@ -779,10 +781,10 @@ TEST_CASE ("third-party plugins by command: the scan is a job, the window opens,
     CHECK (std::abs (stands - 0.25) < 1.0e-6);
     CHECK (link.host.pluginWindowShowing (plugin));
 
-    // The agent can't set what it can't see yet, and is told where it is set
-    const auto parameters = link.refused ("plugin.setParameters", { { "pluginId", plugin }, { "parameters", { { "gain", 1 } } } }, agent);
+    // An agent sets nothing of a plugin the user has not let agents use
+    const auto parameters = link.refused ("plugin.setParameters", { { "pluginId", plugin }, { "parameters", { { "p1", 1 } } } }, agent);
     CHECK (parameters["code"] == "UNSUPPORTED");
-    CHECK (contains (parameters["message"].get<std::string>(), "plugin.openWindow"));
+    CHECK (contains (parameters["message"].get<std::string>(), "has not let agents use \"GK Test Gain\""));
 
     const auto closed = link.ok ("plugin.openWindow", { { "pluginId", plugin }, { "open", false } });
     CHECK (closed["window"]["open"] == false);
@@ -839,4 +841,500 @@ TEST_CASE ("a project that waits for a plugin gets it when a scan finds it")
     CHECK (link.count ("transport.changed") >= 1);
     CHECK (link.ok ("transport.get")["warnings"].empty());
     CHECK (link.ok ("plugin.openWindow", { { "pluginId", plugin } })["window"]["open"] == true);
+}
+
+//==============================================================================
+// Profiles: what a scan reads of a plugin's parameters, and setting them by what the plugin shows.
+namespace
+{
+    // The parameter of that name in a profile
+    json named (const json& profile, const std::string& name)
+    {
+        for (const auto& parameter : profile["parameters"])
+            if (parameter["name"] == name)
+                return parameter;
+
+        FAIL ("the profile has no parameter " << name);
+        return {};
+    }
+
+    std::string idOf (const json& profile, const std::string& name)
+    {
+        return named (profile, name)["id"].get<std::string>();
+    }
+
+    std::vector<std::string> textsOf (const json& parameter)
+    {
+        std::vector<std::string> texts;
+
+        for (const auto& one : parameter["texts"])
+            texts.push_back (one["text"].get<std::string>());
+
+        return texts;
+    }
+
+    // What the plugin shows for a parameter now
+    std::string shown (gk::Host& host, const std::string& plugin, const std::string& parameter)
+    {
+        std::vector<gk::Host::PluginValue> values;
+        REQUIRE (host.pluginValues (plugin, values).ok);
+
+        for (const auto& value : values)
+            if (value.id == parameter)
+                return value.shown;
+
+        return "(no such parameter)";
+    }
+}
+
+TEST_CASE ("a scan reads what a plugin's parameters are: their names, their kinds, and what the plugin shows for their values")
+{
+    Scratch scratch;
+    const auto library = scratch.path / "settings" / "plugins.json";
+    std::string id;
+
+    {
+        gk::Host host;
+        REQUIRE (host.usePluginLibrary (library).ok);
+        CHECK (host.pluginProfile ("VST3-Nothing-0-0").is_null());
+        const auto state = scanAndWait (host, { { builtPlugin } });
+        REQUIRE (state.found == 1);
+        id = host.pluginLibrary()["plugins"][0]["id"].get<std::string>();
+        CHECK_FALSE (sharedSchemas().checkResult ("plugin.list", { { "effects", json::array() }, { "plugins", host.pluginLibrary()["plugins"] }, { "blocked", json::array() } }).has_value());
+        CHECK (host.pluginLibrary()["plugins"][0]["aiMayUse"] == false);
+
+        const auto profile = host.pluginProfile (id);
+        INFO (profile.dump (2));
+        REQUIRE (profile.is_object());
+        CHECK_FALSE (sharedSchemas().checkResult ("plugin.getProfile", { { "profile", profile } }).has_value());
+        CHECK (profile["plugin"] == id);
+        CHECK (profile["name"] == "GK Test Gain");
+        CHECK (profile["aiMayUse"] == false);
+        CHECK (host.pluginLibrary()["plugins"][0]["parameters"] == profile["parameters"].size());
+
+        // In real units, as the plugin shows them
+        const auto drive = named (profile, "Drive");
+        CHECK (drive["kind"] == "number");
+        CHECK (drive["unit"] == "dB");
+        CHECK (drive["steps"] == 0);
+        CHECK (drive["matters"] == true);
+        CHECK (drive["default"] == 0.0);
+        CHECK (textsOf (drive) == std::vector<std::string> { "0.0 dB", "2.4 dB", "4.8 dB", "7.2 dB", "9.6 dB", "12.0 dB", "14.4 dB", "16.8 dB", "19.2 dB", "21.6 dB", "24.0 dB" });
+        CHECK (std::regex_match (drive["id"].get<std::string>(), std::regex ("p[0-9]{1,10}")));
+
+        const auto cutoff = textsOf (named (profile, "Cutoff"));
+        REQUIRE (cutoff.size() == 11);
+        CHECK (cutoff.front() == "20 Hz");
+        CHECK (cutoff.back() == "20.00 kHz");
+
+        const auto mode = named (profile, "Mode");
+        CHECK (mode["kind"] == "choice");
+        CHECK (mode["steps"] == 3);
+        CHECK (textsOf (mode) == std::vector<std::string> { "Clean", "Warm", "Hot" });
+        CHECK (mode["texts"][1]["value"] == 0.5);
+
+        const auto invert = named (profile, "Invert");
+        CHECK (invert["kind"] == "toggle");
+        CHECK (textsOf (invert) == std::vector<std::string> { "Off", "On" });
+
+        // The guess at what matters: not the switch that takes the whole plugin out, and nothing a plugin's
+        // wrapper adds for MIDI controllers is there at all
+        int ids = 0;
+
+        for (const auto& parameter : profile["parameters"])
+        {
+            const auto name = parameter["name"].get<std::string>();
+            CHECK_FALSE (contains (name, "MIDI CC"));
+
+            if (name == "Bypass")
+                CHECK (parameter["matters"] == false);
+
+            for (const auto& other : profile["parameters"])
+                ids += other["id"] == parameter["id"] ? 1 : 0;
+        }
+
+        CHECK (ids == static_cast<int> (profile["parameters"].size()));   // each id once
+        CHECK (profile["parameters"].size() < 20);
+
+        // What the user says of it
+        std::string unknown, problem;
+        CHECK_FALSE (host.choosePluginProfile ("VST3-Nothing-0-0", true, {}, unknown, problem));
+        REQUIRE (host.choosePluginProfile (id, true, { { mode["id"].get<std::string>(), false } }, unknown, problem));
+        CHECK (problem.empty());
+        CHECK (host.pluginLibrary()["plugins"][0]["aiMayUse"] == true);
+    }
+
+    // The next run of the engine knows it all without a scan, and a scan leaves what the user said
+    gk::Host next;
+    REQUIRE (next.usePluginLibrary (library).ok);
+    auto profile = next.pluginProfile (id);
+    REQUIRE (profile.is_object());
+    CHECK (profile["aiMayUse"] == true);
+    CHECK (named (profile, "Mode")["matters"] == false);
+    CHECK (named (profile, "Drive")["matters"] == true);
+    gk::ScanRequest again { { builtPlugin } };
+    again.retry = true;
+    CHECK (scanAndWait (next, again).found == 1);
+    profile = next.pluginProfile (id);
+    CHECK (profile["aiMayUse"] == true);
+    CHECK (named (profile, "Mode")["matters"] == false);
+}
+
+TEST_CASE ("a third-party plugin's parameters are set by what the plugin shows, all of them or none, and the new settings are a file of the project")
+{
+    Mix mix (gk::Device::clock);
+    const auto scanned = mix.scan();
+    const auto plugin = mix.insert (scanned);
+    const auto profile = mix.host.pluginProfile (scanned);
+    REQUIRE (profile.is_object());
+    const auto gain = idOf (profile, "Gain"), drive = idOf (profile, "Drive"), cutoff = idOf (profile, "Cutoff"), width = idOf (profile, "Width"), mode = idOf (profile, "Mode"),
+               invert = idOf (profile, "Invert");
+    CHECK (worst (mix.render(), mix.sound, 0.5) < 1.0e-4);
+    CHECK (shown (mix.host, plugin, drive) == "0.0 dB");
+    mix.host.pump (100);   // after a render the song is back on the device when the loop has come round
+
+    gk::Host::PluginChange change;
+    const auto set = [&] (const json& wanted)
+    {
+        const auto done = mix.host.setPluginValues (plugin, wanted, change);
+
+        if (! done.ok)
+            UNSCOPED_INFO (wanted.dump() << ": " << done.error);
+
+        return done.ok;
+    };
+
+    SECTION ("in the plugin's own units")
+    {
+        REQUIRE (set ({ { drive, "6.0 dB" } }));
+        CHECK (change.changed);
+        CHECK (change.lines == std::vector<std::string> { "Drive: 6.0 dB" });
+        CHECK (std::regex_match (change.file, std::regex ("plugin-state/" + plugin + "-[0-9a-f]{16}\\.bin")));
+        CHECK (static_cast<long long> (fs::file_size (mix.scratch.path / "song" / fs::path (change.file))) == change.bytes);
+        CHECK (shown (mix.host, plugin, drive) == "6.0 dB");
+
+        // It is the project's when the one who asked puts it there, and then nothing more comes of it
+        std::vector<std::string> told;
+        mix.host.onPluginState ([&] (const std::string& id, const std::string&, long long) { told.push_back (id); });
+        mix.run ("plugin.setState", { { "pluginId", plugin }, { "state", { { "file", change.file }, { "bytes", change.bytes } } }, { "changed", change.lines } });
+        const auto louder = mix.render();
+        CHECK (mix.lastShown.rebuilt == false);
+        CHECK (worst (louder, mix.sound, 0.5 * std::pow (10.0, 6.0 / 20.0)) < 0.005);
+        mix.host.savePluginStates();
+        CHECK (told.empty());
+
+        // The same again changes nothing
+        REQUIRE (set ({ { drive, "6.0 dB" } }));
+        CHECK_FALSE (change.changed);
+        CHECK (change.file.empty());
+
+        // Without its unit, and as a number from 0 to 1
+        REQUIRE (set ({ { drive, "12" } }));
+        CHECK (change.lines == std::vector<std::string> { "Drive: 12.0 dB" });
+        REQUIRE (set ({ { drive, 0.75 } }));
+        CHECK (change.lines == std::vector<std::string> { "Drive: 18.0 dB" });
+
+        // Undone in the project, the plugin gets the settings it came with
+        mix.run ("history.undo", json::object());
+        CHECK (worst (mix.render(), mix.sound, 0.5) < 1.0e-4);
+        CHECK (shown (mix.host, plugin, drive) == "0.0 dB");
+    }
+
+    SECTION ("a text the plugin reads back itself, one it can't, a word and a switch")
+    {
+        REQUIRE (set ({ { cutoff, "440 Hz" }, { width, "150 %" }, { mode, "warm" }, { invert, true } }));
+        CHECK (change.lines.size() == 4);
+        CHECK (shown (mix.host, plugin, cutoff) == "440 Hz");
+        CHECK (shown (mix.host, plugin, width) == "150 %");
+        CHECK (shown (mix.host, plugin, mode) == "Warm");
+        CHECK (shown (mix.host, plugin, invert) == "On");
+
+        REQUIRE (set ({ { cutoff, "1.2 kHz" }, { mode, 1.0 }, { invert, "Off" } }));
+        CHECK (shown (mix.host, plugin, cutoff) == "1.20 kHz");
+        CHECK (shown (mix.host, plugin, mode) == "Hot");
+        CHECK (shown (mix.host, plugin, invert) == "Off");
+
+        // A number for a choice goes to the nearest of its places
+        REQUIRE (set ({ { mode, 0.4 } }));
+        CHECK (shown (mix.host, plugin, mode) == "Warm");
+    }
+
+    SECTION ("what it has no place for is refused, with what it does have, and nothing is moved")
+    {
+        CHECK_FALSE (set ({ { drive, "3.0 dB" }, { mode, "Fuzzy" } }));
+        CHECK (change.code == "INVALID");
+        CHECK (change.at == "/parameters/" + mode);
+        CHECK (change.data["options"] == json::array ({ "Clean", "Warm", "Hot" }));
+        CHECK (shown (mix.host, plugin, drive) == "0.0 dB");   // all of them, or none
+
+        CHECK_FALSE (set ({ { drive, "30 dB" } }));
+        CHECK (change.code == "INVALID");
+        CHECK (change.data == json { { "lowest", "0.0 dB" }, { "highest", "24.0 dB" } });
+
+        CHECK_FALSE (set ({ { drive, "6.0 Hz" } }));   // another unit than the plugin's
+        CHECK (change.code == "INVALID");
+        CHECK_FALSE (set ({ { drive, "loud" } }));
+        CHECK (change.code == "INVALID");
+        CHECK_FALSE (set ({ { drive, 1.5 } }));
+        CHECK (change.code == "INVALID");
+        CHECK (change.data == json { { "min", 0 }, { "max", 1 } });
+        CHECK_FALSE (set ({ { drive, true } }));
+        CHECK (change.code == "INVALID");
+        CHECK_FALSE (set ({ { drive, nullptr } }));
+        CHECK (change.code == "INVALID");
+
+        CHECK_FALSE (set ({ { "p1", 0.5 } }));
+        CHECK (change.code == "NOT_FOUND");
+        CHECK (change.at == "/parameters/p1");
+
+        gk::Host::PluginChange other;
+        CHECK_FALSE (mix.host.setPluginValues ("plg_000000000000", { { drive, 0.5 } }, other).ok);
+        CHECK (other.code == "NOT_FOUND");
+        CHECK (shown (mix.host, plugin, drive) == "0.0 dB");
+        CHECK (shown (mix.host, plugin, gain) != "(no such parameter)");
+    }
+
+    SECTION ("a plugin that is not there has nothing to set")
+    {
+        mix.elsewhere.push_back ({ { "id", "VST3-Made Up Tape-1a2b3c4d-5e6f7a8b" }, { "name", "Made Up Tape" }, { "maker", "Nobody & Sons" }, { "format", "vst3" }, { "file", "/elsewhere/Tape.vst3" },
+                                   { "aiMayUse", false }, { "parameters", 0 } });
+        const auto missing = mix.insert ("VST3-Made Up Tape-1a2b3c4d-5e6f7a8b");
+        mix.render();
+        gk::Host::PluginChange other;
+        const auto done = mix.host.setPluginValues (missing, { { "p1", 0.5 } }, other);
+        CHECK_FALSE (done.ok);
+        CHECK (other.code == "UNSUPPORTED");
+        CHECK (contains (done.error, "is not among the plugins found on this computer"));
+        std::vector<gk::Host::PluginValue> values;
+        CHECK_FALSE (mix.host.pluginValues (missing, values).ok);
+    }
+}
+
+TEST_CASE ("an agent uses a third-party plugin only when the user has said so, and of it only the parameters that matter")
+{
+    Link link (gk::Device::clock);
+    const auto& schemas = sharedSchemas();
+    CHECK (link.refused ("plugin.getProfile", { { "plugin", "VST3-Nothing-0-0" } })["code"] == "NOT_FOUND");
+    link.waitFor (link.ok ("plugin.scan", { { "folders", { text (builtPlugin) } } })["job"]["id"].get<std::string>());
+    const auto listed = link.ok ("plugin.list", json::object(), agent);
+    REQUIRE (listed["plugins"].size() == 1);
+    CHECK (listed["plugins"][0]["aiMayUse"] == false);
+    const auto scanned = listed["plugins"][0]["id"].get<std::string>();
+
+    const auto read = link.ok ("plugin.getProfile", { { "plugin", scanned } }, agent);
+    CHECK_FALSE (schemas.checkResult ("plugin.getProfile", read).has_value());
+    const auto profile = read["profile"];
+    const auto drive = idOf (profile, "Drive"), mode = idOf (profile, "Mode"), bypass = idOf (profile, "Bypass");
+
+    link.ok ("project.create", { { "folder", text (link.scratch.path / "song") }, { "name", "Song" } });
+    const auto file = link.scratch.path / "tone.wav";
+    REQUIRE (link.host.writeAudio (file, tone()).ok);
+    const auto asset = link.ok ("asset.import", { { "path", text (file) } })["asset"]["id"].get<std::string>();
+    const auto track = link.ok ("track.create", { { "kind", "audio" }, { "name", "Tone" } })["track"]["id"].get<std::string>();
+    link.ok ("clip.add", { { "trackId", track }, { "assetId", asset }, { "at", { { "beats", 0 } } } });
+
+    // --- before the user's word ---
+    const auto notYet = link.refused ("plugin.insert", { { "trackId", track }, { "type", "vst3" }, { "plugin", scanned } }, agent);
+    CHECK (notYet["code"] == "UNSUPPORTED");
+    CHECK (contains (notYet["message"].get<std::string>(), "has not let agents use \"GK Test Gain\""));
+    CHECK (notYet["options"].empty());
+    const auto plugin = link.ok ("plugin.insert", { { "trackId", track }, { "type", "vst3" }, { "plugin", scanned } })["plugin"]["id"].get<std::string>();
+    CHECK (link.refused ("plugin.setParameters", { { "pluginId", plugin }, { "parameters", { { drive, "6.0 dB" } } } }, agent)["code"] == "UNSUPPORTED");
+
+    // The word is the user's alone
+    const auto notTheirs = link.refused ("plugin.setProfile", { { "plugin", scanned }, { "aiMayUse", true } }, agent);
+    CHECK (notTheirs["code"] == "UNSUPPORTED");
+    CHECK (link.ok ("plugin.getProfile", { { "plugin", scanned } })["profile"]["aiMayUse"] == false);
+    CHECK (link.refused ("plugin.setProfile", { { "plugin", "VST3-Nothing-0-0" }, { "aiMayUse", true } })["code"] == "NOT_FOUND");
+    const auto noSuch = link.refused ("plugin.setProfile", { { "plugin", scanned }, { "aiMayUse", true }, { "matters", { { "p1", true } } } });
+    CHECK (noSuch["code"] == "NOT_FOUND");
+    CHECK (noSuch["at"] == "/matters/p1");
+    CHECK (link.ok ("plugin.getProfile", { { "plugin", scanned } })["profile"]["aiMayUse"] == false);
+
+    const auto allowed = link.ok ("plugin.setProfile", { { "plugin", scanned }, { "aiMayUse", true }, { "matters", { { mode, false } } } });
+    CHECK_FALSE (schemas.checkResult ("plugin.setProfile", allowed).has_value());
+    CHECK (allowed["profile"]["aiMayUse"] == true);
+    CHECK (named (allowed["profile"], "Mode")["matters"] == false);
+    CHECK (link.ok ("plugin.list", json::object(), agent)["plugins"][0]["aiMayUse"] == true);
+
+    // --- with it ---
+    const auto second = link.ok ("plugin.insert", { { "trackId", track }, { "type", "vst3" }, { "plugin", scanned } }, agent)["plugin"]["id"].get<std::string>();
+    link.ok ("plugin.remove", { { "pluginId", second } }, agent);
+
+    const auto got = link.ok ("plugin.getParameters", { { "pluginId", plugin } }, agent);
+    INFO (got.dump (2));
+    CHECK_FALSE (schemas.checkResult ("plugin.getParameters", got).has_value());
+    CHECK (got["parameters"].empty());
+    CHECK (got["trackId"] == track);
+    CHECK (got["shown"][drive] == "0.0 dB");
+    CHECK (got["values"][drive] == 0.0);
+    CHECK_FALSE (got["shown"].contains (mode));     // it does not matter, the user said
+    CHECK_FALSE (got["shown"].contains (bypass));
+
+    for (const auto& parameter : got["profile"])
+        CHECK (parameter["matters"] == true);
+
+    CHECK (got["profile"].size() == got["shown"].size());
+
+    link.events.clear();
+    const auto revision = link.rpc.projectHost().state()["revision"].get<long long>();
+    const auto set = link.ok ("plugin.setParameters", { { "pluginId", plugin }, { "parameters", { { drive, "6.0 dB" } } } }, json { { "source", "agent" }, { "runId", "run_0123456789ab" }, { "reason", "More drive on the tone." } });
+    CHECK_FALSE (schemas.checkResult ("plugin.setParameters", set).has_value());
+    CHECK (set["revision"] == revision + 1);
+    REQUIRE (set["plugin"]["state"].is_object());
+    CHECK (link.count ("project.changed") == 1);
+    CHECK (link.ok ("plugin.getParameters", { { "pluginId", plugin } })["shown"][drive] == "6.0 dB");
+
+    // In the log it is the agent's, with what was changed in words
+    auto log = gk::ProjectHost::readLog (link.scratch.path / "song");
+    REQUIRE_FALSE (log.empty());
+    CHECK (log.back()["command"] == "plugin.setState");
+    CHECK (log.back()["params"]["meta"]["source"] == "agent");
+    CHECK (log.back()["params"]["meta"]["reason"] == "More drive on the tone.");
+    CHECK (log.back()["params"]["changed"] == json::array ({ "Drive: 6.0 dB" }));
+    CHECK (log.back()["params"]["state"] == set["plugin"]["state"]);
+
+    // What stands there already is no change
+    const auto same = link.ok ("plugin.setParameters", { { "pluginId", plugin }, { "parameters", { { drive, "6.0 dB" } } } }, agent);
+    CHECK (same["revision"] == revision + 1);
+    CHECK (link.count ("project.changed") == 1);
+
+    // Nothing the engine makes of its own change: the next commands bring no other
+    link.host.pump (300);
+    link.ok ("transport.get");
+    CHECK (link.count ("project.changed") == 1);
+
+    // --- its limits ---
+    const auto notMattering = link.refused ("plugin.setParameters", { { "pluginId", plugin }, { "parameters", { { drive, "3.0 dB" }, { mode, "Hot" } } } }, agent);
+    CHECK (notMattering["code"] == "UNSUPPORTED");
+    CHECK (notMattering["at"] == "/parameters/" + mode);
+    CHECK (contains (notMattering["message"].get<std::string>(), "not among the parameters the user lets agents set"));
+    const auto unknown = link.refused ("plugin.setParameters", { { "pluginId", plugin }, { "parameters", { { "p1", 0.5 } } } }, agent);
+    CHECK (unknown["code"] == "NOT_FOUND");
+    CHECK_FALSE (unknown["options"].empty());
+    const auto noPlace = link.refused ("plugin.setParameters", { { "pluginId", plugin }, { "parameters", { { drive, "30 dB" } } } }, agent);
+    CHECK (noPlace["code"] == "INVALID");
+    CHECK (noPlace["at"] == "/parameters/" + drive);
+    CHECK (noPlace["highest"] == "24.0 dB");
+    CHECK (link.ok ("plugin.getParameters", { { "pluginId", plugin } })["shown"][drive] == "6.0 dB");
+    CHECK (link.count ("project.changed") == 1);
+
+    // The user sets what an agent may not
+    link.ok ("plugin.setParameters", { { "pluginId", plugin }, { "parameters", { { mode, "Hot" } } } });
+    log = gk::ProjectHost::readLog (link.scratch.path / "song");
+    CHECK (log.back()["params"]["meta"]["source"] == "user");
+    CHECK (log.back()["params"]["changed"] == json::array ({ "Mode: Hot" }));
+
+    // Undone like everything else: the plugin gets back what it held
+    link.ok ("history.undo");
+    link.ok ("history.undo");
+    link.host.pump (100);
+    CHECK (link.ok ("plugin.getParameters", { { "pluginId", plugin } })["shown"][drive] == "0.0 dB");
+    CHECK (link.rpc.projectHost().state()["tracks"][0]["plugins"][0]["state"].is_null());
+    link.ok ("history.redo");
+    link.host.pump (100);
+    CHECK (link.ok ("plugin.getParameters", { { "pluginId", plugin } })["shown"][drive] == "6.0 dB");
+
+    // A track marked "leave as is": said before anything of the plugin is moved
+    link.ok ("track.setLocked", { { "trackId", track }, { "locked", true } });
+    CHECK (link.refused ("plugin.setParameters", { { "pluginId", plugin }, { "parameters", { { drive, "3.0 dB" } } } }, agent)["code"] == "LOCKED");
+    CHECK (link.ok ("plugin.getParameters", { { "pluginId", plugin } })["shown"][drive] == "6.0 dB");
+    link.ok ("track.setLocked", { { "trackId", track }, { "locked", false } });
+
+    // The word taken back: nothing more for an agent, by parameters or by a state file
+    link.ok ("plugin.setProfile", { { "plugin", scanned }, { "aiMayUse", false } });
+    CHECK (link.refused ("plugin.setParameters", { { "pluginId", plugin }, { "parameters", { { drive, "3.0 dB" } } } }, agent)["code"] == "UNSUPPORTED");
+    CHECK (link.refused ("plugin.setState", { { "pluginId", plugin }, { "state", nullptr } }, agent)["code"] == "UNSUPPORTED");
+    CHECK (link.refused ("plugin.insert", { { "trackId", track }, { "type", "vst3" }, { "plugin", scanned } }, agent)["code"] == "UNSUPPORTED");
+    CHECK (link.ok ("plugin.getParameters", { { "pluginId", plugin } }, agent)["shown"][drive] == "6.0 dB");   // reading stays
+
+    // A bundled effect goes the way it always went
+    const auto eq = link.ok ("plugin.insert", { { "trackId", track }, { "type", "eq" } }, agent)["plugin"]["id"].get<std::string>();
+    const auto bundled = link.ok ("plugin.getParameters", { { "pluginId", eq } }, agent);
+    CHECK_FALSE (bundled.contains ("profile"));
+    CHECK_FALSE (bundled["parameters"].empty());
+}
+
+// The plan's check for profiles, with the plugin the owner chose for trying a real one. It is not in the repository
+// and not on the CI machines, so this runs only where it is asked for by name, with the plugin's file in GK_CHOW_TAPE:
+//   GK_CHOW_TAPE="C:/Program Files/Common Files/VST3/CHOWTapeModel.vst3" gk_engine_tests "[chow]"
+TEST_CASE ("CHOW Tape Model gets a profile that reads in real units", "[.][chow]")
+{
+    const char* where = std::getenv ("GK_CHOW_TAPE");
+
+    if (where == nullptr || ! fs::exists (fs::path (where)))
+        SKIP ("GK_CHOW_TAPE does not name the plugin's file.");
+
+    Mix mix (gk::Device::clock);
+    const auto scanned = mix.scan (fs::path (where));
+    const auto profile = mix.host.pluginProfile (scanned);
+    REQUIRE (profile.is_object());
+    CHECK_FALSE (sharedSchemas().checkResult ("plugin.getProfile", { { "profile", profile } }).has_value());
+
+    // What it reads, for the one who runs this to see
+    int mattering = 0, withUnit = 0;
+    const std::regex numberWithUnit ("-?[0-9]+(\\.[0-9]+)? ?(dB|Hz|kHz|ms|s|%|ips|x)", std::regex::icase);
+
+    for (const auto& parameter : profile["parameters"])
+    {
+        const auto texts = textsOf (parameter);
+        std::cout << parameter["id"].get<std::string>() << "  " << parameter["name"].get<std::string>() << "  [" << parameter["kind"].get<std::string>() << "]"
+                  << (parameter["matters"] == true ? "  matters" : "") << "\n    ";
+
+        for (const auto& text : texts)
+            std::cout << text << " | ";
+
+        std::cout << "\n";
+        mattering += parameter["matters"] == true ? 1 : 0;
+        withUnit += ! texts.empty() && std::regex_search (texts.back(), numberWithUnit) ? 1 : 0;
+    }
+
+    std::cout << profile["parameters"].size() << " parameters, " << mattering << " guessed to matter, " << withUnit << " shown as a number with a unit\n";
+    CHECK (profile["parameters"].size() >= 10);
+    CHECK (mattering >= 5);
+    CHECK (withUnit >= 3);
+
+    // As read on 2026-12-29 from the version on the owner's computer
+    const auto inputGain = textsOf (named (profile, "Input Gain"));
+    CHECK (inputGain.front() == "-30.00 dB");
+    CHECK (inputGain.back() == "6.00 dB");
+    const auto lowCut = textsOf (named (profile, "Input Low Cut"));
+    CHECK (lowCut.front() == "20.00 Hz");
+    CHECK (lowCut.back() == "2.00 kHz");
+    CHECK (textsOf (named (profile, "Tape Mode")).size() == 6);
+    CHECK (named (profile, "Bypass")["matters"] == false);
+
+    // And set by what it shows: with a unit that changes on the way up, in ms, by a word, and a switch
+    const auto plugin = mix.insert (scanned);
+    mix.render();
+    CHECK (mix.problems.empty());
+    mix.host.pump (100);
+    const auto gain = idOf (profile, "Input Gain"), cut = idOf (profile, "Input Low Cut"), release = idOf (profile, "Compression Release"), mode = idOf (profile, "Tape Mode"),
+               loss = idOf (profile, "Loss On/Off");
+    const auto lossWas = shown (mix.host, plugin, loss);
+    gk::Host::PluginChange change;
+    const auto done = mix.host.setPluginValues (plugin, { { gain, "-6.00 dB" }, { cut, "100 Hz" }, { release, "250 ms" }, { mode, "NR4" }, { loss, lossWas == "On" ? false : true } }, change);
+    INFO (done.error);
+    REQUIRE (done.ok);
+    CHECK (change.changed);
+    CHECK (change.bytes > 0);
+    CHECK (shown (mix.host, plugin, gain) == "-6.00 dB");
+    CHECK (shown (mix.host, plugin, cut) == "100.00 Hz");
+    CHECK (shown (mix.host, plugin, release) == "250.00 ms");
+    CHECK (shown (mix.host, plugin, mode) == "NR4");
+    CHECK (shown (mix.host, plugin, loss) != lossWas);
+
+    for (const auto& line : change.lines)
+        std::cout << "  set: " << line << "\n";
+
+    // The settings are the project's, and come back with it
+    mix.run ("plugin.setState", { { "pluginId", plugin }, { "state", { { "file", change.file }, { "bytes", change.bytes } } }, { "changed", change.lines } });
+    mix.render (gk::Show::afresh);
+    CHECK (shown (mix.host, plugin, gain) == "-6.00 dB");
+    CHECK (shown (mix.host, plugin, mode) == "NR4");
+
+    const auto no = mix.host.setPluginValues (plugin, { { cut, "5 kHz" } }, change);
+    CHECK_FALSE (no.ok);
+    CHECK (change.code == "INVALID");
+    CHECK (change.data == json { { "lowest", "20.00 Hz" }, { "highest", "2.00 kHz" } });
 }
