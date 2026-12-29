@@ -633,6 +633,8 @@ export function StateBlock({ kind, title, children, action }: { kind: 'empty' | 
 export interface TableRow {
   cells: readonly ReactNode[];
   state?: 'selected' | 'off';
+  /** A row that opens something when it is pressed. */
+  onPress?: () => void;
 }
 
 /** Rows with the same things in the same places. `columns` is the widths, as CSS grid has them. */
@@ -648,7 +650,7 @@ export function Table({ head, rows, columns }: { head: readonly string[]; rows: 
         ))}
       </div>
       {rows.map((row, i) => (
-        <div key={i} className={cx('c-table-row', row.state && `is-${row.state}`)} role="row" style={style}>
+        <div key={i} className={cx('c-table-row', row.state && `is-${row.state}`, row.onPress && 'is-press')} role="row" style={style} {...pressable(row.onPress)}>
           {row.cells.map((cell, j) => (
             <span key={j} role="cell">
               {cell}

@@ -369,5 +369,7 @@
 .c-action:hover:not(.is-disabled):not(.is-on){background:var(--gk-color-ground-raised)}
 .c-action:focus-visible,.c-drop:focus-visible{outline:var(--gk-border-thick) solid var(--gk-color-line-focus);outline-offset:2px}
 .gk .c-sw:focus-visible,.gk .c-check:focus-visible{outline:none}
+/* A row of a table that opens something: it answers to the pointer as a thing to press does */
+.c-table-row.is-press{cursor:pointer}.c-table-row.is-press:hover{background:var(--gk-color-ground-raised)}
 /* An input that is typed in: the box is the drawn one, and what is typed in it has no look of its own */
 input.c-in-v,textarea.c-in-v{font:inherit;color:inherit;background:none;border:0;outline:0;padding:0;margin:0;resize:none;align-self:stretch}.c-in-v::placeholder{color:var(--gk-color-text-muted);opacity:1}.c-in:focus-within{outline:var(--gk-border-thick) solid var(--gk-color-line-focus);outline-offset:2px}

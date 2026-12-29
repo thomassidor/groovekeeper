@@ -1,6 +1,6 @@
 // The only bridge between the page and the main process. The page gets these few functions and nothing of Node.
 // A sandboxed preload script has to be CommonJS.
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const listen = (channel) => (listener) => {
   ipcRenderer.on(channel, (_event, value) => listener(value));
@@ -13,4 +13,10 @@ contextBridge.exposeInMainWorld('gk', {
   onEngineState: listen('gk:engine'),
   onEvent: listen('gk:event'),
   onMeter: listen('gk:meter'),
+  // The pages that are not the main window: which one is shown and what it holds, and what the user pressed there
+  flow: () => ipcRenderer.invoke('gk:flow-state'),
+  act: (action) => ipcRenderer.invoke('gk:flow-act', action),
+  onFlow: listen('gk:flow'),
+  // Files the user dropped on the window. Where they are is read here and sent on: the page is not told.
+  dropped: (files) => ipcRenderer.invoke('gk:dropped', Array.from(files, (file) => webUtils.getPathForFile(file))),
 });

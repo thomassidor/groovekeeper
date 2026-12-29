@@ -3,9 +3,10 @@
 export * from './components.tsx';
 export * from './window.tsx';
 export * from './graphs.tsx';
+export * from './screens.tsx';
 export * from './timeline/scene.ts';
 export { paintFrom, paintTimeline, type Brush, type TimelinePaint } from './timeline/paint.ts';
 export { TimelineCanvas, painting, type TimelineCanvasProps } from './timeline/Timeline.tsx';
 export { Gallery, gallery, styleOf, type GalleryCell, type GalleryGroup } from './gallery.tsx';
-export { icons, mark, signs, stateWords, type AiState, type IconName } from './icons.ts';
+export { icons, lockup, mark, signs, stateWords, type AiState, type IconName } from './icons.ts';
 export { trackColour } from './track-colour.ts';

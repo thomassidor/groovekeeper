@@ -1,0 +1,80 @@
+// The words of the pages into a project and out of it: an import report as the three lists the page shows, times,
+// sizes and dates. No part of this draws anything, so it is tested as it is.
+import type { ImportReport, ReportItem } from '../../../../../packages/protocol/src/generated.ts';
+
+export interface Line {
+  text: string;
+  more?: string;
+}
+
+/** The most lines one list of a report shows. The rest is counted in a last line. */
+export const MOST_LINES = 60;
+
+const NAMES: Record<string, [one: string, many: string]> = {
+  track: ['Track', 'tracks'], clip: ['Clip', 'clips'], variant: ['Variant', 'variants'], section: ['Section', 'sections'], part: ['Part', 'parts'],
+  file: ['File', 'files'], plugin: ['Plugin', 'plugins'], sends: ['Sends', 'tracks with sends'], tempo: ['Tempo', 'tempo changes'], master: ['Master', 'masters'],
+  devices: ['Devices', 'tracks with devices of Live'], automation: ['Automation', 'tracks with automation'], sets: ['Sets', 'sets'], more: ['More', 'more'],
+};
+const one = (kind: string): string => NAMES[kind]?.[0] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
+const many = (kind: string): string => NAMES[kind]?.[1] ?? `${kind}s`;
+
+const listed = (names: string[], most = 6): string => {
+  const shown = names.slice(0, most).join(', ');
+  return names.length > most ? `${shown} and ${names.length - most} more` : shown;
+};
+
+/** One line for a thing: what it is and its name, and under it what there is to say of it. */
+function single(item: ReportItem): Line {
+  const line: Line = { text: item.name ? item.name : one(item.kind) };
+  if (item.note) line.more = item.note;
+  return line;
+}
+
+const capped = (lines: Line[], what: string): Line[] => (lines.length <= MOST_LINES ? lines : [...lines.slice(0, MOST_LINES - 1), { text: `And ${lines.length - MOST_LINES + 1} more ${what}` }]);
+
+/**
+ * A report as the page shows it. What was carried over is counted by kind, since most of it is as expected: a
+ * line for the tracks, one for the clips. What was changed and what was left out is said thing by thing, with why.
+ */
+export function reportLines(report: ImportReport): { kept: Line[]; changed: Line[]; out: Line[] } {
+  const kinds = new Map<string, ReportItem[]>();
+  for (const item of report.carriedOver) kinds.set(item.kind, [...(kinds.get(item.kind) ?? []), item]);
+  const kept: Line[] = [];
+  for (const [kind, items] of kinds) {
+    if (items.length === 1) {
+      const item = items[0]!;
+      kept.push(item.name ? { text: `${one(kind)}: ${item.name}`, ...(item.note ? { more: item.note } : {}) } : { text: item.note ? `${one(kind)}: ${item.note}` : one(kind) });
+    } else {
+      const names = items.map((item) => item.name).filter(Boolean);
+      kept.push({ text: `${items.length} ${many(kind)}`, ...(names.length ? { more: listed(names) } : {}) });
+    }
+  }
+  return { kept, changed: capped(report.changed.map(single), 'things that were changed'), out: capped(report.leftOut.map(single), 'things that were left out') };
+}
+
+/** Minutes and seconds, as "3:32". */
+export function clock(seconds: number): string {
+  const whole = Math.max(0, Math.round(seconds));
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+}
+
+/** How big a stereo WAV file of this length is, in words. */
+export function wavSize(seconds: number, sampleRate: number, bitDepth: 16 | 24 | 32): string {
+  const megabytes = (seconds * sampleRate * 2 * (bitDepth / 8)) / 1_000_000;
+  return megabytes < 10 ? `${megabytes.toFixed(1)} MB` : `${Math.round(megabytes)} MB`;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** When a project was last open: the time if that was today, the day if it was not, with the year if it was another one. */
+export function opened(iso: string, now: Date = new Date()): string {
+  const then = new Date(iso);
+  if (Number.isNaN(then.getTime())) return '';
+  const two = (n: number): string => String(n).padStart(2, '0');
+  if (then.getFullYear() === now.getFullYear() && then.getMonth() === now.getMonth() && then.getDate() === now.getDate()) return `today ${two(then.getHours())}:${two(then.getMinutes())}`;
+  const day = `${then.getDate()} ${MONTHS[then.getMonth()]}`;
+  return then.getFullYear() === now.getFullYear() ? day : `${day} ${then.getFullYear()}`;
+}
+
+/** A role as a choice reads: with a capital. */
+export const roleWord = (role: string): string => role.charAt(0).toUpperCase() + role.slice(1);

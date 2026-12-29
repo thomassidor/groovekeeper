@@ -9,7 +9,7 @@ import { smallMarkSvg } from '../brand/art.mjs';
 import { STATES, iconInner, kitCss, signInner, tk } from './kit.mjs';
 import { mainCss } from './main.mjs';
 import { page, pageCss } from './page.mjs';
-import { screensCss } from './screens.mjs';
+import { lockup as pageLockup, screensCss } from './screens.mjs';
 import { timelineCss, timelineDefs } from './timeline.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -103,6 +103,8 @@ ${galleryCss()}
 ${tk('.gk [tabindex]:focus-visible{outline:$thick solid $focus;outline-offset:2px}')}
 ${live(drawn)}
 .gk .c-sw:focus-visible,.gk .c-check:focus-visible{outline:none}
+/* A row of a table that opens something: it answers to the pointer as a thing to press does */
+${tk('.c-table-row.is-press{cursor:pointer}.c-table-row.is-press:hover{background:$raised}')}
 /* An input that is typed in: the box is the drawn one, and what is typed in it has no look of its own */
 ${tk('input.c-in-v,textarea.c-in-v{font:inherit;color:inherit;background:none;border:0;outline:0;padding:0;margin:0;resize:none;align-self:stretch}.c-in-v::placeholder{color:$muted;opacity:1}.c-in:focus-within{outline:$thick solid $focus;outline-offset:2px}')}
 `;
@@ -114,6 +116,13 @@ function markSquares(tile) {
   const squares = [...svg.matchAll(/<rect x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="[\d.]+" fill="(line|point)"\/>/g)].map((m) => [Number(m[1]), Number(m[2]), m[4] === 'point']);
   if (squares.length !== 9 || squares.filter((q) => q[2]).length !== 1) throw new Error('The small mark is not nine squares with one late one.');
   return { tile, square: Number(/width="([\d.]+)" height="[\d.]+" fill/.exec(svg)[1]), squares };
+}
+
+// The lockup of the pages (scripts/identity/screens.mjs), taken apart so that a component can put it together again
+function lockupParts() {
+  const found = /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" class="lockup" width="([\d.]+)" height="([\d.]+)" viewBox="([\d. ]+)" role="img" aria-label="Groovekeeper">(.*)<\/svg>$/s.exec(pageLockup());
+  if (!found) throw new Error('The lockup is not drawn as build.mjs expects it.');
+  return { width: Number(found[1]), height: Number(found[2]), viewBox: found[3], inner: found[4] };
 }
 
 export function iconsModule() {
@@ -142,6 +151,9 @@ ${Object.keys(STATES).map((state) => entry(state, signInner(state))).join('\n')}
 
 /** The mark as the top bar has it: the side of its picture and of a square, and each square's place. The third of each is whether it is the late one. */
 export const mark: { tile: number; square: number; squares: ReadonlyArray<readonly [number, number, boolean]> } = ${JSON.stringify(markSquares(24))};
+
+/** The mark and the name side by side, as the top of a page has them: its size, the box of its picture, and what is inside. */
+export const lockup: { width: number; height: number; viewBox: string; inner: string } = ${JSON.stringify(lockupParts())};
 `;
 }
 

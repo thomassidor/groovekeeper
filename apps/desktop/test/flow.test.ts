@@ -1,0 +1,413 @@
+// The way into a project and out of it, as the main process keeps it (src/flow.ts), with the real engine: a
+// made-up folder of recordings and a made-up Ableton project, each to a project that plays, the list of projects
+// that were open, the import report, and the export. The system's dialog is a list of answers here.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { bursts, writeWav } from '../../../packages/ableton-import/test/audio.ts';
+import { audioClip, liveSet, mainTrack, midiClip, track } from '../../../packages/ableton-import/test/made-up.ts';
+import { EngineClient, startEngine, type Project, type RunningEngine } from '../../../packages/protocol/src/index.ts';
+import { engineProgram } from '../../../packages/protocol/test/find-engine.ts';
+import { writeTone } from '../../../packages/protocol/test/tone.ts';
+import { Flow, LEFT_OUT, safeName } from '../src/flow.ts';
+import type { FlowView, Screen } from '../src/flow-view.ts';
+
+const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+const user = { source: 'user' } as const;
+type At<K extends Screen['at']> = Extract<Screen, { at: K }>;
+
+test('a name becomes one that can be a folder on every system', () => {
+  expect(safeName('  Tin Roof  ')).toBe('Tin Roof');
+  expect(safeName('a/b\\c:d*e?"f<g>h|i')).toBe('a b c d e f g h i');
+  expect(safeName('ends with dots...')).toBe('ends with dots');
+  expect(safeName('con')).toBe('Song');
+  expect(safeName('...')).toBe('Song');
+  expect(safeName('x'.repeat(200))).toHaveLength(80);
+});
+
+describe.skipIf(!engineProgram)('the way into a project and out of it, with the real engine', () => {
+  let engine: RunningEngine;
+  let client: EngineClient;
+  let scratch: string;
+  let flow: Flow;
+  let picks: Array<string | null> = [];
+  let asked: string[] = [];
+  let views: FlowView[] = [];
+
+  const screen = <K extends Screen['at']>(at: K): At<K> => {
+    expect(flow.view.screen.at).toBe(at);
+    return flow.view.screen as At<K>;
+  };
+  const projectNow = async (): Promise<Project> => (await client.command('project.getState', { meta: user, detail: 'full' })).project!;
+  const newFlow = (): Flow =>
+    new Flow({
+      command: (name, params) => client.command(name, params),
+      pickFolder: async (title) => {
+        asked.push(title);
+        return picks.shift() ?? null;
+      },
+      userData: join(scratch, 'user'),
+      projects: join(scratch, 'projects'),
+      changed: (view) => views.push(view),
+    });
+
+  beforeAll(async () => {
+    scratch = mkdtempSync(join(tmpdir(), 'gk-flow-'));
+
+    // A folder of recordings: two takes of a kit, a bass, a file whose name says nothing, and things that are no audio
+    const put = (path: string, seconds: number): void => {
+      mkdirSync(dirname(join(scratch, 'Tin Roof', path)), { recursive: true });
+      writeTone(join(scratch, 'Tin Roof', path), seconds);
+    };
+    put('drums/take 1/kick.wav', 2);
+    put('drums/take 1/snare.wav', 2);
+    put('drums/take 2/kick.wav', 3);
+    put('drums/take 2/snare.wav', 3);
+    put('bass.wav', 4);
+    put('Audio 1.wav', 1);
+    put('scratch idea.wav', 1);
+    writeFileSync(join(scratch, 'Tin Roof', 'notes.txt'), 'made up');
+    writeFileSync(join(scratch, 'Tin Roof', 'guitar.wav'), 'not audio at all');
+
+    // An Ableton project: an audio track, a MIDI track that needs a file, a sample that is not there
+    const live = join(scratch, 'Paper Kite Project');
+    writeWav(join(live, 'Samples', 'clicks.wav'), bursts(4, [0.5]));
+    const sample = (name: string): { type: number; relative: string } => ({ type: 3, relative: `Samples/${name}.wav` });
+    const xml = (tempo: number): string =>
+      liveSet({
+        tracks: [
+          track({ id: 41, name: 'Clicks', arrangement: [audioClip({ name: 'one', start: 4, end: 8, loop: { start: 0.25, end: 2.25 }, frames: 192000, sample: sample('clicks') })] }),
+          track({ id: 44, name: 'Gone', arrangement: [audioClip({ name: 'four', start: 0, end: 4, loop: { start: 0, end: 2 }, sample: sample('not there') })] }),
+          track({ element: 'MidiTrack', id: 46, name: 'Keys', arrangement: [midiClip(0)] }),
+          track({ element: 'MidiTrack', id: 48, name: 'Shaker', arrangement: [midiClip(0)] }),
+          track({ element: 'ReturnTrack', id: 47, name: 'Echo' }),
+        ],
+        main: mainTrack({ tempo }),
+        locators: [{ name: 'Intro', time: 0 }, { name: 'Drop', time: 16 }],
+      });
+    writeFileSync(join(live, 'Paper Kite.als'), gzipSync(xml(100)));
+    writeFileSync(join(live, 'Paper Kite old.als'), gzipSync(xml(90)));
+    // The one saved last is the one that is read first
+    const { utimesSync } = await import('node:fs');
+    utimesSync(join(live, 'Paper Kite old.als'), new Date('2026-01-01'), new Date('2026-01-01'));
+    writeWav(join(scratch, 'Exported', 'Paper Kite Keys.wav'), bursts(6, [1]));
+    writeWav(join(scratch, 'Exported', 'Something else.wav'), bursts(1, [0.2]));
+    mkdirSync(join(scratch, 'Empty'));
+    mkdirSync(join(scratch, 'Out'));
+
+    engine = await startEngine({ program: engineProgram!, device: 'clock' });
+    client = await EngineClient.connect(engine.port, engine.token);
+    flow = newFlow();
+  });
+
+  afterAll(async () => {
+    client?.close();
+    await engine?.stop();
+    rmSync(scratch, { recursive: true, force: true });
+  });
+
+  test('it starts on the welcome page, with nothing open and no list', () => {
+    expect(flow.view).toEqual({ screen: { at: 'welcome' }, recent: [], problem: null, roles: expect.arrayContaining(['bass', 'kick', 'other']) as string[], open: null });
+  });
+
+  test('a dialog that is closed changes nothing, and a folder without audio is said', async () => {
+    picks = [null];
+    await flow.act({ do: 'pick-files' });
+    expect(asked).toEqual(['Pick the folder with your audio files']);
+    expect(flow.view.screen).toEqual({ at: 'welcome' });
+    expect(flow.view.problem).toBeNull();
+
+    picks = [join(scratch, 'Empty')];
+    await flow.act({ do: 'pick-files' });
+    expect(flow.view.screen).toEqual({ at: 'welcome' });
+    expect(flow.view.problem).toBe('No audio files were found in "Empty". WAV, AIFF, FLAC, Ogg Vorbis and MP3 are taken.');
+    await flow.act({ do: 'dismiss' });
+    expect(flow.view.problem).toBeNull();
+
+    picks = [join(scratch, 'Empty')];
+    await flow.act({ do: 'open-project' });
+    expect(flow.view.problem).toBe('"Empty" is not a Groovekeeper project: there is no project.json in it.');
+    picks = [join(scratch, 'Empty')];
+    await flow.act({ do: 'pick-set' });
+    expect(flow.view.problem).toBe('No Live Set (.als) was found in "Empty". Pick the folder the Set is in.');
+    await flow.act({ do: 'dismiss' });
+  });
+
+  test('what is not an action is not taken', async () => {
+    const before = flow.view;
+    for (const not of [null, 'import', 7, {}, { do: 'no such thing' }, { do: 'open-recent', index: 0 }, { do: 'open-recent', index: 'x' }, { do: 'import' }, { do: 'export' }, { do: 'role', row: 0, role: 'bass' }]) await flow.act(not);
+    expect(flow.view).toEqual(before);
+  });
+
+  test('a folder of recordings: the table to check, a role for what the names did not say, and a project that plays', async () => {
+    picks = [join(scratch, 'Tin Roof')];
+    await flow.act({ do: 'pick-files' });
+    const table = screen('files');
+    expect(table.name).toBe('Tin Roof');
+    expect(table.folder).toBe(join(scratch, 'Tin Roof'));
+    expect(table.bpm).toBe(120);
+    expect(table.skipped).toBe(1); // notes.txt
+    expect(table.rows).toEqual([
+      { part: 'Audio', role: 'unknown', recordings: 1, first: '1', from: 'Audio 1.wav', sets: [] },
+      { part: 'bass', role: 'bass', recordings: 1, first: 'bass', from: 'bass.wav', sets: [] },
+      { part: 'kick', role: 'kick', recordings: 2, first: 'take 1', from: '2 files', sets: ['take 1', 'take 2'] },
+      { part: 'snare', role: 'snare', recordings: 2, first: 'take 1', from: '2 files', sets: ['take 1', 'take 2'] },
+      { part: 'guitar', role: 'guitar', recordings: 1, first: 'guitar', from: 'guitar.wav', sets: [] },
+      { part: 'scratch idea', role: 'unknown', recordings: 1, first: 'scratch idea', from: 'scratch idea.wav', sets: [] },
+    ]);
+
+    // Not before every part has a role or is left out
+    await flow.act({ do: 'import' });
+    expect(flow.view.problem).toBe('Every part needs a role, or to be left out.');
+    expect(flow.view.screen.at).toBe('files');
+
+    await flow.act({ do: 'role', row: 0, role: 'keys' });
+    await flow.act({ do: 'role', row: 5, role: LEFT_OUT });
+    await flow.act({ do: 'role', row: 1, role: 'no such role' });
+    await flow.act({ do: 'role', row: 99, role: 'bass' });
+    await flow.act({ do: 'tempo', bpm: 96 });
+    await flow.act({ do: 'tempo', bpm: 5000 });
+    const set = screen('files');
+    expect(set.rows.map((row) => row.role)).toEqual(['keys', 'bass', 'kick', 'snare', 'guitar', LEFT_OUT]);
+    expect(set.bpm).toBe(96);
+
+    views = [];
+    await flow.act({ do: 'import' });
+    // On the way: the files are counted, then the parts are made
+    const working = views.map((view) => view.screen).filter((one): one is At<'working'> => one.at === 'working');
+    expect(working[0]!.tasks).toEqual([
+      { state: 'doing', title: 'Copying the audio', note: '0 of 7 files', done: 0, of: 7 },
+      { state: 'todo', title: 'Making parts and tracks', note: '' },
+    ]);
+    expect(working.at(-1)!.tasks.map((task) => [task.state, task.note])).toEqual([['done', '7 of 7 files'], ['doing', '']]);
+    expect(working.every((one) => one.failed === null)).toBe(true);
+
+    const report = screen('report');
+    expect(report.fresh).toBe(true);
+    expect(report.name).toBe('Tin Roof');
+    expect(report.about).toBe('7 audio files from "Tin Roof". The files there were not changed.');
+    expect(report.report.carriedOver.map((item) => item.name)).toEqual(['Audio', 'bass', 'kick', 'snare', '']);
+    expect(report.report.leftOut.map((item) => [item.kind, item.name])).toEqual([['file', 'guitar.wav'], ['part', 'guitar'], ['file', 'notes.txt'], ['file', 'scratch idea.wav']]);
+    expect(report.report.leftOut[3]!.note).toBe('Left out in the table.');
+
+    // The project: where new projects go, with the name, the tempo and the roles that were set
+    const project = await projectNow();
+    expect(project.name).toBe('Tin Roof');
+    expect(project.source).toBe('files');
+    expect(project.tempoMap[0]!.bpm).toBe(96);
+    expect(project.parts.map((part) => [part.name, part.role, part.variants.length])).toEqual([['Audio', 'keys', 1], ['bass', 'bass', 1], ['kick', 'kick', 2], ['snare', 'snare', 2]]);
+    expect(project.importReport).toEqual(report.report);
+    expect(existsSync(join(scratch, 'projects', 'Tin Roof', 'project.json'))).toBe(true);
+    expect(flow.view.open).toBe('Tin Roof');
+    expect(flow.view.recent.map((one) => [one.name, one.from])).toEqual([['Tin Roof', 'files']]);
+
+    await flow.act({ do: 'continue' });
+    screen('project');
+    // It plays: four seconds, as long as the bass
+    expect((await client.command('transport.get', { meta: user })).lengthSeconds).toBeCloseTo(4, 3);
+    // Nothing in the folder that was picked was changed
+    expect(readFileSync(join(scratch, 'Tin Roof', 'guitar.wav'), 'utf8')).toBe('not audio at all');
+    expect(existsSync(join(scratch, 'Tin Roof', 'project.json'))).toBe(false);
+  });
+
+  test('the import report can be read again from the project', async () => {
+    await flow.act({ do: 'report' });
+    const report = screen('report');
+    expect(report.fresh).toBe(false);
+    expect(report.about).toBe('Made from audio files');
+    expect(report.report.carriedOver).toHaveLength(5);
+    await flow.act({ do: 'back' });
+    screen('project');
+  });
+
+  test('export: the whole mix as a WAV, into the project or into a folder that was picked, and never over a file that is there', async () => {
+    await flow.act({ do: 'export' });
+    const ready = screen('export');
+    expect(ready).toMatchObject({ name: 'Tin Roof', folder: null, bitDepth: 24, sampleRate: 48000, state: 'ready', progress: 0, file: null });
+    expect(ready.seconds).toBeCloseTo(4, 3);
+
+    const run = async (): Promise<At<'export'>> => {
+      await flow.act({ do: 'export-run' });
+      for (let waited = 0; screen('export').state === 'running' && waited < 30000; waited += 20) await sleep(20);
+      return screen('export');
+    };
+    // 1. Into the project's own folder of exports
+    const first = await run();
+    expect(first.state).toBe('done');
+    expect(first.file!.startsWith(join(scratch, 'projects', 'Tin Roof', 'exports'))).toBe(true);
+    expect(statSync(first.file!).size).toBeGreaterThan(4 * 48000 * 2 * 3);
+
+    // 2. Into a folder that was picked, at 16 bit
+    picks = [join(scratch, 'Out')];
+    await flow.act({ do: 'export-folder' });
+    await flow.act({ do: 'bit-depth', bits: 16 });
+    await flow.act({ do: 'bit-depth', bits: 8 as never });
+    expect(screen('export')).toMatchObject({ folder: join(scratch, 'Out'), bitDepth: 16 });
+    const second = await run();
+    expect(second.state).toBe('done');
+    expect(second.file).toBe(join(scratch, 'Out', 'Tin Roof - master.wav'));
+    const size = statSync(second.file!).size;
+    expect(size).toBeGreaterThan(4 * 48000 * 2 * 2);
+    expect(size).toBeLessThan(4 * 48000 * 2 * 2 + 4096);
+
+    // 3. Once more: the file that is there stays, and the new one gets a number
+    const third = await run();
+    expect(third.file).toBe(join(scratch, 'Out', 'Tin Roof - master 2.wav'));
+    expect(statSync(second.file!).size).toBe(size);
+
+    await flow.act({ do: 'export-cancel' });
+    screen('project');
+  });
+
+  test('an Ableton project: the Set saved last is read, what needs audio is said, stems are matched by name, and it becomes a project that plays', async () => {
+    await flow.act({ do: 'welcome' });
+    screen('welcome');
+    picks = [join(scratch, 'Paper Kite Project')];
+    await flow.act({ do: 'pick-set' });
+    const first = screen('set');
+    expect(first.name).toBe('Paper Kite');
+    expect(first.file).toBe(join(scratch, 'Paper Kite Project', 'Paper Kite.als'));
+    expect(first.sets).toEqual(['Paper Kite.als', 'Paper Kite old.als']);
+    expect(first.chosen).toBe(0);
+    expect(first.tasks).toEqual([
+      { state: 'done', title: 'Read the Set', note: 'Live 11.3 \u00b7 4 tracks, 1 return, 2 locators' },
+      { state: 'problem', title: '2 tracks are MIDI', note: 'They need to become audio. Choose on the right.' },
+      { state: 'problem', title: '1 sample was not found', note: 'not there.wav' },
+      { state: 'todo', title: 'Copy the audio', note: '' },
+      { state: 'todo', title: 'Build the project', note: '' },
+    ]);
+    expect(first.needs).toEqual([{ track: 'Keys', why: 'MIDI', found: null }, { track: 'Shaker', why: 'MIDI', found: null }]);
+    expect(first.notFound).toEqual([{ name: 'not there.wav', why: 'It is not in the project folder.' }]);
+    expect(first.withStems).toBe(true);
+    expect(first.stemsFolder).toBeNull();
+
+    // With stems chosen and no folder yet, it does not go on
+    await flow.act({ do: 'import' });
+    expect(flow.view.problem).toBe('Pick the folder of exported tracks, or choose to continue without them.');
+    await flow.act({ do: 'dismiss' });
+
+    // The other Set of the folder, and back
+    await flow.act({ do: 'choose-set', index: 1 });
+    expect(screen('set').name).toBe('Paper Kite old');
+    await flow.act({ do: 'choose-set', index: 0 });
+    await flow.act({ do: 'choose-set', index: 7 });
+    expect(screen('set').name).toBe('Paper Kite');
+
+    picks = [join(scratch, 'Exported')];
+    await flow.act({ do: 'pick-stems' });
+    const stems = screen('set');
+    expect(stems.stemsFolder).toBe(join(scratch, 'Exported'));
+    expect(stems.needs).toEqual([{ track: 'Keys', why: 'MIDI', found: 'Paper Kite Keys.wav' }, { track: 'Shaker', why: 'MIDI', found: null }]);
+    expect(stems.stemsNote).toBe('2 files, 1 matched to a track by name. Shaker will be left out unless a file with that name is added.');
+
+    views = [];
+    await flow.act({ do: 'import' });
+    const working = views.map((view) => view.screen).filter((one): one is At<'working'> => one.at === 'working');
+    expect(working[0]!.tasks.map((task) => [task.state, task.title, task.note])).toEqual([
+      ['done', 'Read the Set', 'Live 11.3 \u00b7 4 tracks, 1 return, 2 locators'],
+      ['doing', 'Copying the audio', '0 of 2 files'],
+      ['todo', 'Building the project', ''],
+    ]);
+    expect(working.at(-1)!.tasks.map((task) => [task.state, task.note])).toEqual([['done', expect.any(String)], ['done', '2 of 2 files'], ['doing', '']]);
+
+    const report = screen('report');
+    expect(report.name).toBe('Paper Kite');
+    expect(report.about).toBe('Paper Kite.als \u00b7 Live 11.3 \u00b7 the original project was not changed');
+    expect(report.report.leftOut.map((item) => item.name)).toEqual(expect.arrayContaining(['Shaker']));
+
+    const project = await projectNow();
+    expect(project.name).toBe('Paper Kite');
+    expect(project.source).toBe('ableton');
+    expect(project.tempoMap[0]!.bpm).toBe(100);
+    expect(project.tracks.map((one) => [one.kind, one.name])).toEqual(expect.arrayContaining([['audio', 'Clicks'], ['audio', 'Keys'], ['return', 'Echo'], ['master', 'Master']]));
+    expect(project.tracks.some((one) => one.name === 'Shaker')).toBe(false);
+    expect(project.sections.map((section) => section.name)).toEqual(['Intro', 'Drop']);
+    expect(project.importReport).toEqual(report.report);
+    // Keys plays its exported file, six seconds long, from the start
+    expect((await client.command('transport.get', { meta: user })).lengthSeconds).toBeCloseTo(6, 2);
+    // The Ableton project was only read
+    expect(existsSync(join(scratch, 'Paper Kite Project', 'project.json'))).toBe(false);
+
+    await flow.act({ do: 'continue' });
+    screen('project');
+    expect(flow.view.open).toBe('Paper Kite');
+    expect(flow.view.recent.map((one) => [one.name, one.from])).toEqual([['Paper Kite', 'ableton'], ['Tin Roof', 'files']]);
+  });
+
+  test('a second project of the same name gets a folder of its own', async () => {
+    await flow.act({ do: 'welcome' });
+    picks = [join(scratch, 'Paper Kite Project')];
+    await flow.act({ do: 'pick-set' });
+    await flow.act({ do: 'stems', with: false });
+    expect(screen('set').needs.every((need) => need.found === null)).toBe(true);
+    await flow.act({ do: 'import' });
+    expect(screen('report').report.leftOut.map((item) => item.name)).toEqual(expect.arrayContaining(['Keys', 'Shaker']));
+    expect(existsSync(join(scratch, 'projects', 'Paper Kite 2', 'project.json'))).toBe(true);
+    await flow.act({ do: 'continue' });
+    expect(flow.view.recent.map((one) => one.name)).toEqual(['Paper Kite', 'Paper Kite', 'Tin Roof']);
+  });
+
+  test('the list of projects that were open is kept, a project opens from it, and one that is gone is taken off', async () => {
+    // As the app started anew
+    flow = newFlow();
+    expect(flow.view.screen).toEqual({ at: 'welcome' });
+    expect(flow.view.open).toBeNull();
+    expect(flow.view.recent.map((one) => one.name)).toEqual(['Paper Kite', 'Paper Kite', 'Tin Roof']);
+    // What the page is told has no place on the disk in it
+    expect(JSON.stringify(flow.view.recent)).not.toContain('projects');
+
+    await flow.act({ do: 'open-recent', index: 2 });
+    screen('project');
+    expect(flow.view.open).toBe('Tin Roof');
+    expect((await projectNow()).name).toBe('Tin Roof');
+    expect(flow.view.recent.map((one) => one.name)).toEqual(['Tin Roof', 'Paper Kite', 'Paper Kite']);
+
+    // From the welcome page, back is to the project that is open
+    await flow.act({ do: 'welcome' });
+    screen('welcome');
+    await flow.act({ do: 'back' });
+    screen('project');
+
+    await flow.act({ do: 'welcome' });
+    rmSync(join(scratch, 'projects', 'Paper Kite 2'), { recursive: true, force: true });
+    await flow.act({ do: 'open-recent', index: 1 });
+    expect(flow.view.problem).toBe('"Paper Kite" is no longer where it was, and was taken off the list.');
+    expect(flow.view.recent.map((one) => one.name)).toEqual(['Tin Roof', 'Paper Kite']);
+    screen('welcome');
+  });
+
+  test('what is dropped on the window: a project, an Ableton project, a Set, a folder of recordings, or audio files', async () => {
+    await flow.act({ do: 'dismiss' });
+    await flow.dropped([join(scratch, 'projects', 'Tin Roof')]);
+    screen('project');
+    // Only the welcome page takes what is dropped
+    await flow.dropped([join(scratch, 'Tin Roof')]);
+    screen('project');
+
+    await flow.act({ do: 'welcome' });
+    await flow.dropped([join(scratch, 'Paper Kite Project')]);
+    expect(screen('set').name).toBe('Paper Kite');
+    await flow.act({ do: 'back' });
+    await flow.dropped([join(scratch, 'Paper Kite Project', 'Paper Kite old.als')]);
+    expect(screen('set')).toMatchObject({ name: 'Paper Kite old', chosen: 1 });
+    await flow.act({ do: 'back' });
+
+    await flow.dropped([join(scratch, 'Tin Roof')]);
+    expect(screen('files').rows).toHaveLength(6);
+    await flow.act({ do: 'back' });
+
+    // Files from two folders: the folder both are in is where they are from
+    await flow.dropped([join(scratch, 'Tin Roof', 'bass.wav'), join(scratch, 'Tin Roof', 'drums', 'take 1', 'kick.wav'), join(scratch, 'Tin Roof', 'notes.txt')]);
+    const files = screen('files');
+    expect(files.folder).toBe(join(scratch, 'Tin Roof'));
+    expect(files.rows.map((row) => [row.part, row.from])).toEqual([['bass', 'bass.wav'], ['kick', 'drums/take 1/kick.wav']]);
+    await flow.act({ do: 'back' });
+
+    await flow.dropped([join(scratch, 'Tin Roof', 'notes.txt')]);
+    expect(flow.view.problem).toBe('Nothing of what was dropped is a folder, a Live Set or an audio file.');
+    for (const not of [null, [], [7], 'a path', ['']]) await flow.dropped(not);
+    screen('welcome');
+  });
+});

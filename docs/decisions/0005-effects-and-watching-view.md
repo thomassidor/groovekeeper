@@ -804,7 +804,48 @@ The panel on the right now has the list of what was done to the project, and the
 
 **Pictures that show a time of day** are taken with every time written as "14:31", so that they are the same at any hour.
 
-## 27. What is not done, and what needs a person
+## 27. Open, import, import report, export
+
+The window now gets into a project and out of it by itself. Step W7 of the plan. Before it, a project could only be named when the app was started.
+
+**The main process keeps the way, and the page shows it** (`apps/desktop/src/flow.ts`). Which page is shown, what was picked, what was found in it and how far an import is are kept in the main process and told to the page whole. The page sends back what was pressed, as one of a fixed list of actions (`flow-view.ts`), and none of them holds a place on the disk: every folder comes from the system's own dialog, shown by the main process. This keeps choice 4 of the plan as it was: the page names no places. A place the page is *shown* (the folder it is importing from, the file an export wrote) is text to read.
+
+**The pages are the drawn ones**, put together from the drawn components: welcome, the table to check, importing, the import report and export (`packages/design/src/screens.tsx` has the frame, held against the drawings; `apps/desktop/src/window/pages/` has the pages). What the drawings show and the app can't do yet is left out and not shown as if it were there:
+
+| Drawn | In the app now |
+| --- | --- |
+| "Claude Code · signed in", Settings | Not there: Claude comes in M6, and there is no settings page yet. |
+| Recent: "Where it stands" | Not there: stages come with the AI. The list has name, what it was made from, and when it was last open. |
+| The steps Open, Check, Brief, Run | Shown as drawn. Brief and Run are never reached yet: after the report comes the main window. |
+| Check table for an Ableton project | Not there yet, though SPEC section 2 has it for both. A Set's tracks come in as they are named, and the import report says what came of each; the table is for a folder of files, where the names have to be read. |
+| Per sample: "Point to a folder", "Leave it out" | One "Point to a folder" for all of them. What stays missing is left out and reported. |
+| Export: stems, FLAC, "The master, measured" | Not there: the engine writes the whole mix as WAV (`render.export`), and measurements are M5. The page says "Stems come later." |
+| Report: "Save a copy" | Not there. The report is kept with the project and can be read again. |
+
+**Four things are new against the drawings**, each because the drawn window had no place for it:
+
+- **A menu of the system's**, "File": "Open or import…" (back to the welcome page), "Import report", "Export…". The drawn main window has no control that leads to any of the three, and adding one would change the approved top bar. A menu changes nothing that is drawn. **Yours to say** whether it stays a menu.
+- **"Open another project"** under the list of recent ones: a project that is not on the list has to be reachable.
+- **"Back to (project)"** in the bar of the welcome page, while a project is open.
+- **A "Set" field** on the importing page when the folder holds several Live Sets. The one saved last is read first.
+
+**A folder of files goes through the table to check** before anything is made: each part with its role, how many recordings it has and which is used, where it is from, and the sets it is in. A part whose name did not say what it is has to be given a role or left out before "Import" can be pressed, as drawn. The roles are the ones the names are read for, and "other". The tempo is typed there too (120 until then), since audio files do not say theirs.
+
+**An import goes on past what the engine can't take.** For files this is new (`runFileImport`): the files are brought in first, one that can't be read as audio is left out and listed, a part none of whose files could be read is left out as a whole, and the rest is made. Before, one bad file stopped the batch it was in. It writes an import report as the Set import does, so both end on the same page. If an import stops on the way for another reason (the engine went away), the page says why and where the half-made project is; it is not deleted.
+
+**New projects are made in "Groovekeeper" in the person's documents**, each in a folder named after the song, with a number if the name is taken. SPEC section 2 says everything is copied into a new project and not where. Whoever starts the app can name another folder (`GK_PROJECTS_DIR`), which the tests do: no test writes into the person's documents. **Yours to say** if the place should be asked for instead.
+
+**An export never writes over a file.** In a picked folder the file is "(song) - master.wav", or "(song) - master 2.wav" if that is there. Without a picked folder it goes to the project's own folder of exports, where the engine names it.
+
+**What was open before** is kept in the app's own data folder (`recent.json`), twelve at most. The page is told their names and not where they are. One that is no longer there is taken off the list when it is pressed.
+
+**Dropping on the window** is taken by the welcome page: a project folder, an Ableton project folder, a Live Set, a folder of recordings, or audio files. The places of dropped files are read by the preload script and sent to the main process without the page seeing them; a file the page makes up itself has no place. **What happens to a list of dropped places is tested; the dropping itself is not**, since a test can't drop a file of the system on the window.
+
+## 28. What is not done, and what needs a person
+
+- **Nobody has dropped a file on the window**, and nobody has used the system's dialogs or the menu by hand: the tests answer the dialog themselves and choose the menu's items by their ids.
+- **Reading a large Live Set, or listing a large folder, holds the main process** while it runs: the window does not answer for that moment. Measured on nothing large yet.
+- **No settings page.** Choice 9 of the plan names the audio device and the plugins for M4. Neither has a page: the device is the system's default, and plugins are scanned from the track detail.
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
 - **Nobody has listened to a change while the song plays.** The numbers say no gap and no click (section 16). Whether twenty commands in a row sound like a hand on the desk is for the owner's ears.

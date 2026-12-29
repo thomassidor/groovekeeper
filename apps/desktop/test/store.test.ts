@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'vitest';
 import type { EngineEvent, Job, LogEntry, Project, Transport } from '../../../packages/protocol/src/index.ts';
 import type { EngineState } from '../src/engine-state.ts';
-import type { Answer, Bridge } from '../src/window/bridge.ts';
+import type { Answer, Bridge, FlowView } from '../src/window/bridge.ts';
 import { follow } from '../src/window/store.ts';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
@@ -18,6 +18,10 @@ function made() {
   let onState: (state: EngineState) => void = () => {};
   let onEvent: (event: EngineEvent) => void = () => {};
   let onMeter: Parameters<Bridge['onMeter']>[0] = () => {};
+  let onFlow: Parameters<Bridge['onFlow']>[0] = () => {};
+  const acted: unknown[] = [];
+  // What the main process answers when it is asked which page is shown: held back until the test lets it go
+  let flowAsked: (flow: FlowView) => void = () => {};
   const held: Array<() => void> = [];
   const engine = {
     project: { revision: 1, name: 'Song' } as unknown as Project | null,
@@ -67,12 +71,22 @@ function made() {
     onEngineState: (listener) => void (onState = listener),
     onEvent: (listener) => void (onEvent = listener),
     onMeter: (listener) => void (onMeter = listener),
+    flow: () => new Promise<FlowView>((resolve) => void (flowAsked = resolve)),
+    act: (action) => {
+      acted.push(action);
+      return Promise.resolve();
+    },
+    onFlow: (listener) => void (onFlow = listener),
+    dropped: () => Promise.resolve(),
   };
 
   return {
     bridge,
     engine,
     state: (state: EngineState) => onState(state),
+    acted,
+    flow: (flow: FlowView) => onFlow(flow),
+    flowAnswer: (flow: FlowView) => flowAsked(flow),
     event: (event: EngineEvent) => onEvent(event),
     meter: (seconds: number, peakDb: [number, number] = [-20, -20]) => onMeter({ seconds, peakDb }),
     async release() {
@@ -86,7 +100,7 @@ describe('the window\'s store', () => {
   test('it starts with what the engine has', async () => {
     const m = made();
     const store = follow(m.bridge);
-    expect(store.get()).toEqual({ engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null });
+    expect(store.get()).toEqual({ engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null });
     await tick();
     expect(store.get().engine).toMatchObject({ phase: 'ready', pid: 100 });
     expect(store.get().project).toMatchObject({ name: 'Song', revision: 1 });
@@ -330,5 +344,30 @@ describe('the window\'s store', () => {
     await tick();
     expect(store.get().project).toBeNull();
     expect(store.get().engine!.phase).toBe('ready');
+  });
+
+  // Which page is shown comes from the main process, asked for once and told from then on
+  test('the page that is shown: what is told goes before an answer that it overtook, and a press is passed on', async () => {
+    const page = (at: 'welcome' | 'project', problem: string | null = null): FlowView => ({ screen: { at }, recent: [], problem, roles: [], open: null });
+
+    const first = made();
+    const store = follow(first.bridge);
+    expect(store.get().flow).toBeNull();
+    first.flowAnswer(page('welcome'));
+    await tick();
+    expect(store.get().flow).toEqual(page('welcome'));
+    first.flow(page('project'));
+    expect(store.get().flow!.screen).toEqual({ at: 'project' });
+    store.act({ do: 'export' });
+    store.act({ do: 'role', row: 2, role: 'bass' });
+    expect(first.acted).toEqual([{ do: 'export' }, { do: 'role', row: 2, role: 'bass' }]);
+
+    // News first, the answer to the first question after it: the answer is old
+    const second = made();
+    const other = follow(second.bridge);
+    second.flow(page('project'));
+    second.flowAnswer(page('welcome', 'old news'));
+    await tick();
+    expect(other.get().flow).toEqual(page('project'));
   });
 });

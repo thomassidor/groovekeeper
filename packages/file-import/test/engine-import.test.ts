@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { EngineClient, EngineError, startEngine, type Job, type Project, type RunningEngine } from '../../protocol/src/index.ts';
 import { engineProgram } from '../../protocol/test/find-engine.ts';
 import { writeTone } from '../../protocol/test/tone.ts';
-import { listFiles, planFileImport, propose, runImport } from '../src/index.ts';
+import { ROLE_NAMES, listFiles, planFileImport, propose, runFileImport, runImport } from '../src/index.ts';
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -139,5 +139,59 @@ describe.skipIf(!engineProgram)('plain files into a project, with the real engin
     expect(project.name).toBe('Second');
     expect(project.assets).toEqual([]);
     expect(project.parts).toEqual([]);
+  });
+
+  // The way the app brings files in: it goes on past a file the engine can't take, and says what it left out
+  test('the import that goes on: a file that is no audio is left out and listed, a part with nothing left too, the rest is made', async () => {
+    // guitar.wav is no audio (from the test above). A part of two recordings loses one; a part of one is gone.
+    writeFileSync(join(source, 'bass_03.wav'), 'no audio either');
+    const proposal = propose(listFiles(source));
+    // What the user set in the table
+    proposal.parts.find((part) => part.name === 'Audio')!.role = 'keys';
+    expect(ROLE_NAMES).toContain('keys');
+    const folder = join(scratch, 'Third');
+    const told: Array<[number, number]> = [];
+    const { revision, report } = await runFileImport(client, proposal, { root: source, projectFolder: folder, name: 'Third', bpm: 90 }, (done, of) => told.push([done, of]));
+
+    const project = await projectNow();
+    expect(project.revision).toBe(revision);
+    expect(project.name).toBe('Third');
+    expect(project.tempoMap[0]!.bpm).toBe(90);
+    expect(project.assets).toHaveLength(7);
+    expect(project.parts.map((part) => [part.name, part.role, part.variants.length])).toEqual([
+      ['Audio', 'keys', 1],
+      ['bass', 'bass', 2],
+      ['kick', 'kick', 2],
+      ['snare', 'snare', 2],
+    ]);
+    expect(project.tracks.map((track) => track.name)).toEqual(['Audio', 'bass', 'kick', 'snare', 'Master']);
+    // The sets of takes are still sets
+    expect(project.parts[2]!.variants[0]!.variantSetId).toBe(project.parts[3]!.variants[0]!.variantSetId);
+    expect(told.at(-1)).toEqual([9, 9]);
+
+    // The report is what the project keeps, and says what happened to each thing
+    expect(project.importReport).toEqual(report);
+    expect(report.carriedOver.map((item) => [item.kind, item.name, item.note])).toEqual([
+      ['part', 'Audio', 'keys, one recording'],
+      ['part', 'bass', 'bass, 2 recordings, the first one is heard'],
+      ['part', 'kick', 'kick, 2 recordings, the first one is heard'],
+      ['part', 'snare', 'snare, 2 recordings, the first one is heard'],
+      ['sets', '', '2 sets of recordings that belong together: take 1, take 2'],
+    ]);
+    expect(report.changed).toEqual([]);
+    expect(report.leftOut.map((item) => [item.kind, item.name])).toEqual([
+      ['file', 'bass_03.wav'],
+      ['file', 'guitar.wav'],
+      ['part', 'guitar'],
+      ['file', 'notes.txt'],
+    ]);
+    expect(report.leftOut[0]!.note).toMatch(/audio/i);
+    expect(report.leftOut[2]!.note).toBe('None of its files could be read.');
+
+    // The log: the project, the files, the parts, the report. All of it is the import's.
+    const lines = readFileSync(join(folder, 'commands.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { command: string; params: { meta: { source: string } } });
+    expect(lines[0]!.command).toBe('project.create');
+    expect(lines.at(-1)!.command).toBe('project.setImportReport');
+    expect(lines.every((line) => line.params.meta.source === 'import')).toBe(true);
   });
 });
