@@ -20,6 +20,8 @@ public:
 
     /// Which effect it plays, with its values set. Before the plugin is put on a track.
     void use (std::unique_ptr<Effect>, const juce::String& name);
+    /// true if the effect it plays can listen to another track.
+    bool listens() const                                        { return effect != nullptr && effect->listens(); }
 
     juce::String getName() const override                       { return name; }
     juce::String getPluginType() override                       { return xmlTypeName; }
@@ -31,6 +33,8 @@ public:
     void reset() override;
     void applyToBuffer (const tracktion::PluginRenderContext&) override;
     double getLatencySeconds() override;
+    /// Two more inputs, for the track it listens to, if its effect can.
+    void getChannelNames (juce::StringArray* ins, juce::StringArray* outs) override;
 
 private:
     static constexpr int mostChannels = 2;

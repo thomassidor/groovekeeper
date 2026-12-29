@@ -41,14 +41,46 @@ void EffectPlugin::applyToBuffer (const tracktion::PluginRenderContext& context)
     if (effect == nullptr || context.destBuffer == nullptr || context.bufferNumSamples <= 0 || ! isEnabled())
         return;
 
+    auto& buffer = *context.destBuffer;
     float* channels[mostChannels] = {};
-    const auto count = juce::jmin (mostChannels, context.destBuffer->getNumChannels());
+    const auto count = juce::jmin (mostChannels, buffer.getNumChannels());
 
     for (int i = 0; i < count; ++i)
-        channels[i] = context.destBuffer->getWritePointer (i, context.bufferStartSample);
+        channels[i] = buffer.getWritePointer (i, context.bufferStartSample);
 
     const juce::ScopedNoDenormals noDenormals;
-    effect->process (channels, count, context.bufferNumSamples);
+
+    // With a track to listen to, Tracktion puts that track's sound on the channels after ours
+    const auto more = buffer.getNumChannels() - mostChannels;
+
+    if (more <= 0 || ! effect->listens() || ! getSidechainSourceID().isValid())
+    {
+        effect->process (channels, count, context.bufferNumSamples);
+        return;
+    }
+
+    const float* heard[mostChannels] = {};
+    const auto heardCount = juce::jmin (mostChannels, more);
+
+    for (int i = 0; i < heardCount; ++i)
+        heard[i] = buffer.getReadPointer (mostChannels + i, context.bufferStartSample);
+
+    effect->processListeningTo (channels, count, heard, heardCount, context.bufferNumSamples);
+
+    // What it listened to is not for whatever comes after it on this track
+    for (int i = mostChannels; i < buffer.getNumChannels(); ++i)
+        buffer.clear (i, context.bufferStartSample, context.bufferNumSamples);
+}
+
+void EffectPlugin::getChannelNames (juce::StringArray* ins, juce::StringArray* outs)
+{
+    Plugin::getChannelNames (ins, outs);
+
+    if (ins != nullptr && listens())
+    {
+        ins->add ("Sidechain left");
+        ins->add ("Sidechain right");
+    }
 }
 
 double EffectPlugin::getLatencySeconds()

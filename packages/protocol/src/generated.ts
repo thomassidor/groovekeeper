@@ -153,8 +153,8 @@ export type PluginId = string;
 /** Which effect a plugin is: one of the names plugin.list gives, such as "eq". */
 export type EffectType = string;
 
-/** A number in the unit its parameter names, true or false for a switch, or one of the words a choice offers. */
-export type ParameterValue = number | boolean | string;
+/** A number in the unit its parameter names, true or false for a switch, one of the words a choice offers, or, for a parameter that names a track, that track's id or null for none. */
+export type ParameterValue = number | boolean | string | null;
 
 /** Values by parameter id, such as { "band3.gainDb": -2.5 }. */
 export type ParameterValues = Record<string, ParameterValue>;
@@ -175,8 +175,8 @@ export interface ParameterInfo {
   /** Never changes. The unit is part of it: "band3.gainDb". */
   id: string;
   name: Name;
-  /** number: a value from min to max, or one of values. toggle: true or false. choice: one of choices. */
-  kind: "number" | "toggle" | "choice";
+  /** number: a value from min to max, or one of values. toggle: true or false. choice: one of choices. track: the id of another track, or null for none. */
+  kind: "number" | "toggle" | "choice" | "track";
   /** Hz, dB, ms, and so on. Left out where there is none. */
   unit?: string;
   min?: number;
@@ -729,7 +729,7 @@ export interface Commands {
     };
     result: Changed;
   };
-  /** Sets where a track plays into: a bus, or the master. */
+  /** Sets where a track plays into: a bus, or the master. Refused if the sound would come back to where it started. */
   "track.routeTo": {
     params: {
       meta: Meta;
@@ -1475,6 +1475,81 @@ export const EFFECTS: EffectInfo[] = [
         "min": -24,
         "max": 24,
         "default": 0
+      }
+    ]
+  },
+  {
+    "type": "compressor",
+    "name": "Compressor",
+    "summary": "Turns down what is louder than a threshold, by a ratio, and can mix the untouched sound back in. Levels are peak levels: a full-scale tone is at 0 dB. With a sidechain it listens to another track and turns this one down by what it hears there.",
+    "parameters": [
+      {
+        "id": "thresholdDb",
+        "name": "Threshold",
+        "kind": "number",
+        "unit": "dB",
+        "min": -60,
+        "max": 0,
+        "default": -18
+      },
+      {
+        "id": "ratio",
+        "name": "Ratio",
+        "kind": "number",
+        "min": 1,
+        "max": 20,
+        "default": 4
+      },
+      {
+        "id": "kneeDb",
+        "name": "Knee",
+        "kind": "number",
+        "unit": "dB",
+        "min": 0,
+        "max": 24,
+        "default": 6
+      },
+      {
+        "id": "attackMs",
+        "name": "Attack",
+        "kind": "number",
+        "unit": "ms",
+        "min": 0.1,
+        "max": 250,
+        "default": 10
+      },
+      {
+        "id": "releaseMs",
+        "name": "Release",
+        "kind": "number",
+        "unit": "ms",
+        "min": 5,
+        "max": 2500,
+        "default": 120
+      },
+      {
+        "id": "makeupGainDb",
+        "name": "Make-up gain",
+        "kind": "number",
+        "unit": "dB",
+        "min": -12,
+        "max": 24,
+        "default": 0
+      },
+      {
+        "id": "mixPercent",
+        "name": "Mix",
+        "kind": "number",
+        "unit": "%",
+        "min": 0,
+        "max": 100,
+        "default": 100
+      },
+      {
+        "id": "sidechainTrackId",
+        "name": "Sidechain",
+        "kind": "track",
+        "default": null
       }
     ]
   }

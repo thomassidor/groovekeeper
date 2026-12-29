@@ -1,5 +1,6 @@
 // Sound from a project: what the command layer holds is built into Tracktion's edit and rendered, and the render is
 // held against audio worked out here, sample by sample.
+#include "effects/effect.h"
 #include "host.h"
 #include "project.h"
 #include "project_commands.h"
@@ -567,6 +568,293 @@ TEST_CASE ("an EQ on a bus, a return or the master is heard on what passes throu
         gk::AudioData got;
         REQUIRE (song.host.readAudio (file, got).ok);
         CHECK (worst (got, { { &a } }) < exact);
+    }
+}
+
+namespace
+{
+    // What a compressor makes of `sound` while it listens to `heard`, run here by hand
+    gk::AudioData compressedByHand (const gk::AudioData& sound, const gk::AudioData& heard, const json& set, double heardGain = 1.0)
+    {
+        const auto* table = gk::bundledEffect ("compressor");
+        REQUIRE (table != nullptr);
+        json values = json::object();
+
+        for (const auto& row : (*table)["parameters"])
+            values[row["id"].get<std::string>()] = set.value (row["id"].get<std::string>(), row["default"]);
+
+        auto made = gk::makeEffect ("compressor");
+        made->set (gk::Parameters (*table, values));
+        made->prepare (sound.sampleRate, 2);
+
+        const auto frames = static_cast<std::size_t> (sound.frames());
+        std::vector<float> left (frames), right (frames), heardLeft (frames, 0.0f), heardRight (frames, 0.0f);
+
+        for (std::size_t f = 0; f < frames; ++f)
+        {
+            left[f] = sound.samples[f * 2];
+            right[f] = sound.samples[f * 2 + 1];
+
+            if (f < static_cast<std::size_t> (heard.frames()))
+            {
+                heardLeft[f] = static_cast<float> (heard.samples[f * 2] * heardGain);
+                heardRight[f] = static_cast<float> (heard.samples[f * 2 + 1] * heardGain);
+            }
+        }
+
+        float* both[] = { left.data(), right.data() };
+        const float* key[] = { heardLeft.data(), heardRight.data() };
+        made->processListeningTo (both, 2, key, 2, static_cast<int> (frames));
+
+        auto out = sound;
+
+        for (std::size_t f = 0; f < frames; ++f)
+        {
+            out.samples[f * 2] = left[f];
+            out.samples[f * 2 + 1] = right[f];
+        }
+
+        return out;
+    }
+
+    gk::AudioData compressedByHandHeard (const gk::AudioData& sound, const gk::AudioData& heard, const json& set, double heardGain = 1.0)
+    {
+        return compressedByHand (sound, heard, set, heardGain);
+    }
+
+    gk::AudioData compressedByHandOwn (const gk::AudioData& sound, const json& set)
+    {
+        return compressedByHand (sound, sound, set);
+    }
+
+    // Silence, then a tone
+    gk::AudioData late (double hz, double silentSeconds, double seconds, double level)
+    {
+        auto audio = tone (hz, seconds, level);
+        std::fill (audio.samples.begin(), audio.samples.begin() + static_cast<std::ptrdiff_t> (std::llround (silentSeconds * rate)) * 2, 0.0f);
+        return audio;
+    }
+}
+
+TEST_CASE ("a compressor on a track turns it down as its curve says")
+{
+    Song song;
+    const auto pad = tone (300, 1.0, 0.5);   // peaks 6 dB under full scale
+    const auto track = song.track ("Pad");
+    song.clip (track, song.asset ("pad", pad));
+    const auto alone = levelDb (pad, 0, 0.5, 1.0);
+    const json set = { { "thresholdDb", -24 }, { "ratio", 4 }, { "kneeDb", 0 } };
+
+    const auto id = song.run ("plugin.insert", { { "trackId", track }, { "type", "compressor" }, { "parameters", set } })["plugin"]["id"].get<std::string>();
+    auto got = song.render();
+    CHECK (song.lastProblems.empty());
+    // 18 dB over the threshold come out as 4.5 over
+    const auto over = 20.0 * std::log10 (0.5) + 24.0;
+    CHECK (levelDb (got, 0, 0.5, 1.0) == Approx (alone - over * 0.75).margin (0.05));
+    CHECK (levelDb (got, 1, 0.5, 1.0) == Approx (alone - over * 0.75).margin (0.05));
+    // And sample by sample it is what the compressor makes of the file
+    const auto byHand1 = compressedByHandOwn (pad, set);
+    CHECK (worst (got, { { &byHand1 } }) < exact);
+
+    SECTION ("make-up gain and mix are heard, and taking them back too")
+    {
+        song.run ("plugin.setParameters", { { "pluginId", id }, { "parameters", { { "makeupGainDb", 6 }, { "mixPercent", 50 } } } });
+        const auto expected = 20.0 * std::log10 (0.5 * db (6 - over * 0.75) + 0.5);
+        CHECK (levelDb (song.render(), 0, 0.5, 1.0) == Approx (alone + expected).margin (0.05));
+        song.run ("history.undo", json::object());
+        CHECK (levelDb (song.render(), 0, 0.5, 1.0) == Approx (alone - over * 0.75).margin (0.05));
+    }
+
+    SECTION ("switched off, or with a ratio of 1, it leaves the file as it is")
+    {
+        song.run ("plugin.bypass", { { "pluginId", id }, { "bypass", true } });
+        CHECK (worst (song.render(), { { &pad } }) < exact);
+        song.run ("plugin.bypass", { { "pluginId", id }, { "bypass", false } });
+        song.run ("plugin.setParameters", { { "pluginId", id }, { "parameters", { { "ratio", 1 } } } });
+        CHECK (worst (song.render(), { { &pad } }) < exact);
+    }
+
+    SECTION ("the order of the effects on a track is the order the sound passes them in")
+    {
+        // 12 dB less before the compressor: what is left is over the threshold by 6, and comes out over by 1.5
+        const auto eq = song.run ("plugin.insert", { { "trackId", track }, { "type", "eq" }, { "parameters", { { "outputGainDb", -12 } } }, { "index", 0 } })["plugin"]["id"].get<std::string>();
+        CHECK (levelDb (song.render(), 0, 0.5, 1.0) == Approx (alone - 12 - (over - 12) * 0.75).margin (0.05));
+        // 12 dB less after it: the compressor has the whole tone to turn down first
+        song.run ("plugin.reorder", { { "pluginId", eq }, { "index", 1 } });
+        CHECK (levelDb (song.render(), 0, 0.5, 1.0) == Approx (alone - over * 0.75 - 12).margin (0.05));
+        song.run ("history.undo", json::object());
+        CHECK (levelDb (song.render(), 0, 0.5, 1.0) == Approx (alone - 12 - (over - 12) * 0.75).margin (0.05));
+    }
+
+    SECTION ("on the master it holds the sum")
+    {
+        song.run ("plugin.remove", { { "pluginId", id } });
+        song.clip (song.track ("Second"), song.asset ("pad again", pad));
+        song.run ("plugin.insert", { { "trackId", song.master() }, { "type", "compressor" }, { "parameters", { { "thresholdDb", -24 }, { "ratio", 20 }, { "kneeDb", 0 } } } });
+        // Two of them are at full scale: 24 dB over the threshold, of which a twentieth is left
+        CHECK (levelDb (song.render(), 0, 0.5, 1.0) == Approx (alone + 20.0 * std::log10 (2.0) - 24.0 * 0.95).margin (0.05));
+    }
+}
+
+TEST_CASE ("a compressor that listens to another track turns its own down by what it hears there")
+{
+    Song song;
+    const auto pad = tone (300, 1.0, 0.5);
+    const auto kick = late (60, 0.25, 1.0, 0.25);   // nothing for a quarter of a second, then 12 dB under full scale
+    const auto padTrack = song.track ("Pad"), kickTrack = song.track ("Kick");
+    song.clip (padTrack, song.asset ("pad", pad));
+    song.clip (kickTrack, song.asset ("kick", kick));
+    // The kick is muted: what is heard is the pad alone. It is listened to all the same.
+    song.run ("track.setMute", { { "trackId", kickTrack }, { "mute", true } });
+
+    // A long release: between two peaks of the kick's slow wave, the gain is let go only a little
+    const json set = { { "thresholdDb", -24 }, { "ratio", 4 }, { "kneeDb", 0 }, { "attackMs", 1 }, { "releaseMs", 1000 } };
+    auto listening = set;
+    listening["sidechainTrackId"] = kickTrack;
+    const auto id = song.run ("plugin.insert", { { "trackId", padTrack }, { "type", "compressor" }, { "parameters", listening } })["plugin"]["id"].get<std::string>();
+    const auto alone = levelDb (pad, 0, 0.5, 1.0);
+    const auto kickOver = 20.0 * std::log10 (0.25) + 24.0;   // 12 dB
+
+    auto got = song.render();
+    CHECK (song.lastProblems.empty());
+    // Before the kick comes in, the pad is as it is, loud as it is. Then it is down by what the kick is over.
+    CHECK (levelDb (got, 0, 0.05, 0.25) == Approx (levelDb (pad, 0, 0.05, 0.25)).margin (0.001));
+    CHECK (levelDb (got, 0, 0.5, 1.0) == Approx (alone - kickOver * 0.75).margin (0.1));
+    // To the sample: the same as the compressor run by hand on the two files
+    const auto byHand2 = compressedByHandHeard (pad, kick, set);
+    CHECK (worst (got, { { &byHand2 } }) < exact);
+
+    SECTION ("it hears the other track after that track's volume")
+    {
+        song.run ("track.setVolume", { { "trackId", kickTrack }, { "volumeDb", -6 } });
+        got = song.render();
+        CHECK (levelDb (got, 0, 0.5, 1.0) == Approx (alone - (kickOver - 6) * 0.75).margin (0.1));
+        const auto byHand3 = compressedByHandHeard (pad, kick, set, db (-6));
+        CHECK (worst (got, { { &byHand3 } }) < exact);
+    }
+
+    SECTION ("it hears the other track after that track's effects")
+    {
+        song.run ("plugin.insert", { { "trackId", kickTrack }, { "type", "eq" }, { "parameters", { { "outputGainDb", -9 } } } });
+        CHECK (levelDb (song.render(), 0, 0.5, 1.0) == Approx (alone - (kickOver - 9) * 0.75).margin (0.1));
+    }
+
+    SECTION ("with the other track heard too, both are in the sum, and only the pad is turned down")
+    {
+        song.run ("track.setMute", { { "trackId", kickTrack }, { "mute", false } });
+        const auto turnedDown = compressedByHandHeard (pad, kick, set);
+        CHECK (worst (song.render(), { { &turnedDown }, { &kick } }) < exact);
+    }
+
+    SECTION ("a track with nothing on it turns nothing down")
+    {
+        const auto empty = song.track ("Empty");
+        song.run ("plugin.setParameters", { { "pluginId", id }, { "parameters", { { "sidechainTrackId", empty } } } });
+        CHECK (worst (song.render(), { { &pad } }) < exact);
+    }
+
+    SECTION ("without a track to listen to it hears its own again")
+    {
+        song.run ("plugin.setParameters", { { "pluginId", id }, { "parameters", { { "sidechainTrackId", nullptr } } } });
+        const auto byHand4 = compressedByHandOwn (pad, set);
+        CHECK (worst (song.render(), { { &byHand4 } }) < exact);
+        song.run ("history.undo", json::object());
+        const auto byHand5 = compressedByHandHeard (pad, kick, set);
+        CHECK (worst (song.render(), { { &byHand5 } }) < exact);
+    }
+
+    SECTION ("the track it listened to is removed: it hears its own")
+    {
+        song.run ("track.delete", { { "trackId", kickTrack } });
+        const auto byHand6 = compressedByHandOwn (pad, set);
+        CHECK (worst (song.render(), { { &byHand6 } }) < exact);
+    }
+
+    SECTION ("switched off it leaves the pad as it is, and nothing of the kick gets into it")
+    {
+        song.run ("plugin.bypass", { { "pluginId", id }, { "bypass", true } });
+        CHECK (worst (song.render(), { { &pad } }) < exact);
+        song.run ("plugin.bypass", { { "pluginId", id }, { "bypass", false } });
+        song.run ("plugin.setParameters", { { "pluginId", id }, { "parameters", { { "ratio", 1 } } } });
+        CHECK (worst (song.render(), { { &pad } }) < exact);
+    }
+
+    SECTION ("what comes after it on the track gets the pad, not the kick")
+    {
+        // A second compressor that listens to nothing but its own track, and an EQ
+        const json second = { { "thresholdDb", -40 }, { "ratio", 2 }, { "kneeDb", 0 }, { "attackMs", 1 }, { "releaseMs", 50 } };
+        song.run ("plugin.insert", { { "trackId", padTrack }, { "type", "compressor" }, { "parameters", second } });
+        song.run ("plugin.insert", { { "trackId", padTrack }, { "type", "eq" }, { "parameters", { { "outputGainDb", 3 } } } });
+        const auto after = compressedByHandOwn (compressedByHandHeard (pad, kick, set), second);
+        CHECK (worst (song.render(), { { &after, 0, 0, -1, db (3), db (3) } }) < exact * 2);
+    }
+
+    SECTION ("two that listen, one after the other, each to its own track")
+    {
+        const auto snare = late (200, 0.5, 1.0, 0.125);
+        const auto snareTrack = song.track ("Snare");
+        song.clip (snareTrack, song.asset ("snare", snare));
+        song.run ("track.setMute", { { "trackId", snareTrack }, { "mute", true } });
+        auto second = set;
+        second["thresholdDb"] = -30;
+        auto secondListening = second;
+        secondListening["sidechainTrackId"] = snareTrack;
+        song.run ("plugin.insert", { { "trackId", padTrack }, { "type", "compressor" }, { "parameters", secondListening } });
+        const auto after = compressedByHandHeard (compressedByHandHeard (pad, kick, set), snare, second);
+        CHECK (worst (song.render(), { { &after } }) < exact);
+    }
+
+    SECTION ("on a bus, a return and the master it listens just the same")
+    {
+        song.run ("plugin.remove", { { "pluginId", id } });
+        const auto expected = compressedByHandHeard (pad, kick, set);
+
+        SECTION ("a bus")
+        {
+            const auto bus = song.track ("Bus", "bus");
+            song.run ("track.routeTo", { { "trackId", padTrack }, { "outputTrackId", bus } });
+            song.run ("plugin.insert", { { "trackId", bus }, { "type", "compressor" }, { "parameters", listening } });
+            CHECK (worst (song.render(), { { &expected } }) < exact);
+        }
+
+        SECTION ("the master")
+        {
+            song.run ("plugin.insert", { { "trackId", song.master() }, { "type", "compressor" }, { "parameters", listening } });
+            CHECK (worst (song.render(), { { &expected } }) < exact);
+        }
+
+        SECTION ("a bus that is listened to")
+        {
+            const auto bus = song.track ("Kicks", "bus");
+            song.run ("track.routeTo", { { "trackId", kickTrack }, { "outputTrackId", bus } });
+            song.run ("track.setMute", { { "trackId", kickTrack }, { "mute", false } });
+            song.run ("track.setMute", { { "trackId", bus }, { "mute", true } });
+            auto toBus = listening;
+            toBus["sidechainTrackId"] = bus;
+            song.run ("plugin.insert", { { "trackId", padTrack }, { "type", "compressor" }, { "parameters", toBus } });
+            CHECK (worst (song.render(), { { &expected } }) < exact);
+        }
+    }
+
+    SECTION ("a project that names a track which is not there says so, and the compressor hears its own")
+    {
+        auto project = song.project.state();
+
+        for (auto& t : project["tracks"])
+            for (auto& plugin : t["plugins"])
+                plugin["parameters"]["sidechainTrackId"] = "trk_zzzzzzzzzzzz";
+
+        std::vector<std::string> problems;
+        REQUIRE (song.host.showProject (project, song.project.folder(), problems).ok);
+        REQUIRE (problems.size() == 1);
+        CHECK (problems[0].find ("Pad") != std::string::npos);
+
+        const auto file = song.scratch.path / "own.wav";
+        REQUIRE (song.host.renderLoaded (file).ok);
+        gk::AudioData heard;
+        REQUIRE (song.host.readAudio (file, heard).ok);
+        const auto byHand7 = compressedByHandOwn (pad, set);
+        CHECK (worst (heard, { { &byHand7 } }) < exact);
     }
 }
 

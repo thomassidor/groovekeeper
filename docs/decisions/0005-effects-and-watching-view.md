@@ -133,10 +133,55 @@ What is in the panels is the project in plain words: its name, tempo, time signa
 
 The window has no controls yet. Commands reach the engine through the bridge, which the test uses directly.
 
-## 10. What is not done, and what needs a person
+## 10. The compressor
+
+Step E2, first part. Its table is in the protocol file like the EQ's: threshold (−60 to 0 dB, default −18), ratio (1 to 20, default 4), knee (0 to 24 dB, default 6), attack (0.1 to 250 ms, default 10), release (5 to 2500 ms, default 120), make-up gain (−12 to 24 dB), mix (0 to 100 %).
+
+How it works follows Giannoulis, Massberg and Reiss, "Digital Dynamic Range Compressor Design" (Journal of the Audio Engineering Society, 2012), written here from the paper, in plain C++:
+
+- **Levels are peak levels.** A full-scale tone is at 0 dB. The level is the larger of the two sides, sample by sample, and both sides get the same gain, so the picture between left and right does not move.
+- **The curve.** Below the knee nothing happens, above it the ratio holds, within it one bends into the other.
+- **The amount to turn down is held at its peaks** and let go with the release time, then smoothed with the attack time. A steady tone is so turned down by what the curve says for its peak, and the gain does not follow each single wave.
+- **Attack and release are time constants:** after that time, 63 % of the way is covered. The fall after a loud passage takes the release time and the attack time together.
+- **Make-up gain comes after**, and the mix adds the untouched sound to the compressed one (parallel compression). The compressor has no delay, so the two line up.
+
+It measures the peak, not the loudness, and looks at nothing ahead of time. That is the limiter's work (step E3).
+
+| What | How | Result |
+|---|---|---|
+| Level against the curve | A steady tone from −48 to 0 dB, at ratios 2, 4 and 20 and knees of 0, 6 and 18 dB | within 0.05 dB of the curve, written out a second time in the test |
+| Attack | A level that jumps up, at 1, 10 and 100 ms | 63 % of the way after the time set, within 2 % |
+| Release | A level that drops, at 50, 200 and 1000 ms | let go to 37 % after release and attack together, within 3 % |
+| Nothing to do | A ratio of 1, a mix of 0, a threshold nothing reaches | the same samples, bit for bit |
+| Both sides | A loud left and a quiet right | both down by the same amount |
+| In a project | A tone through a compressor on a track, on the master; make-up, mix, bypass, undo; before and after an EQ | to the sample (2 millionths of full scale) what the compressor makes of the file when run by hand |
+
+**Tests that hold for every bundled effect**, whichever it is, read the list from the protocol and so cover each new one from the day it is added: silence stays silence; every parameter at its lowest, at its highest and at twelve random settings gives numbers; the sound is the same however it is cut into blocks; after a reset it is the same again; something that is no number, coming in, does not stay.
+
+## 11. A sidechain is a parameter that names a track
+
+SPEC section 7 asks for a compressor "with sidechain input". SPEC section 6 lists no command for one.
+
+**So it is a value like any other**, set with `plugin.insert` and `plugin.setParameters`: `sidechainTrackId`, the id of the track to listen to, or `null` for none. For that the tables get a fourth kind of parameter, `track`, and a parameter value may be `null`. No command is added, and a plugin in the project has the fields it had. **This is the owner's to overrule:** the other way would be a command of its own (`plugin.setSidechain`) and a field of its own on the plugin.
+
+- **What is listened to** is what the other track puts out: after its effects and its volume, before its mute. A track that is muted can still be listened to, which is how a kick that is not meant to be heard makes room in a bass. Audio tracks, buses and returns can be listened to. The master can't: everything gets to it.
+- **An effect that is switched off listens to nothing.**
+- **The sound must not come back to where it started.** A track's sound goes on to the bus it plays into, to the returns it sends to, and to every track with an effect that listens to it. A route, a send or a sidechain that would close a loop through any of the three is refused, and the refusal lists what can be listened to instead. This also closes a gap M3 left: a bus that sends to a return which plays back into that bus was accepted.
+- **Removing a track that is listened to** leaves the effect listening to its own track again. If the listening effect is on a track marked "leave as is", the agent can't remove the other track.
+- A project file that names a track which is not there (edited by hand) plays: the effect listens to its own track, and the problem is named.
+
+| What | How | Result |
+|---|---|---|
+| A track listens to another | A tone on one track, on the other a tone that starts later, muted | before it starts: the first tone as it is. After: down by what the curve says for the other's level. To the sample the same as the compressor run by hand on the two files: the other track arrives with no delay |
+| After volume and effects | The other track 6 dB down; with an EQ that takes 9 dB | turned down by that much less |
+| Where | On a track, a bus, the master; listening to a track, to a bus | the same samples each time |
+| What comes after | A second compressor and an EQ after the listening one; two listening ones in a row | they get this track's sound, and nothing of the other track's |
+| Commands | Its own track, a missing track, the master, a loop through a route, a send or a second sidechain; removal; undo; "leave as is" | each refused or carried out as described above |
+
+## 12. What is not done, and what needs a person
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
-- **The order of effects can't be heard yet.** Two EQs in either order sound the same. The order is tested from the first effect that is not linear (step E2).
 - **A change while the project plays leaves a short gap** (section 5), until step E6.
-- macOS and Linux run the same tests in CI. Nobody has heard either.
+- **Linux runs the same tests in CI; macOS does not since 2026-12-29**, when the owner had it switched off until further word. The EQ (step E1) passed there before that. Nothing later has run on macOS. Nobody has heard either system.
 - **A look at the frame.** The tests read sizes, fonts and words off the window. Whether it looks as the design means it to is for the owner's eyes, on each system.
+- **The compressor has no filter on what it listens to**, and only the compressor can listen to another track. The gate and the de-esser listen to their own.

@@ -987,7 +987,14 @@ juce::File Host::Impl::stretched (const juce::File& source, const ClipTime& time
 }
 
 // Puts a track's bundled effects into a list of Tracktion plugins, from `at` on, in their order
-static void addEffects (te::Edit& edit, te::PluginList& list, int at, const nlohmann::json& track, std::vector<std::string>& problems)
+// An effect that listens to another track, and which one. Tied together once every track is there.
+struct Listening
+{
+    te::Plugin::Ptr plugin;
+    std::string toTrackId, onTrack;
+};
+
+static void addEffects (te::Edit& edit, te::PluginList& list, int at, const nlohmann::json& track, std::vector<std::string>& problems, std::vector<Listening>& listening)
 {
     for (const auto& plugin : track.at ("plugins"))
     {
@@ -1007,6 +1014,14 @@ static void addEffects (te::Edit& edit, te::PluginList& list, int at, const nloh
         own->use (std::move (effect), juce::String::fromUTF8 (table->at ("name").get<std::string>().c_str()));
         own->setEnabled (! plugin.at ("bypass").get<bool>());
         list.insertPlugin (made, at++, nullptr);
+
+        // Switched off it listens to nothing: Tracktion would not call it, and what it was to hear would go on
+        // down the track instead
+        if (own->listens() && own->isEnabled())
+            for (const auto& row : table->at ("parameters"))
+                if (row.at ("kind") == "track")
+                    if (const auto found = plugin.at ("parameters").find (row.at ("id").get<std::string>()); found != plugin.at ("parameters").end() && found->is_string())
+                        listening.push_back ({ made, found->get<std::string>(), track.at ("name").get<std::string>() });
     }
 }
 
@@ -1055,6 +1070,7 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
     built->ensureNumberOfAudioTracks (static_cast<int> (std::max<std::size_t> (1, others.size())));
     const auto made = te::getAudioTracks (*built);
     std::map<std::string, te::AudioTrack*> byId;
+    std::vector<Listening> listening;
     std::map<std::string, int> auxBus;   // return track id -> the bus its sends arrive on
 
     for (std::size_t i = 0; i < others.size(); ++i)
@@ -1189,7 +1205,7 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
         }
 
         // The track's effects, in their order: after what comes in, before the track's own volume and pan
-        addEffects (*built, track->pluginList, effectsFrom, model, problems);
+        addEffects (*built, track->pluginList, effectsFrom, model, problems, listening);
 
         for (const auto& clip : model.at ("clips"))
         {
@@ -1282,7 +1298,7 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
             continue;
 
         // The master's effects come before its volume: Tracktion plays the master's plugins first
-        addEffects (*built, built->getMasterPluginList(), 0, track, problems);
+        addEffects (*built, built->getMasterPluginList(), 0, track, problems, listening);
 
         if (auto master = built->getMasterVolumePlugin())
         {
@@ -1290,6 +1306,22 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
             master->setVolumeDb (track.at ("mute").get<bool>() ? -100.0f : static_cast<float> (track.at ("volumeDb").get<double>()));
             master->setPan (static_cast<float> (track.at ("pan").get<double>()));
         }
+    }
+
+    // Which track each listening effect hears. Tracktion takes that track's sound after its effects and its
+    // volume, and before its mute: a track that is muted can still be listened to.
+    for (const auto& one : listening)
+    {
+        const auto source = byId.find (one.toTrackId);
+
+        if (source == byId.end())
+        {
+            problems.push_back ("An effect on \"" + one.onTrack + "\" listens to a track that is not in the project. It listens to its own track instead.");
+            continue;
+        }
+
+        one.plugin->setSidechainSourceID (source->second->itemID);
+        one.plugin->guessSidechainRouting();
     }
 
     return built;

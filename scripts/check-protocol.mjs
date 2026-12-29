@@ -60,6 +60,8 @@ for (const effect of protocol.effects?.list ?? []) {
         if (!parameter.values.includes(value)) problems.push(`${where}: starts at a value it does not take`);
       } else if (typeof parameter.min !== 'number' || typeof parameter.max !== 'number' || parameter.min >= parameter.max) problems.push(`${where}: a number has a min below its max, or a list of values`);
       else if (value < parameter.min || value > parameter.max) problems.push(`${where}: starts outside its range`);
+    } else if (parameter.kind === 'track') {
+      if (value !== null) problems.push(`${where}: a parameter that names a track starts with none (null)`);
     } else problems.push(`${where}: a kind nobody knows`);
   }
 }

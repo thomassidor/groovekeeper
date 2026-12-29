@@ -890,19 +890,91 @@ namespace
         return json::object();
     }
 
+    // The parameters of a plugin that name a track it listens to
+    std::vector<std::string> listeningParameters (const json& plugin)
+    {
+        std::vector<std::string> ids;
+
+        if (const auto* effect = bundledEffect (plugin["type"].get<std::string>()))
+            for (const auto& row : (*effect)["parameters"])
+                if (row["kind"] == "track")
+                    ids.push_back (row["id"].get<std::string>());
+
+        return ids;
+    }
+
+    // The tracks that hear this one: the one it plays into, the returns it sends to, and every track with an
+    // effect that listens to it.
+    std::vector<std::string> heardBy (const json& state, const std::string& id)
+    {
+        std::vector<std::string> next;
+        std::string master;
+
+        for (const auto& track : state["tracks"])
+            if (track["kind"] == "master")
+                master = track["id"].get<std::string>();
+
+        for (const auto& track : state["tracks"])
+        {
+            if (track["id"] == id && track["kind"] != "master")
+            {
+                next.push_back (track["outputTrackId"].is_string() ? track["outputTrackId"].get<std::string>() : master);
+
+                for (const auto& send : track["sends"])
+                    next.push_back (send["toTrackId"].get<std::string>());
+            }
+
+            for (const auto& plugin : track["plugins"])
+                for (const auto& parameter : listeningParameters (plugin))
+                    if (plugin["parameters"].value (parameter, json()) == id)
+                        next.push_back (track["id"].get<std::string>());
+        }
+
+        return next;
+    }
+
+    // Whether the sound of `from` gets, directly or through others, to `to`
+    bool reaches (const json& state, const std::string& from, const std::string& to)
+    {
+        std::set<std::string> seen;
+        std::vector<std::string> open { from };
+
+        while (! open.empty())
+        {
+            const auto at = open.back();
+            open.pop_back();
+
+            if (at == to)
+                return true;
+
+            if (seen.insert (at).second)
+                for (auto& next : heardBy (state, at))
+                    open.push_back (std::move (next));
+        }
+
+        return false;
+    }
+
     json deleteTrack (json& state, Context& c)
     {
         const auto id = c.params["trackId"].get<std::string>();
         notTheMaster (trackToChange (state, c, id), "can't be removed");
 
-        // What played into it, or sent to it, is changed too: and may be marked "leave as is"
+        // What played into it, sent to it or listened to it is changed too: and may be marked "leave as is"
         for (auto& other : state["tracks"])
         {
             const bool playsInto = other["outputTrackId"] == id;
             auto& sends = other["sends"];
             const bool sendsTo = std::any_of (sends.begin(), sends.end(), [&] (const json& send) { return send["toTrackId"] == id; });
+            std::vector<json*> listening;
 
-            if (! playsInto && ! sendsTo)
+            if (other["id"] != id)
+                for (auto& plugin : other["plugins"])
+                    for (const auto& parameter : listeningParameters (plugin))
+                        if (plugin["parameters"].value (parameter, json()) == id)
+                            listening.push_back (&plugin["parameters"][parameter]);
+
+            if (! playsInto && ! sendsTo && listening.empty())
                 continue;
 
             leaveAsIs (other, c);
@@ -911,6 +983,10 @@ namespace
                 other["outputTrackId"] = nullptr;
 
             sends.erase (std::remove_if (sends.begin(), sends.end(), [&] (const json& send) { return send["toTrackId"] == id; }), sends.end());
+
+            // An effect that listened to it listens to its own track again
+            for (auto* value : listening)
+                *value = nullptr;
         }
 
         auto& tracks = state["tracks"];
@@ -966,18 +1042,10 @@ namespace
                 refuse ("INVALID", "A track plays into a bus or into the master (null). \"" + bus["name"].get<std::string>() + "\" is neither.", { { "at", "/outputTrackId" }, { "options", options } });
             }
 
-            // Following the chain of buses from the target must not lead back here
-            std::set<std::string> seen { id };
-
-            for (json at = target; ! at.is_null();)
-            {
-                const auto next = at.get<std::string>();
-
-                if (! seen.insert (next).second)
-                    refuse ("INVALID", "That would make a loop: the bus plays, directly or through others, into this track.", { { "at", "/outputTrackId" } });
-
-                at = trackOf (state, next)["outputTrackId"];
-            }
+            // What the bus puts out must not come back here: through the buses it plays into, the returns it sends
+            // to, or an effect that listens
+            if (reaches (state, target.get<std::string>(), id))
+                refuse ("INVALID", "That would make a loop: the sound of \"" + bus["name"].get<std::string>() + "\" already reaches this track, directly or through others.", { { "at", "/outputTrackId" } });
         }
 
         track["outputTrackId"] = target;
@@ -1006,6 +1074,9 @@ namespace
 
         auto& sends = track["sends"];
         const auto existing = std::find_if (sends.begin(), sends.end(), [&] (const json& send) { return send["toTrackId"] == to; });
+
+        if (! c.params["levelDb"].is_null() && existing == sends.end() && reaches (state, to, track["id"].get<std::string>()))
+            refuse ("INVALID", "That would make a loop: the sound of \"" + target["name"].get<std::string>() + "\" already reaches this track, directly or through others.", { { "at", "/toTrackId" } });
 
         if (c.params["levelDb"].is_null())
         {
@@ -1316,7 +1387,13 @@ namespace
         const auto kind = row["kind"].get<std::string>();
         const auto unit = row.contains ("unit") ? " " + row["unit"].get<std::string>() : std::string();
 
-        if (kind == "toggle")
+        if (kind == "track")
+        {
+            // Which track, and whether it can be listened to from here, is looked at once all values are in
+            if (! value.is_null() && ! value.is_string())
+                refuse ("INVALID", named + " is the id of a track to listen to, or null for none.", { { "at", at } });
+        }
+        else if (kind == "toggle")
         {
             if (! value.is_boolean())
                 refuse ("INVALID", named + " is true or false.", { { "at", at }, { "options", { true, false } } });
@@ -1362,6 +1439,39 @@ namespace
 
             checkValue (effect, *row, value);
             values[id] = value;
+        }
+    }
+
+    // The tracks a plugin on `track` listens to: each is there, is another track, and does not hear this one
+    void checkListening (json& state, const json& track, const json& plugin)
+    {
+        const auto here = track["id"].get<std::string>();
+
+        for (const auto& parameter : listeningParameters (plugin))
+        {
+            const auto& value = plugin["parameters"][parameter];
+
+            if (! value.is_string())
+                continue;
+
+            const auto at = "/parameters/" + parameter;
+            const auto& source = trackOf (state, value.get<std::string>(), at.c_str());
+            const auto loop = source["id"] != here && reaches (state, here, source["id"].get<std::string>());
+
+            if (source["id"] != here && ! loop)
+                continue;
+
+            // The tracks it could listen to instead
+            json options = json::array();
+
+            for (const auto& other : state["tracks"])
+                if (other["id"] != here && ! reaches (state, here, other["id"].get<std::string>()))
+                    options.push_back (brief (other));
+
+            if (! loop)
+                refuse ("INVALID", "An effect listens to its own track unless it is given another one (null: its own).", { { "at", at }, { "options", options } });
+
+            refuse ("INVALID", "That would make a loop: the sound of this track already reaches \"" + source["name"].get<std::string>() + "\", directly or through others.", { { "at", at }, { "options", options } });
         }
     }
 
@@ -1433,6 +1543,7 @@ namespace
 
         const json plugin = { { "id", idFor (state, c, "id", "plg") }, { "type", effect["type"] }, { "bypass", c.params.value ("bypass", false) },
                               { "parameters", std::move (values) }, { "state", nullptr } };
+        checkListening (state, track, plugin);
         plugins.insert (plugins.begin() + index, plugin);
         return { { "plugin", plugin } };
     }
@@ -1471,7 +1582,8 @@ namespace
 
     json setPluginParameters (json& state, Context& c)
     {
-        auto& plugin = pluginToChange (state, c).plugin();
+        const auto found = pluginToChange (state, c);
+        auto& plugin = found.plugin();
         const auto* effect = bundledEffect (plugin["type"].get<std::string>());
 
         if (effect == nullptr)
@@ -1481,6 +1593,7 @@ namespace
             refuse ("INVALID", "Give at least one parameter.", { { "at", "/parameters" } });
 
         setValues (*effect, plugin["parameters"], c.params["parameters"]);
+        checkListening (state, *found.track, plugin);
         return { { "plugin", plugin } };
     }
 

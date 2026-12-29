@@ -1,4 +1,5 @@
 #include "effect.h"
+#include "compressor.h"
 #include "eq.h"
 
 #include <algorithm>
@@ -75,6 +76,9 @@ std::unique_ptr<Effect> makeEffect (const std::string& type)
 {
     if (type == "eq")
         return std::make_unique<Eq>();
+
+    if (type == "compressor")
+        return std::make_unique<Compressor>();
 
     return nullptr;
 }
