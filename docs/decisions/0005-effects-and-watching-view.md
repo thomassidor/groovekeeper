@@ -309,7 +309,55 @@ Step E4. With these two, all ten effects of SPEC section 7 are there.
 | Delay: a change of tempo | A steady tone, 120 to 90 | the old echo to the sample before, the new one to the sample from 30 ms after, no step in between larger than the fade explains |
 | In a project | The delay at tempo 100 against a run by hand at 100, and at 120 to show the difference; a click before a change of tempo and one after, also in six-eight; the reverb on a return track | the same samples; each click back one eighth later in its own tempo, to the sample |
 
-## 15. What is not done, and what needs a person
+## 15. Automation
+
+A track's `automation` is a list of lanes. A lane names what it automates and holds points, each a beat and a value in the unit of the thing, with straight lines between them. Curved lines are left out of v1, as the plan said.
+
+**What can be automated.** A track's volume (dB) and pan, the level of one of its sends (dB), and a number of one of its effects. Of an effect's parameters only numbers that take every value between a lowest and a highest: a switch, a choice, a slope of 12 or 24 are set, not drawn. Two numbers are marked `automatable: false` in their table, the reverb's size and its pre-delay: a change of either moves where the sound is read from, which is heard as a click. `plugin.list` hands the mark out with the rest of the table, and a refusal lists the ones that can.
+
+**Three commands.** `automation.setPoints` puts a whole lane in place of what was there, `automation.clear` takes a lane away, `automation.get` reads a track's lanes. A lane is set whole because that is how an agent thinks of one ("fade the send in over the last two bars"), and a whole lane is one step of undo. Up to 4000 points a lane, 200 lanes a track.
+
+**The rules of a lane.** Beats never go down. Two points at one beat are a jump: before that beat the first value, from it on the second. A third at the same beat is refused. A value outside the range of its thing is refused with the range. Before the first point the value is the first point's, after the last the last's: one point is one value for the whole song.
+
+**The plain value and the lane.** While a lane is there, the plain value of the same thing is not heard, and setting it (`track.setVolume`, `track.setPan`, the level in `track.setSend`, that parameter in `plugin.setParameters`) is refused with the lane named and the two commands that change it. A change that would silently do nothing is worse than a refusal that says why. The plain value is kept, and is back when the lane is cleared.
+
+**What goes with what.** A lane goes when its thing goes: with the effect on `plugin.remove`, with the send when it is removed, and with the return track a send went to when that track is deleted, which touches the sending track and so respects its lock. Undo brings each back with its thing, because undo is the difference between two states.
+
+**How it is played, and why not by Tracktion's own curves.** Tracktion reads an automated value once for each block of sound. A fade would be heard as steps, as many a second as there are blocks, and a render would differ from playback with the size of the block. So the engine plays lanes itself, from the time of the sound:
+
+- A lane is turned from beats into seconds once, when the song is built. Where the tempo changes under a line a point is added, so that a line straight in beats is played as that, over any tempo map.
+- **Volume and pan** are played by a plugin of ours right before Tracktion's own volume and pan, which is left at 0 dB and the centre meanwhile. It works out the gain of every sample. -100 dB and below is silence, the pan law is the linear one, both as for the plain values.
+- **A number of an effect** is set every 64 samples (1.3 ms at 48 kHz), counted from the start of the song and not from the start of a block, so the sound is the same whatever the block size. For that, an effect's values are now worked out once into a table that the audio thread can read and change without taking memory; the EQ, the one effect that took memory when its values changed, does so no more, and each of its filters has a place of its own, so that a band whose gain passes through 0 dB does not disturb the others.
+- **A send's level** can't be played inside Tracktion's send, which has one gain for a block. An automated send goes by a track nobody sees: the send goes there at 0 dB, the level is played there sample by sample, and from there it goes on to the return track. The tests show this to arrive on the same sample as a plain send.
+- **An effect that is late.** Tracktion gives a plugin the time of the sound that comes out of it. Volume and pan behind a late effect are therefore on the sound, to the sample. For a late effect's own numbers the engine reads the lane for the sound that goes in.
+
+What was checked, on Windows 11:
+
+| What | How | Result |
+| --- | --- | --- |
+| The commands | Each with a case that fits, one that does not, a locked track, a conflict and undo; ranges, the order of points, a third point at one beat; what can't be automated, with the list of what can; the plain setters refused while a lane is there; lanes going and coming back with their effect, send and return track | as written |
+| A lane on its own | Values on and between points, at jumps, at the ends; read on from the last place, forwards, backwards and in leaps, against reading afresh; over two changes of tempo against the line in beats | the same to the last bit, and within 0.000000001 over tempo changes |
+| No memory on the audio thread | Every piece of memory the test program takes is counted while every automatable number of every effect is moved and the effect run, 1200 steps each | none, for all ten effects |
+| Volume, in a project | A rise, a jump, a fall to silence and back, against the sound times the gain worked out for every sample | within 0.000002, the limit of a 32-bit sample; the jump lands between the two right samples |
+| Pan, and both together | The same way | within 0.000002 |
+| A line over a change of tempo | The same, with the value found from the time by way of the beat | within 0.000002 |
+| Behind a late effect | A lane that silences one beat exactly, behind the saturation | within 0.000002: not a sample early or late |
+| A bus and the master | Volume on a bus, volume and pan on the master, a second track beside | within 0.000004 |
+| A send | A lane on one send of a track with two, another track sending to the same return | within 0.000006; the other sends as they were; a muted track sends nothing |
+| A number of an effect | A band of the EQ: its gain through 0 dB, then its frequency swept. Against the effect run here in steps of 64 with all values handed over anew each step | within 0.000002; no step is heard as a click |
+| A late effect's own number | The saturation's drive with a jump on a step | within 0.000002 |
+| Behind a late effect | The compressor's make-up gain behind the saturation, with a jump inside a step | within 0.000002: the steps are counted from the sound, not from the block |
+
+What this leaves:
+
+- **A number of an effect moves in steps of 64 samples.** That is fine for a fade or a sweep; a very fast change of a gain inside an effect has a faint edge at 750 steps a second. Volume, pan and sends have none.
+- **The delay's time, automated, is a chain of 30 ms crossfades**, not a tape that speeds up: no change of pitch.
+- **A late effect's number is timed for the sound that goes in.** One that works on what comes out (the saturation's output gain, its mix) is therefore early by the effect's lateness: 1.6 ms for the saturation, about 5 ms for the limiter.
+- **The limiter with its ceiling automated downwards** can let through, for its 5 ms, what was within the ceiling as it was a moment before.
+- **Stopped, a lane has the value of the place the song stands at.** Nothing but renders has been measured: what is heard while playing is step E6's and the owner's to check.
+- **An automated send costs one hidden track.**
+
+## 16. What is not done, and what needs a person
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
 - **A change while the project plays leaves a short gap** (section 5), until step E6.
@@ -321,4 +369,5 @@ Step E4. With these two, all ten effects of SPEC section 7 are there.
 - **Nobody has listened to the reverb or the delay.** A reverb is judged by ear more than any other effect here: the numbers say how long it rings, not whether one wants to hear it.
 - **The delay learns the tempo map when the song is built.** Today every change rebuilds the song (section 5), so it always has the right one. Step E6, which does away with that rebuilding, must hand a changed tempo map to it.
 - **The limiter shows nothing yet.** How far it turns down is not sent to the window; that comes with the meters of M5 and the track detail (W5).
+- **Nobody has listened to automation.** The numbers say each value is on its sample. Whether a fade sounds like a fade is quickly heard.
 - **A late effect and what the user hears while playing.** In a render, Tracktion makes up for an effect's lateness, and the tests show it to the sample. While playing it does the same in its graph, but nothing here has measured that against the playhead on screen.

@@ -148,6 +148,33 @@ export interface Send {
   levelDb: Db;
 }
 
+/** What a lane automates: the track's volume (dB), its pan (-1 to 1), the level of one of its sends (dB), or a number of one of its effects, in that parameter's unit. */
+export type AutomationTarget = {
+  kind: "volume";
+} | {
+  kind: "pan";
+} | {
+  kind: "send";
+  toTrackId: TrackId;
+} | {
+  kind: "parameter";
+  pluginId: PluginId;
+  parameterId: string;
+};
+
+/** From the point before to this one the value moves in a straight line. Beats are quarter notes counted from the start, the first being 0. */
+export interface AutomationPoint {
+  beat: number;
+  value: number;
+}
+
+/** One thing on a track that changes over time. Before the first point the value is that point's, after the last one the last's. Two points at the same beat make a jump. While a lane is there, it is what is heard, and the plain value of the same thing is not. */
+export interface AutomationLane {
+  target: AutomationTarget;
+  /** Beats never go down. */
+  points: Array<AutomationPoint>;
+}
+
 export type PluginId = string;
 
 /** Which effect a plugin is: one of the names plugin.list gives, such as "eq". */
@@ -185,6 +212,8 @@ export interface ParameterInfo {
   values?: Array<number>;
   choices?: Array<string>;
   default: ParameterValue;
+  /** false for a number that can't be automated. Left out otherwise: a number that takes every value from min to max can be, nothing else can. */
+  automatable?: boolean;
 }
 
 /** A bundled effect and its parameters. */
@@ -214,8 +243,8 @@ export interface Track {
   clips: Array<Clip>;
   /** The effects on the track, in the order the sound passes through them. They come before the track's volume and pan. */
   plugins: Array<Plugin>;
-  /** Filled in from M4 on. */
-  automation: [];
+  /** What is automated on this track: one lane for each thing. */
+  automation: Array<AutomationLane>;
 }
 
 /** A named position in the command log. */
@@ -933,6 +962,38 @@ export interface Commands {
       parameters: Array<ParameterInfo>;
     };
   };
+  /** Sets all the points of one automation lane: what was there before is replaced. Straight lines between the points, in the unit of what is automated; before the first point and after the last one the value stays. While the lane is there, the plain value of the same thing can't be set. */
+  "automation.setPoints": {
+    params: {
+      meta: Meta;
+      trackId: TrackId;
+      target: AutomationTarget;
+      /** Beats never go down. */
+      points: Array<AutomationPoint>;
+    };
+    result: Changed;
+  };
+  /** Takes an automation lane away. The plain value is heard again. */
+  "automation.clear": {
+    params: {
+      meta: Meta;
+      trackId: TrackId;
+      target: AutomationTarget;
+    };
+    result: Changed;
+  };
+  /** The automation lanes of a track, or one of them. */
+  "automation.get": {
+    params: {
+      meta: Meta;
+      trackId: TrackId;
+      target?: AutomationTarget;
+    };
+    result: {
+      trackId: TrackId;
+      lanes: Array<AutomationLane>;
+    };
+  };
   /** Starts playing, from a place or from where playback stands. */
   "transport.play": {
     params: {
@@ -1055,6 +1116,9 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "plugin.bypass": { changes: true },
   "plugin.setParameters": { changes: true },
   "plugin.getParameters": { changes: false },
+  "automation.setPoints": { changes: true },
+  "automation.clear": { changes: true },
+  "automation.get": { changes: false },
   "transport.play": { changes: false },
   "transport.stop": { changes: false },
   "transport.seek": { changes: false },
@@ -1827,7 +1891,8 @@ export const EFFECTS: EffectInfo[] = [
         "unit": "ms",
         "min": 0,
         "max": 250,
-        "default": 20
+        "default": 20,
+        "automatable": false
       },
       {
         "id": "decaySeconds",
@@ -1845,7 +1910,8 @@ export const EFFECTS: EffectInfo[] = [
         "unit": "%",
         "min": 0,
         "max": 100,
-        "default": 50
+        "default": 50,
+        "automatable": false
       },
       {
         "id": "dampingFrequencyHz",
