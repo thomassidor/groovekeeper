@@ -549,6 +549,69 @@ std::filesystem::path Host::programPath()
     return std::filesystem::path (std::u8string (path.begin(), path.end()));
 }
 
+Result Host::measure (Levels& into)
+{
+    const auto file = juce::File::createTempFile (".wav");
+    const auto path = file.getFullPathName().toStdString();
+    const auto rendered = renderLoaded (std::filesystem::path (std::u8string (path.begin(), path.end())));
+
+    if (! rendered.ok)
+        return rendered;
+
+    AudioData audio;
+    const auto read = readAudio (std::filesystem::path (std::u8string (path.begin(), path.end())), audio);
+    file.deleteFile();
+
+    if (! read.ok)
+        return read;
+
+    double sum = 0, peak = 0;
+
+    for (const float sample : audio.samples)
+    {
+        const double s = sample;
+        sum += s * s;
+        peak = std::max (peak, std::abs (s));
+    }
+
+    const auto toDb = [] (double linear) { return linear > 1.0e-5 ? 20.0 * std::log10 (linear) : -100.0; };
+    into.rmsDb = audio.samples.empty() ? -100.0 : toDb (std::sqrt (sum / static_cast<double> (audio.samples.size())));
+    into.peakDb = toDb (peak);
+    into.seconds = audio.channels > 0 ? static_cast<double> (audio.samples.size()) / audio.channels / audio.sampleRate : 0.0;
+    return {};
+}
+
+Result Host::setTrackGainDb (double db)
+{
+    if (impl->edit == nullptr)
+        return Result::failed ("Nothing is loaded.");
+
+    if (! (db >= -100.0 && db <= 6.0))
+        return Result::failed ("A track's gain is between -100 and +6 dB.");
+
+    auto tracks = te::getAudioTracks (*impl->edit);
+
+    if (tracks.isEmpty() || tracks.getFirst()->getVolumePlugin() == nullptr)
+        return Result::failed ("The track has no gain to set.");
+
+    tracks.getFirst()->getVolumePlugin()->setVolumeDb (static_cast<float> (db));
+    return {};
+}
+
+Result Host::trackGainDb (double& into)
+{
+    if (impl->edit == nullptr)
+        return Result::failed ("Nothing is loaded.");
+
+    auto tracks = te::getAudioTracks (*impl->edit);
+
+    if (tracks.isEmpty() || tracks.getFirst()->getVolumePlugin() == nullptr)
+        return Result::failed ("The track has no gain to read.");
+
+    into = tracks.getFirst()->getVolumePlugin()->getVolumeDb();
+    return {};
+}
+
 Result Host::describePluginFile (const std::filesystem::path& file, const std::filesystem::path& output)
 {
    #if JUCE_WINDOWS

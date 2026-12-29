@@ -74,6 +74,12 @@ struct ScanReport
     std::vector<Failure> failed;
 };
 
+struct Levels
+{
+    double rmsDb = -100.0, peakDb = -100.0;   // dBFS over all channels; -100 stands for silence
+    double seconds = 0;
+};
+
 struct PluginWindow
 {
     bool showing = false;
@@ -99,6 +105,14 @@ public:
 
     /// Renders what is loaded, with its plugins, to a 32-bit float WAV.
     Result renderLoaded (const std::filesystem::path& destination);
+
+    /// Renders what is loaded, with its gain and plugins, and measures the result. Stops playback first.
+    /// A simple measure for M2's agent run: the real analysis is M5.
+    Result measure (Levels& into);
+
+    /// The loaded track's gain in dB, from -100 to +6 (the top of Tracktion's fader).
+    Result setTrackGainDb (double db);
+    Result trackGainDb (double& into);
 
     // --- plugins (VST3). M2: a probe: one folder, one plugin on the one track ---
 
