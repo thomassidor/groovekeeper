@@ -101,7 +101,39 @@ What the tests measure (`engine/tests/effects_test.cpp`, `project_sound_test.cpp
 | In a project | A tone rendered through an EQ on a track, a bus, a return and the master; two in a row; bypass; undo | within 0.02 dB of what was asked for |
 | Over the WebSocket | An EQ on the master by command, rendered | 6 dB down, as asked |
 
-## 7. The compressor
+## 7. The window: who talks to the engine
+
+SPEC section 3 names the stack: Electron, React, TypeScript, Vite. React 19.3.1 and Vite 8.4.6 were the current versions at the npm registry on 2026-12-29, both MIT. Vite was in the repository already at that version, brought by the test runner. `THIRD_PARTY.md` names them and what they bring.
+
+- **The main process is the only one that talks to the engine.** It holds the connection and the token. The page gets no Node, no files and no token, as in M2.
+- **The bridge is five functions:** send a command, ask for the engine's state, and be told of the engine's state, its events and its meters.
+- **A command from the window is the user's hand, whatever the page says.** The main process writes `meta.source: "user"` itself. A test sends a command that claims to be the AI's, on a track marked "leave as is": it goes through, and the log says "user".
+- **The window does not choose places on the disk.** `project.create`, `project.open`, `asset.import` and `render.export` with a path are refused when they come from the page. Where a project, an audio file or an export is will come from a dialog of the system, asked for by the main process (step W7). Until then a project is named when the app is started (`GK_OPEN_PROJECT`).
+- Vite builds the page into `apps/desktop/dist/window`, and the main process loads it as a file. The page's content security policy lets it load its own files and nothing else.
+- The page's code has a type check of its own (`apps/desktop/src/window/tsconfig.json`), because it knows a document and no Node. `npm run typecheck` runs both.
+
+## 8. The window's copy of the project
+
+The window holds a read-only copy of the project, kept up to date by the engine's events (`ProjectMirror` of M3, which now takes anything that can run a command and pass on events), where playback stands, and the engine's state. One small store of our own holds them (`apps/desktop/src/window/store.ts`); there is no state library.
+
+**Nothing trusts the order in which answers and events arrive.** Between the main process and the window they travel by different roads. The app's own test showed it: about once in eight runs, the news "playing" reached the window before an older answer that said "stopped", and the window then showed "stopped" for good. So:
+
+- **The project goes by its revision.** A change that arrives while the whole state is on its way is kept and looked at once the state is there: applied if it is the next one, passed over if the state has it already.
+- **Playback has no revision.** An answer about it that an event overtook is thrown away and asked for again.
+
+Both have tests on a made-up engine that delivers things in the wrong order.
+
+**When the engine goes away**, the window keeps showing the project it had. The supervisor starts a new engine and opens the project again; the engine had written every confirmed command to the project's log before it answered, so what opens is the project as it was at the last answer. The window then fetches everything anew. If the project can't be opened again (its folder is gone), the engine still comes back, without a project, and the window says why.
+
+## 9. The frame
+
+One window, four panels, at the sizes of `docs/design.md` section 5: top bar 52, track names 224, agent panel 344, detail panel 236, track row 33, on the smallest screen the design is drawn for (1280 by 800, which is also the smallest the window can be made); the larger sizes from 1920 by 1080. Every colour, size and space in the page's style sheet is a token of `packages/design`, and the two families are loaded from its font files. A test reads the sizes and the fonts off the running window.
+
+What is in the panels is the project in plain words: its name, tempo, time signature and key; each track with its kind, "left as is", "muted" and "solo", and how many clips and devices it has; where playback stands as bar.beat and time. **None of this is the final look of anything.** The components of the design system (step W2) and the timeline (W4) replace it panel by panel. The step exists so that those have a window that already follows the engine.
+
+The window has no controls yet. Commands reach the engine through the bridge, which the test uses directly.
+
+## 10. The compressor
 
 Step E2, first part. Its table is in the protocol file like the EQ's: threshold (−60 to 0 dB, default −18), ratio (1 to 20, default 4), knee (0 to 24 dB, default 6), attack (0.1 to 250 ms, default 10), release (5 to 2500 ms, default 120), make-up gain (−12 to 24 dB), mix (0 to 100 %).
 
@@ -126,7 +158,7 @@ It measures the peak, not the loudness, and looks at nothing ahead of time. That
 
 **Tests that hold for every bundled effect**, whichever it is, read the list from the protocol and so cover each new one from the day it is added: silence stays silence; every parameter at its lowest, at its highest and at twelve random settings gives numbers; the sound is the same however it is cut into blocks; after a reset it is the same again; something that is no number, coming in, does not stay.
 
-## 8. A sidechain is a parameter that names a track
+## 11. A sidechain is a parameter that names a track
 
 SPEC section 7 asks for a compressor "with sidechain input". SPEC section 6 lists no command for one.
 
@@ -146,9 +178,10 @@ SPEC section 7 asks for a compressor "with sidechain input". SPEC section 6 list
 | What comes after | A second compressor and an EQ after the listening one; two listening ones in a row | they get this track's sound, and nothing of the other track's |
 | Commands | Its own track, a missing track, the master, a loop through a route, a send or a second sidechain; removal; undo; "leave as is" | each refused or carried out as described above |
 
-## 9. What is not done, and what needs a person
+## 12. What is not done, and what needs a person
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
-- **The compressor has no filter on what it listens to**, and only the compressor can listen to another track. The gate and the de-esser listen to their own.
 - **A change while the project plays leaves a short gap** (section 5), until step E6.
-- macOS and Linux run the same tests in CI. Nobody has heard either.
+- **Linux runs the same tests in CI; macOS does not since 2026-12-29**, when the owner had it switched off until further word. The EQ (step E1) passed there before that. Nothing later has run on macOS. Nobody has heard either system.
+- **A look at the frame.** The tests read sizes, fonts and words off the window. Whether it looks as the design means it to is for the owner's eyes, on each system.
+- **The compressor has no filter on what it listens to**, and only the compressor can listen to another track. The gate and the de-esser listen to their own.

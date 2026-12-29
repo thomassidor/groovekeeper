@@ -3,9 +3,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeAll, afterAll, describe, expect, test } from 'vitest';
+import type { EngineEvent, Meta } from '../../../packages/protocol/src/index.ts';
+import { writeTone } from '../../../packages/protocol/test/tone.ts';
 import { EngineSupervisor, type EngineState } from '../src/engine-supervisor.ts';
-import { writeTone } from '../src/tone.ts';
 import { engineProgram } from './find-engine.ts';
+
+const user: Meta = { source: 'user' };
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -31,10 +34,23 @@ describe.skipIf(!engineProgram)('the engine supervisor', () => {
   let tone: string;
   let supervisor: EngineSupervisor | null = null;
   let states: EngineState[] = [];
+  let events: EngineEvent[] = [];
   let onState: ((state: EngineState) => void) | null = null;
+  let projects = 0;
+
+  // A project with one track and three seconds of tone on it, made through the supervisor
+  const song = async (s: EngineSupervisor): Promise<{ folder: string; trackId: string }> => {
+    const made = join(folder, `Song ${++projects}`);
+    await s.command('project.create', { meta: user, folder: made, name: 'Song' });
+    const { asset } = await s.command('asset.import', { meta: user, path: tone });
+    const { track } = await s.command('track.create', { meta: user, kind: 'audio', name: 'Tone' });
+    await s.command('clip.add', { meta: user, trackId: track.id, assetId: asset.id, at: { beats: 0 } });
+    return { folder: made, trackId: track.id };
+  };
 
   const make = (options: { maxOutagesPerMinute?: number } = {}): EngineSupervisor => {
     states = [];
+    events = [];
     onState = null;
     supervisor = new EngineSupervisor({
       program: engineProgram!,
@@ -43,6 +59,7 @@ describe.skipIf(!engineProgram)('the engine supervisor', () => {
         states.push(state);
         onState?.(state);
       },
+      onEvent: (event) => events.push(event),
       ...options,
     });
     return supervisor;
@@ -65,25 +82,38 @@ describe.skipIf(!engineProgram)('the engine supervisor', () => {
     const s = make();
     expect(s.state.phase).toBe('stopped');
     await s.start();
-    expect(s.state).toMatchObject({ phase: 'ready', device: 'clock (no sound card)', restarts: 0, lastOutageMs: null, file: null });
+    expect(s.state).toMatchObject({ phase: 'ready', device: 'clock (no sound card)', restarts: 0, lastOutageMs: null, projectFolder: null });
     expect(alive(s.state.pid!)).toBe(true);
     expect(states.map((state) => state.phase)).toEqual(['starting', 'ready']);
   });
 
-  test('a killed engine comes back within 10 seconds, with the file loaded again', async () => {
+  test('commands go to the engine, and what the engine says comes back', async () => {
     const s = make();
     await s.start();
-    await s.load(tone);
-    await s.play(0);
+    const { folder: made, trackId } = await song(s);
+    expect(s.state.projectFolder).toBe(made);
+    expect(events.map((event) => event.name)).toEqual(['project.opened', 'project.changed', 'project.changed', 'project.changed']);
+
+    await expect(s.command('track.setVolume', { meta: user, trackId, volumeDb: 40 })).rejects.toMatchObject({ reason: 'INVALID', data: { at: '/volumeDb' } });
+    expect(s.state.phase).toBe('ready'); // a refused command is no outage
+  });
+
+  test('a killed engine comes back within 10 seconds, with the project open again as it was', async () => {
+    const s = make();
+    await s.start();
+    const { folder: made, trackId } = await song(s);
+    await s.command('track.setVolume', { meta: user, trackId, volumeDb: -7 });
+    const before = (await s.command('project.getState', { meta: user, detail: 'full' })).project!;
+    await s.command('transport.play', { meta: user });
     await sleep(300);
-    expect((await s.position()).playing).toBe(true);
+    expect((await s.command('transport.get', { meta: user })).playing).toBe(true);
 
     // While it is away, a call fails with the reason. The call is made the moment the supervisor says the engine is
     // away: the engine can be back within 20 ms, sooner than a test that looks now and then would notice.
     let whileAway: Promise<unknown> | null = null;
     onState = (state) => {
       if (state.phase === 'restarting' && !whileAway) {
-        whileAway = s.play(0);
+        whileAway = s.command('transport.play', { meta: user });
         whileAway.catch(() => {}); // looked at below
       }
     };
@@ -91,23 +121,41 @@ describe.skipIf(!engineProgram)('the engine supervisor', () => {
     const first = s.state.pid!;
     process.kill(first);
     await until('the supervisor to notice', () => whileAway !== null);
-    await expect(whileAway).rejects.toThrow('starting again');
+    await expect(whileAway!).rejects.toThrow('starting again');
 
     await until('the engine to be ready again', () => s.state.phase === 'ready');
     expect(s.state.pid).not.toBe(first);
     expect(alive(first)).toBe(false);
     expect(s.state.restarts).toBe(1);
     expect(s.state.lastOutageMs).toBeLessThan(10_000); // SPEC section 7's target for coming back
-    expect(s.state.file).toBe(tone);
+    expect(s.state.projectFolder).toBe(made);
+    expect(s.state.message).toBeNull();
 
-    // the file is there again, nothing plays by itself, and play works
-    expect(await s.position()).toMatchObject({ length: 3, playing: false });
-    await s.play(0.5);
+    // the project is there again with every confirmed change, nothing plays by itself, and play works
+    expect((await s.command('project.getState', { meta: user, detail: 'full' })).project).toEqual(before);
+    expect(await s.command('transport.get', { meta: user })).toMatchObject({ lengthSeconds: 3, playing: false });
+    await s.command('transport.play', { meta: user, at: { seconds: 0.5 } });
     await sleep(500);
-    const position = await s.position();
+    const position = await s.command('transport.get', { meta: user });
     expect(position.playing).toBe(true);
     expect(position.seconds).toBeGreaterThan(0.5);
     expect(states.map((state) => state.phase)).toContain('restarting');
+  });
+
+  test('a project that is gone when the engine comes back does not keep the engine away', async () => {
+    const s = make();
+    await s.start();
+    const { folder: made } = await song(s);
+    const pid = s.state.pid!;
+    process.kill(pid);
+    // Windows lets go of the project's files only when the engine's process is gone
+    await until('the engine process to be gone', () => !alive(pid), 5000);
+    rmSync(made, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+
+    await until('a new engine', () => s.state.phase === 'ready' && s.state.pid !== pid);
+    expect(s.state.projectFolder).toBeNull();
+    expect(s.state.message).toContain('could not be opened again');
+    await expect(s.command('project.getState', { meta: user })).rejects.toMatchObject({ reason: 'NO_PROJECT' });
   });
 
   test('it comes back a second time too', async () => {
@@ -132,7 +180,7 @@ describe.skipIf(!engineProgram)('the engine supervisor', () => {
     }
     expect(s.state.phase).toBe('failed');
     expect(s.state.message).toContain('keeps stopping');
-    await expect(s.play(0)).rejects.toThrow('not running');
+    await expect(s.command('transport.get', { meta: user })).rejects.toThrow('not running');
   });
 
   test('shutdown stops the engine and nothing starts it again', async () => {
@@ -154,6 +202,6 @@ describe('the engine supervisor without an engine', () => {
     await expect(s.start()).rejects.toThrow('could not be started');
     expect(s.state.phase).toBe('failed');
     expect(s.state.message).toContain('could not be started');
-    await expect(s.play(0)).rejects.toThrow('not running');
+    await expect(s.command('transport.get', { meta: { source: 'user' } })).rejects.toThrow('not running');
   });
 });

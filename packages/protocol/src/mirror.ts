@@ -1,8 +1,17 @@
 // A read-only copy of the engine's project, kept up to date by its events (SPEC section 3: "The engine owns the
 // project state. The UI holds a read-only copy, updated by events.").
 
-import type { EngineClient } from './client.ts';
-import type { Project } from './generated.ts';
+import type { EngineEvent } from './client.ts';
+import type { Commands, Events, Project } from './generated.ts';
+
+/**
+ * What a mirror needs of an engine: the command that gives the whole state, and the events. EngineClient is one.
+ * The app's window has another, which asks through the main process.
+ */
+export interface ProjectSource {
+  command(name: 'project.getState', params: Commands['project.getState']['params']): Promise<Commands['project.getState']['result']>;
+  onEvent(listener: (event: EngineEvent) => void): void;
+}
 
 /** One step of a JSON Patch (RFC 6902). The engine sends only these three kinds. */
 export interface PatchStep {
@@ -79,40 +88,33 @@ export function applyPatch<T>(document: T, patch: readonly PatchStep[]): T {
 /**
  * Follows the project of one engine. `project` is null while none is open.
  * If an event does not fit the copy (one was missed), the whole state is fetched anew.
+ *
+ * It does not rely on an answer and an event arriving in the order the engine sent them: between the app's main
+ * process and its window they travel by different roads. What decides is the revision each of them carries.
  */
 export class ProjectMirror {
   private current: Project | null = null;
   private listeners: Array<(project: Project | null) => void> = [];
   private fetching: Promise<void> | null = null;
-  private readonly client: EngineClient;
+  /** Changes that came while the whole state was on its way. Each is in that state already, or comes right after it. */
+  private held: Array<Events['project.changed']> = [];
+  private readonly client: ProjectSource;
   /** How often the whole state had to be fetched because an event did not fit. Stays 0 when all is well. */
   refetched = 0;
 
-  private constructor(client: EngineClient) {
+  private constructor(client: ProjectSource) {
     this.client = client;
   }
 
-  static async follow(client: EngineClient): Promise<ProjectMirror> {
+  static async follow(client: ProjectSource): Promise<ProjectMirror> {
     const mirror = new ProjectMirror(client);
 
     client.onEvent((event) => {
       if (event.name === 'project.opened') {
         void mirror.fetch();
       } else if (event.name === 'project.changed') {
-        // While the whole state is on its way, events are covered by it
-        if (mirror.fetching) return;
-
-        if (mirror.current && mirror.current.revision === event.params.fromRevision) {
-          try {
-            mirror.set(applyPatch(mirror.current, event.params.patch as unknown as PatchStep[]));
-            return;
-          } catch {
-            // fall through: fetch anew
-          }
-        }
-
-        mirror.refetched++;
-        void mirror.fetch();
+        if (mirror.fetching) mirror.held.push(event.params);
+        else mirror.take(event.params);
       }
     });
 
@@ -129,9 +131,31 @@ export class ProjectMirror {
     this.listeners.push(listener);
   }
 
+  /** Fetches the whole state anew: for when the engine behind the source is another one than before. */
+  refresh(): Promise<void> {
+    return this.fetch();
+  }
+
   /** Resolves when nothing is being fetched. */
   async settled(): Promise<void> {
     while (this.fetching) await this.fetching;
+  }
+
+  /** One change: applied if it is the next one, passed over if the copy has it already, and otherwise a reason to fetch. */
+  private take(change: Events['project.changed']): void {
+    if (this.current && change.revision <= this.current.revision) return;
+
+    if (this.current && this.current.revision === change.fromRevision) {
+      try {
+        this.set(applyPatch(this.current, change.patch as unknown as PatchStep[]));
+        return;
+      } catch {
+        // fall through: fetch anew
+      }
+    }
+
+    this.refetched++;
+    void this.fetch();
   }
 
   private fetch(): Promise<void> {
@@ -143,6 +167,14 @@ export class ProjectMirror {
         this.set(null); // no project is open, or the engine has gone
       } finally {
         this.fetching = null;
+      }
+
+      // What came in the meantime, in its order. If one of them calls for another fetch, the rest wait for that one.
+      const held = this.held;
+      this.held = [];
+      for (const change of held) {
+        if (this.fetching) this.held.push(change);
+        else this.take(change);
       }
     })();
 
