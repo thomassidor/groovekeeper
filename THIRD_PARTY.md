@@ -13,8 +13,13 @@ Versions and licences were read at the npm registry and each project's repositor
 | electron | 45.8.2 | The app's shell: Chromium and Node in one program | Yes | MIT. It ships Chromium and Node with their own notices (`LICENSES.chromium.html`), which go out with the app |
 | playwright-core | 1.66.1 | Drives the app in tests | No | Apache-2.0 |
 | keeperkit | 0.12.0 | The agent's tool loop, on the Claude Code CLI's own login. Installed from its release tarball on GitHub, pinned by the lock file's checksum. No dependencies of its own | Yes | MIT |
+| @types/node | 24.19.5 | Type checking of code that uses Node's own modules | No | MIT |
+| saxes | 6.0.0 | Reading the XML of a Live Set in `packages/ableton-import` | Yes | ISC |
+| xmlchars | 2.2.0 | Comes with saxes: which characters XML allows | Yes | MIT |
 
 What these bring in themselves is under MIT, Apache-2.0, MPL-2.0, ISC, BSD-3-Clause or, for one package (graceful-fs, which only helps to download Electron and is not shipped), the Blue Oak Model License 1.0.0. The check reads each one's licence from `package-lock.json` and prints the count.
+
+saxes brings in xmlchars and nothing else. The saxes package on npm holds no licence file. Its licence text is the `LICENSE` file of [lddubeau/saxes](https://github.com/lddubeau/saxes) at the tag `v6.0.0`: ISC for saxes, and ISC for sax, which it was forked from. That text and the one in xmlchars' package must go into the app's licence notices when the app is packaged.
 
 ## Engine
 
