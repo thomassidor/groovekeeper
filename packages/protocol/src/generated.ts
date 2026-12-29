@@ -137,7 +137,7 @@ export interface WarpMarker {
 export interface Stretch {
   /** How long it plays, compared to the audio as recorded: 2 is twice as long, at half the speed. The pitch stays. */
   timeRatio?: number;
-  /** Two or more, later ones later in both seconds and beats. Between two markers the audio runs evenly; before the first and after the last it goes on as between the nearest two. The beats count from wherever is handy: only the distances matter. */
+  /** Two or more, later ones later in both seconds and beats. Between two markers the audio runs evenly; before the first and after the last it goes on as between the nearest two. The beats count from wherever is handy: only the distances matter. A marker may lie beyond the end of the file: it still says how fast the audio before it runs. */
   markers?: Array<WarpMarker>;
   /** Up or down, without changing the length. 0 if left out. */
   pitchSemitones?: number;
@@ -399,6 +399,14 @@ export interface Commands {
     };
     result: Changed;
   };
+  /** Keeps what an import carried over, what it changed on the way and what it left out, with the project. null takes the report away. */
+  "project.setImportReport": {
+    params: {
+      meta: Meta;
+      report: ImportReport | null;
+    };
+    result: Changed;
+  };
   /** Applies a list of commands as one step: all of them or none, and one undo takes all of them back. */
   "batch.apply": {
     params: {
@@ -567,6 +575,29 @@ export interface Commands {
       revision: Revision;
       variantSetId: VariantSetId | null;
     };
+  };
+  /** Adds a section: a named run of bars, such as a verse. Sections do not overlap. */
+  "section.create": {
+    params: {
+      meta: Meta;
+      name: Name;
+      /** The first bar is 1. */
+      startBar: number;
+      lengthBars: number;
+      id?: SectionId;
+    };
+    result: {
+      revision: Revision;
+      section: Section;
+    };
+  };
+  /** Takes a section away. What plays in its bars stays. */
+  "section.delete": {
+    params: {
+      meta: Meta;
+      sectionId: SectionId;
+    };
+    result: Changed;
   };
   /** Adds a track. The master is always there and always last. */
   "track.create": {
@@ -856,6 +887,7 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "project.setTempo": { changes: true },
   "project.setKey": { changes: true },
   "project.setBrief": { changes: true },
+  "project.setImportReport": { changes: true },
   "batch.apply": { changes: true },
   "history.undo": { changes: true },
   "history.redo": { changes: true },
@@ -870,6 +902,8 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "part.assignVariant": { changes: true },
   "part.removeVariant": { changes: true },
   "part.linkVariantSet": { changes: true },
+  "section.create": { changes: true },
+  "section.delete": { changes: true },
   "track.create": { changes: true },
   "track.update": { changes: true },
   "track.delete": { changes: true },

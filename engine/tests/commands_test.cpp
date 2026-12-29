@@ -15,7 +15,7 @@ namespace
     // Ids the tests choose themselves, so the cases below can name them
     const std::string A = "ast_aaaaaaaaaaaa", M = "ast_mmmmmmmmmmmm", T1 = "trk_111111111111", T2 = "trk_222222222222",
                       B1 = "trk_bbbbbbbbbbbb", R1 = "trk_rrrrrrrrrrrr", C1 = "clp_111111111111", C2 = "clp_222222222222",
-                      P1 = "prt_111111111111", P2 = "prt_222222222222", V1 = "var_111111111111", V2 = "var_222222222222";
+                      P1 = "prt_111111111111", P2 = "prt_222222222222", V1 = "var_111111111111", V2 = "var_222222222222", S1 = "sec_111111111111";
 
     // A small project: a 12.5 second stereo file and a 3 second mono one; two audio tracks, a bus and a return.
     // On the first track one clip, from 4 to 8 seconds (beat 8 to 16 at 120 bpm), which starts 1 second into its file.
@@ -34,6 +34,7 @@ namespace
             run ("clip.add", { { "trackId", T1 }, { "assetId", A }, { "at", { { "beats", 8 } } }, { "offsetSeconds", 1 }, { "lengthSeconds", 4 }, { "id", C1 } });
             run ("part.create", { { "name", "Bass" }, { "role", "bass" }, { "id", P1 } });
             run ("part.create", { { "name", "Shaker" }, { "id", P2 } });
+            run ("section.create", { { "name", "Verse" }, { "startBar", 1 }, { "lengthBars", 8 }, { "id", S1 } });
             run ("part.assignVariant", { { "partId", P1 }, { "assetId", A }, { "id", V1 } });
             run ("part.assignVariant", { { "partId", P2 }, { "assetId", M }, { "id", V2 } });
             run ("track.update", { { "trackId", T2 }, { "partId", P2 } });
@@ -89,6 +90,11 @@ namespace
             { "project.setTempo", { { "bpm", 100 } }, json::object(), "", "", "project.setTempo", { { "bpm", 90 } } },
             { "project.setKey", { { "key", { { "tonic", "C" }, { "mode", "major" } } } }, { { "key", { { "tonic", "H" }, { "mode", "major" } } } }, "/key", "", "project.setKey", { { "key", { { "tonic", "D" }, { "mode", "minor" } } } } },
             { "project.setBrief", { { "brief", "Dry and close." } }, { { "brief", 5 } }, "/brief", "", "project.setBrief", { { "brief", "Wide." } } },
+            { "project.setImportReport", { { "report", { { "carriedOver", json::array ({ { { "kind", "track" }, { "name", "Bass" }, { "note", "" } } }) }, { "changed", json::array() }, { "leftOut", json::array() } } } },
+              { { "report", { { "carriedOver", json::array() } } } }, "/report", "", "project.setImportReport",
+              { { "report", { { "carriedOver", json::array() }, { "changed", json::array() }, { "leftOut", json::array ({ { { "kind", "track" }, { "name", "Keys" }, { "note", "MIDI" } } }) } } } } },
+            { "section.create", { { "name", "Chorus" }, { "startBar", 9 }, { "lengthBars", 8 } }, { { "name", "Chorus" }, { "startBar", 0 }, { "lengthBars", 8 } }, "/startBar", "", nullptr, nullptr },
+            { "section.delete", { { "sectionId", S1 } }, { { "sectionId", "sec_000000000000" } }, "/sectionId", "", nullptr, nullptr },
             { "asset.import", { { "path", file } }, { { "path", "bass take.wav" } }, "/path", "", nullptr, nullptr },
             { "part.create", { { "name", "Keys" }, { "role", "keys" } }, { { "name", "" } }, "/name", "", nullptr, nullptr },
             { "part.update", { { "partId", P1 }, { "name", "Bass DI" } }, { { "partId", P1 } }, "", "", "part.update", { { "partId", P1 }, { "role", "sub" } } },
@@ -119,6 +125,46 @@ namespace
               "clip.setGain", gain },
         };
     }
+}
+
+TEST_CASE ("sections are named runs of bars that do not overlap, and an import's report is kept with the project")
+{
+    Song song;   // with the section "Verse" in bars 1 to 8
+    const auto chorus = song.run ("section.create", { { "name", "Chorus" }, { "startBar", 9 }, { "lengthBars", 8 } }).result["section"];
+    CHECK (chorus["choices"].empty());
+    song.run ("section.create", { { "name", "Outro" }, { "startBar", 33 }, { "lengthBars", 4 } });
+    song.run ("section.create", { { "name", "Verse 2" }, { "startBar", 17 }, { "lengthBars", 16 } });
+
+    // Kept in the order of their bars
+    std::vector<std::string> names;
+
+    for (const auto& section : song.host.state()["sections"])
+        names.push_back (section["name"].get<std::string>());
+
+    CHECK (names == std::vector<std::string> { "Verse", "Chorus", "Verse 2", "Outro" });
+
+    // Running into another one is refused, with the one it runs into
+    const auto over = refusal ([&] { song.run ("section.create", { { "name", "Bridge" }, { "startBar", 16 }, { "lengthBars", 2 } }); });
+    CHECK (over.code == "INVALID");
+    CHECK (over.data["at"] == "/startBar");
+    CHECK (over.data["current"]["name"] == "Chorus");
+    CHECK (refusal ([&] { song.run ("section.create", { { "name", "Whole" }, { "startBar", 1 }, { "lengthBars", 100 } }); }).code == "INVALID");
+    CHECK (refusal ([&] { song.run ("section.create", { { "name", "Again" }, { "startBar", 60 }, { "lengthBars", 1 }, { "id", S1 } }); }).code == "EXISTS");
+
+    song.run ("section.delete", { { "sectionId", chorus["id"] } });
+    CHECK (song.host.state()["sections"].size() == 3);
+    const auto gone = refusal ([&] { song.run ("section.delete", { { "sectionId", chorus["id"] } }); });
+    CHECK (gone.code == "NOT_FOUND");
+    CHECK (gone.data["options"].size() == 3);
+    CHECK_NOTHROW (song.run ("section.create", { { "name", "Bridge" }, { "startBar", 9 }, { "lengthBars", 8 } }));
+
+    const json report = { { "carriedOver", json::array ({ { { "kind", "track" }, { "name", "Bass" }, { "note", "" } } }) }, { "changed", json::array() },
+                          { "leftOut", json::array ({ { { "kind", "device" }, { "name", "Bass" }, { "note", "Only runs inside Live." } } }) } };
+    CHECK (song.host.state()["importReport"].is_null());
+    song.run ("project.setImportReport", { { "report", report } }, { { "source", "import" } });
+    CHECK (song.host.state()["importReport"] == report);
+    song.run ("history.undo", json::object());
+    CHECK (song.host.state()["importReport"].is_null());
 }
 
 TEST_CASE ("every command that changes a project has a valid, an invalid, a locked, a conflict and an undo case")
@@ -649,7 +695,8 @@ TEST_CASE ("clips: add, move, trim, split, fades")
         const auto bad = [&] (json list) { return refusal ([&] { song.run ("clip.setStretch", { { "clipId", C1 }, { "stretch", { { "markers", list } } } }); }); };
         CHECK (bad (json::array ({ { { "seconds", 0 }, { "beats", 0 } }, { { "seconds", 2 }, { "beats", 4 } }, { { "seconds", 1 }, { "beats", 8 } } })).data["at"] == "/stretch/markers/2/seconds");
         CHECK (bad (json::array ({ { { "seconds", 0 }, { "beats", 4 } }, { { "seconds", 2 }, { "beats", 4 } } })).data["at"] == "/stretch/markers/1/beats");
-        CHECK (bad (json::array ({ { { "seconds", 0 }, { "beats", 0 } }, { { "seconds", 13 }, { "beats", 4 } } })).data["at"] == "/stretch/markers/1/seconds");
+        // A marker beyond the file's end is fine: it says how fast the audio before it runs. Live writes such markers.
+        CHECK_NOTHROW (song.run ("clip.setStretch", { { "clipId", C1 }, { "stretch", { { "markers", json::array ({ { { "seconds", 0 }, { "beats", 0 } }, { { "seconds", 15 }, { "beats", 25 } } }) } } } }));
         // And not ask for more than the stretcher is given: here 20 times as long
         const auto far = bad (json::array ({ { { "seconds", 0 }, { "beats", 0 } }, { { "seconds", 1 }, { "beats", 40 } } }));
         CHECK (far.data["at"] == "/stretch/markers");

@@ -442,10 +442,10 @@
           "maximum": 4
         },
         "markers": {
-          "description": "Two or more, later ones later in both seconds and beats. Between two markers the audio runs evenly; before the first and after the last it goes on as between the nearest two. The beats count from wherever is handy: only the distances matter.",
+          "description": "Two or more, later ones later in both seconds and beats. Between two markers the audio runs evenly; before the first and after the last it goes on as between the nearest two. The beats count from wherever is handy: only the distances matter. A marker may lie beyond the end of the file: it still says how fast the audio before it runs.",
           "type": "array",
           "minItems": 2,
-          "maxItems": 2000,
+          "maxItems": 20000,
           "items": {
             "$ref": "#/definitions/WarpMarker"
           }
@@ -639,19 +639,22 @@
           "type": "array",
           "items": {
             "$ref": "#/definitions/ReportItem"
-          }
+          },
+          "maxItems": 5000
         },
         "changed": {
           "type": "array",
           "items": {
             "$ref": "#/definitions/ReportItem"
-          }
+          },
+          "maxItems": 5000
         },
         "leftOut": {
           "type": "array",
           "items": {
             "$ref": "#/definitions/ReportItem"
-          }
+          },
+          "maxItems": 5000
         }
       }
     },
@@ -1373,6 +1376,36 @@
         "$ref": "#/definitions/Changed"
       }
     },
+    "project.setImportReport": {
+      "summary": "Keeps what an import carried over, what it changed on the way and what it left out, with the project. null takes the report away.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "report"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "report": {
+            "oneOf": [
+              {
+                "$ref": "#/definitions/ImportReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Changed"
+      }
+    },
     "batch.apply": {
       "summary": "Applies a list of commands as one step: all of them or none, and one undo takes all of them back.",
       "changes": true,
@@ -1924,6 +1957,81 @@
             ]
           }
         }
+      }
+    },
+    "section.create": {
+      "summary": "Adds a section: a named run of bars, such as a verse. Sections do not overlap.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "name",
+          "startBar",
+          "lengthBars"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "name": {
+            "$ref": "#/definitions/Name"
+          },
+          "startBar": {
+            "description": "The first bar is 1.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "lengthBars": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100000
+          },
+          "id": {
+            "$ref": "#/definitions/SectionId"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "section"
+        ],
+        "properties": {
+          "revision": {
+            "$ref": "#/definitions/Revision"
+          },
+          "section": {
+            "$ref": "#/definitions/Section"
+          }
+        }
+      }
+    },
+    "section.delete": {
+      "summary": "Takes a section away. What plays in its bars stays.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "sectionId"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "sectionId": {
+            "$ref": "#/definitions/SectionId"
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Changed"
       }
     },
     "track.create": {

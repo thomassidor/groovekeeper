@@ -433,7 +433,7 @@ namespace
     // fit its file, the master asked to move. A refusal changes nothing and is part of the test.
     void randomCommand (gk::ProjectHost& host, std::mt19937& random, const fs::path& files)
     {
-        const auto pick = random() % 48;
+        const auto pick = random() % 50;
         const auto number = std::to_string (random() % 1000);
         const auto& state = host.state();
         const auto tracks = ids (state, "tracks"), clips = ids (state, "clips"), assets = ids (state, "assets"), parts = ids (state, "parts");
@@ -534,6 +534,17 @@ namespace
                     run ("history.redo", json::object());
             }
             else if (pick < 39)  run ("history.redo", json::object());
+            else if (pick == 48)
+            {
+                if (random() % 3 != 0 || host.state()["sections"].empty())
+                    run ("section.create", { { "name", "Section " + number }, { "startBar", 1 + static_cast<int> (random() % 40) * 4 }, { "lengthBars", 4 } });
+                else
+                    run ("section.delete", { { "sectionId", host.state()["sections"][random() % host.state()["sections"].size()]["id"] } });
+            }
+            else if (pick == 49)
+                run ("project.setImportReport", { { "report", random() % 3 == 0 ? json (nullptr)
+                                                      : json ({ { "carriedOver", json::array ({ { { "kind", "track" }, { "name", "Track " + number }, { "note", "" } } }) },
+                                                                { "changed", json::array() }, { "leftOut", json::array() } }) } });
             else if (pick < 41)  run ("part.create", { { "name", "Part " + number }, { "role", random() % 2 == 0 ? "unknown" : "drums" } });
             else if (pick < 42)  run ("part.update", { { "partId", any (parts) }, { "name", "Part renamed " + number } });
             else if (pick < 43)  run ("part.delete", { { "partId", any (parts) } });
@@ -570,6 +581,9 @@ TEST_CASE ("replaying a command log recreates the same state")
 {
     const gk::Schemas& schemas = gkt::sharedSchemas();
 
+    // How often each command went through, over all the runs together
+    std::map<std::string, int> ran;
+
     for (const unsigned seed : { 1u, 2u, 3u, 4u, 5u })
     {
         CAPTURE (seed);
@@ -577,7 +591,6 @@ TEST_CASE ("replaying a command log recreates the same state")
         Scratch scratch, other, third, files;
         gk::ProjectHost host (schemas, withProbe ({ .snapshotEvery = 7 }));
         create (host, scratch.path);
-        std::map<std::string, int> ran;
 
         for (int i = 0; i < 600; ++i)
             randomCommand (host, random, files.path);
@@ -589,8 +602,10 @@ TEST_CASE ("replaying a command log recreates the same state")
         for (const auto& line : log)
             ++ran[line["command"].get<std::string>()];
 
-        // The run was worth its name: every kind of command went through at least once, and there is something to hear
-        if (seed == 1u)
+        // The runs were worth their name: every kind of command went through at least once in one of them, and there
+        // is something to hear. Asked of the five together: which commands one seed reaches changes with every
+        // command that is added.
+        if (seed == 5u)
         {
             for (const auto& name : schemas.commands())
                 if (schemas.changesProject (name))

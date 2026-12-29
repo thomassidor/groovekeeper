@@ -389,6 +389,57 @@ namespace
         return json::object();
     }
 
+    json setImportReport (json& state, Context& c)
+    {
+        c.basedOn ("importReport", state["importReport"]);
+        state["importReport"] = c.params["report"];
+        return json::object();
+    }
+
+    //==============================================================================
+    // Sections: named runs of bars. Which variant plays in which is the arrangement's, in M5.
+    json createSection (json& state, Context& c)
+    {
+        const auto start = c.params["startBar"].get<long long>(), length = c.params["lengthBars"].get<long long>();
+
+        for (const auto& other : state["sections"])
+        {
+            const auto otherStart = other["startBar"].get<long long>(), otherLength = other["lengthBars"].get<long long>();
+
+            if (start < otherStart + otherLength && otherStart < start + length)
+                refuse ("INVALID", "Bars " + std::to_string (start) + " to " + std::to_string (start + length - 1) + " run into the section \"" + other["name"].get<std::string>()
+                                   + "\", which holds bars " + std::to_string (otherStart) + " to " + std::to_string (otherStart + otherLength - 1) + ".",
+                        { { "at", "/startBar" }, { "current", other } });
+        }
+
+        const json section = { { "id", idFor (state, c, "id", "sec") }, { "name", c.params["name"] }, { "startBar", start }, { "lengthBars", length }, { "choices", json::array() } };
+        auto& sections = state["sections"];
+        sections.push_back (section);
+        std::stable_sort (sections.begin(), sections.end(), [] (const json& a, const json& b) { return a["startBar"].get<long long>() < b["startBar"].get<long long>(); });
+        return { { "section", section } };
+    }
+
+    json deleteSection (json& state, Context& c)
+    {
+        const auto id = c.params["sectionId"].get<std::string>();
+        auto& sections = state["sections"];
+        const auto found = std::find_if (sections.begin(), sections.end(), [&] (const json& s) { return s["id"] == id; });
+
+        if (found == sections.end())
+        {
+            json all = json::array();
+
+            for (const auto& section : sections)
+                all.push_back ({ { "id", section["id"] }, { "name", section["name"] }, { "startBar", section["startBar"] } });
+
+            refuse ("NOT_FOUND", "There is no section " + id + ".", { { "at", "/sectionId" }, { "options", all } });
+        }
+
+        c.basedOn ("section:" + id, *found);
+        sections.erase (found);
+        return json::object();
+    }
+
     //==============================================================================
     // Assets
 
@@ -1164,17 +1215,12 @@ namespace
 
             if (asked.contains ("markers"))
             {
-                const auto whole = assetOf (state, clip["assetId"].get<std::string>())["lengthSeconds"].get<double>();
                 const auto& markers = asked["markers"];
 
                 for (size_t i = 0; i < markers.size(); ++i)
                 {
                     const auto at = "/stretch/markers/" + std::to_string (i);
                     const auto seconds = markers[i]["seconds"].get<double>();
-
-                    if (seconds > whole + tiny)
-                        refuse ("INVALID", "The file is " + std::to_string (whole) + " seconds long: a marker can't be at " + std::to_string (seconds) + ".",
-                                { { "at", at + "/seconds" }, { "range", { { "min", 0 }, { "max", whole } } } });
 
                     if (i > 0 && seconds < markers[i - 1]["seconds"].get<double>() + shortest)
                         refuse ("INVALID", "Each marker has to be later in the file than the one before it.", { { "at", at + "/seconds" } });
@@ -1227,6 +1273,9 @@ const std::map<std::string, Handler>& commandHandlers()
         { "project.setTempo", setTempo },
         { "project.setKey", setKey },
         { "project.setBrief", setBrief },
+        { "project.setImportReport", setImportReport },
+        { "section.create", createSection },
+        { "section.delete", deleteSection },
         { "asset.import", importAsset },
         { "part.create", createPart },
         { "part.update", updatePart },
