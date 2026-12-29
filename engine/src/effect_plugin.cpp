@@ -16,26 +16,53 @@ void EffectPlugin::use (std::unique_ptr<Effect> played, const juce::String& call
 {
     effect = std::move (played);
     name = called;
-    values.emplace (std::move (with));
+    now.values.emplace (std::move (with));
+    gliding.reserve (static_cast<std::size_t> (now.values->size()));
 
     if (effect != nullptr)
-        effect->set (*values);
+        effect->set (*now.values);
 }
 
 bool EffectPlugin::automate (const std::string& parameterId, Lane lane)
 {
-    const auto index = values ? values->indexOf (parameterId) : -1;
+    const auto index = now.values ? now.values->indexOf (parameterId) : -1;
 
     if (index < 0 || lane.empty())
         return false;
 
-    ridden.push_back ({ index, std::move (lane), 0 });
+    now.ridden.push_back ({ index, std::move (lane), 0 });
     return true;
+}
+
+void EffectPlugin::change (Parameters with, std::vector<std::pair<std::string, Lane>> lanes)
+{
+    Settings fresh;
+
+    for (auto& [id, lane] : lanes)
+        if (const auto index = with.indexOf (id); index >= 0 && ! lane.empty())
+            fresh.ridden.push_back ({ index, std::move (lane), 0 });
+
+    fresh.values.emplace (std::move (with));
+    coming.give (std::move (fresh));
 }
 
 void EffectPlugin::initialise (const tracktion::PluginInitialisationInfo& info)
 {
     rate = info.sampleRate;
+    glideLength = juce::jmax (1, juce::roundToInt (0.02 * rate / step));
+    started = false;
+
+    // A glide that was on its way has arrived
+    if (now.values && effect != nullptr && glideLeft > 0)
+    {
+        for (const auto& one : gliding)
+            now.values->put (one.index, one.to);
+
+        effect->set (*now.values);
+    }
+
+    gliding.clear();
+    glideLeft = 0;
 
     if (effect != nullptr)
     {
@@ -69,6 +96,43 @@ void EffectPlugin::applyToBuffer (const tracktion::PluginRenderContext& context)
         channels[i] = buffer.getWritePointer (i, context.bufferStartSample);
 
     const juce::ScopedNoDenormals noDenormals;
+
+    // New values from the engine's thread, if some wait. A plain number that is another now goes there in steps
+    // from what was heard, unless nothing was heard yet or the song stands still.
+    if (coming.take (spare))
+    {
+        gliding.clear();
+
+        if (started && context.isPlaying && now.values && spare.values && now.values->size() == spare.values->size())
+            for (int i = 0; i < spare.values->size() && gliding.size() < gliding.capacity(); ++i)
+            {
+                const auto from = now.values->numberAt (i), to = spare.values->numberAt (i);
+                auto rides = false;
+
+                for (const auto& one : spare.ridden)
+                    rides = rides || one.index == i;
+
+                if (spare.values->glides (i) && ! rides && from != to)
+                    gliding.push_back ({ i, from, to });
+            }
+
+        std::swap (now, spare);   // what was goes back to the engine's thread the next time, and ends there
+        glideLeft = gliding.empty() ? 0 : glideLength;
+
+        if (now.values)
+        {
+            for (const auto& one : gliding)
+                now.values->put (one.index, one.from);
+
+            effect->set (*now.values);
+        }
+
+        next = nowhere;
+    }
+
+    started = true;
+    auto& values = now.values;
+    auto& ridden = now.ridden;
 
     // The tempo where this block starts. A change of tempo inside a block is heard from the next block on.
     if (place != nullptr)
@@ -107,16 +171,25 @@ void EffectPlugin::applyToBuffer (const tracktion::PluginRenderContext& context)
         effect->processListeningTo (part, count, heardPart, heardCount, frames);
     };
 
-    if (ridden.empty() || ! values || rate <= 0)
+    if ((ridden.empty() && glideLeft == 0) || ! values || rate <= 0)
     {
         run (0, context.bufferNumSamples);
     }
     else
     {
-        const auto setFor = [this] (double seconds)
+        const auto setFor = [&] (double seconds)
         {
             for (auto& one : ridden)
                 values->put (one.index, one.lane.at (seconds, one.near));
+
+            if (glideLeft > 0)
+            {
+                --glideLeft;
+                const auto done = 1.0 - static_cast<double> (glideLeft) / glideLength;
+
+                for (const auto& one : gliding)
+                    values->put (one.index, glideLeft == 0 ? one.to : one.from + (one.to - one.from) * done);
+            }
 
             effect->set (*values);
         };
@@ -127,7 +200,8 @@ void EffectPlugin::applyToBuffer (const tracktion::PluginRenderContext& context)
 
         if (! context.isPlaying)
         {
-            // Stopped, there is one place in the song
+            // Stopped, there is one place in the song, and a glide has nowhere to go
+            glideLeft = juce::jmin (glideLeft, 1);
             setFor (start);
             run (0, context.bufferNumSamples);
             next = nowhere;
@@ -189,23 +263,55 @@ RidePlugin::~RidePlugin()
     notifyListenersOfDeletion();
 }
 
-void RidePlugin::ride (Lane volumeDb, double plainVolumeDb, Lane panned, double plainPanned)
+void RidePlugin::ride (bool active, Lane volumeDb, double plainVolumeDb, Lane panned, double plainPanned)
 {
-    volume = std::move (volumeDb);
-    pan = std::move (panned);
-    plainDb = plainVolumeDb;
-    plainPan = plainPanned;
+    wanted = { active, std::move (volumeDb), std::move (panned), plainVolumeDb, plainPanned };
+    now = wanted;
+}
+
+void RidePlugin::change (bool active, Lane volumeDb, double plainVolumeDb, Lane panned, double plainPanned)
+{
+    wanted = { active, std::move (volumeDb), std::move (panned), plainVolumeDb, plainPanned };
+    coming.give (Settings (wanted));
 }
 
 void RidePlugin::initialise (const tracktion::PluginInitialisationInfo& info)
 {
     rate = info.sampleRate;
+    glideLength = juce::jmax (1, juce::roundToInt (0.02 * rate));
+    glideLeft = 0;
+    started = false;
+    nearVolume = nearPan = 0;
 }
 
 void RidePlugin::applyToBuffer (const tracktion::PluginRenderContext& context)
 {
     if (context.destBuffer == nullptr || context.bufferNumSamples <= 0 || rate <= 0 || ! isEnabled())
         return;
+
+    // New lanes and values from the engine's thread, if some wait. What was heard up to here is gone over from in
+    // 20 ms: a plain value that changed is a step otherwise. Not at the start, where nothing was heard yet.
+    if (coming.take (now))
+    {
+        nearVolume = nearPan = 0;
+
+        if (started)
+        {
+            gainBefore = lastGain;
+            panBefore = lastPan;
+            glideLeft = glideLength;
+        }
+    }
+
+    started = true;
+
+    // With nothing to do, the sound is left as it is, to the last bit
+    if (! now.active && glideLeft == 0)
+    {
+        lastGain = 1.0;
+        lastPan = 0.0;
+        return;
+    }
 
     auto& buffer = *context.destBuffer;
     const auto count = juce::jmin (2, buffer.getNumChannels());
@@ -215,18 +321,31 @@ void RidePlugin::applyToBuffer (const tracktion::PluginRenderContext& context)
 
     auto* const left = buffer.getWritePointer (0, context.bufferStartSample);
     auto* const right = count > 1 ? buffer.getWritePointer (1, context.bufferStartSample) : nullptr;
-    const auto gainFor = [] (double db) { return db <= -100.0 ? 0.0 : std::pow (10.0, db / 20.0); };
     const auto start = context.editTime.getStart().inSeconds();
     // Times are counted in whole samples of the song: a jump that is on a sample is heard on that sample, which a
     // sum of fractions would now and then put one later
     const auto first = std::llround (start * rate);
-    const auto plainGain = gainFor (plainDb);
+    const auto plainGain = now.active ? gainFor (now.plainDb) : 1.0;
+    const auto plainPan = now.active ? now.plainPan : 0.0;
+    const auto rideVolume = now.active && ! now.volume.empty(), ridePan = now.active && ! now.pan.empty();
 
     for (int i = 0; i < context.bufferNumSamples; ++i)
     {
         // Stopped, there is one place in the song
         const auto seconds = context.isPlaying ? static_cast<double> (first + i) / rate : start;
-        const auto gain = volume.empty() ? plainGain : gainFor (volume.at (seconds, nearVolume));
+        auto gain = rideVolume ? gainFor (now.volume.at (seconds, nearVolume)) : plainGain;
+        // The linear pan law: the centre leaves both sides as they are, an end doubles one and silences the other
+        auto where = ridePan ? now.pan.at (seconds, nearPan) : plainPan;
+
+        if (glideLeft > 0)
+        {
+            const auto old = static_cast<double> (glideLeft--) / glideLength;
+            gain += (gainBefore - gain) * old;
+            where += (panBefore - where) * old;
+        }
+
+        lastGain = gain;
+        lastPan = where;
 
         if (right == nullptr)
         {
@@ -234,8 +353,6 @@ void RidePlugin::applyToBuffer (const tracktion::PluginRenderContext& context)
             continue;
         }
 
-        // The linear pan law: the centre leaves both sides as they are, an end doubles one and silences the other
-        const auto where = pan.empty() ? plainPan : pan.at (seconds, nearPan);
         left[i] = static_cast<float> (left[i] * gain * (1.0 - where));
         right[i] = static_cast<float> (right[i] * gain * (1.0 + where));
     }

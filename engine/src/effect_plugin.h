@@ -18,6 +18,47 @@
 namespace gk
 {
 
+/// Something the engine's thread hands to the audio thread while the song plays. The audio thread takes it the next
+/// time it looks, without waiting and without taking or giving back memory: what it had goes back the same way and
+/// is thrown away on the engine's thread.
+template <typename Thing>
+class Handover
+{
+public:
+    /// On the engine's thread.
+    void give (Thing fresh)
+    {
+        {
+            const juce::SpinLock::ScopedLockType lock (guard);
+            std::swap (waiting, fresh);
+            there.store (true);
+        }
+        // `fresh` holds what waited before, or what the audio thread gave back. It ends here.
+    }
+
+    /// On the audio thread: swaps what waits with `current`, if something waits and the engine's thread is not
+    /// handing over right now. true if it did.
+    bool take (Thing& current)
+    {
+        if (! there.load())
+            return false;
+
+        const juce::SpinLock::ScopedTryLockType lock (guard);
+
+        if (! lock.isLocked())
+            return false;   // next time
+
+        std::swap (current, waiting);
+        there.store (false);
+        return true;
+    }
+
+private:
+    juce::SpinLock guard;
+    Thing waiting;
+    std::atomic<bool> there { false };
+};
+
 class EffectPlugin : public tracktion::Plugin
 {
 public:
@@ -34,6 +75,11 @@ public:
     bool automate (const std::string& parameterId, Lane lane);
     /// How many samples a number of an effect keeps one value, at the most.
     static constexpr int step = 64;
+
+    /// The effect's values and lanes while the song plays, in place of the ones it has: heard from the next block on,
+    /// without a gap. A plain number that changed goes there in 20 ms, in steps; a switch or a choice at once.
+    /// `lanes` are the numbers that follow a lane, each with its lane. On the engine's thread.
+    void change (Parameters values, std::vector<std::pair<std::string, Lane>> lanes);
     /// true if the effect it plays can listen to another track.
     bool listens() const                                        { return effect != nullptr && effect->listens(); }
 
@@ -60,9 +106,26 @@ private:
         std::size_t near = 0;   // where in the lane the last reading was
     };
 
+    struct Settings
+    {
+        std::optional<Parameters> values;
+        std::vector<Ridden> ridden;
+    };
+
+    // A number on its way from the value that was heard to a new plain one
+    struct Glide
+    {
+        int index = -1;
+        double from = 0, to = 0;
+    };
+
     std::unique_ptr<Effect> effect;
-    std::optional<Parameters> values;
-    std::vector<Ridden> ridden;
+    Settings now;                // the audio thread's, once the plugin plays
+    Settings spare;              // where new ones land, and the old ones wait to go back
+    Handover<Settings> coming;
+    std::vector<Glide> gliding;  // room for every number is taken before the plugin plays
+    int glideLength = 1, glideLeft = 0;   // in steps
+    bool started = false;        // something was heard since the plugin was made ready
     static constexpr long long nowhere = std::numeric_limits<long long>::min();
     long long next = nowhere;   // the sample of the song that the next block starts with, if the song plays on
     /// Where in the tempo map the sound is, for an effect that follows the tempo. Read on the audio thread.
@@ -87,7 +150,12 @@ public:
 
     /// The volume in dB and the pan from -1 to 1: for each a lane, or an empty one and the plain value. -100 dB and
     /// below is silence; the pan law is the linear one, as for a track's plain pan. Before the plugin is put on a track.
-    void ride (Lane volumeDb, double plainVolumeDb, Lane pan, double plainPan);
+    /// With `active` false it leaves the sound as it is, to the last bit.
+    void ride (bool active, Lane volumeDb, double plainVolumeDb, Lane pan, double plainPan);
+    /// The same while the song plays: heard from the next block on. A plain value that changed is gone over to in
+    /// 20 ms, so that no step is heard. On the engine's thread.
+    void change (bool active, Lane volumeDb, double plainVolumeDb, Lane pan, double plainPan);
+    bool active() const                                         { return wanted.active; }
 
     juce::String getName() const override                       { return getPluginName(); }
     juce::String getPluginType() override                       { return xmlTypeName; }
@@ -99,10 +167,24 @@ public:
     void applyToBuffer (const tracktion::PluginRenderContext&) override;
 
 private:
-    Lane volume, pan;
-    double plainDb = 0, plainPan = 0;
+    struct Settings
+    {
+        bool active = false;
+        Lane volume, pan;
+        double plainDb = 0, plainPan = 0;
+    };
+
+    static double gainFor (double db)   { return db <= -100.0 ? 0.0 : std::pow (10.0, db / 20.0); }
+
+    Settings wanted;             // the engine's thread's copy of what was last asked for
+    Settings now;                // the audio thread's
+    Handover<Settings> coming;
     std::size_t nearVolume = 0, nearPan = 0;
     double rate = 0;
+    // A plain value on its way to a new one: what it was, and how many samples of the way are left
+    double gainBefore = 1, panBefore = 0, lastGain = 1, lastPan = 0;
+    int glideLeft = 0, glideLength = 1;
+    bool started = false;        // it has played a block since it was last set up
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (RidePlugin)
 };

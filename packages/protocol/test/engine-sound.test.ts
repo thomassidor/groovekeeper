@@ -136,7 +136,7 @@ describe.skipIf(!engineProgram)('sound from a project, over the WebSocket', () =
   });
 
   test('an empty project has nothing to play or render, and says so', async () => {
-    expect(await client.command('transport.get', { meta: user })).toEqual({ playing: false, seconds: 0, beats: 0, lengthSeconds: 0, warnings: [] });
+    expect(await client.command('transport.get', { meta: user })).toEqual({ playing: false, seconds: 0, beats: 0, lengthSeconds: 0, loop: null, listening: { solo: [], mute: [] }, warnings: [] });
     expect((await refusal(client.command('transport.play', { meta: user }))).message).toContain('no clips');
     expect((await refusal(client.command('render.export', { meta: user }))).message).toContain('no clips');
   });
@@ -158,7 +158,7 @@ describe.skipIf(!engineProgram)('sound from a project, over the WebSocket', () =
 
     await until('the tone to show on the meter', () => meters.some((meter) => meter.peakDb[0] > -6.6 && meter.peakDb[0] < -5.5));
 
-    // A change while it plays: what is heard is built again, and playback goes on from where it was
+    // A change while it plays: a level is changed on the song as it stands, and playback goes on
     await until('playback to have moved on', () => meters.some((meter) => meter.seconds > 1.7));
     meters.length = 0;
     await client.command('track.setVolume', { meta: user, trackId, volumeDb: -12 });
@@ -378,5 +378,130 @@ describe.skipIf(!engineProgram)('sound from a project, over the WebSocket', () =
     expect(await render()).toBeCloseTo(before, 2);
     await client.command('plugin.remove', { meta: user, pluginId: plugin.id });
     expect(await render()).toBeCloseTo(before, 2);
+  });
+});
+
+describe.skipIf(!engineProgram)('listening without changing the project, over the WebSocket', () => {
+  let engine: RunningEngine;
+  let client: EngineClient;
+  let scratch: string;
+  let loud: string;
+  let quiet: string;
+  let quietClip: string;
+  const events: EngineEvent[] = [];
+  const meters: Meter[] = [];
+
+  // The same tone on both tracks, in step: the left side of the loud one is at -6.02 dB, of the quiet one 20 dB below
+  const both = 20 * Math.log10(0.5 + 0.05);
+  const onlyLoud = 20 * Math.log10(0.5);
+  const onlyQuiet = 20 * Math.log10(0.05);
+  const shows = (db: number) => (): boolean => meters.length >= 2 && meters.slice(-2).every((meter) => Math.abs(meter.peakDb[0] - db) < 0.3);
+  const revision = async (): Promise<number> => (await client.command('project.getState', { meta: user })).summary!.revision;
+
+  beforeAll(async () => {
+    scratch = mkdtempSync(join(tmpdir(), 'gk-listening-'));
+    engine = await startEngine({ program: engineProgram!, device: 'clock' });
+    client = await EngineClient.connect(engine.port, engine.token);
+    client.onEvent((event) => events.push(event));
+    client.onMeter((meter) => meters.push(meter));
+
+    await client.command('project.create', { meta: user, folder: join(scratch, 'Song'), name: 'Song' });
+    const tone = join(scratch, 'tone.wav');
+    writeTone(tone, 10);
+    const { asset } = await client.command('asset.import', { meta: user, path: tone });
+    loud = (await client.command('track.create', { meta: user, kind: 'audio', name: 'Loud' })).track.id;
+    quiet = (await client.command('track.create', { meta: user, kind: 'audio', name: 'Quiet' })).track.id;
+    await client.command('clip.add', { meta: user, trackId: loud, assetId: asset.id, at: { seconds: 0 } });
+    quietClip = (await client.command('clip.add', { meta: user, trackId: quiet, assetId: asset.id, at: { seconds: 0 } })).clip.id;
+    await client.command('track.setVolume', { meta: user, trackId: quiet, volumeDb: -20 });
+  });
+
+  afterAll(async () => {
+    client?.close();
+    await engine?.stop();
+    rmSync(scratch, { recursive: true, force: true });
+  });
+
+  test('a loop is set in bars or seconds, answered in both, and played round and round', async () => {
+    expect(await client.command('transport.get', { meta: user })).toMatchObject({ loop: null, listening: { solo: [], mute: [] }, lengthSeconds: 10 });
+
+    events.length = 0;
+    const set = await client.command('transport.setLoop', { meta: user, loop: { from: { seconds: 1 }, to: { bar: 2 } } }); // bar 2 is at 2 s
+    expect(set.loop).toEqual({ fromSeconds: 1, toSeconds: 2, fromBeats: 2, toBeats: 4 });
+    expect(events.map((event) => event.name)).toEqual(['transport.changed']);
+
+    const backwards = await refusal(client.command('transport.setLoop', { meta: user, loop: { from: { seconds: 3 }, to: { seconds: 3 } } }));
+    expect(backwards).toMatchObject({ reason: 'INVALID', data: { at: '/loop/to' } });
+    const beyond = await refusal(client.command('transport.setLoop', { meta: user, loop: { from: { seconds: 10 }, to: { seconds: 12 } } }));
+    expect(beyond).toMatchObject({ reason: 'INVALID', data: { at: '/loop/from', range: { from: { seconds: 0 }, to: { seconds: 10 } } } });
+    expect((await client.command('transport.get', { meta: user })).loop).toEqual(set.loop); // a refused one changed nothing
+
+    meters.length = 0;
+    await client.command('transport.play', { meta: user, at: { seconds: 1 } });
+    await until('playback to come round twice', () => meters.filter((meter, i) => i > 0 && meter.seconds < meters[i - 1]!.seconds - 0.5).length >= 2);
+    expect(Math.min(...meters.map((meter) => meter.seconds))).toBeGreaterThanOrEqual(0.95);
+    expect(Math.max(...meters.map((meter) => meter.seconds))).toBeLessThanOrEqual(2.05);
+    expect((await client.command('transport.get', { meta: user })).playing).toBe(true);
+  });
+
+  test('solo and mute for listening are heard at once and never reach the project', async () => {
+    await until('both tracks to show on the meter', shows(both));
+    const before = await revision();
+    events.length = 0;
+
+    const soloed = await client.command('transport.setListening', { meta: user, solo: [quiet] });
+    expect(soloed).toMatchObject({ playing: true, listening: { solo: [quiet], mute: [] } });
+    await until('the quiet track alone', shows(onlyQuiet));
+
+    const muted = await client.command('transport.setListening', { meta: user, solo: [], mute: [quiet] });
+    expect(muted.listening).toEqual({ solo: [], mute: [quiet] });
+    await until('the loud track alone', shows(onlyLoud));
+
+    // A list that is left out stays as it is
+    expect((await client.command('transport.setListening', { meta: user, solo: [loud] })).listening).toEqual({ solo: [loud], mute: [quiet] });
+
+    // Nothing of it is in the project, and nobody was told the project changed
+    expect(await revision()).toBe(before);
+    const { project } = await client.command('project.getState', { meta: user, detail: 'full' });
+    expect(project!.tracks.map((track) => [track.solo, track.mute])).toEqual([[false, false], [false, false], [false, false]]);
+    expect(events.map((event) => event.name)).toEqual(['transport.changed', 'transport.changed', 'transport.changed']);
+    expect((await client.command('transport.get', { meta: user })).playing).toBe(true); // and it played on all the while
+
+    // What does not fit is refused whole
+    const master = project!.tracks.at(-1)!.id;
+    const unknown = await refusal(client.command('transport.setListening', { meta: user, solo: [], mute: ['trk_000000000000'] }));
+    expect(unknown).toMatchObject({ reason: 'NOT_FOUND', data: { at: '/mute/0' } });
+    expect(unknown.data.options).toHaveLength(3);
+    expect(await refusal(client.command('transport.setListening', { meta: user, solo: [master] }))).toMatchObject({ reason: 'INVALID', data: { at: '/solo/0' } });
+    expect((await client.command('transport.get', { meta: user })).listening).toEqual({ solo: [loud], mute: [quiet] });
+  });
+
+  test('a change of the project keeps what is listened to, and an export has none of it', async () => {
+    // A change that builds the song anew: the quiet track is still muted for listening
+    await client.command('clip.setGain', { meta: user, clipId: quietClip, gainDb: 0 });
+    meters.length = 0;
+    await until('the loud track alone, still', shows(onlyLoud));
+    expect((await client.command('transport.get', { meta: user })).loop).toMatchObject({ fromSeconds: 1, toSeconds: 2 });
+
+    // The export is the project: both tracks
+    await client.command('transport.stop', { meta: user });
+    events.length = 0;
+    const { job } = await client.command('render.export', { meta: user });
+    const last = (): Job | undefined => events.flatMap((event) => (event.name === 'job.progress' && event.params.job.id === job.id ? [event.params.job] : [])).at(-1);
+    await until('the render to end', () => last() !== undefined && last()!.stage !== 'running');
+    expect(last()).toMatchObject({ stage: 'done' });
+    expect(levelDb(last()!.result!.path)).toBeCloseTo(both - 3.01, 1); // a sine's level is 3 dB below its top
+
+    // A track that is deleted is no longer listened to
+    await client.command('track.delete', { meta: user, trackId: quiet });
+    expect((await client.command('transport.get', { meta: user })).listening).toEqual({ solo: [loud], mute: [] });
+    await client.command('history.undo', { meta: user });
+    expect((await client.command('transport.get', { meta: user })).listening).toEqual({ solo: [loud], mute: [] });
+
+    // Without the loop, and with another project: nothing is left of either
+    expect((await client.command('transport.setLoop', { meta: user, loop: null })).loop).toBeNull();
+    await client.command('transport.setLoop', { meta: user, loop: { from: { bar: 1 }, to: { bar: 3 } } });
+    await client.command('project.create', { meta: user, folder: join(scratch, 'Another'), name: 'Another' });
+    expect(await client.command('transport.get', { meta: user })).toMatchObject({ loop: null, listening: { solo: [], mute: [] } });
   });
 });

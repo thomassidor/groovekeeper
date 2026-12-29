@@ -1292,6 +1292,60 @@
       "type": "string",
       "pattern": "^job_[0-9a-z]{12}$"
     },
+    "LoopRange": {
+      "description": "A stretch of the timeline that is played round and round, in seconds and in quarter notes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fromSeconds",
+        "toSeconds",
+        "fromBeats",
+        "toBeats"
+      ],
+      "properties": {
+        "fromSeconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "toSeconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "fromBeats": {
+          "type": "number",
+          "minimum": 0
+        },
+        "toBeats": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "Listening": {
+      "description": "Solo and mute for listening only. They change what is played, never the project: they are not saved, not logged, not undone, and no export or render has them. A track that is soloed or muted here is heard as if the project said so.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "solo",
+        "mute"
+      ],
+      "properties": {
+        "solo": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/definitions/TrackId"
+          }
+        },
+        "mute": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/definitions/TrackId"
+          }
+        }
+      }
+    },
     "Transport": {
       "description": "Where playback stands. It is not part of the project: nothing here is saved or logged.",
       "type": "object",
@@ -1301,6 +1355,8 @@
         "seconds",
         "beats",
         "lengthSeconds",
+        "loop",
+        "listening",
         "warnings"
       ],
       "properties": {
@@ -1320,6 +1376,20 @@
           "description": "The end of the last clip.",
           "type": "number",
           "minimum": 0
+        },
+        "loop": {
+          "description": "The stretch that is played round and round, or null.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/definitions/LoopRange"
+            }
+          ]
+        },
+        "listening": {
+          "$ref": "#/definitions/Listening"
         },
         "warnings": {
           "description": "What could not be made to sound, such as a clip whose audio file is missing.",
@@ -4303,6 +4373,82 @@
           },
           "at": {
             "$ref": "#/definitions/Position"
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Transport"
+      }
+    },
+    "transport.setLoop": {
+      "summary": "Sets the stretch that is played round and round, or with null takes it away. Playback that reaches the end of the stretch goes on from its start. It is kept until it is changed or another project is opened.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "loop"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "loop": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "properties": {
+                  "from": {
+                    "$ref": "#/definitions/Position"
+                  },
+                  "to": {
+                    "$ref": "#/definitions/Position"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Transport"
+      }
+    },
+    "transport.setListening": {
+      "summary": "Solo and mute for listening only: which tracks are soloed and which are muted while listening, each as a whole list. A list that is left out stays as it is. Nothing of it reaches the project, its log or an export. Heard at once, without a gap in playback.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "solo": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/definitions/TrackId"
+            }
+          },
+          "mute": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/definitions/TrackId"
+            }
           }
         }
       },

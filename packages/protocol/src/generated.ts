@@ -354,6 +354,20 @@ export interface ClipOnTrack {
 
 export type JobId = string;
 
+/** A stretch of the timeline that is played round and round, in seconds and in quarter notes. */
+export interface LoopRange {
+  fromSeconds: number;
+  toSeconds: number;
+  fromBeats: number;
+  toBeats: number;
+}
+
+/** Solo and mute for listening only. They change what is played, never the project: they are not saved, not logged, not undone, and no export or render has them. A track that is soloed or muted here is heard as if the project said so. */
+export interface Listening {
+  solo: Array<TrackId>;
+  mute: Array<TrackId>;
+}
+
 /** Where playback stands. It is not part of the project: nothing here is saved or logged. */
 export interface Transport {
   playing: boolean;
@@ -362,6 +376,9 @@ export interface Transport {
   beats: number;
   /** The end of the last clip. */
   lengthSeconds: number;
+  /** The stretch that is played round and round, or null. */
+  loop: null | LoopRange;
+  listening: Listening;
   /** What could not be made to sound, such as a clip whose audio file is missing. */
   warnings: Array<string>;
 }
@@ -1017,6 +1034,26 @@ export interface Commands {
     };
     result: Transport;
   };
+  /** Sets the stretch that is played round and round, or with null takes it away. Playback that reaches the end of the stretch goes on from its start. It is kept until it is changed or another project is opened. */
+  "transport.setLoop": {
+    params: {
+      meta: Meta;
+      loop: null | {
+        from: Position;
+        to: Position;
+      };
+    };
+    result: Transport;
+  };
+  /** Solo and mute for listening only: which tracks are soloed and which are muted while listening, each as a whole list. A list that is left out stays as it is. Nothing of it reaches the project, its log or an export. Heard at once, without a gap in playback. */
+  "transport.setListening": {
+    params: {
+      meta: Meta;
+      solo?: Array<TrackId>;
+      mute?: Array<TrackId>;
+    };
+    result: Transport;
+  };
   /** Where playback stands. */
   "transport.get": {
     params: {
@@ -1122,6 +1159,8 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "transport.play": { changes: false },
   "transport.stop": { changes: false },
   "transport.seek": { changes: false },
+  "transport.setLoop": { changes: false },
+  "transport.setListening": { changes: false },
   "transport.get": { changes: false },
   "render.export": { changes: false },
   "job.status": { changes: false },

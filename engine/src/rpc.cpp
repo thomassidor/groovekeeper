@@ -266,6 +266,32 @@ void Rpc::projectChanged()
     }
 }
 
+// The project as it is played: with the solos and mutes that are for listening only laid over it. A track that is
+// gone is forgotten here too.
+json Rpc::heard()
+{
+    json played = project.state();
+    std::set<std::string> there;
+
+    for (auto& track : played["tracks"])
+    {
+        const auto id = track["id"].get<std::string>();
+        there.insert (id);
+
+        if (listenSolo.count (id) > 0 && track["kind"] != "master")
+            track["solo"] = true;
+
+        if (listenMute.count (id) > 0)
+            track["mute"] = true;
+    }
+
+    for (auto* list : { &listenSolo, &listenMute })
+        for (auto id = list->begin(); id != list->end();)
+            id = there.count (*id) > 0 ? std::next (id) : list->erase (id);
+
+    return played;
+}
+
 void Rpc::show()
 {
     if (shown || ! project.isOpen())
@@ -273,7 +299,8 @@ void Rpc::show()
 
     const auto before = host.transport();
     warnings.clear();
-    const auto built = host.showProject (project.state(), project.folder(), warnings);
+    Shown how;
+    const auto built = host.showProject (listenSolo.empty() && listenMute.empty() ? project.state() : heard(), project.folder(), warnings, Show::asNeeded, &how);
     shown = true;
 
     if (! built.ok)
@@ -282,7 +309,11 @@ void Rpc::show()
         return;
     }
 
-    // Playback goes on from where it was
+    // Changed where it stands, it plays on undisturbed
+    if (! how.rebuilt)
+        return;
+
+    // Built anew, playback goes on from where it was
     const auto place = std::min (before.seconds, host.transport().length);
 
     if (before.playing && place < host.transport().length)
@@ -294,9 +325,18 @@ void Rpc::show()
 json Rpc::transportNow()
 {
     const auto t = host.transport();
+    json loop = nullptr;
+
+    if (t.looping && project.isOpen())
+    {
+        const Timeline timeline (project.state());
+        loop = { { "fromSeconds", t.loopFrom }, { "toSeconds", t.loopTo }, { "fromBeats", timeline.beatsAt (t.loopFrom) }, { "toBeats", timeline.beatsAt (t.loopTo) } };
+    }
+
     return { { "playing", t.playing }, { "seconds", t.seconds },
              { "beats", project.isOpen() ? Timeline (project.state()).beatsAt (t.seconds) : 0.0 },
-             { "lengthSeconds", t.length }, { "warnings", warnings } };
+             { "lengthSeconds", t.length }, { "loop", loop },
+             { "listening", { { "solo", listenSolo }, { "mute", listenMute } } }, { "warnings", warnings } };
 }
 
 json* Rpc::job (const std::string& id)
@@ -442,6 +482,65 @@ json Rpc::engineCommand (const std::string& command, const json& params)
     {
         host.stop();
     }
+    else if (command == "transport.setLoop")
+    {
+        if (params["loop"].is_null())
+        {
+            host.clearLoop();
+        }
+        else
+        {
+            const auto from = secondsOf (params["loop"]["from"]), to = secondsOf (params["loop"]["to"]), length = host.transport().length;
+
+            if (to <= from)
+                refuse ("INVALID", "A loop ends after it starts.", { { "at", "/loop/to" } });
+
+            if (from >= length)
+                refuse ("INVALID", length > 0 ? "A loop starts before the end of the last clip, which is at " + std::to_string (length) + " seconds."
+                                              : "There is nothing to loop: the project has no clips that can be played.",
+                        { { "at", "/loop/from" }, { "range", { { "from", { { "seconds", 0 } } }, { "to", { { "seconds", length } } } } } });
+
+            if (const auto set = host.setLoop (from, to); ! set.ok)
+                refuse ("INVALID", set.error, { { "at", "/loop" } });
+        }
+    }
+    else if (command == "transport.setListening")
+    {
+        // Checked first, both lists: nothing is changed if one of them does not fit
+        for (const auto* list : { "solo", "mute" })
+            if (params.contains (list))
+                for (std::size_t i = 0; i < params[list].size(); ++i)
+                {
+                    const auto id = params[list][i].get<std::string>();
+                    const json* found = nullptr;
+                    json options = json::array();
+
+                    for (const auto& track : project.state()["tracks"])
+                    {
+                        options.push_back ({ { "id", track["id"] }, { "name", track["name"] } });
+
+                        if (track["id"] == id)
+                            found = &track;
+                    }
+
+                    const auto at = "/" + std::string (list) + "/" + std::to_string (i);
+
+                    if (found == nullptr)
+                        refuse ("NOT_FOUND", "There is no track " + id + ".", { { "at", at }, { "options", options } });
+
+                    if (std::string (list) == "solo" && (*found)["kind"] == "master")
+                        refuse ("INVALID", "The master track can't be soloed.", { { "at", at } });
+                }
+
+        if (params.contains ("solo"))
+            listenSolo = params["solo"].get<std::set<std::string>>();
+
+        if (params.contains ("mute"))
+            listenMute = params["mute"].get<std::set<std::string>>();
+
+        shown = false;
+        show();
+    }
     else
     {
         const auto length = host.transport().length;
@@ -514,6 +613,14 @@ std::string Rpc::handle (const std::string& message)
             }
 
             const auto outcome = project.execute (method, params);
+
+            // Another project: what was for listening to the one before is gone
+            if (outcome.opened)
+            {
+                listenSolo.clear();
+                listenMute.clear();
+                host.clearLoop();
+            }
 
             if (outcome.opened || outcome.changed)
                 projectChanged();

@@ -50,6 +50,20 @@ struct Transport
 {
     double seconds = 0, length = 0;
     bool playing = false;
+    bool looping = false;
+    double loopFrom = 0, loopTo = 0;   // when looping
+};
+
+/// How a project is shown.
+enum class Show
+{
+    asNeeded,   ///< What can be changed while the song plays is changed in place; anything else builds the song anew.
+    afresh      ///< Built anew, whatever changed. The reference the other way is held against.
+};
+
+struct Shown
+{
+    bool rebuilt = true;   ///< false: changed in place, and playback went on undisturbed
 };
 
 /// The highest level on the master since the last one, in dBFS. -100 stands for silence.
@@ -133,6 +147,16 @@ public:
     /// Moves playback, playing or not. A place past the end goes to the end.
     Result seek (double seconds);
     Transport transport() const;
+    /// Plays the stretch from `fromSeconds` to `toSeconds` round and round. It is kept when the project is shown
+    /// again. A loop that starts after the end of the song is not played.
+    Result setLoop (double fromSeconds, double toSeconds);
+    void clearLoop();
+    /// With the clock as the output: the highest sample of the block of sound that was played last, 0 to 1 and above.
+    /// What a sound card would have been given, a hundred times a second. For tests: 0 with any other output.
+    double playedPeak() const;
+    /// With the clock as the output: the biggest step between two samples that followed each other on the left side,
+    /// since this was last asked. A click is a big one. For tests.
+    double playedStep();
     /// Called when playback reaches the end and stops by itself.
     void onStoppedAtEnd (std::function<void()>);
 
@@ -141,7 +165,11 @@ public:
     /// Builds what is heard from a project, as the command layer holds it (the schema's Project), with its audio in
     /// `folder`. Replaces what was shown or loaded before. A clip whose file is missing or can't be read is left
     /// out and named in `problems`; the rest still sounds.
-    Result showProject (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems);
+    ///
+    /// When the project differs from the one shown before only in levels, pans, mutes and solos, the values of
+    /// effects and whether they are switched on, and the points of automation, the song that is there is changed
+    /// where it stands: playback goes on without a gap. Anything else builds it anew, which stops playback.
+    Result showProject (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems, Show = Show::asNeeded, Shown* = nullptr);
 
     /// What an audio file holds. The file's ending has to be one of audioEndings(): WAV, AIFF, FLAC, Ogg Vorbis and
     /// MP3. MP3 is read by the system's own decoder, which Windows and macOS have and Linux does not.

@@ -37,6 +37,13 @@ public:
     int indexOf (std::string_view id) const;
     /// Gives a number another value, kept within its range. Something that is no number changes nothing.
     void put (int index, double value);
+    /// How many values there are: put() and the two below take 0 up to this.
+    int size() const                        { return static_cast<int> (all.size()); }
+    /// The number at a place, or 0 for something that is no number.
+    double numberAt (int index) const;
+    /// true for a number that takes every value from its lowest to its highest and can be moved while it is heard:
+    /// the ones that can be automated.
+    bool glides (int index) const;
 
     /// The ids that were read so far. A test holds this against the table: an effect reads all of its parameters.
     std::set<std::string> asked() const;
@@ -50,6 +57,7 @@ private:
         Kind kind = Kind::number;
         double number = 0, min = 0, max = 0;
         bool on = false;
+        bool glides = false;
         std::string choice;
         mutable bool asked = false;
     };
