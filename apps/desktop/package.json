@@ -2,15 +2,24 @@
   "name": "@groovekeeper/desktop",
   "version": "0.0.0",
   "private": true,
-  "description": "The Groovekeeper app. M2: a bare test window that starts the engine and talks to it. No interface yet.",
+  "description": "The Groovekeeper app: the window that shows what the engine has, and the main process that keeps the engine running.",
   "type": "module",
   "license": "SEE LICENSE IN ../../LICENSE",
   "main": "src/main.ts",
   "scripts": {
-    "start": "electron ."
+    "build": "vite build",
+    "start": "vite build && electron ."
   },
   "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
     "electron": "45.8.2",
-    "playwright-core": "1.66.1"
+    "playwright-core": "1.66.1",
+    "vite": "8.4.6"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }

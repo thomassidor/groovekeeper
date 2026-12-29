@@ -1,0 +1,197 @@
+/* The frame of the window. Every colour, size and space is a token of packages/design; the sizes of the four panels
+   are the ones of docs/design.md, section 5. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--gk-color-ground-base);
+  color: var(--gk-color-text-primary);
+  font-family: var(--gk-font-family-text);
+  font-size: var(--gk-font-size-body);
+  font-weight: var(--gk-font-weight-regular);
+  line-height: var(--gk-font-line-text);
+  overflow: hidden;
+}
+
+h1,
+p,
+ol,
+dl,
+dd {
+  margin: 0;
+  padding: 0;
+}
+
+ol {
+  list-style: none;
+}
+
+.frame {
+  --top-bar: var(--gk-layout-compact-top-bar);
+  --agent-panel: var(--gk-layout-compact-agent-panel);
+  --track-header: var(--gk-layout-compact-track-header);
+  --detail-panel: var(--gk-layout-compact-detail-panel);
+  --ruler: var(--gk-layout-compact-ruler);
+  --row: var(--gk-layout-compact-row);
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--agent-panel);
+  grid-template-rows: var(--top-bar) minmax(0, 1fr);
+  height: 100%;
+}
+
+@media (min-width: 1920px) and (min-height: 1080px) {
+  .frame {
+    --top-bar: var(--gk-layout-wide-top-bar);
+    --agent-panel: var(--gk-layout-wide-agent-panel);
+    --track-header: var(--gk-layout-wide-track-header);
+    --detail-panel: var(--gk-layout-wide-detail-panel);
+    --ruler: var(--gk-layout-wide-ruler);
+    --row: var(--gk-layout-wide-row);
+  }
+}
+
+.top-bar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--gk-space-6);
+  padding: 0 var(--gk-space-5);
+  background: var(--gk-color-ground-panel);
+  border-bottom: var(--gk-border-thin) solid var(--gk-color-line-divider);
+}
+
+.project-name {
+  font-size: var(--gk-font-size-title);
+  font-weight: var(--gk-font-weight-strong);
+  letter-spacing: var(--gk-font-tracking-title);
+  line-height: var(--gk-font-line-tight);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.facts {
+  display: flex;
+  gap: var(--gk-space-5);
+}
+
+.facts.position {
+  margin-left: auto;
+}
+
+.facts dt {
+  color: var(--gk-color-text-muted);
+  font-size: var(--gk-font-size-label);
+  letter-spacing: var(--gk-font-tracking-label);
+  line-height: var(--gk-font-line-tight);
+}
+
+.facts dd {
+  font-family: var(--gk-font-family-data);
+  font-size: var(--gk-font-size-body);
+  white-space: nowrap;
+}
+
+.work {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) var(--detail-panel);
+  min-width: 0;
+  min-height: 0;
+}
+
+.timeline {
+  min-height: 0;
+  overflow: auto;
+  background: var(--gk-color-ground-base);
+}
+
+.timeline.empty {
+  display: grid;
+  place-items: center;
+  color: var(--gk-color-text-muted);
+}
+
+.ruler {
+  height: var(--ruler);
+  margin-left: var(--track-header);
+  border-left: var(--gk-border-thin) solid var(--gk-color-line-divider);
+  border-bottom: var(--gk-border-thin) solid var(--gk-color-line-divider);
+}
+
+.track-row {
+  display: grid;
+  grid-template-columns: var(--track-header) minmax(0, 1fr);
+  height: var(--row);
+  border-bottom: var(--gk-border-thin) solid var(--gk-color-line-faint);
+}
+
+.track-name {
+  display: flex;
+  align-items: center;
+  gap: var(--gk-space-3);
+  min-width: 0;
+  padding: 0 var(--gk-space-4);
+  background: var(--gk-color-ground-panel);
+  border-right: var(--gk-border-thin) solid var(--gk-color-line-divider);
+}
+
+.track-name .name {
+  font-weight: var(--gk-font-weight-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.track-name .notes,
+.lane {
+  color: var(--gk-color-text-muted);
+  font-size: var(--gk-font-size-small);
+  white-space: nowrap;
+}
+
+.lane {
+  display: flex;
+  align-items: center;
+  gap: var(--gk-space-4);
+  padding: 0 var(--gk-space-4);
+}
+
+.detail-panel {
+  padding: var(--gk-space-5);
+  background: var(--gk-color-ground-panel);
+  border-top: var(--gk-border-thin) solid var(--gk-color-line-divider);
+}
+
+.agent-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--gk-space-5);
+  min-height: 0;
+  padding: var(--gk-space-5);
+  background: var(--gk-color-ground-panel);
+  border-left: var(--gk-border-thin) solid var(--gk-color-line-divider);
+}
+
+.quiet {
+  color: var(--gk-color-text-muted);
+}
+
+.engine {
+  display: grid;
+  gap: var(--gk-space-3);
+  color: var(--gk-color-text-muted);
+  font-size: var(--gk-font-size-small);
+}

@@ -1,0 +1,58 @@
+// How the window writes numbers and places (docs/design.md, section 9): one decimal for levels, a real minus sign,
+// a space before the unit; a position as bar.beat and as time.
+import type { TempoPoint, TimeSignature } from '../../../../packages/protocol/src/generated.ts';
+
+const minus = '\u2212';
+
+/** 1 decimal, with a real minus sign: -6.52 is "−6.5". */
+export function number(value: number, decimals = 1): string {
+  const text = Math.abs(value).toFixed(decimals);
+  // "−0.0" would be a minus for nothing
+  return value < 0 && Number(text) !== 0 ? minus + text : text;
+}
+
+/** A tempo: "120 BPM", "92.5 BPM". */
+export function tempo(bpm: number): string {
+  return `${Number.isInteger(bpm) ? bpm : number(bpm)} BPM`;
+}
+
+/** Time as minutes, seconds and tenths: 60.74 is "1:00.7". Never rounded up to a time that has not come yet. */
+export function time(seconds: number): string {
+  const tenths = Math.floor(Math.max(0, seconds) * 10 + 1e-6);
+  const minutes = Math.floor(tenths / 600);
+  const rest = tenths - minutes * 600;
+  return `${minutes}:${String(Math.floor(rest / 10)).padStart(2, '0')}.${rest % 10}`;
+}
+
+/** The beats, in quarter notes from the start, that have passed after so many seconds. The tempo steps at each point. */
+export function beatsAt(tempoMap: readonly TempoPoint[], seconds: number): number {
+  let beat = 0;
+  let passed = 0;
+  let bpm = tempoMap[0]?.bpm ?? 120;
+
+  for (const point of tempoMap.slice(1)) {
+    const until = passed + ((point.beat - beat) * 60) / bpm;
+    if (seconds < until) break;
+    passed = until;
+    beat = point.beat;
+    bpm = point.bpm;
+  }
+
+  return beat + ((Math.max(0, seconds) - passed) * bpm) / 60;
+}
+
+/** A place as bar.beat, both counted from 1: beat 5 of a song in 4/4 is "2.2". */
+export function barBeat(beats: number, signature: TimeSignature): string {
+  const beatLength = 4 / signature.denominator;
+  const beatsPerBar = signature.numerator * beatLength;
+  // A place worked out from seconds can land a hair before the beat it is on
+  const at = Math.max(0, beats) + 1e-9;
+  const bar = Math.floor(at / beatsPerBar);
+  const beat = Math.floor((at - bar * beatsPerBar) / beatLength);
+  return `${bar + 1}.${beat + 1}`;
+}
+
+/** "1 clip", "3 clips". */
+export function count(amount: number, one: string, many = `${one}s`): string {
+  return `${amount} ${amount === 1 ? one : many}`;
+}
