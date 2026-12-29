@@ -674,6 +674,18 @@ TEST_CASE ("a compressor on a track turns it down as its curve says")
         CHECK (worst (song.render(), { { &pad } }) < exact);
     }
 
+    SECTION ("the order of the effects on a track is the order the sound passes them in")
+    {
+        // 12 dB less before the compressor: what is left is over the threshold by 6, and comes out over by 1.5
+        const auto eq = song.run ("plugin.insert", { { "trackId", track }, { "type", "eq" }, { "parameters", { { "outputGainDb", -12 } } }, { "index", 0 } })["plugin"]["id"].get<std::string>();
+        CHECK (levelDb (song.render(), 0, 0.5, 1.0) == Approx (alone - 12 - (over - 12) * 0.75).margin (0.05));
+        // 12 dB less after it: the compressor has the whole tone to turn down first
+        song.run ("plugin.reorder", { { "pluginId", eq }, { "index", 1 } });
+        CHECK (levelDb (song.render(), 0, 0.5, 1.0) == Approx (alone - over * 0.75 - 12).margin (0.05));
+        song.run ("history.undo", json::object());
+        CHECK (levelDb (song.render(), 0, 0.5, 1.0) == Approx (alone - 12 - (over - 12) * 0.75).margin (0.05));
+    }
+
     SECTION ("on the master it holds the sum")
     {
         song.run ("plugin.remove", { { "pluginId", id } });
