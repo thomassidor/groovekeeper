@@ -388,6 +388,7 @@ struct Host::Impl : private juce::Timer
     void renderSlice();
     void endRender (RenderState::Stage, std::string error);
     std::unique_ptr<te::Edit> build (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems);
+    juce::File playable (const juce::File& original, const juce::File& projectFolder, const std::string& assetId);
 
     std::function<void()> stoppedAtEnd;
 
@@ -595,18 +596,108 @@ Result Host::renderLoaded (const std::filesystem::path& destination)
 //==============================================================================
 // A project
 
+const std::vector<std::string>& Host::audioEndings()
+{
+    static const std::vector<std::string> endings { "wav", "wave", "aif", "aiff", "flac", "ogg", "mp3" };
+    return endings;
+}
+
 Result Host::audioInfo (const std::filesystem::path& file, AudioInfo& into)
 {
     const auto in = fileOf (file);
+    const auto ending = in.getFileExtension().trimCharactersAtStart (".").toLowerCase().toStdString();
+    const auto& endings = audioEndings();
+
+    // By name first. The systems' own decoders would read more (M4A on macOS, WMA on Windows), and a project with
+    // such a file would then be silent on another system.
+    if (std::find (endings.begin(), endings.end(), ending) == endings.end())
+        return Result::failed ("\"" + in.getFileName().toStdString() + "\" is not a kind of audio file the engine takes. It takes WAV, AIFF, FLAC, Ogg Vorbis and MP3.");
+
     te::AudioFile audio (impl->engine, in);
 
     if (! in.existsAsFile() || ! audio.isValid())
-        return Result::failed ("Can't read " + in.getFullPathName().toStdString() + " as audio.");
+    {
+       #if JUCE_LINUX || JUCE_BSD
+        if (ending == "mp3")
+            return Result::failed ("MP3 files can't be read on Linux yet. Convert \"" + in.getFileName().toStdString() + "\" to WAV or FLAC first.");
+       #endif
+
+        return Result::failed ("\"" + in.getFileName().toStdString() + "\" can't be read as audio. The file may be damaged, or not what its name says.");
+    }
 
     into.sampleRate = audio.getSampleRate();
     into.channels = audio.getNumChannels();
     into.lengthSeconds = audio.getLength();
     return {};
+}
+
+// The file a clip of this asset plays. WAV and AIFF are played as they are: Tracktion maps them into memory and reads
+// the very samples. FLAC, Ogg Vorbis and MP3 it reads through a buffer that a thread of its own fills, and a render
+// that gets ahead of that thread is handed silence or worse (measured on v3.2.0: 8 of 25 renders of an Ogg file came
+// out wrong). So those are decoded once, into the project's cache folder, and the decoded copy is played. The cache
+// can be deleted: the copy is made again when it is missing or not whole.
+juce::File Host::Impl::playable (const juce::File& original, const juce::File& projectFolder, const std::string& assetId)
+{
+    const auto ending = original.getFileExtension().toLowerCase();
+
+    if (ending == ".wav" || ending == ".wave" || ending == ".aif" || ending == ".aiff")
+        return original;
+
+    auto& formats = engine.getAudioFileFormatManager().readFormatManager;
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (original));
+
+    if (reader == nullptr || reader->lengthInSamples <= 0)
+        return {};
+
+    const auto decoded = projectFolder.getChildFile ("cache").getChildFile ("decoded").getChildFile (juce::String (assetId) + ".wav");
+
+    if (decoded.existsAsFile())
+    {
+        std::unique_ptr<juce::AudioFormatReader> there (formats.createReaderFor (decoded));
+
+        if (there != nullptr && there->lengthInSamples == reader->lengthInSamples && there->numChannels == reader->numChannels
+            && there->sampleRate == reader->sampleRate)
+            return decoded;
+    }
+
+    if (! decoded.getParentDirectory().createDirectory())
+        return {};
+
+    // Written beside its place and moved there when it is whole
+    const auto writing = decoded.getSiblingFile (decoded.getFileName() + ".part");
+    writing.deleteFile();
+    {
+        auto stream = writing.createOutputStream();
+
+        if (stream == nullptr)
+            return {};
+
+        juce::WavAudioFormat wav;
+        const int bits = reader->usesFloatingPointData ? 32 : juce::jlimit (16, 32, static_cast<int> (reader->bitsPerSample));
+        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), reader->sampleRate, reader->numChannels, bits, {}, 0));
+
+        if (writer == nullptr)
+            return {};
+
+        stream.release();   // the writer owns it now
+
+        if (! writer->writeFromAudioReader (*reader, 0, reader->lengthInSamples))
+        {
+            writer.reset();
+            writing.deleteFile();
+            return {};
+        }
+    }
+
+    decoded.deleteFile();
+
+    if (! writing.moveFileTo (decoded))
+    {
+        writing.deleteFile();
+        return {};
+    }
+
+    return decoded;
 }
 
 std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems)
@@ -694,7 +785,8 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
         return true;
     };
 
-    std::map<std::string, bool> usable;   // asset id -> its file can be played
+    std::map<std::string, bool> usable;         // asset id -> its file can be played
+    std::map<std::string, juce::File> playing;  // asset id -> the file that is played: the asset's own, or its decoded copy
     std::map<std::string, const json*> assets;
 
     for (const auto& asset : project.at ("assets"))
@@ -746,9 +838,10 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
 
             if (first)
             {
+                playing[looked->first] = file.existsAsFile() ? playable (file, fileOf (folder), looked->first) : juce::File();
                 const auto named = "The audio file of \"" + asset.at ("name").get<std::string>() + "\" (" + asset.at ("file").get<std::string>() + ") ";
 
-                if (! file.existsAsFile() || ! te::AudioFile (engine, file).isValid())
+                if (! file.existsAsFile() || ! playing[looked->first].existsAsFile() || ! te::AudioFile (engine, playing[looked->first]).isValid())
                 {
                     problems.push_back (named + "is missing or can't be read. Its clips are silent.");
                     looked->second = false;
@@ -766,7 +859,7 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
             const auto start = timeline.secondsAt (clip.at ("startBeats").get<double>());
             const te::ClipPosition position { { te::TimePosition::fromSeconds (start), te::TimeDuration::fromSeconds (clip.at ("lengthSeconds").get<double>()) },
                                               te::TimeDuration::fromSeconds (clip.at ("offsetSeconds").get<double>()) };
-            auto wave = track->insertWaveClip (juce::String::fromUTF8 (asset.at ("name").get<std::string>().c_str()), file, position, false);
+            auto wave = track->insertWaveClip (juce::String::fromUTF8 (asset.at ("name").get<std::string>().c_str()), playing[looked->first], position, false);
 
             if (wave == nullptr)
             {
@@ -1357,6 +1450,54 @@ Result Host::writeWav (const std::filesystem::path& file, const AudioData& audio
 
     if (! writer->writeFromAudioSampleBuffer (buffer, 0, frames))
         return Result::failed ("Writing the WAV failed.");
+
+    return {};
+}
+
+Result Host::writeAudio (const std::filesystem::path& file, const AudioData& audio)
+{
+    const auto out = fileOf (file);
+    const auto ending = out.getFileExtension().toLowerCase();
+    std::unique_ptr<juce::AudioFormat> format;
+    int bits = 24;
+
+    if (ending == ".wav" || ending == ".wave")
+        return writeWav (file, audio);
+
+    if (ending == ".aif" || ending == ".aiff")
+        format = std::make_unique<juce::AiffAudioFormat>();
+    else if (ending == ".flac")
+        format = std::make_unique<juce::FlacAudioFormat>();
+    else if (ending == ".ogg")
+    {
+        format = std::make_unique<juce::OggVorbisAudioFormat>();
+        bits = 32;
+    }
+    else
+        return Result::failed ("The engine writes WAV, AIFF, FLAC and Ogg Vorbis.");
+
+    out.deleteFile();
+    auto stream = out.createOutputStream();
+
+    if (stream == nullptr)
+        return Result::failed ("Can't write " + out.getFullPathName().toStdString() + ".");
+
+    const int quality = ending == ".ogg" ? format->getQualityOptions().size() - 1 : 0;   // the best Ogg there is
+    std::unique_ptr<juce::AudioFormatWriter> writer (format->createWriterFor (stream.get(), audio.sampleRate, static_cast<unsigned int> (audio.channels), bits, {}, quality));
+
+    if (writer == nullptr)
+        return Result::failed ("Can't write " + out.getFileName().toStdString() + " with these settings.");
+
+    stream.release();   // the writer owns it now
+    const auto frames = static_cast<int> (audio.frames());
+    juce::AudioBuffer<float> buffer (audio.channels, frames);
+
+    for (int f = 0; f < frames; ++f)
+        for (int c = 0; c < audio.channels; ++c)
+            buffer.setSample (c, f, audio.samples[static_cast<size_t> (f) * static_cast<size_t> (audio.channels) + static_cast<size_t> (c)]);
+
+    if (! writer->writeFromAudioSampleBuffer (buffer, 0, frames))
+        return Result::failed ("Writing " + out.getFileName().toStdString() + " failed.");
 
     return {};
 }

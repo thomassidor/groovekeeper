@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <fstream>
 #include <iostream>
 
 using namespace gkt;
@@ -74,11 +75,13 @@ namespace
             return project.execute (command, with (std::move (params), user)).result;
         }
 
-        std::string asset (const std::string& name, const gk::AudioData& audio)
+        std::string asset (const std::string& name, const gk::AudioData& audio, const char* ending = ".wav")
         {
-            const auto file = scratch.path / "in" / (name + ".wav");
+            const auto file = scratch.path / "in" / (name + ending);
             fs::create_directories (file.parent_path());
-            REQUIRE (host.writeWav (file, audio).ok);
+            const auto written = host.writeAudio (file, audio);
+            INFO (written.error);
+            REQUIRE (written.ok);
             return run ("asset.import", { { "path", text (file) } })["asset"]["id"].get<std::string>();
         }
 
@@ -683,4 +686,121 @@ TEST_CASE ("a project plays: the transport moves and the master's meter shows it
         CHECK (host.transport().seconds == Approx (4.0));
         CHECK (told == 1);
     }
+}
+
+TEST_CASE ("files are taken as WAV, AIFF, FLAC and Ogg Vorbis, and each plays as what it holds")
+{
+    Song song;
+    const auto source = noise (1.0, 2);
+    const auto track = song.track ("Noise");
+
+    SECTION ("AIFF and FLAC at 24 bits: the same samples, to the 24th bit")
+    {
+        for (const char* ending : { ".aiff", ".aif", ".flac" })
+        {
+            CAPTURE (ending);
+            Song one;
+            const auto id = one.asset ("noise", source, ending);
+            const auto asset = one.project.state()["assets"][0];
+            CHECK (asset["sampleRate"] == 48000.0);
+            CHECK (asset["channels"] == 2);
+            CHECK (asset["lengthSeconds"] == Approx (1.0));
+            CHECK (asset["file"] == std::string ("audio/noise") + ending);
+            one.clip (one.track ("Noise"), id);
+            CHECK (worst (one.render(), { { &source } }) < 1.0 / 8388608.0 + 1.0e-7);
+
+            // FLAC is played from a decoded copy in the cache, AIFF as it is
+            const auto decoded = one.project.folder() / "cache" / "decoded" / (id + ".wav");
+            CHECK (fs::exists (decoded) == (std::string (ending) == ".flac"));
+
+            if (fs::exists (decoded))
+            {
+                // The cache can go: the copy is made again, and a copy that is not whole is not used
+                fs::remove (decoded);
+                CHECK (worst (one.render(), { { &source } }) < 1.0 / 8388608.0 + 1.0e-7);
+                CHECK (fs::exists (decoded));
+                fs::resize_file (decoded, fs::file_size (decoded) / 2);
+                CHECK (worst (one.render(), { { &source } }) < 1.0 / 8388608.0 + 1.0e-7);
+                CHECK (one.lastProblems.empty());
+            }
+        }
+    }
+
+    SECTION ("Ogg Vorbis loses some of the sound, not its place or its level")
+    {
+        // A tone, which Vorbis keeps well: noise it would rightly throw most of away
+        gk::AudioData tone;
+        tone.sampleRate = rate;
+        tone.channels = 2;
+
+        for (int f = 0; f < 48000; ++f)
+            for (int c = 0; c < 2; ++c)
+                tone.samples.push_back (static_cast<float> (0.5 * std::sin (2.0 * 3.14159265358979323846 * 440.0 * f / rate) * (f < 4800 ? f / 4800.0 : 1.0)));
+
+        song.clip (track, song.asset ("tone", tone, ".ogg"), { { "seconds", 0.5 } });
+        const auto asset = song.project.state()["assets"][0];
+        CHECK (asset["lengthSeconds"] == Approx (1.0).margin (0.001));
+        const auto got = song.render();
+        CHECK (std::abs (got.frames() - 72000) <= 2);
+        const auto off = worst (got, { { &tone, 24000 } });
+        std::cout << "Ogg Vorbis at its best quality: furthest from the source " << off << " of full scale\n";
+        CHECK (off < 0.02);
+        CHECK (gainOf (got, tone, 0, 24000) == Approx (1.0).margin (0.02));   // Vorbis is that far off on a plain tone: 0.11 dB
+    }
+
+    SECTION ("a file that is not audio, whatever its name says, is refused and nothing of it stays")
+    {
+        const auto fake = song.scratch.path / "in" / "notes.flac";
+        fs::create_directories (fake.parent_path());
+        std::ofstream (fake) << "not audio at all";
+        const auto damaged = refusal ([&] { song.run ("asset.import", { { "path", text (fake) } }); });
+        CHECK (damaged.code == "UNSUPPORTED");
+        CHECK (damaged.message.find ("can't be read as audio") != std::string::npos);
+
+        const auto other = song.scratch.path / "in" / "song.m4a";
+        std::ofstream (other) << "whatever";
+        const auto kind = refusal ([&] { song.run ("asset.import", { { "path", text (other) } }); });
+        CHECK (kind.code == "UNSUPPORTED");
+        CHECK (kind.message.find ("WAV, AIFF, FLAC, Ogg Vorbis and MP3") != std::string::npos);
+        CHECK (song.project.state()["assets"].empty());
+        CHECK (fs::is_empty (song.project.folder() / "audio"));
+    }
+}
+
+TEST_CASE ("an MP3 is taken where the system can read it, and refused with the reason where it can't")
+{
+    Song song;
+
+    // A made-up MP3: 200 frames of silence. MPEG-1 layer III, 128 kbit/s, 44.1 kHz, stereo: 417 bytes a frame, of
+    // which only the four of the header are not zero. 1152 samples a frame.
+    const auto file = song.scratch.path / "in" / "silence.mp3";
+    fs::create_directories (file.parent_path());
+    {
+        std::ofstream out (file, std::ios::binary);
+
+        for (int frame = 0; frame < 200; ++frame)
+        {
+            std::string bytes (417, '\0');
+            bytes[0] = static_cast<char> (0xFF);
+            bytes[1] = static_cast<char> (0xFB);
+            bytes[2] = static_cast<char> (0x90);
+            bytes[3] = static_cast<char> (0x64);
+            out << bytes;
+        }
+    }
+
+   #if defined (__linux__)
+    const auto error = refusal ([&] { song.run ("asset.import", { { "path", text (file) } }); });
+    CHECK (error.code == "UNSUPPORTED");
+    CHECK (error.message.find ("MP3 files can't be read on Linux yet") != std::string::npos);
+   #else
+    const auto asset = song.run ("asset.import", { { "path", text (file) } })["asset"];
+    CHECK (asset["sampleRate"] == 44100.0);
+    CHECK (asset["channels"] == 2);
+    CHECK (asset["lengthSeconds"].get<double>() == Approx (200 * 1152 / 44100.0).margin (0.1));
+    song.clip (song.track ("Silence"), asset["id"].get<std::string>());
+    const auto got = song.render();
+    CHECK (worst (got, {}) < 1.0e-4);
+    std::cout << "the made-up MP3 was read as " << asset["lengthSeconds"].get<double>() << " seconds (" << 200 * 1152 / 44100.0 << " as written)\n";
+   #endif
 }

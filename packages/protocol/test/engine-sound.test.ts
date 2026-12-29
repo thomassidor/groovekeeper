@@ -101,7 +101,14 @@ describe.skipIf(!engineProgram)('sound from a project, over the WebSocket', () =
     writeFileSync(notes, 'not audio at all');
     const error = await refusal(client.command('asset.import', { meta: user, path: notes }));
     expect(error.reason).toBe('UNSUPPORTED');
-    expect(error.message).toContain('WAV, AIFF, FLAC and Ogg Vorbis');
+    expect(error.message).toContain("can't be read as audio");
+    expect(error.data.options).toEqual(['wav', 'wave', 'aif', 'aiff', 'flac', 'ogg', 'mp3']);
+
+    const other = join(scratch, 'song.m4a');
+    writeFileSync(other, 'whatever');
+    const kind = await refusal(client.command('asset.import', { meta: user, path: other }));
+    expect(kind.reason).toBe('UNSUPPORTED');
+    expect(kind.message).toContain('WAV, AIFF, FLAC, Ogg Vorbis and MP3');
     expect(readdirSync(join(folder, 'audio'))).toHaveLength(1); // nothing of it was left in the project
   });
 

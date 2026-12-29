@@ -51,7 +51,7 @@ namespace
             AudioInfo info;
 
             if (const auto read = host.audioInfo (file, info); ! read.ok)
-                refuse ("UNSUPPORTED", read.error + " The engine reads WAV, AIFF, FLAC and Ogg Vorbis.", { { "at", "/path" } });
+                refuse ("UNSUPPORTED", read.error, { { "at", "/path" }, { "options", Host::audioEndings() } });
 
             return AudioFileInfo { info.sampleRate, info.lengthSeconds, info.channels };
         };

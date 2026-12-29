@@ -143,8 +143,11 @@ public:
     /// out and named in `problems`; the rest still sounds.
     Result showProject (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems);
 
-    /// What an audio file holds. WAV, AIFF, FLAC and Ogg Vorbis.
+    /// What an audio file holds. The file's ending has to be one of audioEndings(): WAV, AIFF, FLAC, Ogg Vorbis and
+    /// MP3. MP3 is read by the system's own decoder, which Windows and macOS have and Linux does not.
     Result audioInfo (const std::filesystem::path& file, AudioInfo& into);
+    /// "wav", "wave", "aif", "aiff", "flac", "ogg", "mp3"
+    static const std::vector<std::string>& audioEndings();
 
     /// Starts rendering a project to a stereo WAV file, in slices on the engine's thread, so that the engine goes on
     /// answering. The render works on a build of its own, made from the project as it is handed over: what is
@@ -208,6 +211,8 @@ public:
 
     Result readAudio (const std::filesystem::path& file, AudioData& into);
     Result writeWav (const std::filesystem::path& file, const AudioData& audio);
+    /// Writes WAV (32-bit float), AIFF (24 bits), FLAC (24 bits) or Ogg Vorbis, by the file's ending.
+    Result writeAudio (const std::filesystem::path& file, const AudioData& audio);
 
 private:
     struct Impl;
