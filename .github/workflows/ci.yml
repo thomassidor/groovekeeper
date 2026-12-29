@@ -49,7 +49,12 @@ jobs:
       - name: Build
         # A number, not a bare "--parallel": with Makefiles that means no limit, and the runner runs out of memory
         run: cmake --build engine/build --config Release --parallel 4
+      # The plugin tests open a plugin's window. On Linux that needs a display, so one that is not there is made.
+      - name: Test (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum ctest --test-dir engine/build -C Release --output-on-failure
       - name: Test
+        if: runner.os != 'Linux'
         run: ctest --test-dir engine/build -C Release --output-on-failure
       # The link tests start the engine just built and talk to it over its WebSocket. Without the engine they
       # would be skipped; here that is a failure.

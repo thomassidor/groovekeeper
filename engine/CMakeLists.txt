@@ -22,6 +22,24 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${TE}/modules/juce/CMakeLists.txt")
 endif()
 file(READ "${TE}/VERSION.md" GK_TRACKTION_VERSION)
 string(STRIP "${GK_TRACKTION_VERSION}" GK_TRACKTION_VERSION)
+
+# Fixes to the pinned JUCE that the engine can't do without, as patch files in engine/patches. Each says in
+# THIRD_PARTY.md what it is and where it comes from. Applied once: a patch that is already in is left alone.
+find_package(Git REQUIRED)
+file(GLOB GK_JUCE_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/patches/juce-*.patch")
+foreach(patch IN LISTS GK_JUCE_PATCHES)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check --ignore-whitespace "${patch}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${TE}/modules/juce" RESULT_VARIABLE not_applied OUTPUT_QUIET ERROR_QUIET)
+    if(not_applied)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" apply --ignore-whitespace "${patch}"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/${TE}/modules/juce" RESULT_VARIABLE failed)
+        if(failed)
+            message(FATAL_ERROR "The patch ${patch} does not apply to the JUCE in ${TE}/modules/juce. Is that JUCE the pinned one, without other changes?")
+        endif()
+        message(STATUS "Applied ${patch}")
+    endif()
+endforeach()
+
 add_subdirectory(${TE}/modules/juce EXCLUDE_FROM_ALL)
 add_subdirectory(${TE}/modules EXCLUDE_FROM_ALL)
 
@@ -116,8 +134,17 @@ if(GK_BUILD_TESTS)
         GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(Catch2)
 
-    add_executable(gk_engine_tests tests/render_test.cpp tests/rpc_test.cpp)
+    add_executable(gk_engine_tests tests/render_test.cpp tests/rpc_test.cpp tests/plugin_test.cpp)
     target_link_libraries(gk_engine_tests PRIVATE gk_link nlohmann_json::nlohmann_json Catch2::Catch2WithMain)
+
+    # The plugin tests need the test plugin, and the engine program as the scanner
+    add_subdirectory(tests/test_plugin)
+    # Where JUCE puts the plugin's bundle. Not LIBRARY_OUTPUT_DIRECTORY: on Linux that is a folder inside the bundle.
+    get_target_property(GK_TEST_PLUGIN_FILE gk_test_gain_VST3 JUCE_PLUGIN_ARTEFACT_FILE)
+    add_dependencies(gk_engine_tests gk_test_gain_VST3 groovekeeper-engine)
+    target_compile_definitions(gk_engine_tests PRIVATE
+        GK_TEST_PLUGIN_FILE="${GK_TEST_PLUGIN_FILE}"
+        GK_ENGINE_PROGRAM="$<TARGET_FILE:groovekeeper-engine>")
 
     enable_testing()
     add_test(NAME engine COMMAND gk_engine_tests)

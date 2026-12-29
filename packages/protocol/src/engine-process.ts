@@ -14,6 +14,8 @@ export interface EngineOptions {
   allowOrigins?: string[];
   /** How long to wait for the engine to say it is ready. */
   timeoutMs?: number;
+  /** Environment variables for the engine, on top of this process's own. */
+  env?: Record<string, string>;
 }
 
 export interface RunningEngine {
@@ -37,7 +39,11 @@ export function startEngine(options: EngineOptions): Promise<RunningEngine> {
   for (const origin of options.allowOrigins ?? []) args.push('--allow-origin', origin);
 
   const token = newToken();
-  const child = spawn(options.program, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  const child = spawn(options.program, args, {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+    env: options.env ? { ...process.env, ...options.env } : process.env,
+  });
   const exited = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)));
 
   const stop = async (): Promise<number | null> => {
