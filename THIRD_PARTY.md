@@ -39,7 +39,48 @@ The build applies the patch files in `engine/patches` to the pinned JUCE before 
 |---|---|---|
 | `juce-8.0.6-vst3-run-loop-linux.patch` | On Linux, the VST3 host's callback for a plugin's file descriptor no longer touches its table of handlers after that table is gone. Without it the engine crashed when a plugin was taken away while two of its descriptors were ready. | The same fix is in later JUCE (read in JUCE 9.0.7, `juce_VST3PluginFormatImpl.h`, on 2026-12-29). Written here against 8.0.6. To be dropped when Tracktion Engine pins a JUCE that has it. |
 
-**Still to do before anything is released:** Tracktion Engine and JUCE each bundle further libraries (in `modules/3rd_party` and inside the JUCE modules: among them choc, crill, libsamplerate, rpmalloc, FLAC and Ogg Vorbis). Their licences have not been read one by one yet. That audit belongs to M2's decision record, and nothing is distributed before it.
+### Libraries bundled inside Tracktion Engine and JUCE
+
+Read one by one on 2026-12-28, each in its own licence file or the licence lines at the top of its source, at the pinned commits. "In the engine" says whether this build compiles it in.
+
+Inside Tracktion Engine v3.2.0 (`modules/3rd_party`, `modules/tracktion_graph/3rd_party`, `modules/tracktion_engine/3rd_party`):
+
+| Library | Licence as read | In the engine |
+|---|---|---|
+| choc | ISC | Yes |
+| crill | BSL-1.0 | Yes |
+| expected (tl::expected) | CC0-1.0 (public domain dedication) | Yes |
+| libsamplerate | BSD-2-Clause | Yes |
+| magic_enum | MIT | Yes |
+| nanorange | BSL-1.0 | Yes |
+| MPMCQueue (rigtorp) | MIT | Yes |
+| rpmalloc | Public domain | Yes |
+| concurrentqueue (moodycamel) | BSD-2-Clause | Yes |
+| lightweightsemaphore | zlib | Yes |
+| farbot | MIT | Yes |
+| doctest | MIT | No: only in Tracktion's own tests |
+| SoundTouch | LGPL-2.1-or-later | No: `TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=0` |
+| Airwindows plugins | Not read: the folder holds no licence file | No: `TRACKTION_AIR_WINDOWS` is 0. To be read if it is ever switched on |
+
+Inside JUCE 8.0.6, as listed in JUCE's own `LICENSE.md` and read in each folder. Only what the engine's modules use is built in:
+
+| Library | Licence as read | In the engine |
+|---|---|---|
+| zlib | zlib | Yes (`juce_core`) |
+| FLAC | BSD-3-Clause (Xiph.Org) | Yes (`juce_audio_formats`) |
+| Ogg Vorbis | BSD-3-Clause (Xiph.Org) | Yes (`juce_audio_formats`) |
+| jpeglib | Independent JPEG Group licence: use is free, the documentation has to say the IJG code is used | Yes (`juce_graphics`) |
+| pnglib | PNG Reference Library License version 2 | Yes (`juce_graphics`) |
+| HarfBuzz | "Old MIT" | Yes (`juce_graphics`) |
+| SheenBidi | Apache-2.0 | Yes (`juce_graphics`) |
+| PreSonus extensions (`pslextensions`) | Public domain | Yes (`juce_audio_processors`) |
+| LV2, AAX, AudioUnitSDK, Oboe, Box2D, GLEW, CHOC with QuickJS (in `juce_javascript`) | ISC, Avid or GPL-3.0, Apache-2.0, Apache-2.0, zlib, BSD and MIT, ISC and MIT | No: those formats and modules are not built |
+
+All of the licences in the "Yes" rows can be combined with AGPL-3.0. Three things follow for a release:
+
+- The app's "about" text and this file have to carry the notices these licences ask for: the copyright lines of the BSD, MIT, ISC, zlib, Apache and BSL libraries, and the sentence the IJG licence asks for.
+- Apache-2.0 code (SheenBidi) fits GPL-3.0 and AGPL-3.0, not GPL-2.0. The project is AGPL-3.0, so that is fine.
+- JUCE's own MP3 decoder and its LAME writer are switched off by default and stay off.
 
 Time stretch is off in this build (`TRACKTION_ENABLE_TIMESTRETCH_*=0`). Elastique is proprietary and stays off; which open library to use is decided in M3.
 

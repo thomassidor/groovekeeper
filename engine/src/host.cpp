@@ -339,8 +339,10 @@ struct Host::Impl : private juce::Timer
     ErrLogger logger;
     const Device device;
     te::Engine engine;
-    // macOS lets the timers of a program that shows nothing run late: on a CI Mac the 20 meters a second came as 7.
-    // An audio engine is never idle in that sense. Does nothing on other systems.
+    // macOS lets the timers of a program that shows nothing run late, and puts it to sleep ("App Nap"). An audio
+    // engine is never idle in that sense, so it says so. Does nothing on other systems.
+    // This was added when a CI Mac gave 7 meters a second for 20. It did not change that count there (8 afterwards):
+    // the cause of the late meters on those machines is still not known.
     ExactTimers exactTimers;
     std::unique_ptr<Clock> clock;
     std::unique_ptr<te::Edit> edit;
