@@ -18,6 +18,11 @@
 
 namespace te = tracktion;
 
+#if JUCE_MAC
+// In juce_MessageManager_mac.mm. JUCE calls it from the main() it gives a standalone app, and nowhere else.
+namespace juce { void initialiseNSApplication(); }
+#endif
+
 namespace gk
 {
 
@@ -1225,17 +1230,12 @@ void Host::pump (int milliseconds)
     juce::MessageManager::getInstance()->runDispatchLoopUntil (milliseconds);
 }
 
-#if JUCE_MAC
-// In juce_MessageManager_mac.mm. JUCE calls it from the main() it gives a standalone app, and nowhere else.
-namespace juce { void initialiseNSApplication(); }
-#endif
-
 void Host::run()
 {
    #if JUCE_MAC
     // The engine has its own main, so nobody has made the macOS application object. JUCE's loop on macOS is that
     // object's loop: without it, runDispatchLoop() comes back at once and nothing that was posted is ever run.
-    juce::initialiseNSApplication();
+    ::juce::initialiseNSApplication();
    #endif
 
     juce::MessageManager::getInstance()->runDispatchLoop();
