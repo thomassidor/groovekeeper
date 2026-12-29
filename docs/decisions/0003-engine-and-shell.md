@@ -6,7 +6,7 @@ Date: 2026-12-28. Status: **proposed**. The owner reads it; with their yes it is
 
 **Keep both.** Tracktion Engine v3.2.0 with JUCE 8.0.6 stays as the engine, in its own process. Electron stays as the shell.
 
-Neither failed a probe. Everything M2 set out to show works on Windows by hand and on Windows and Linux in CI. Each has costs, listed below with what was measured. Two things are not known yet and could still change the picture: how macOS behaves beyond CI, and what a person sees and hears (see "Checks that stay open").
+Neither failed a probe. Everything M2 set out to show works on Windows by hand, and on Windows, Linux and macOS in CI (macOS as far as CI can tell: see "What CI found on Linux and macOS"). Each has costs, listed below with what was measured. Two things are not known yet and could still change the picture: how macOS behaves beyond CI, and what a person sees and hears (see "Checks that stay open").
 
 ### Why Tracktion Engine stays
 
@@ -173,6 +173,6 @@ None of these showed on Windows. Each was found by a test failing or crashing in
 
 ### macOS on 2026-12-29: Intel instead of Apple Silicon, once
 
-The last two fixes above never ran on `macos-15`: all night its engine job was cancelled before it started ("Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times"). To see whether they compile and pass at all, the same commit was run once on `macos-15-intel`, from a branch made for that and not merged (pull request 11). It built and passed: 39 tests, 8 meters a second.
+For most of the night the last two fixes above did not run on `macos-15`: its engine job was cancelled before it started ("Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times"). To see whether they compile and pass at all, the same commit was run once on `macos-15-intel`, from a branch made for that and not merged (pull request 11). It built and passed: 39 tests, 8 meters a second.
 
-That is evidence for macOS, not for the pinned image. The pinned image stays `macos-15`.
+In the morning the `macos-15` machines came back, a few at a time, and the same jobs passed there: 10 meters a second on one run, 7 on another. The pinned image stays `macos-15`.
