@@ -863,7 +863,7 @@ SPEC section 15 gives M4 one check: "a scripted list of commands builds a mix li
 
 - **Nobody has dropped a file on the window**, and nobody has used the system's dialogs or the menu by hand: the tests answer the dialog themselves and choose the menu's items by their ids.
 - **Reading a large Live Set, or listing a large folder, holds the main process** while it runs: the window does not answer for that moment. Measured on nothing large yet.
-- **No settings page.** Choice 9 of the plan names the audio device and the plugins for M4. Neither has a page: the device is the system's default, and plugins are scanned from the track detail.
+- **No settings page.** Choice 9 of the plan names the audio device and the plugins for M4. Neither has a page. The sound device is the system's default, and the engine has no command to list the devices or to pick one. The window can't start a scan for plugins or say that the AI may use one: both are commands (`plugin.scan`, `plugin.setProfile`) that so far only the tests send. Until there is a page, a third-party plugin can't be brought into a project from the window.
 
 - **Nobody has listened to it.** The numbers say the EQ does what its curve says. Whether it sounds right is for the owner's ears.
 - **Nobody has listened to a change while the song plays.** The numbers say no gap and no click (section 16). Whether twenty commands in a row sound like a hand on the desk is for the owner's ears.
