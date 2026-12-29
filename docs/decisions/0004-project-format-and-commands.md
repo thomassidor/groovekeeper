@@ -342,3 +342,33 @@ A clip that begins before its file does, or runs on past its end, is cut to what
 
 **Trying it without making anything:** `node packages/ableton-import/src/cli.ts <file.als> --plan [--stems <folder>]` prints the report an import would write. No engine runs and no file is copied.
 
+## 23. The check against Live's own export
+
+M3's check: an imported Set with only audio tracks and no devices lines up with Live's own export within 10 ms at every clip start. There is no interface yet, so the check is two commands (`packages/ableton-import/src/check-cli.ts`):
+
+```
+node packages/ableton-import/src/check-cli.ts import <file.als> --into <new folder> --render <ours.wav>
+node packages/ableton-import/src/check-cli.ts compare <file.als> --ours <ours.wav> --live <export from Live.wav>
+```
+
+- **import** makes a project from the Set with the real engine and renders it. The engine counts time itself: no sound is played. The Set's audio is copied into the new folder; the Set and its samples are not changed.
+- **compare** reads the Set again, works out where every clip of the Arrangement begins, and looks at both files around each of those places. It prints one line for each clip start, and ends with 0 only when every one that could be compared is within the limit.
+
+**What is compared is loudness over time, not samples.** The two files are never alike sample for sample: Live stretches by another method, and in a mix other tracks play at a clip's start. For every thousandth of a second the loudness is worked out, and the 350 ms around a clip start in Live's file are looked for in ours, up to 100 ms either way. The files may differ in sample rate and format (WAV or AIFF, PCM or float).
+
+A place says nothing when there is silence in Live's file, or a sound that does not change, such as a held note. Those are counted apart and are not a pass. A place where nothing nearby sounds alike counts against the result.
+
+**On a made-up Set** (`test/check.test.ts`): a clip that is not warped, one with three warp markers, one looped three times and one transposed an octave down, across a change of tempo. The file to hold the render against has a burst wherever the Set's numbers, worked out by hand, put one.
+
+| Clip start | Apart |
+|---|---|
+| Not warped | 0 ms |
+| Warped, through markers | 5.9 ms |
+| Looped, three rounds | 0 ms each |
+| Not warped, an octave down | 5.0 ms (the burst is twice as long there, so its middle is 5 ms later) |
+
+A file that is 30 ms off is reported as 30 ms off at every start.
+
+**What this does not show** is that Live reads its numbers as assumed here. For that the owner has to run the two commands on a Set of their own with only audio tracks and no devices, and Live's export of it from the start of the song. **That is the open by-hand check of M3.**
+
+**Long warped clips take long.** Two of the owner's Sets hold clips of 14 minutes at 96 kHz, each warped with about 900 markers that hardly change its speed. Stretching one of those takes minutes and well over a gigabyte of memory, and the engine does not answer meanwhile (section 20). The render in the import command waits for it. Making that fast is the next thing to do.
