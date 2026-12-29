@@ -2,7 +2,7 @@
   "name": "@groovekeeper/ableton-import",
   "version": "0.0.0",
   "private": true,
-  "description": "Reads an Ableton Live Set and reports what it holds. A probe for M2: it creates no project and writes nothing.",
+  "description": "Reads an Ableton Live Set, reports what it holds, and turns it into the commands that make a project from it.",
   "license": "SEE LICENSE IN ../../LICENSE",
   "type": "module",
   "exports": "./src/index.ts",

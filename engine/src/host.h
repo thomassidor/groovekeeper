@@ -1,6 +1,8 @@
-// The engine, as the rest of the program sees it. Only the standard library here: JUCE and Tracktion Engine stay
-// inside host.cpp, so the program and the tests compile without them.
+// The engine, as the rest of the program sees it. Only the standard library and JSON here: JUCE and Tracktion Engine
+// stay inside host.cpp, so the program and the tests compile without them.
 #pragma once
+
+#include <nlohmann/json_fwd.hpp>
 
 #include <filesystem>
 #include <functional>
@@ -80,6 +82,33 @@ struct Levels
     double seconds = 0;
 };
 
+/// How a render is going.
+struct RenderState
+{
+    enum class Stage { none, running, done, cancelled, failed };
+
+    Stage stage = Stage::none;
+    double progress = 0;   // 0 to 1
+    std::string error;
+    double seconds = 0, sampleRate = 0;   // what is being written
+    int bitDepth = 0;
+};
+
+struct RenderRequest
+{
+    std::filesystem::path destination;   // a WAV file. It is there only when the render is done, never half written
+    double fromSeconds = 0;
+    double toSeconds = -1;               // below 0: to the end of the last clip
+    double sampleRate = 0;               // 0: the project's
+    int bitDepth = 32;                   // 16 or 24 as integers, 32 as float
+};
+
+struct AudioInfo
+{
+    double sampleRate = 0, lengthSeconds = 0;
+    int channels = 0;
+};
+
 struct PluginWindow
 {
     bool showing = false;
@@ -101,7 +130,34 @@ public:
     Result load (const std::filesystem::path& file, Loaded& into);
     Result play (double fromSeconds);
     Result stop();
+    /// Moves playback, playing or not. A place past the end goes to the end.
+    Result seek (double seconds);
     Transport transport() const;
+    /// Called when playback reaches the end and stops by itself.
+    void onStoppedAtEnd (std::function<void()>);
+
+    // --- a project (M3) ---
+
+    /// Builds what is heard from a project, as the command layer holds it (the schema's Project), with its audio in
+    /// `folder`. Replaces what was shown or loaded before. A clip whose file is missing or can't be read is left
+    /// out and named in `problems`; the rest still sounds.
+    Result showProject (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems);
+
+    /// What an audio file holds. The file's ending has to be one of audioEndings(): WAV, AIFF, FLAC, Ogg Vorbis and
+    /// MP3. MP3 is read by the system's own decoder, which Windows and macOS have and Linux does not.
+    Result audioInfo (const std::filesystem::path& file, AudioInfo& into);
+    /// "wav", "wave", "aif", "aiff", "flac", "ogg", "mp3"
+    static const std::vector<std::string>& audioEndings();
+
+    /// Starts rendering a project to a stereo WAV file, in slices on the engine's thread, so that the engine goes on
+    /// answering. The render works on a build of its own, made from the project as it is handed over: what is
+    /// shown, played or changed meanwhile does not reach it. One render at a time. `changed` is called as it
+    /// advances and once when it ends.
+    Result startRender (const nlohmann::json& project, const std::filesystem::path& folder, const RenderRequest&,
+                        std::function<void (const RenderState&)> changed, std::vector<std::string>& problems);
+    RenderState renderState() const;
+    /// Stops the render that is running and removes what it wrote.
+    void cancelRender();
 
     /// Renders what is loaded, with its plugins, to a 32-bit float WAV.
     Result renderLoaded (const std::filesystem::path& destination);
@@ -138,6 +194,9 @@ public:
     /// Called about 20 times a second while something plays.
     void onMeter (std::function<void (const Meter&)>);
 
+    /// Lets the engine's thread do what is waiting for it, for this long. For tests: the program uses run().
+    void pump (int milliseconds);
+
     /// Runs the engine's thread until quit(). post() hands it something to do, from any thread.
     void run();
     void post (std::function<void()>);
@@ -152,6 +211,8 @@ public:
 
     Result readAudio (const std::filesystem::path& file, AudioData& into);
     Result writeWav (const std::filesystem::path& file, const AudioData& audio);
+    /// Writes WAV (32-bit float), AIFF (24 bits), FLAC (24 bits) or Ogg Vorbis, by the file's ending.
+    Result writeAudio (const std::filesystem::path& file, const AudioData& audio);
 
 private:
     struct Impl;

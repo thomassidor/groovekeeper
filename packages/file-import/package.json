@@ -1,0 +1,11 @@
+{
+  "name": "@groovekeeper/file-import",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Plain file import: proposes parts, variants and linked sets from the folders and names of audio files, and turns the proposal into commands for the engine.",
+  "type": "module",
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}

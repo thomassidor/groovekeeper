@@ -47,6 +47,11 @@ export class SampleChecker {
   }
 
   async check(reference: SampleReference): Promise<SampleStatus> {
+    return (await this.locate(reference)).status;
+  }
+
+  /** The same, with where the file is when it was found: its place on the disk, links followed. */
+  async locate(reference: SampleReference): Promise<{ status: SampleStatus; path: string | null }> {
     const candidates: string[] = [];
     let elsewhere = false;
     if (reference.relativePath) {
@@ -81,10 +86,10 @@ export class SampleChecker {
         continue;
       }
       const entry = await stat(real).catch(() => null);
-      if (entry?.isFile()) return 'found';
+      if (entry?.isFile()) return { status: 'found', path: real };
       missing = true;
     }
-    if (missing) return 'missing';
-    return elsewhere ? 'outside' : 'no-path';
+    if (missing) return { status: 'missing', path: null };
+    return { status: elsewhere ? 'outside' : 'no-path', path: null };
   }
 }

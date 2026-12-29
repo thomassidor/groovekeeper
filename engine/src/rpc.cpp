@@ -1,10 +1,13 @@
 #include "rpc.h"
 
+#include "project_commands.h"
+
 #include <nlohmann/json.hpp>
 
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <random>
 
 using json = nlohmann::json;
 
@@ -16,6 +19,7 @@ namespace
     static_assert (std::endian::native == std::endian::little, "the meter frame is written as the machine holds it");
 
     constexpr int parseError = -32700, invalidRequest = -32600, methodNotFound = -32601, invalidParams = -32602, failed = -32000;
+    constexpr int refused = -32001;   // a command of the protocol was refused: data.code says why
 
     std::string text (const json& j)
     {
@@ -34,9 +38,36 @@ namespace
         std::string message;
     };
 
-    std::filesystem::path pathOf (const std::string& utf8)
+    bool isEngineCommand (const std::string& name)
     {
-        return std::filesystem::path (std::u8string (utf8.begin(), utf8.end()));
+        return name.rfind ("transport.", 0) == 0 || name.rfind ("render.", 0) == 0 || name.rfind ("job.", 0) == 0;
+    }
+
+    ProjectOptions optionsWith (Host& host)
+    {
+        ProjectOptions options;
+        options.probeAudio = [&host] (const std::filesystem::path& file)
+        {
+            AudioInfo info;
+
+            if (const auto read = host.audioInfo (file, info); ! read.ok)
+                refuse ("UNSUPPORTED", read.error, { { "at", "/path" }, { "options", Host::audioEndings() } });
+
+            return AudioFileInfo { info.sampleRate, info.lengthSeconds, info.channels };
+        };
+        return options;
+    }
+
+    std::string newJobId()
+    {
+        static std::mt19937_64 random { std::random_device{}() };
+        static const char letters[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+        std::string id = "job_";
+
+        for (int i = 0; i < 12; ++i)
+            id += letters[random() % 36];
+
+        return id;
     }
 
     json pluginJson (const PluginInfo& p)
@@ -44,7 +75,7 @@ namespace
         return { { "id", p.id }, { "name", p.name }, { "maker", p.maker }, { "format", p.format }, { "file", p.file } };
     }
 
-    json call (Host& host, const std::filesystem::path& scanner, const std::string& method, const json& params)
+    json call (Host& host, const std::filesystem::path& scanner, int protocolVersion, const std::string& method, const json& params)
     {
         if (method == "engine.hello")
         {
@@ -207,6 +238,242 @@ namespace
     }
 }
 
+Rpc::Rpc (Host& h, std::filesystem::path scannerProgram)
+    : host (h), scanner (std::move (scannerProgram)), project (schemas, optionsWith (h))
+{
+    host.onStoppedAtEnd ([this] { event ("transport.changed", { { "transport", transportNow() } }); });
+}
+
+//==============================================================================
+// What is heard follows the project
+
+void Rpc::projectChanged()
+{
+    shown = false;
+
+    // Not now: a batch of commands that is waiting runs first, and the build is made once, after them
+    if (! showPosted)
+    {
+        showPosted = true;
+        host.post ([this, stillAlive = std::weak_ptr<bool> (alive)]
+        {
+            if (stillAlive.expired())
+                return;
+
+            showPosted = false;
+            show();
+        });
+    }
+}
+
+void Rpc::show()
+{
+    if (shown || ! project.isOpen())
+        return;
+
+    const auto before = host.transport();
+    warnings.clear();
+    const auto built = host.showProject (project.state(), project.folder(), warnings);
+    shown = true;
+
+    if (! built.ok)
+    {
+        warnings.push_back (built.error);
+        return;
+    }
+
+    // Playback goes on from where it was
+    const auto place = std::min (before.seconds, host.transport().length);
+
+    if (before.playing && place < host.transport().length)
+        host.play (place);
+    else
+        host.seek (place);
+}
+
+json Rpc::transportNow()
+{
+    const auto t = host.transport();
+    return { { "playing", t.playing }, { "seconds", t.seconds },
+             { "beats", project.isOpen() ? Timeline (project.state()).beatsAt (t.seconds) : 0.0 },
+             { "lengthSeconds", t.length }, { "warnings", warnings } };
+}
+
+json* Rpc::job (const std::string& id)
+{
+    for (auto& j : jobs)
+        if (j["id"] == id)
+            return &j;
+
+    return nullptr;
+}
+
+json Rpc::engineCommand (const std::string& command, const json& params)
+{
+    if (const auto problem = schemas.checkParams (command, params))
+        refuse ("INVALID", problem->message, { { "at", problem->at } });
+
+    if (command == "job.status" || command == "job.cancel")
+    {
+        const auto id = params["jobId"].get<std::string>();
+
+        if (job (id) == nullptr)
+            refuse ("NOT_FOUND", "There is no job " + id + ". The engine remembers the last few.", { { "at", "/jobId" } });
+
+        if (command == "job.cancel" && id == runningJob)
+            host.cancelRender();   // tells the job through its callback
+
+        return { { "job", *job (id) } };
+    }
+
+    if (! project.isOpen())
+        refuse ("NO_PROJECT", "No project is open.");
+
+    show();
+    const Timeline timeline (project.state());
+    const auto secondsOf = [&] (const json& position) { return timeline.secondsAt (timeline.beatsOf (position)); };
+
+    if (command == "render.export")
+    {
+        if (! runningJob.empty())
+            refuse ("BUSY", "A render is running. Wait for it, or cancel it.", { { "jobId", runningJob } });
+
+        namespace fs = std::filesystem;
+        RenderRequest request;
+        request.bitDepth = params.value ("bitDepth", 24);
+        request.sampleRate = params.value ("sampleRate", 0.0);
+        request.fromSeconds = params.contains ("from") ? secondsOf (params["from"]) : 0.0;
+        request.toSeconds = params.contains ("to") ? secondsOf (params["to"]) : -1.0;
+        const auto length = host.transport().length;
+        const auto range = json { { "from", { { "seconds", 0 } } }, { "to", { { "seconds", length } } } };
+
+        if (length <= 0)
+            refuse ("INVALID", "There is nothing to render: the project has no clips that can be played.");
+
+        if (request.fromSeconds >= length)
+            refuse ("INVALID", "The render would start at or after the end of the last clip.", { { "at", "/from" }, { "range", range } });
+
+        if (request.toSeconds >= 0 && request.toSeconds <= request.fromSeconds)
+            refuse ("INVALID", "The render would end at or before its start.", { { "at", "/to" }, { "range", range } });
+
+        std::error_code problem;
+
+        if (params.contains ("path"))
+        {
+            request.destination = pathOf (params["path"].get<std::string>());
+            auto extension = request.destination.extension().string();
+
+            for (auto& c : extension)
+                c = static_cast<char> (std::tolower (static_cast<unsigned char> (c)));
+
+            if (! request.destination.is_absolute() || extension != ".wav")
+                refuse ("INVALID", "A render is written to a full path that ends in .wav.", { { "at", "/path" } });
+
+            if (! fs::is_directory (request.destination.parent_path(), problem))
+                refuse ("IO", "The folder " + textOf (request.destination.parent_path()) + " is not there.", { { "at", "/path" } });
+
+            if (fs::is_directory (request.destination, problem))
+                refuse ("EXISTS", "There is a folder at " + textOf (request.destination) + ".", { { "at", "/path" } });
+        }
+        else
+        {
+            const auto exports = project.folder() / "exports";
+            fs::create_directories (exports, problem);
+
+            if (problem)
+                refuse ("IO", "The folder " + textOf (exports) + " could not be made: " + problem.message());
+
+            for (int n = 1; n < 100000; ++n)
+            {
+                char name[32];
+                std::snprintf (name, sizeof name, "mix %03d.wav", n);
+                request.destination = exports / name;
+
+                if (! fs::exists (request.destination, problem))
+                    break;
+            }
+        }
+
+        const auto id = newJobId();
+        std::vector<std::string> problems;
+        const auto path = textOf (request.destination);
+
+        const auto started = host.startRender (project.state(), project.folder(), request, [this, id, path] (const RenderState& state)
+        {
+            auto* j = job (id);
+
+            if (j == nullptr)
+                return;
+
+            (*j)["progress"] = state.progress;
+
+            if (state.stage != RenderState::Stage::running)
+            {
+                runningJob.clear();
+                (*j)["stage"] = state.stage == RenderState::Stage::done ? "done" : state.stage == RenderState::Stage::cancelled ? "cancelled" : "failed";
+
+                if (state.stage == RenderState::Stage::failed)
+                    (*j)["error"] = state.error;
+
+                if (state.stage == RenderState::Stage::done)
+                    (*j)["result"] = { { "path", path }, { "seconds", state.seconds }, { "sampleRate", state.sampleRate }, { "channels", 2 }, { "bitDepth", state.bitDepth } };
+            }
+
+            event ("job.progress", { { "job", *j } });
+        }, problems);
+
+        if (! started.ok)
+            refuse ("IO", started.error);
+
+        runningJob = id;
+        jobs.push_back ({ { "id", id }, { "kind", "render" }, { "stage", "running" }, { "progress", 0.0 },
+                          { "revision", project.state()["revision"] }, { "warnings", problems } });
+
+        while (jobs.size() > 20)
+            jobs.pop_front();
+
+        return { { "job", jobs.back() } };
+    }
+
+    if (command == "transport.get")
+        return transportNow();
+
+    if (command == "transport.stop")
+    {
+        host.stop();
+    }
+    else
+    {
+        const auto length = host.transport().length;
+        const auto at = params.contains ("at") ? secondsOf (params["at"]) : host.transport().seconds;
+
+        if (command == "transport.seek")
+        {
+            host.seek (at);
+        }
+        else if (command == "transport.play")
+        {
+            if (at >= length)
+                refuse ("INVALID", length > 0 ? "There is nothing to play there: the last clip ends at " + std::to_string (length) + " seconds."
+                                              : "There is nothing to play: the project has no clips that can be played.",
+                        { { "at", "/at" }, { "range", { { "from", { { "seconds", 0 } } }, { "to", { { "seconds", length } } } } } });
+
+            if (const auto played = host.play (at); ! played.ok)
+                refuse ("UNSUPPORTED", played.error);
+        }
+        else
+        {
+            refuse ("NOT_YET", "This build does not have " + command + " yet.");
+        }
+    }
+
+    json now = transportNow();
+    event ("transport.changed", { { "transport", now } });
+    return now;
+}
+
+//==============================================================================
+
 std::string Rpc::handle (const std::string& message)
 {
     const json request = json::parse (message, nullptr, false);
@@ -234,15 +501,56 @@ std::string Rpc::handle (const std::string& message)
     if (! (params.is_object() || params.is_array()))
         return error (id, invalidRequest, "params is an object or an array.");
 
+    const auto method = request["method"].get<std::string>();
+
+    if (schemas.hasCommand (method))
+    {
+        try
+        {
+            if (isEngineCommand (method))
+            {
+                const json result = engineCommand (method, params);
+                return hasId ? text ({ { "jsonrpc", "2.0" }, { "id", id }, { "result", result } }) : std::string();
+            }
+
+            const auto outcome = project.execute (method, params);
+
+            if (outcome.opened || outcome.changed)
+                projectChanged();
+
+            // Events first: when the one who asked gets its answer, its copy of the project is already up to date
+            if (outcome.opened)
+                event ("project.opened", { { "summary", project.summary() } });
+            else if (outcome.changed)
+                event ("project.changed", { { "fromRevision", outcome.fromRevision }, { "revision", outcome.revision }, { "patch", outcome.patch } });
+
+            return hasId ? text ({ { "jsonrpc", "2.0" }, { "id", id }, { "result", outcome.result } }) : std::string();
+        }
+        catch (const CommandError& refusal)
+        {
+            json data = refusal.data;
+            data["code"] = refusal.code;
+            return hasId ? text ({ { "jsonrpc", "2.0" }, { "id", id },
+                                   { "error", { { "code", refusal.code == "INVALID" ? invalidParams : refused }, { "message", refusal.message }, { "data", data } } } })
+                         : std::string();
+        }
+    }
+
     try
     {
-        const json result = call (host, scanner, request["method"].get<std::string>(), params);
+        const json result = call (host, scanner, schemas.protocolVersion(), method, params);
         return hasId ? text ({ { "jsonrpc", "2.0" }, { "id", id }, { "result", result } }) : std::string();
     }
     catch (const Failure& failure)
     {
         return hasId ? error (id, failure.code, failure.message) : std::string();
     }
+}
+
+void Rpc::event (const std::string& name, json params)
+{
+    if (sendEvent)
+        sendEvent (text ({ { "jsonrpc", "2.0" }, { "method", name }, { "params", std::move (params) } }));
 }
 
 std::vector<std::uint8_t> Rpc::meterFrame (const Meter& meter)

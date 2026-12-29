@@ -2,7 +2,7 @@
   "name": "@groovekeeper/protocol",
   "version": "0.0.0",
   "private": true,
-  "description": "The link between the Groovekeeper app and its engine: start the engine, talk JSON-RPC over a local WebSocket.",
+  "description": "What the Groovekeeper app and its engine say to each other: the schemas of every command, event and the project file, and the link itself (start the engine, JSON-RPC over a local WebSocket).",
   "type": "module",
   "license": "SEE LICENSE IN ../../LICENSE",
   "exports": {

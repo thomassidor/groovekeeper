@@ -10,7 +10,7 @@
 //
 // --serve is how the app runs it. The app writes a token as the first line of the engine's input: never as an
 // argument, because other programs can read command lines. The engine answers with one line of JSON on its output,
-//   {"ready":true,"port":51234,"protocol":1}
+//   {"ready":true,"port":51234,"protocol":2}
 // and from then on serves JSON-RPC over a WebSocket on 127.0.0.1 at that port. When its input closes, because the
 // app has quit or died, the engine quits too.
 #include "host.h"
@@ -85,7 +85,8 @@ namespace
         }
 
         host.onMeter ([&server] (const gk::Meter& meter) { server.broadcast (gk::Rpc::meterFrame (meter)); });
-        std::cout << "{\"ready\":true,\"port\":" << server.port() << ",\"protocol\":" << gk::protocolVersion << "}" << std::endl;
+        rpc.onEvent ([&server] (std::string event) { server.broadcastText (std::move (event)); });
+        std::cout << "{\"ready\":true,\"port\":" << server.port() << ",\"protocol\":" << rpc.protocolVersion() << "}" << std::endl;
 
         std::thread input ([&host]
         {

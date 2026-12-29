@@ -13,6 +13,7 @@
     "build:tokens": "node packages/design/build.mjs",
     "build:brand": "node scripts/brand/build.mjs",
     "build:identity": "node scripts/identity/build.mjs",
+    "build:protocol": "node packages/protocol/build.mjs",
     "check": "node scripts/check.mjs",
     "check:tokens": "node scripts/check-tokens.mjs",
     "check:contrast": "node scripts/check-contrast.mjs",
@@ -21,7 +22,8 @@
     "check:identity": "node scripts/check-identity.mjs",
     "test": "vitest run --passWithNoTests",
     "typecheck": "tsc --noEmit",
-    "check:licences": "node scripts/check-licences.mjs"
+    "check:licences": "node scripts/check-licences.mjs",
+    "check:protocol": "node scripts/check-protocol.mjs"
   },
   "workspaces": [
     "packages/*",

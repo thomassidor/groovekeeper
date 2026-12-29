@@ -1,6 +1,8 @@
 // JSON-RPC 2.0 over the engine's WebSocket. Meters come as binary frames beside it.
 // Uses the WebSocket that Node 24 (and so Electron's main process) has built in.
 
+import type { Commands, ErrorCode, Events } from './generated.ts';
+
 export interface Meter {
   seconds: number;
   /** Highest level since the last frame, in dBFS, left and right. -100 stands for silence. */
@@ -8,14 +10,23 @@ export interface Meter {
 }
 
 export class EngineError extends Error {
+  /** The JSON-RPC number. For a refused command, `reason` says more. */
   readonly code: number;
+  /** Why a command of the protocol was refused. */
+  readonly reason?: ErrorCode;
+  /** What the engine sent along to help correct the command: at, range, options, current. */
+  readonly data: Record<string, unknown>;
 
-  constructor(code: number, message: string) {
+  constructor(code: number, message: string, data: Record<string, unknown> = {}) {
     super(message);
     this.name = 'EngineError';
     this.code = code;
+    this.data = data;
+    if (typeof data.code === 'string') this.reason = data.code as ErrorCode;
   }
 }
+
+export type EngineEvent = { [K in keyof Events]: { name: K; params: Events[K] } }[keyof Events];
 
 interface Waiting {
   resolve(value: unknown): void;
@@ -35,6 +46,7 @@ export class EngineClient {
   private readonly waiting = new Map<number, Waiting>();
   private nextId = 1;
   private meterListeners: Array<(meter: Meter) => void> = [];
+  private eventListeners: Array<(event: EngineEvent) => void> = [];
   private closeListeners: Array<() => void> = [];
 
   private constructor(socket: WebSocket) {
@@ -73,6 +85,16 @@ export class EngineClient {
     });
   }
 
+  /** Runs a command of the protocol. Throws EngineError, with `reason`, when the engine refuses it. */
+  command<K extends keyof Commands>(name: K, params: Commands[K]['params']): Promise<Commands[K]['result']> {
+    return this.call<Commands[K]['result']>(name, params as unknown as Record<string, unknown>);
+  }
+
+  /** Events arrive in the order things happened, and before the answer to the command that caused them. */
+  onEvent(listener: (event: EngineEvent) => void): void {
+    this.eventListeners.push(listener);
+  }
+
   /** Meters arrive about 20 times a second while something plays. */
   onMeter(listener: (meter: Meter) => void): void {
     this.meterListeners.push(listener);
@@ -99,11 +121,17 @@ export class EngineClient {
     }
     if (typeof data !== 'string') return;
 
-    let message: { id?: unknown; result?: unknown; error?: { code?: unknown; message?: unknown } };
+    let message: { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: { code?: unknown; message?: unknown; data?: unknown } };
     try {
       message = JSON.parse(data);
     } catch {
       return; // the engine only sends JSON; anything else is dropped
+    }
+
+    if (message.id === undefined && typeof message.method === 'string') {
+      const event = { name: message.method, params: message.params } as EngineEvent;
+      for (const listener of this.eventListeners) listener(event);
+      return;
     }
 
     if (typeof message.id !== 'number') return;
@@ -113,7 +141,8 @@ export class EngineClient {
 
     if (message.error) {
       const code = typeof message.error.code === 'number' ? message.error.code : -32603;
-      waiting.reject(new EngineError(code, typeof message.error.message === 'string' ? message.error.message : 'The engine reported an error.'));
+      const data = typeof message.error.data === 'object' && message.error.data !== null ? (message.error.data as Record<string, unknown>) : {};
+      waiting.reject(new EngineError(code, typeof message.error.message === 'string' ? message.error.message : 'The engine reported an error.', data));
     } else {
       waiting.resolve(message.result);
     }

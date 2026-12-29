@@ -1,12 +1,22 @@
 #include "host.h"
 #include "exact_timers.h"
 
+#include "project_commands.h"
+#include "stretch.h"
+
+#include <nlohmann/json.hpp>
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <functional>
 #include <iostream>
 #include <map>
+#include <mutex>
+#include <optional>
+#include <set>
 #include <thread>
 #include <utility>
 
@@ -259,6 +269,65 @@ struct Clock
     std::thread thread;
 };
 
+// Asks for something to be posted to the message loop, from a thread of its own.
+//
+// A long piece of work on the message thread is done in slices, each posting the next. Posted straight from the
+// slice, the next one is already waiting when the slice returns, and the loop never finds its queue empty: on Linux
+// JUCE then stays inside one call until the whole work is done, and on Windows posted messages come before painting
+// and input, so a plugin's window would stand still. Posted from here, the next slice arrives a moment after the
+// last one returned, and whatever else is waiting gets its turn in between.
+class PostFromOutside
+{
+public:
+    explicit PostFromOutside (std::function<void()> whatToPost) : post (std::move (whatToPost)), thread ([this] { run(); }) {}
+
+    ~PostFromOutside()
+    {
+        {
+            const std::lock_guard<std::mutex> lock (mutex);
+            over = true;
+        }
+
+        wake.notify_one();
+        thread.join();
+    }
+
+    void ask()
+    {
+        {
+            const std::lock_guard<std::mutex> lock (mutex);
+            asked = true;
+        }
+
+        wake.notify_one();
+    }
+
+private:
+    void run()
+    {
+        std::unique_lock<std::mutex> lock (mutex);
+
+        for (;;)
+        {
+            wake.wait (lock, [this] { return asked || over; });
+
+            if (over)
+                return;
+
+            asked = false;
+            lock.unlock();
+            post();
+            lock.lock();
+        }
+    }
+
+    std::function<void()> post;
+    std::mutex mutex;
+    std::condition_variable wake;
+    bool asked = false, over = false;
+    std::thread thread;   // last: it uses the others
+};
+
 struct Host::Impl : private juce::Timer
 {
     explicit Impl (Device d)
@@ -276,7 +345,12 @@ struct Host::Impl : private juce::Timer
 
     ~Impl() override
     {
+        nextSlice.reset();   // its thread first: it posts to this
         stopTimer();
+
+        if (rendering != nullptr)
+            endRender (RenderState::Stage::cancelled, {});
+
         unload();
         clock.reset();
     }
@@ -317,6 +391,17 @@ struct Host::Impl : private juce::Timer
             transport.play (false);
         }
 
+        // Tracktion goes on past the last clip. A project stops there.
+        if (stopsAtEnd && shouldPlay && transport.getPosition() >= toPosition (edit->getLength()))
+        {
+            shouldPlay = false;
+            transport.stop (false, false);
+            transport.setPosition (toPosition (edit->getLength()));
+
+            if (stoppedAtEnd)
+                stoppedAtEnd();
+        }
+
         const bool playing = transport.isPlaying();
 
         if (playing || wasPlaying)   // one more after the stop, so the last level is not lost
@@ -351,6 +436,52 @@ struct Host::Impl : private juce::Timer
     te::LevelMeasurer::Client levels;
     std::function<void (const Meter&)> meterCallback;
     bool wasPlaying = false, shouldPlay = false;
+
+    // How to render what `edit` holds: a loaded file at its own rate and width, a project at the project's rate in stereo
+    double renderRate = 0;
+    bool renderMono = false;
+    bool stopsAtEnd = false;   // a project does, M2's loaded file plays on as it always did
+
+    // The render that is running, if one is
+    struct Rendering
+    {
+        std::unique_ptr<te::Edit> edit;   // the render's own build of the project. Declared first: it goes last
+        juce::File destination, writingTo;
+        std::unique_ptr<juce::WavAudioFormat> format;
+        std::atomic<float> progress { 0.0f };
+        std::unique_ptr<te::Renderer::RenderTask> task;
+        std::function<void (const RenderState&)> changed;
+        double lastTold = -1;
+    };
+
+    std::unique_ptr<Rendering> rendering;
+    RenderState lastRender;
+    std::shared_ptr<bool> alive = std::make_shared<bool> (true);
+    /// Posts the next slice of a render. Made with the first render; goes before everything above it.
+    std::unique_ptr<PostFromOutside> nextSlice;
+
+    void renderSlice();
+    void endRender (RenderState::Stage, std::string error);
+    std::unique_ptr<te::Edit> build (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems);
+    juce::File playable (const juce::File& original, const juce::File& projectFolder, const std::string& assetId);
+    /// A stretched clip's file that is to be made, or is there already.
+    struct StretchWork
+    {
+        juce::File file;
+        bool there = false, failed = false;
+        std::unique_ptr<juce::AudioFormatReader> reader;
+        juce::int64 first = 0;   // the frame of the source the clip begins at
+        StretchStream job;       // without its two functions
+    };
+
+    std::optional<StretchWork> planStretch (const juce::File& source, const ClipTime& time, const nlohmann::json& clip, const juce::File& projectFolder);
+    static bool makeStretch (StretchWork& work);
+    void makeStretches (std::vector<StretchWork>& all);
+    juce::File stretched (const juce::File& source, const ClipTime& time, const nlohmann::json& clip, const juce::File& projectFolder);
+    std::set<juce::String> stretchedInUse;   // the stretched files the last build plays
+    std::set<juce::String> stretchFailed;    // those of them that could not be made
+
+    std::function<void()> stoppedAtEnd;
 
     // Size and time of every audio file the engine has used. Tracktion Engine keeps what it read of a file by its
     // path and goes on playing that when the file is rewritten, so a changed file is refused instead.
@@ -435,6 +566,9 @@ Result Host::load (const std::filesystem::path& file, Loaded& into)
 
     impl->meter->measurer.addClient (impl->levels);
     impl->edit = std::move (edit);
+    impl->renderRate = audio.getSampleRate();
+    impl->renderMono = audio.getNumChannels() == 1;
+    impl->stopsAtEnd = false;
 
     if (impl->device != Device::none)
         impl->edit->getTransport().ensureContextAllocated();
@@ -482,6 +616,23 @@ Result Host::stop()
     return {};
 }
 
+Result Host::seek (double seconds)
+{
+    if (impl->edit == nullptr)
+        return Result::failed ("Nothing is loaded.");
+
+    if (! (seconds >= 0.0))
+        return Result::failed ("A place is 0 seconds or later.");
+
+    impl->edit->getTransport().setPosition (te::TimePosition::fromSeconds (std::min (seconds, impl->edit->getLength().inSeconds())));
+    return {};
+}
+
+void Host::onStoppedAtEnd (std::function<void()> callback)
+{
+    impl->stoppedAtEnd = std::move (callback);
+}
+
 Transport Host::transport() const
 {
     Transport t;
@@ -508,16 +659,8 @@ Result Host::renderLoaded (const std::filesystem::path& destination)
     const auto out = fileOf (destination);
     out.deleteFile();
 
-    double sampleRate = 48000.0;
-    int channels = 2;
-
-    for (auto* track : te::getAudioTracks (edit))
-        for (auto* clip : track->getClips())
-            if (auto* wave = dynamic_cast<te::WaveAudioClip*> (clip))
-            {
-                sampleRate = wave->getAudioFile().getSampleRate();
-                channels = wave->getAudioFile().getNumChannels();
-            }
+    const double sampleRate = impl->renderRate > 0 ? impl->renderRate : 48000.0;
+    const int channels = impl->renderMono ? 1 : 2;
 
     juce::WavAudioFormat wav;
     te::Renderer::Parameters p (edit);
@@ -539,6 +682,745 @@ Result Host::renderLoaded (const std::filesystem::path& destination)
         edit.getTransport().ensureContextAllocated();
 
     return {};
+}
+
+//==============================================================================
+// A project
+
+const std::vector<std::string>& Host::audioEndings()
+{
+    static const std::vector<std::string> endings { "wav", "wave", "aif", "aiff", "flac", "ogg", "mp3" };
+    return endings;
+}
+
+Result Host::audioInfo (const std::filesystem::path& file, AudioInfo& into)
+{
+    const auto in = fileOf (file);
+    const auto ending = in.getFileExtension().trimCharactersAtStart (".").toLowerCase().toStdString();
+    const auto& endings = audioEndings();
+
+    // By name first. The systems' own decoders would read more (M4A on macOS, WMA on Windows), and a project with
+    // such a file would then be silent on another system.
+    if (std::find (endings.begin(), endings.end(), ending) == endings.end())
+        return Result::failed ("\"" + in.getFileName().toStdString() + "\" is not a kind of audio file the engine takes. It takes WAV, AIFF, FLAC, Ogg Vorbis and MP3.");
+
+    te::AudioFile audio (impl->engine, in);
+
+    if (! in.existsAsFile() || ! audio.isValid())
+    {
+       #if JUCE_LINUX || JUCE_BSD
+        if (ending == "mp3")
+            return Result::failed ("MP3 files can't be read on Linux yet. Convert \"" + in.getFileName().toStdString() + "\" to WAV or FLAC first.");
+       #endif
+
+        return Result::failed ("\"" + in.getFileName().toStdString() + "\" can't be read as audio. The file may be damaged, or not what its name says.");
+    }
+
+    into.sampleRate = audio.getSampleRate();
+    into.channels = audio.getNumChannels();
+    into.lengthSeconds = audio.getLength();
+    return {};
+}
+
+// The file a clip of this asset plays. WAV and AIFF are played as they are: Tracktion maps them into memory and reads
+// the very samples. FLAC, Ogg Vorbis and MP3 it reads through a buffer that a thread of its own fills, and a render
+// that gets ahead of that thread is handed silence or worse (measured on v3.2.0: 8 of 25 renders of an Ogg file came
+// out wrong). So those are decoded once, into the project's cache folder, and the decoded copy is played. The cache
+// can be deleted: the copy is made again when it is missing or not whole.
+juce::File Host::Impl::playable (const juce::File& original, const juce::File& projectFolder, const std::string& assetId)
+{
+    const auto ending = original.getFileExtension().toLowerCase();
+
+    if (ending == ".wav" || ending == ".wave" || ending == ".aif" || ending == ".aiff")
+        return original;
+
+    auto& formats = engine.getAudioFileFormatManager().readFormatManager;
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (original));
+
+    if (reader == nullptr || reader->lengthInSamples <= 0)
+        return {};
+
+    const auto decoded = projectFolder.getChildFile ("cache").getChildFile ("decoded").getChildFile (juce::String (assetId) + ".wav");
+
+    if (decoded.existsAsFile())
+    {
+        std::unique_ptr<juce::AudioFormatReader> there (formats.createReaderFor (decoded));
+
+        if (there != nullptr && there->lengthInSamples == reader->lengthInSamples && there->numChannels == reader->numChannels
+            && there->sampleRate == reader->sampleRate)
+            return decoded;
+    }
+
+    if (! decoded.getParentDirectory().createDirectory())
+        return {};
+
+    // Written beside its place and moved there when it is whole
+    const auto writing = decoded.getSiblingFile (decoded.getFileName() + ".part");
+    writing.deleteFile();
+    {
+        auto stream = writing.createOutputStream();
+
+        if (stream == nullptr)
+            return {};
+
+        juce::WavAudioFormat wav;
+        const int bits = reader->usesFloatingPointData ? 32 : juce::jlimit (16, 32, static_cast<int> (reader->bitsPerSample));
+        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), reader->sampleRate, reader->numChannels, bits, {}, 0));
+
+        if (writer == nullptr)
+            return {};
+
+        stream.release();   // the writer owns it now
+
+        if (! writer->writeFromAudioReader (*reader, 0, reader->lengthInSamples))
+        {
+            writer.reset();
+            writing.deleteFile();
+            return {};
+        }
+    }
+
+    decoded.deleteFile();
+
+    if (! writing.moveFileTo (decoded))
+    {
+        writing.deleteFile();
+        return {};
+    }
+
+    return decoded;
+}
+
+// The file a stretched clip plays: the stretch of the clip's own piece of its asset, made once and kept in the
+// project's cache folder under a name that says everything it was made from. Playing and rendering then read the same
+// samples, and a clip that is cut or copied finds its file again. The cache can be deleted.
+std::optional<Host::Impl::StretchWork> Host::Impl::planStretch (const juce::File& source, const ClipTime& time, const nlohmann::json& clip, const juce::File& projectFolder)
+{
+    auto& formats = engine.getAudioFileFormatManager().readFormatManager;
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (source));
+
+    if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels == 0)
+        return {};
+
+    const auto rate = reader->sampleRate;
+    const auto offset = clip.at ("offsetSeconds").get<double>();
+    const auto first = std::min (static_cast<juce::int64> (std::llround (offset * rate)), reader->lengthInSamples - 1);
+    const auto inFrames = std::min (static_cast<juce::int64> (std::llround (clip.at ("lengthSeconds").get<double>() * rate)), reader->lengthInSamples - first);
+    const auto outFrames = static_cast<juce::int64> (std::llround (time.played() * rate));
+
+    if (inFrames < 2 || outFrames < 2 || inFrames > 0x7fffffff || outFrames > 0x7fffffff)
+        return {};
+
+    StretchWork work;
+    work.first = first;
+    auto& job = work.job;
+    job.sampleRate = rate;
+    job.channels = reader->numChannels;
+    job.inFrames = static_cast<std::size_t> (inFrames);
+    job.outFrames = static_cast<std::size_t> (outFrames);
+    job.pitchSemitones = time.pitchSemitones();
+
+    // The places where the speed changes, as frames of what goes in and of what comes out
+    const auto corners = time.corners();
+
+    for (std::size_t i = 1; i + 1 < corners.size(); ++i)
+    {
+        const auto in = std::llround ((corners[i].first - offset) * rate), out = std::llround ((corners[i].second - time.start()) * rate);
+        const auto lastIn = job.keyFrames.empty() ? 0 : static_cast<juce::int64> (job.keyFrames.back().first);
+        const auto lastOut = job.keyFrames.empty() ? 0 : static_cast<juce::int64> (job.keyFrames.back().second);
+
+        if (in > lastIn && out > lastOut && in < inFrames && out < outFrames)
+            job.keyFrames.emplace_back (static_cast<std::size_t> (in), static_cast<std::size_t> (out));
+    }
+
+    // Everything the result depends on, as text, and two sums over it as the file's name
+    std::string made = stretcherName() + "|" + source.getFileName().toStdString() + "|" + std::to_string (source.getSize()) + "|" + std::to_string (rate) + "|"
+                       + std::to_string (reader->numChannels) + "|" + std::to_string (first) + "+" + std::to_string (inFrames) + ">" + std::to_string (outFrames) + "|"
+                       + std::to_string (std::llround (job.pitchSemitones * 1.0e6));
+
+    for (const auto& [in, out] : job.keyFrames)
+        made += "|" + std::to_string (in) + ">" + std::to_string (out);
+
+    const auto sum = [&made] (std::uint64_t seed)
+    {
+        auto hash = seed;
+
+        for (const unsigned char c : made)
+            hash = (hash ^ c) * 1099511628211ull;   // FNV-1a
+
+        return juce::String::toHexString (static_cast<juce::int64> (hash)).paddedLeft ('0', 16);
+    };
+
+    work.file = projectFolder.getChildFile ("cache").getChildFile ("stretched").getChildFile (sum (14695981039346656037ull) + sum (0x9e3779b97f4a7c15ull) + ".wav");
+    stretchedInUse.insert (work.file.getFileName());
+
+    if (work.file.existsAsFile())
+    {
+        std::unique_ptr<juce::AudioFormatReader> there (formats.createReaderFor (work.file));
+        work.there = there != nullptr && there->lengthInSamples == outFrames && there->numChannels == reader->numChannels && there->sampleRate == rate;
+    }
+
+    work.reader = std::move (reader);
+    return work;
+}
+
+// Makes the file. Touches nothing of the engine but the work it is given, so several can run at the same time.
+// The audio goes through in pieces: a long recording is never held whole.
+bool Host::Impl::makeStretch (StretchWork& work)
+{
+    if (work.there)
+        return true;
+
+    if (work.reader == nullptr || ! work.file.getParentDirectory().createDirectory())
+        return false;
+
+    // Written beside its place and moved there when it is whole
+    const auto writing = work.file.getSiblingFile (work.file.getFileName() + ".part");
+    writing.deleteFile();
+    bool whole = false;
+    {
+        auto stream = writing.createOutputStream();
+
+        if (stream == nullptr)
+            return false;
+
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (stream.get(), work.job.sampleRate, static_cast<unsigned int> (work.job.channels), 32, {}, 0));
+
+        if (writer == nullptr)
+            return false;
+
+        stream.release();   // the writer owns it now
+        const auto channels = static_cast<int> (work.job.channels);
+        auto job = work.job;
+
+        job.read = [&] (std::size_t from, std::size_t count, float* const* into)
+        {
+            return work.reader->read (into, channels, work.first + static_cast<juce::int64> (from), static_cast<int> (count));
+        };
+        job.write = [&] (const float* const* from, std::size_t count)
+        {
+            return writer->writeFromFloatArrays (from, channels, static_cast<int> (count));
+        };
+
+        try
+        {
+            stretch (job);
+            whole = true;
+        }
+        catch (const std::exception&)
+        {
+        }
+    }
+
+    work.reader.reset();
+
+    if (! whole)
+    {
+        writing.deleteFile();
+        return false;
+    }
+
+    work.file.deleteFile();
+
+    if (! writing.moveFileTo (work.file))
+    {
+        writing.deleteFile();
+        return false;
+    }
+
+    work.there = true;
+    return true;
+}
+
+// Every stretched file the project needs and does not have yet, made on several threads at once. A project that
+// was just imported can hold many long clips, and each is stretched on its own.
+void Host::Impl::makeStretches (std::vector<StretchWork>& all)
+{
+    if (all.empty())
+        return;
+
+    // The folder is made here, once: two threads that both find it missing would both try, and one would fail
+    for (auto& work : all)
+        if (! work.file.getParentDirectory().createDirectory())
+            work.reader.reset();
+
+    // The longest first, so that the threads end at about the same time
+    std::sort (all.begin(), all.end(), [] (const StretchWork& a, const StretchWork& b) { return a.job.inFrames > b.job.inFrames; });
+
+    const auto threads = std::min<std::size_t> (all.size(), std::clamp<std::size_t> (std::thread::hardware_concurrency() / 2, 1, 8));
+    std::atomic<std::size_t> next { 0 };
+    const auto run = [&]
+    {
+        for (auto i = next.fetch_add (1); i < all.size(); i = next.fetch_add (1))
+            if (! makeStretch (all[i]))
+                all[i].failed = true;
+    };
+
+    std::vector<std::thread> others;
+
+    for (std::size_t t = 1; t < threads; ++t)
+        others.emplace_back (run);
+
+    run();
+
+    for (auto& other : others)
+        other.join();
+
+    for (const auto& work : all)
+        if (work.failed)
+            stretchFailed.insert (work.file.getFileName());
+}
+
+// The file a stretched clip plays. The build has made the ones that were missing before it asks.
+juce::File Host::Impl::stretched (const juce::File& source, const ClipTime& time, const nlohmann::json& clip, const juce::File& projectFolder)
+{
+    auto work = planStretch (source, time, clip, projectFolder);
+
+    if (! work || stretchFailed.count (work->file.getFileName()) > 0)
+        return {};
+
+    return makeStretch (*work) ? work->file : juce::File();
+}
+
+std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems)
+{
+    stretchedInUse.clear();
+    stretchFailed.clear();
+    using json = nlohmann::json;
+    const Timeline timeline (project);
+    const auto& tracks = project.at ("tracks");
+    auto built = te::Edit::createSingleTrackEdit (engine);
+
+    // Tempo and time signature, for what follows them: plugins and, later, the metronome. Clips are placed in
+    // seconds, worked out from the project's own tempo map, so nothing depends on how Tracktion counts beats.
+    // Tracktion's beat is the time signature's note value, the project's a quarter note.
+    {
+        auto& tempo = built->tempoSequence;
+        const auto& signature = project.at ("timeSignature");
+        const auto denominator = signature.at ("denominator").get<int>();
+        tempo.getTimeSig (0)->setStringTimeSig (juce::String (signature.at ("numerator").get<int>()) + "/" + juce::String (denominator));
+        const auto& points = project.at ("tempoMap");
+
+        for (std::size_t i = 0; i < points.size(); ++i)
+        {
+            const auto bpm = points[i].at ("bpm").get<double>();
+
+            if (i == 0)
+            {
+                tempo.getTempo (0)->setBpm (bpm);
+                tempo.getTempo (0)->setCurve (1.0f);
+            }
+            else if (auto added = tempo.insertTempo (te::BeatPosition::fromBeats (points[i].at ("beat").get<double>() * denominator / 4.0), bpm, 1.0f))
+            {
+                added->setCurve (1.0f);   // a step, not a ramp
+            }
+        }
+    }
+
+    // One Tracktion track for every track but the master, in the project's order
+    std::vector<const json*> others;
+
+    for (const auto& track : tracks)
+        if (track.at ("kind") != "master")
+            others.push_back (&track);
+
+    built->ensureNumberOfAudioTracks (static_cast<int> (std::max<std::size_t> (1, others.size())));
+    const auto made = te::getAudioTracks (*built);
+    std::map<std::string, te::AudioTrack*> byId;
+    std::map<std::string, int> auxBus;   // return track id -> the bus its sends arrive on
+
+    for (std::size_t i = 0; i < others.size(); ++i)
+    {
+        byId[others[i]->at ("id").get<std::string>()] = made[static_cast<int> (i)];
+
+        if (others[i]->at ("kind") == "return")
+            auxBus.emplace (others[i]->at ("id").get<std::string>(), static_cast<int> (auxBus.size()));
+    }
+
+    // While any track is soloed, a track with clips sounds only if it is soloed itself or plays, directly or
+    // through other buses, into a bus that is. Buses and return tracks are left open: they carry only what
+    // still reaches them.
+    std::map<std::string, const json*> modelById;
+    bool anySolo = false;
+
+    for (const auto* track : others)
+    {
+        modelById[track->at ("id").get<std::string>()] = track;
+        anySolo = anySolo || track->at ("solo").get<bool>();
+    }
+
+    const auto silencedBySolo = [&] (const json& track)
+    {
+        if (! anySolo || track.at ("kind") != "audio")
+            return false;
+
+        const json* at = &track;
+
+        for (std::size_t steps = 0; at != nullptr && steps <= others.size(); ++steps)
+        {
+            if (at->at ("solo").get<bool>())
+                return false;
+
+            const auto& output = at->at ("outputTrackId");
+            const auto next = output.is_string() ? modelById.find (output.get<std::string>()) : modelById.end();
+            at = next != modelById.end() ? next->second : nullptr;
+        }
+
+        return true;
+    };
+
+    std::map<std::string, bool> usable;         // asset id -> its file can be played
+    std::map<std::string, juce::File> playing;  // asset id -> the file that is played: the asset's own, or its decoded copy
+    std::map<std::string, const json*> assets;
+
+    for (const auto& asset : project.at ("assets"))
+        assets[asset.at ("id").get<std::string>()] = &asset;
+
+    // The file a clip's asset is played from, or nothing when it can't be used.
+    // An asset's file is looked at once, and a file that can't be used is named once, however many clips play it.
+    const auto sourceOf = [&] (const json& asset) -> const juce::File*
+    {
+        const auto file = fileOf (folder / pathOf (asset.at ("file").get<std::string>()));
+        const auto [looked, first] = usable.try_emplace (asset.at ("id").get<std::string>(), true);
+
+        if (first)
+        {
+            playing[looked->first] = file.existsAsFile() ? playable (file, fileOf (folder), looked->first) : juce::File();
+            const auto named = "The audio file of \"" + asset.at ("name").get<std::string>() + "\" (" + asset.at ("file").get<std::string>() + ") ";
+
+            if (! file.existsAsFile() || ! playing[looked->first].existsAsFile() || ! te::AudioFile (engine, playing[looked->first]).isValid())
+            {
+                problems.push_back (named + "is missing or can't be read. Its clips are silent.");
+                looked->second = false;
+            }
+            else if (! unchanged (file))
+            {
+                problems.push_back (named + "has changed since the engine first used it. Its clips are silent.");
+                looked->second = false;
+            }
+        }
+
+        return looked->second ? &playing[looked->first] : nullptr;
+    };
+
+    // First the stretched files that are not in the cache yet, all of them together
+    {
+        std::vector<StretchWork> toMake;
+        std::set<juce::String> asked;
+
+        for (const auto* model : others)
+            for (const auto& clip : model->at ("clips"))
+            {
+                const auto found = assets.find (clip.at ("assetId").get<std::string>());
+                const auto* source = found != assets.end() ? sourceOf (*found->second) : nullptr;
+
+                if (source == nullptr)
+                    continue;
+
+                const ClipTime time (clip, timeline);
+
+                if (! time.stretched())
+                    continue;
+
+                if (auto work = planStretch (*source, time, clip, fileOf (folder)); work && ! work->there && asked.insert (work->file.getFileName()).second)
+                    toMake.push_back (std::move (*work));
+            }
+
+        makeStretches (toMake);
+    }
+
+    for (std::size_t i = 0; i < others.size(); ++i)
+    {
+        const auto& model = *others[i];
+        auto* track = made[static_cast<int> (i)];
+        track->setName (juce::String::fromUTF8 (model.at ("name").get<std::string>().c_str()));
+
+        if (auto volume = track->getVolumePlugin())
+        {
+            volume->setPanLaw (te::PanLawLinear);   // named here, so that a change of Tracktion's default changes nothing
+            volume->setVolumeDb (static_cast<float> (model.at ("volumeDb").get<double>()));
+            volume->setPan (static_cast<float> (model.at ("pan").get<double>()));
+        }
+
+        // Solo is worked out here and reaches Tracktion as mute only. Tracktion's own solo silences the bus a
+        // soloed track plays into, which leaves nothing to hear.
+        track->setMute (model.at ("mute").get<bool>() || silencedBySolo (model));
+
+        if (model.at ("kind") == "return")
+        {
+            if (auto receiver = built->getPluginCache().createNewPlugin (te::AuxReturnPlugin::xmlTypeName, {}))
+            {
+                track->pluginList.insertPlugin (receiver, 0, nullptr);
+
+                if (auto* aux = dynamic_cast<te::AuxReturnPlugin*> (receiver.get()))
+                    aux->busNumber = auxBus.at (model.at ("id").get<std::string>());
+            }
+        }
+
+        for (const auto& clip : model.at ("clips"))
+        {
+            const auto found = assets.find (clip.at ("assetId").get<std::string>());
+
+            if (found == assets.end())
+            {
+                problems.push_back ("The clip " + clip.at ("id").get<std::string>() + " names an asset that is not in the project.");
+                continue;
+            }
+
+            const auto& asset = *found->second;
+            const auto* played = sourceOf (asset);
+
+            if (played == nullptr)
+                continue;
+
+            // A stretched clip plays a file of its own, made ahead: what it plays of its asset, stretched. It starts
+            // at that file's start and is as long as it.
+            const ClipTime time (clip, timeline);
+            auto source = *played;
+            te::ClipPosition position { { te::TimePosition::fromSeconds (time.start()), te::TimeDuration::fromSeconds (time.played()) },
+                                        te::TimeDuration::fromSeconds (clip.at ("offsetSeconds").get<double>()) };
+
+            if (time.stretched())
+            {
+                source = stretched (source, time, clip, fileOf (folder));
+                position.offset = {};
+
+                if (! source.existsAsFile())
+                {
+                    problems.push_back ("The clip " + clip.at ("id").get<std::string>() + " of \"" + asset.at ("name").get<std::string>() + "\" could not be stretched. It is silent.");
+                    continue;
+                }
+            }
+
+            auto wave = track->insertWaveClip (juce::String::fromUTF8 (asset.at ("name").get<std::string>().c_str()), source, position, false);
+
+            if (wave == nullptr)
+            {
+                problems.push_back ("The clip " + clip.at ("id").get<std::string>() + " could not be put on its track.");
+                continue;
+            }
+
+            wave->setAutoTempo (false);
+            wave->setGainDB (static_cast<float> (clip.at ("gainDb").get<double>()));
+            wave->setFadeInType (te::AudioFadeCurve::linear);
+            wave->setFadeOutType (te::AudioFadeCurve::linear);
+            // A change of tempo can leave a clip shorter than its fades were made for
+            const auto fadeIn = std::min (clip.at ("fadeInSeconds").get<double>(), time.played());
+            wave->setFadeIn (te::TimeDuration::fromSeconds (fadeIn));
+            wave->setFadeOut (te::TimeDuration::fromSeconds (std::min (clip.at ("fadeOutSeconds").get<double>(), time.played() - fadeIn)));
+        }
+    }
+
+    // Where each track plays into, and what it sends: once every track is there
+    for (std::size_t i = 0; i < others.size(); ++i)
+    {
+        const auto& model = *others[i];
+        auto* track = made[static_cast<int> (i)];
+
+        if (const auto& output = model.at ("outputTrackId"); output.is_string())
+            if (const auto bus = byId.find (output.get<std::string>()); bus != byId.end())
+                track->getOutput().setOutputToTrack (bus->second);
+
+        for (const auto& send : model.at ("sends"))
+        {
+            const auto bus = auxBus.find (send.at ("toTrackId").get<std::string>());
+
+            if (bus == auxBus.end())
+                continue;
+
+            if (auto added = built->getPluginCache().createNewPlugin (te::AuxSendPlugin::xmlTypeName, {}))
+            {
+                // At the end: after the track's own volume and pan
+                track->pluginList.insertPlugin (added, -1, nullptr);
+
+                if (auto* aux = dynamic_cast<te::AuxSendPlugin*> (added.get()))
+                {
+                    aux->busNumber = bus->second;
+                    aux->setGainDb (static_cast<float> (send.at ("levelDb").get<double>()));
+                }
+            }
+        }
+    }
+
+    for (const auto& track : tracks)
+    {
+        if (track.at ("kind") != "master")
+            continue;
+
+        if (auto master = built->getMasterVolumePlugin())
+        {
+            master->setPanLaw (te::PanLawLinear);
+            master->setVolumeDb (track.at ("mute").get<bool>() ? -100.0f : static_cast<float> (track.at ("volumeDb").get<double>()));
+            master->setPan (static_cast<float> (track.at ("pan").get<double>()));
+        }
+    }
+
+    return built;
+}
+
+Result Host::showProject (const nlohmann::json& project, const std::filesystem::path& folder, std::vector<std::string>& problems)
+{
+    try
+    {
+        auto edit = impl->build (project, folder, problems);
+        impl->unload();
+
+        // Stretched files that nothing plays any more are kept for a day, in case an undo wants them back
+        for (const auto& old : fileOf (folder).getChildFile ("cache").getChildFile ("stretched").findChildFiles (juce::File::findFiles, false, "*.wav"))
+            if (impl->stretchedInUse.count (old.getFileName()) == 0 && old.getLastModificationTime() < juce::Time::getCurrentTime() - juce::RelativeTime::days (1))
+                old.deleteFile();
+
+        if (auto plugin = edit->getPluginCache().createNewPlugin (te::LevelMeterPlugin::xmlTypeName, {}))
+        {
+            edit->getMasterPluginList().insertPlugin (plugin, -1, nullptr);
+            impl->meter = dynamic_cast<te::LevelMeterPlugin*> (plugin.get());
+        }
+
+        if (impl->meter == nullptr)
+            return Result::failed ("Couldn't put a meter on the master.");
+
+        impl->meter->measurer.addClient (impl->levels);
+        impl->edit = std::move (edit);
+        impl->renderRate = project.at ("sampleRate").get<double>();
+        impl->renderMono = false;
+        impl->stopsAtEnd = true;
+
+        if (impl->device != Device::none)
+            impl->edit->getTransport().ensureContextAllocated();
+
+        return {};
+    }
+    catch (const nlohmann::json::exception& error)
+    {
+        return Result::failed (std::string ("The project does not have the shape the engine expects: ") + error.what());
+    }
+}
+
+//==============================================================================
+// Rendering in slices
+
+Result Host::startRender (const nlohmann::json& project, const std::filesystem::path& folder, const RenderRequest& request,
+                          std::function<void (const RenderState&)> changed, std::vector<std::string>& problems)
+{
+    if (impl->rendering != nullptr)
+        return Result::failed ("A render is running.");
+
+    if (request.bitDepth != 16 && request.bitDepth != 24 && request.bitDepth != 32)
+        return Result::failed ("The bit depth is 16, 24 or 32.");
+
+    auto rendering = std::make_unique<Impl::Rendering>();
+    double projectRate = 48000.0;
+
+    try
+    {
+        rendering->edit = impl->build (project, folder, problems);
+        projectRate = project.at ("sampleRate").get<double>();
+    }
+    catch (const nlohmann::json::exception& error)
+    {
+        return Result::failed (std::string ("The project does not have the shape the engine expects: ") + error.what());
+    }
+
+    auto& edit = *rendering->edit;
+    const auto end = request.toSeconds >= 0 ? request.toSeconds : edit.getLength().inSeconds();
+
+    if (! (request.fromSeconds >= 0 && end > request.fromSeconds))
+        return Result::failed ("There is nothing to render between " + std::to_string (request.fromSeconds) + " and " + std::to_string (end) + " seconds.");
+
+    rendering->destination = fileOf (request.destination);
+    // Written beside the destination and moved there when it is whole
+    rendering->writingTo = rendering->destination.getSiblingFile (rendering->destination.getFileName() + ".part");
+    rendering->writingTo.deleteFile();
+    rendering->format = std::make_unique<juce::WavAudioFormat>();
+    rendering->changed = std::move (changed);
+
+    te::Renderer::Parameters p (edit);
+    p.destFile = rendering->writingTo;
+    p.audioFormat = rendering->format.get();
+    p.bitDepth = request.bitDepth;
+    p.sampleRateForAudio = request.sampleRate > 0 ? request.sampleRate : projectRate;
+    p.time = { te::TimePosition::fromSeconds (request.fromSeconds), te::TimePosition::fromSeconds (end) };
+    p.tracksToDo = te::toBitSet (te::getAllTracks (edit));
+    p.canRenderInMono = false;
+    p.mustRenderInMono = false;
+    p.usePlugins = true;
+    p.useMasterPlugins = true;
+
+    rendering->task = std::make_unique<te::Renderer::RenderTask> ("Render", p, &rendering->progress, nullptr);
+    impl->rendering = std::move (rendering);
+    impl->lastRender = { RenderState::Stage::running, 0.0, {}, end - request.fromSeconds, p.sampleRateForAudio, request.bitDepth };
+    juce::MessageManager::callAsync ([impl = impl.get(), alive = std::weak_ptr<bool> (impl->alive)] { if (! alive.expired()) impl->renderSlice(); });
+    return {};
+}
+
+void Host::Impl::renderSlice()
+{
+    if (rendering == nullptr)
+        return;   // cancelled in the meantime
+
+    // A slice of work, then back to the message loop: commands are answered while a render runs
+    const auto until = juce::Time::getMillisecondCounterHiRes() + 20.0;
+
+    do
+    {
+        if (rendering->task->runJob() == juce::ThreadPoolJob::jobHasFinished)
+        {
+            const auto error = rendering->task->errorMessage.toStdString();
+            rendering->task.reset();   // closes the file
+
+            if (! error.empty() || ! rendering->writingTo.existsAsFile())
+                return endRender (RenderState::Stage::failed, error.empty() ? "The render wrote no file." : error);
+
+            rendering->destination.deleteFile();
+
+            if (! rendering->writingTo.moveFileTo (rendering->destination))
+                return endRender (RenderState::Stage::failed, "The rendered file could not be put at " + rendering->destination.getFullPathName().toStdString() + ".");
+
+            return endRender (RenderState::Stage::done, {});
+        }
+    }
+    while (juce::Time::getMillisecondCounterHiRes() < until);
+
+    lastRender.progress = juce::jlimit (0.0, 1.0, static_cast<double> (rendering->progress.load()));
+
+    if (rendering->changed && lastRender.progress >= rendering->lastTold + 0.01)
+    {
+        rendering->lastTold = lastRender.progress;
+        rendering->changed (lastRender);
+    }
+
+    if (nextSlice == nullptr)
+        nextSlice = std::make_unique<PostFromOutside> ([this, stillAlive = std::weak_ptr<bool> (alive)]
+        {
+            juce::MessageManager::callAsync ([this, stillAlive] { if (! stillAlive.expired()) renderSlice(); });
+        });
+
+    nextSlice->ask();
+}
+
+void Host::Impl::endRender (RenderState::Stage stage, std::string error)
+{
+    auto ended = std::move (rendering);
+    ended->task.reset();
+    ended->writingTo.deleteFile();
+    lastRender.stage = stage;
+    lastRender.progress = stage == RenderState::Stage::done ? 1.0 : lastRender.progress;
+    lastRender.error = std::move (error);
+
+    if (ended->changed)
+        ended->changed (lastRender);
+}
+
+RenderState Host::renderState() const
+{
+    return impl->lastRender;
+}
+
+void Host::cancelRender()
+{
+    if (impl->rendering != nullptr)
+        impl->endRender (RenderState::Stage::cancelled, {});
 }
 
 #if JUCE_WINDOWS
@@ -783,6 +1665,11 @@ void Host::onMeter (std::function<void (const Meter&)> callback)
     impl->meterCallback = std::move (callback);
 }
 
+void Host::pump (int milliseconds)
+{
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (milliseconds);
+}
+
 void Host::run()
 {
    #if JUCE_MAC
@@ -910,6 +1797,54 @@ Result Host::writeWav (const std::filesystem::path& file, const AudioData& audio
 
     if (! writer->writeFromAudioSampleBuffer (buffer, 0, frames))
         return Result::failed ("Writing the WAV failed.");
+
+    return {};
+}
+
+Result Host::writeAudio (const std::filesystem::path& file, const AudioData& audio)
+{
+    const auto out = fileOf (file);
+    const auto ending = out.getFileExtension().toLowerCase();
+    std::unique_ptr<juce::AudioFormat> format;
+    int bits = 24;
+
+    if (ending == ".wav" || ending == ".wave")
+        return writeWav (file, audio);
+
+    if (ending == ".aif" || ending == ".aiff")
+        format = std::make_unique<juce::AiffAudioFormat>();
+    else if (ending == ".flac")
+        format = std::make_unique<juce::FlacAudioFormat>();
+    else if (ending == ".ogg")
+    {
+        format = std::make_unique<juce::OggVorbisAudioFormat>();
+        bits = 32;
+    }
+    else
+        return Result::failed ("The engine writes WAV, AIFF, FLAC and Ogg Vorbis.");
+
+    out.deleteFile();
+    auto stream = out.createOutputStream();
+
+    if (stream == nullptr)
+        return Result::failed ("Can't write " + out.getFullPathName().toStdString() + ".");
+
+    const int quality = ending == ".ogg" ? format->getQualityOptions().size() - 1 : 0;   // the best Ogg there is
+    std::unique_ptr<juce::AudioFormatWriter> writer (format->createWriterFor (stream.get(), audio.sampleRate, static_cast<unsigned int> (audio.channels), bits, {}, quality));
+
+    if (writer == nullptr)
+        return Result::failed ("Can't write " + out.getFileName().toStdString() + " with these settings.");
+
+    stream.release();   // the writer owns it now
+    const auto frames = static_cast<int> (audio.frames());
+    juce::AudioBuffer<float> buffer (audio.channels, frames);
+
+    for (int f = 0; f < frames; ++f)
+        for (int c = 0; c < audio.channels; ++c)
+            buffer.setSample (c, f, audio.samples[static_cast<size_t> (f) * static_cast<size_t> (audio.channels) + static_cast<size_t> (c)]);
+
+    if (! writer->writeFromAudioSampleBuffer (buffer, 0, frames))
+        return Result::failed ("Writing " + out.getFileName().toStdString() + " failed.");
 
     return {};
 }

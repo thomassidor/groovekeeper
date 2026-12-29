@@ -27,7 +27,24 @@ export interface MadeUpAudioClip {
   start?: number;
   end?: number;
   warped?: boolean;
+  /** So many markers, a second and two beats apart: 120 BPM. */
   markers?: number;
+  /** Or the markers themselves. */
+  markerList?: { seconds: number; beats: number }[];
+  /** What of the sample it plays: beats of the sample's own count when warped, seconds when not. */
+  loop?: { start: number; end: number; startRelative?: number; on?: boolean };
+  /** Semitones and cents. */
+  pitch?: number;
+  fine?: number;
+  /** As a factor. */
+  volume?: number;
+  disabled?: boolean;
+  /** Lengths of fades that are not Live's default ones. */
+  fadeIn?: number;
+  fadeOut?: number;
+  warpMode?: number;
+  /** The sample's length in frames, at 48000 a second. */
+  frames?: number;
   sample?: MadeUpSample;
   /** Extra XML inside the clip. */
   extra?: string;
@@ -41,16 +58,22 @@ export function audioClip(clip: MadeUpAudioClip = {}): string {
   const fileRef = sample
     ? `<FileRef><RelativePathType Value="${sample.type ?? 3}"/><RelativePath Value="${x(sample.relative ?? '')}"/><Path Value="${x(sample.absolute ?? '')}"/><Type Value="1"/><LivePackName Value=""/>${sample.extra ?? ''}</FileRef>`
     : '';
-  const markers = Array.from({ length: clip.markers ?? 0 }, (_, i) => `<WarpMarker Id="${i}" SecTime="${i}" BeatTime="${i * 2}"/>`).join('');
+  const list = clip.markerList ?? Array.from({ length: clip.markers ?? 0 }, (_, i) => ({ seconds: i, beats: i * 2 }));
+  const markers = list.map((marker, i) => `<WarpMarker Id="${i}" SecTime="${marker.seconds}" BeatTime="${marker.beats}"/>`).join('');
+  const loop = clip.loop
+    ? `<LoopStart Value="${clip.loop.start}"/><LoopEnd Value="${clip.loop.end}"/><StartRelative Value="${clip.loop.startRelative ?? 0}"/><LoopOn Value="${clip.loop.on ?? false}"/><OutMarker Value="${clip.loop.end}"/><HiddenLoopStart Value="0"/><HiddenLoopEnd Value="4"/>`
+    : '<LoopStart Value="0"/><LoopOn Value="false"/>';
+  const fades = `<Fades><FadeInLength Value="${clip.fadeIn ?? 0}"/><FadeOutLength Value="${clip.fadeOut ?? 0}"/><ClipFadesAreInitialized Value="true"/><CrossfadeInState Value="0"/><FadeInCurveSkew Value="0"/><FadeInCurveSlope Value="0"/><FadeOutCurveSkew Value="0"/><FadeOutCurveSlope Value="0"/><IsDefaultFadeIn Value="${clip.fadeIn === undefined}"/><IsDefaultFadeOut Value="${clip.fadeOut === undefined}"/></Fades>`;
   return `<AudioClip Id="${nextId++}" Time="${start}">
     <LomId Value="0"/><CurrentStart Value="${start}"/><CurrentEnd Value="${clip.end ?? start + 4}"/>
-    <Loop><LoopStart Value="0"/><LoopOn Value="false"/></Loop>
-    <Name Value="${x(clip.name ?? 'made-up clip')}"/><Color Value="3"/>
+    <Loop>${loop}</Loop>
+    <Name Value="${x(clip.name ?? 'made-up clip')}"/><Color Value="3"/><Disabled Value="${clip.disabled ?? false}"/>
     <IsWarped Value="${clip.warped ?? false}"/>
     <ScaleInformation><Root Value="0"/><Name Value="not the clip's name"/></ScaleInformation>
-    <SampleRef>${fileRef}<LastModDate Value="0"/><DefaultSampleRate Value="48000"/></SampleRef>
+    <SampleRef>${fileRef}<LastModDate Value="0"/>${clip.frames === undefined ? '' : `<DefaultDuration Value="${clip.frames}"/>`}<DefaultSampleRate Value="48000"/></SampleRef>
     <WarpMarkers>${markers}</WarpMarkers>
-    <PitchCoarse Value="0"/><SampleVolume Value="1"/>${clip.extra ?? ''}
+    <WarpMode Value="${clip.warpMode ?? 0}"/><Fade Value="true"/>${fades}
+    <PitchCoarse Value="${clip.pitch ?? 0}"/><PitchFine Value="${clip.fine ?? 0}"/><SampleVolume Value="${clip.volume ?? 1}"/>${clip.extra ?? ''}
   </AudioClip>`;
 }
 
@@ -98,6 +121,15 @@ export interface MadeUpTrack {
   extra?: string;
   /** XML for the inside of DeviceChain/Mixer. */
   mixer?: string;
+  /** The track's own strip of the mixer. The volume and the sends are factors: 1 is 0 dB. */
+  volume?: number;
+  pan?: number;
+  /** False: the track is switched off. */
+  on?: boolean;
+  /** One level for each return track, in their order. */
+  sends?: number[];
+  /** The values of an envelope on the track's volume, in order. */
+  volumeAutomation?: number[];
   /** XML for the inside of AutomationEnvelopes/Envelopes. */
   envelopes?: string;
 }
@@ -109,16 +141,22 @@ export function track(t: MadeUpTrack = {}): string {
   const lanes = (t.lanes ?? []).map((lane, i) => `<TakeLane Id="${i}"><Height Value="17"/><ClipAutomation><Events>${lane.clips.join('')}</Events></ClipAutomation><Name Value="${x(lane.name)}"/></TakeLane>`).join('');
   const slots = (t.session ?? []).map((clip, i) => `<ClipSlot Id="${i}"><LomId Value="0"/><ClipSlot><Value>${clip}</Value></ClipSlot><HasStop Value="true"/></ClipSlot>`).join('');
   const arranger = element === 'MidiTrack' ? 'ClipTimeable' : 'Sample';
+  const volumeTarget = 5000 + nextId++;
+  const sends = (t.sends ?? []).map((level, i) => `<TrackSendHolder Id="${i}"><Send><LomId Value="0"/><Manual Value="${level}"/><AutomationTarget Id="${6000 + nextId++}"/></Send><Active Value="true"/></TrackSendHolder>`).join('');
+  const strip = `<Sends>${sends}</Sends><Speaker><LomId Value="0"/><Manual Value="${t.on ?? true}"/><AutomationTarget Id="${6000 + nextId++}"/></Speaker><Pan><LomId Value="0"/><Manual Value="${t.pan ?? 0}"/><AutomationTarget Id="${6000 + nextId++}"/></Pan>`;
+  const automation = t.volumeAutomation
+    ? `<AutomationEnvelope Id="0"><EnvelopeTarget><PointeeId Value="${volumeTarget}"/></EnvelopeTarget><Automation><Events>${t.volumeAutomation.map((value, i) => `<FloatEvent Id="${i}" Time="${i === 0 ? -63072000 : i * 4}" Value="${value}"/>`).join('')}</Events></Automation></AutomationEnvelope>`
+    : '';
   return `<${element}${id}>
     <LomId Value="0"/>
     <Name>${name}<UserName Value="${x(t.userName ?? '')}"/><Annotation Value=""/></Name>
     <Color Value="${t.color ?? 5}"/>
-    <AutomationEnvelopes><Envelopes>${t.envelopes ?? ''}</Envelopes></AutomationEnvelopes>
+    <AutomationEnvelopes><Envelopes>${automation}${t.envelopes ?? ''}</Envelopes></AutomationEnvelopes>
     <TrackGroupId Value="${t.groupId ?? -1}"/>
     <TakeLanes><TakeLanes>${lanes}</TakeLanes><AreTakeLanesFolded Value="true"/></TakeLanes>
     <Freeze Value="${t.frozen ?? false}"/>${t.extra ?? ''}
     <DeviceChain>
-      <Mixer><Volume><Manual Value="1"/></Volume>${t.mixer ?? ''}</Mixer>
+      <Mixer>${strip}<Volume><LomId Value="0"/><Manual Value="${t.volume ?? 1}"/><AutomationTarget Id="${volumeTarget}"/></Volume>${t.mixer ?? ''}</Mixer>
       <MainSequencer><ClipSlotList>${slots}</ClipSlotList><${arranger}><ArrangerAutomation><Events>${(t.arrangement ?? []).join('')}</Events></ArrangerAutomation></${arranger}></MainSequencer>
       <FreezeSequencer><ClipSlotList/><Sample><ArrangerAutomation><Events>${(t.frozenClips ?? []).join('')}</Events></ArrangerAutomation></Sample></FreezeSequencer>
       <DeviceChain><Devices>${(t.devices ?? []).join('')}</Devices><SignalModulations/></DeviceChain>
@@ -136,6 +174,10 @@ export interface MadeUpMainTrack {
   /** The time signature as Live stores it. 201 is 4/4. */
   signature?: number;
   signaturePoints?: number[];
+  /** Or the tempo automation with its places, in beats. */
+  tempoEvents?: { time: number; value: number }[];
+  /** The main track's volume, as a factor. */
+  volume?: number;
   devices?: string[];
 }
 
@@ -146,9 +188,9 @@ export function mainTrack(m: MadeUpMainTrack = {}): string {
   const envelope = (target: number, inner: string): string => `<AutomationEnvelope Id="${target}"><EnvelopeTarget><PointeeId Value="${target}"/></EnvelopeTarget><Automation><Events>${inner}</Events><AutomationTransformViewState/></Automation></AutomationEnvelope>`;
   const element = m.element ?? 'MasterTrack';
   return track({
-    element, name: m.name ?? (element === 'MainTrack' ? 'Main' : 'Master'), color: 1, ...(m.devices ? { devices: m.devices } : {}),
+    element, name: m.name ?? (element === 'MainTrack' ? 'Main' : 'Master'), color: 1, ...(m.devices ? { devices: m.devices } : {}), ...(m.volume === undefined ? {} : { volume: m.volume }),
     // 177 points at something that is neither the tempo nor the time signature.
-    envelopes: envelope(110, events('EnumEvent', m.signaturePoints ?? [signature])) + envelope(108, events('FloatEvent', m.tempoPoints ?? [tempo])) + envelope(177, events('FloatEvent', [0, 1])),
+    envelopes: envelope(110, events('EnumEvent', m.signaturePoints ?? [signature])) + envelope(108, m.tempoEvents ? m.tempoEvents.map((event, i) => `<FloatEvent Id="${i}" Time="${event.time}" Value="${event.value}"/>`).join('') : events('FloatEvent', m.tempoPoints ?? [tempo])) + envelope(177, events('FloatEvent', [0, 1])),
     mixer: `<Tempo><LomId Value="0"/><Manual Value="${tempo}"/><AutomationTarget Id="108"/><ModulationTarget Id="109"/></Tempo><TimeSignature><Manual Value="${signature}"/><AutomationTarget Id="110"/></TimeSignature>`,
   });
 }

@@ -119,6 +119,27 @@ describe('the command', () => {
     expect(JSON.parse(out)).toEqual(JSON.parse(JSON.stringify(await readLiveSet(file))));
   });
 
+  it('prints what an import would do, without making anything', async () => {
+    const plain = await run([file, '--plan']);
+    expect(plain.code).toBe(0);
+    expect(plain.out).toContain('What an import of this Set would do. No project is made.');
+    expect(plain.out).toContain('  track Guitar: An audio track\n');
+    expect(plain.out).toContain('  tempo: 98.5 to 110 BPM, in 4/4\n');
+    expect(plain.out).toContain('  file lost.wav: Missing: it is not where the Set says. 1 clip on "Guitar" is left out.\n');
+    expect(plain.out).toContain('  track Keys: A MIDI track: it has to be audio first.');
+
+    // With a folder of exported tracks, the MIDI track is carried over from its file
+    await project.writeSample('Exported/Song Keys.wav');
+    await project.writeSample('Exported/notes.txt');
+    const stems = await run([file, '--plan', '--stems', `${project.folder}/Exported`]);
+    expect(stems.code).toBe(0);
+    expect(stems.out).toContain('  track Keys: A MIDI track in Live: audio here, from its exported file, with 1 clip\n');
+    const alone = await run([file, '--stems', project.folder]);
+    expect(alone.code).toBe(2);
+    expect(alone.err).toContain('--stems goes with --plan.');
+    expect((await run([file, '--plan', '--stems', `${project.folder}/no such folder`])).code).toBe(1);
+  });
+
   it('says why a file can\'t be read, and ends with 1', async () => {
     const plain = await project.write('made-up-plain.als', liveSet());
     const { code, out, err } = await run([plain]);
@@ -130,7 +151,7 @@ describe('the command', () => {
   it('takes the size limit and the folders from the command line', async () => {
     expect((await run([file, '--max-mb', '0.001'])).err).toMatch(/unpacks to more than/);
     expect(parseArguments(['a.als', '--max-mb', '50', '--project', 'p', '--approve', 'one', '--approve', 'two'])).toEqual({
-      file: 'a.als', json: false, help: false,
+      file: 'a.als', json: false, plan: false, stems: null, help: false,
       options: { maxUnpackedBytes: 50 * 1024 * 1024, projectFolder: 'p', approvedFolders: ['one', 'two'] },
     });
   });

@@ -49,7 +49,9 @@ add_library(gk_engine STATIC
     src/exact_timers.cpp
     src/exact_timers.h
     src/host.cpp
-    src/host.h)
+    src/host.h
+    src/stretch.cpp
+    src/stretch.h)
 target_include_directories(gk_engine PUBLIC src)
 target_compile_definitions(gk_engine PRIVATE
     GK_TRACKTION_VERSION="${GK_TRACKTION_VERSION}"
@@ -60,10 +62,12 @@ target_compile_definitions(gk_engine PRIVATE
     JUCE_STRICT_REFCOUNTEDPOINTER=1
     JUCE_MODAL_LOOPS_PERMITTED=1
     TRACKTION_LOG_DEVICES=0
-    # No time stretch yet: which library to use is M3's choice. Elastique is proprietary and stays off.
+    # Tracktion's own time stretch stays off: the engine stretches with Rubber Band itself (src/stretch.cpp), ahead
+    # of playing, so that playback and a render get the same samples. Elastique is proprietary and stays off.
     TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=0
     TRACKTION_ENABLE_TIMESTRETCH_RUBBERBAND=0
     TRACKTION_ENABLE_TIMESTRETCH_ELASTIQUE=0)
+target_link_libraries(gk_engine PUBLIC gk_protocol nlohmann_json::nlohmann_json)
 target_link_libraries(gk_engine PRIVATE
     tracktion::tracktion_core
     tracktion::tracktion_engine
@@ -100,6 +104,63 @@ FetchContent_Declare(nlohmann_json
     DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
 FetchContent_MakeAvailable(boost_headers nlohmann_json)
 
+# JSON Schema validation, on the JSON library above. 2.4.1, pinned by its commit.
+FetchContent_Declare(json_schema_validator
+    GIT_REPOSITORY https://github.com/pboettch/json-schema-validator.git
+    GIT_TAG 9abddfa905bb4889cc4ae55f87adcaa71dd3bc23
+    GIT_SHALLOW FALSE)
+set(JSON_VALIDATOR_INSTALL OFF CACHE BOOL "" FORCE)
+set(JSON_VALIDATOR_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(JSON_VALIDATOR_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(JSON_VALIDATOR_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(json_schema_validator)
+
+# Rubber Band Library 4.0.0 for time stretch, pinned by the commit of its tag v4.0.0. GPL-2.0-or-later. Built from
+# its single source file, which brings its own FFT and resampler: nothing else is linked, and its own build is not run.
+FetchContent_Declare(rubberband
+    GIT_REPOSITORY https://github.com/breakfastquay/rubberband.git
+    GIT_TAG 1d95888bec3ae0a17c0c4af791810d5a63f6bc35
+    GIT_SHALLOW FALSE
+    SOURCE_SUBDIR no-such-folder)
+FetchContent_MakeAvailable(rubberband)
+add_library(gk_rubberband STATIC "${rubberband_SOURCE_DIR}/single/RubberBandSingle.cpp")
+target_include_directories(gk_rubberband SYSTEM PUBLIC "${rubberband_SOURCE_DIR}")
+set_target_properties(gk_rubberband PROPERTIES FOLDER "third party")
+# The same code on all three systems: its own FFT on macOS too, where it would otherwise take Apple's
+target_compile_definitions(gk_rubberband PRIVATE ALREADY_CONFIGURED USE_BQRESAMPLER=1 USE_BUILTIN_FFT=1 NO_TIMING=1 NO_THREADING=1 NO_THREAD_CHECKS=1)
+target_link_libraries(gk_engine PRIVATE gk_rubberband)
+if(MSVC)
+    target_compile_options(gk_rubberband PRIVATE /w)
+    target_compile_definitions(gk_rubberband PRIVATE NOMINMAX _USE_MATH_DEFINES)
+else()
+    target_compile_options(gk_rubberband PRIVATE -w)
+endif()
+if(APPLE)
+    # With Apple's FFT the library takes sine and cosine from Apple too. Without it, it reaches for sincosf(),
+    # which is GNU's and not there on macOS. This tells it to call sin() and cos().
+    target_compile_definitions(gk_rubberband PRIVATE LACK_SINCOS)
+endif()
+
+# The protocol: the schema source of packages/protocol, built into the engine as it is. No JUCE in this library.
+set(GK_PROTOCOL_JSON "${CMAKE_CURRENT_SOURCE_DIR}/../packages/protocol/schema/protocol.json")
+set(GK_PROTOCOL_CPP "${CMAKE_CURRENT_BINARY_DIR}/generated/protocol_json.cpp")
+add_custom_command(
+    OUTPUT "${GK_PROTOCOL_CPP}"
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${GK_PROTOCOL_JSON} -DOUTPUT=${GK_PROTOCOL_CPP} -DNAME=gk_protocol_json
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake"
+    DEPENDS "${GK_PROTOCOL_JSON}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed.cmake"
+    COMMENT "Building the protocol into the engine"
+    VERBATIM)
+add_library(gk_protocol STATIC src/schemas.cpp src/schemas.h src/statediff.cpp src/statediff.h src/project.cpp src/project.h src/project_commands.cpp src/project_commands.h "${GK_PROTOCOL_CPP}")
+target_compile_features(gk_protocol PUBLIC cxx_std_20)
+target_include_directories(gk_protocol PUBLIC src)
+target_link_libraries(gk_protocol PUBLIC nlohmann_json::nlohmann_json PRIVATE nlohmann_json_schema_validator)
+if(MSVC)
+    target_compile_options(gk_protocol PRIVATE /W4)
+else()
+    target_compile_options(gk_protocol PRIVATE -Wall -Wextra)
+endif()
+
 add_library(gk_link STATIC
     src/link_server.cpp
     src/link_server.h
@@ -108,7 +169,7 @@ add_library(gk_link STATIC
 target_include_directories(gk_link PUBLIC src)
 target_include_directories(gk_link SYSTEM PRIVATE "${boost_headers_SOURCE_DIR}")
 target_compile_definitions(gk_link PRIVATE BOOST_ALL_NO_LIB BOOST_ASIO_NO_DEPRECATED)
-target_link_libraries(gk_link PUBLIC gk_engine PRIVATE nlohmann_json::nlohmann_json)
+target_link_libraries(gk_link PUBLIC gk_engine gk_protocol PRIVATE nlohmann_json::nlohmann_json)
 if(WIN32)
     target_compile_definitions(gk_link PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX)
     target_link_libraries(gk_link PRIVATE ws2_32 mswsock)
@@ -134,8 +195,21 @@ if(GK_BUILD_TESTS)
         GIT_SHALLOW TRUE)
     FetchContent_MakeAvailable(Catch2)
 
-    add_executable(gk_engine_tests tests/render_test.cpp tests/rpc_test.cpp tests/plugin_test.cpp)
+    add_executable(gk_engine_tests tests/render_test.cpp tests/rpc_test.cpp tests/plugin_test.cpp tests/project_sound_test.cpp)
+    if(MSVC)
+        target_compile_options(gk_engine_tests PRIVATE /utf-8)
+    endif()
     target_link_libraries(gk_engine_tests PRIVATE gk_link nlohmann_json::nlohmann_json Catch2::Catch2WithMain)
+
+    # Tests of what needs no JUCE: quick to build and to run
+    add_executable(gk_project_tests tests/schema_test.cpp tests/statediff_test.cpp tests/project_test.cpp tests/commands_test.cpp)
+    target_link_libraries(gk_project_tests PRIVATE gk_protocol Catch2::Catch2WithMain)
+    if(MSVC)
+        # The tests hold names with letters outside ASCII: the source files are UTF-8, and so are the strings in them
+        target_compile_options(gk_project_tests PRIVATE /utf-8)
+    endif()
+    target_compile_definitions(gk_project_tests PRIVATE
+        GK_PROTOCOL_EXAMPLES="${CMAKE_CURRENT_SOURCE_DIR}/../packages/protocol/schema/examples.json")
 
     # The plugin tests need the test plugin, and the engine program as the scanner
     add_subdirectory(tests/test_plugin)
@@ -148,4 +222,5 @@ if(GK_BUILD_TESTS)
 
     enable_testing()
     add_test(NAME engine COMMAND gk_engine_tests)
+    add_test(NAME project COMMAND gk_project_tests)
 endif()
