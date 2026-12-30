@@ -12,6 +12,7 @@ import tokens from '../../../../packages/design/tokens.json' with { type: 'json'
 import { AgentPanel } from './activity/Agent.tsx';
 import { Compare } from './compare/Compare.tsx';
 import { TrackDetail } from './detail/Detail.tsx';
+import { Brief } from './pages/Brief.tsx';
 import { Export } from './pages/Export.tsx';
 import { Settings } from './pages/Settings.tsx';
 import { CheckFiles, OpenSet, Report, Working } from './pages/Import.tsx';
@@ -129,11 +130,21 @@ function Main() {
 
 export function App() {
   const flow = useStore((view) => view.flow);
+  const briefing = useStore((view) => view.briefing);
+  const agent = useStore((view) => view.agent);
   const wide = useWide();
   const over = useDrop(flow?.screen.at === 'welcome');
   // Not told yet which page: the ground alone, for the moment that takes
   if (!flow) return <div className="gk pg" data-gk="page" data-at="" />;
   const screen = flow.screen;
+  if (screen.at === 'project' && briefing && agent?.open) {
+    return (
+      <div className={`gk pg has-side ${wide ? 'is-wide' : 'is-compact'}`} data-gk="page" data-at="brief">
+        <Brief agent={agent} />
+        <Problem />
+      </div>
+    );
+  }
   if (screen.at === 'project') return <Main />;
   return (
     <div className={`gk pg ${wide ? 'is-wide' : 'is-compact'}`} data-gk="page" data-at={screen.at}>

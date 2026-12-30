@@ -1,0 +1,112 @@
+// The AI's work in words, without a window: the status line, the stages of the top bar, what an edit measured,
+// and that Claude Code which is not there is said, and stops a start.
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, test } from 'vitest';
+import { AgentHost, findClaude } from '../src/agent-host.ts';
+import type { AgentView, StageView } from '../src/agent-view.ts';
+import { currentStage, inputAsks, measuredLine, stagesFor, statusLine } from '../src/window/agent/words.ts';
+
+const dot = ' \u00b7 ';
+const stage = (name: StageView['stage'], status: StageView['status'], more: Partial<StageView> = {}): StageView => ({
+  stage: name, name: name[0]!.toUpperCase() + name.slice(1), status, edits: 0, kept: 0, turns: 0, tokens: 0, pausedWhy: null, pausedMessage: null, fromCheckpointId: null, checks: [], ...more,
+});
+const view = (stages: StageView[], more: Partial<AgentView> = {}): AgentView => ({
+  open: true, started: true, mode: 'staged', target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages,
+  running: stages.find((one) => one.status === 'running')?.stage ?? null, working: null, since: null, turn: 0, chat: [], actions: [], claude: { state: 'ready', who: null, hint: null }, scripted: false, ...more,
+});
+const notes = (agent: AgentView | null): string[] => stagesFor(agent).map((one) => `${one.name} ${one.state} ${one.note}`);
+
+describe('where the AI\u2019s work stands, in words', () => {
+  test('nothing started: the engine\u2019s line stays, and every stage is to come', () => {
+    const fresh = view([stage('prepare', 'todo'), stage('arrange', 'skipped'), stage('mix', 'todo'), stage('master', 'todo')], { started: false });
+    expect(statusLine(fresh)).toBeNull();
+    expect(inputAsks(fresh)).toBeNull();
+    expect(notes(fresh)).toEqual(['Prepare todo to come', 'Arrange todo to come', 'Mix todo to come', 'Master todo to come']);
+    expect(notes(null)).toEqual(['Prepare todo to come', 'Arrange todo to come', 'Mix todo to come', 'Master todo to come']);
+  });
+
+  test('a stage at work: its turn of the turns, its tokens, the edit it is at', () => {
+    const agent = view([stage('prepare', 'done', { turns: 9, tokens: 14300 }), stage('arrange', 'skipped'), stage('mix', 'running', { edits: 5, tokens: 41200 }), stage('master', 'todo')], { turn: 23, working: { reason: '', goal: '', trackIds: [], pluginIds: [], clipIds: [] } });
+    expect(statusLine(agent)).toBe(`Mix${dot}turn 23 of 80${dot}41,200 tokens`);
+    expect(notes(agent)).toEqual(['Prepare kept kept', 'Arrange kept kept as it was', 'Mix now edit 6 of 40', 'Master todo to come']);
+    expect(inputAsks(agent)).toBe('Say something to the AI while it works');
+  });
+
+  test('finished and waiting, a question, paused, the plan\u2019s limit, ready for the next, and done', () => {
+    const before = [stage('prepare', 'done', { turns: 9, tokens: 14300 }), stage('arrange', 'skipped')];
+    const waiting = view([...before, stage('mix', 'waiting', { turns: 61, tokens: 118900 }), stage('master', 'todo')]);
+    expect(statusLine(waiting)).toBe(`Mix${dot}finished in 61 turns${dot}118,900 tokens`);
+    expect(notes(waiting)[2]).toBe('Mix waiting your turn');
+    expect(inputAsks(waiting)).toBe('Say what to change, or approve the mix');
+
+    const asked = view([...before, stage('mix', 'question', { tokens: 900 }), stage('master', 'todo')]);
+    expect(statusLine(asked)).toBe(`Mix${dot}asks you something${dot}900 tokens`);
+    expect(notes(asked)[2]).toBe('Mix waiting asks you');
+
+    const paused = view([...before, stage('mix', 'paused', { edits: 6, tokens: 41200, pausedWhy: 'stopped' }), stage('master', 'todo')]);
+    expect(statusLine(paused)).toBe(`Mix${dot}paused at edit 6 of 40${dot}41,200 tokens`);
+    expect(notes(paused)[2]).toBe('Mix paused paused at edit 6');
+    expect(notes(view([...before, stage('mix', 'paused', { pausedWhy: 'usage_limit' }), stage('master', 'todo')]))[2]).toBe('Mix paused plan limit');
+    expect(notes(view([...before, stage('mix', 'paused', { pausedWhy: 'failed' }), stage('master', 'todo')]))[2]).toBe('Mix failed stopped');
+
+    const ready = view([...before, stage('mix', 'todo'), stage('master', 'todo')]);
+    expect(statusLine(ready)).toBe(`Ready${dot}Prepare took 9 turns${dot}14,300 tokens`);
+    expect(notes(ready).slice(2)).toEqual(['Mix todo next', 'Master todo to come']);
+    expect(currentStage(ready)?.stage).toBe('mix');
+
+    const all = view([...before, stage('mix', 'done', { turns: 61, tokens: 118900 }), stage('master', 'done', { turns: 1, tokens: 800 })]);
+    expect(statusLine(all)).toBe(`Done${dot}71 turns${dot}134,000 tokens`);
+    expect(currentStage(all)).toBeNull();
+    expect(inputAsks(all)).toBe('Say what to change');
+  });
+
+  test('what an edit measured, and that it was taken back when it was worse', () => {
+    expect(measuredLine({ step: 4, stage: 'mix', goal: 'how much "Voice" is covered by "Guitar"', before: 0.62, after: 0.41, outcome: 'kept' })).toBe('How much "Voice" is covered by "Guitar": 0.62 before, 0.41 after');
+    expect(measuredLine({ step: 5, stage: 'mix', goal: 'the true peak of the mix', before: -6.5, after: -3, outcome: 'reverted' })).toBe('The true peak of the mix: \u22126.50 before, \u22123.00 after. Worse, so it was taken back.');
+    expect(measuredLine({ step: 6, stage: 'mix', goal: 'the loudness of the mix', before: null, after: -14, outcome: 'kept' })).toBe('The loudness of the mix: not measured before, \u221214.00 after');
+  });
+});
+
+describe('Claude Code that is not there', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'gk-agent-host-'));
+  afterAll(() => {
+    delete process.env.GK_CLAUDE_COMMAND;
+    rmSync(folder, { recursive: true, force: true });
+  });
+
+  test('a command that is named and not there is not found, and nothing else is tried in its place', () => {
+    expect(findClaude({ GK_CLAUDE_COMMAND: join(folder, 'no-such-claude') })).toBeNull();
+    expect(findClaude({ GK_CLAUDE_COMMAND: process.execPath })).toBe(process.execPath);
+  });
+
+  test('a start is held, the window is told what to do, and no run begins', async () => {
+    process.env.GK_CLAUDE_COMMAND = join(folder, 'no-such-claude');
+    const asked: string[] = [];
+    const views: AgentView[] = [];
+    const host = new AgentHost({ engine: { command: async (name) => void asked.push(name) as never }, changed: (now) => views.push(now) });
+    expect(host.view.open).toBe(false);
+    host.project(join(folder, 'Song'));
+    expect(host.view).toMatchObject({ open: true, started: false, scripted: false, claude: { state: 'unknown' } });
+    expect(host.view.stages.map((one) => `${one.stage} ${one.status}`)).toEqual(['prepare todo', 'arrange skipped', 'mix todo', 'master todo']);
+
+    await host.act({ do: 'start' });
+    expect(host.view.claude.state).toBe('missing');
+    expect(host.view.claude.hint).toMatch(/^Claude Code was not found\. /);
+    expect(host.view).toMatchObject({ started: false, running: null });
+    expect(asked).toEqual([]);
+
+    // What the window may set, and what it may not: numbers are held within what a run can be
+    await host.act({ do: 'configure', mode: 'finish', target: 'Loud', edits: 100000, turns: 1 });
+    expect(host.view).toMatchObject({ mode: 'finish', target: { name: 'Loud', lufs: -9, ceilingDb: -1 }, limits: { edits: 200, turns: 5 } });
+    await host.act({ do: 'configure', target: 'Custom', lufs: -11.26, ceilingDb: 3 });
+    expect(host.view.target).toEqual({ name: 'Custom', lufs: -11.3, ceilingDb: 0 });
+    await host.act({ do: 'configure', target: 'No such target', mode: 'anything' });
+    expect(host.view).toMatchObject({ mode: 'finish', target: { name: 'Custom' } });
+    // Not an action at all
+    await host.act('start');
+    await host.act({ do: 'run', command: 'project.create' });
+    expect(asked).toEqual([]);
+  });
+});

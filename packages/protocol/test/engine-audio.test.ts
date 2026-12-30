@@ -107,8 +107,27 @@ describe.skipIf(!engineProgram)('the sound output, over the WebSocket', () => {
     const kept = JSON.parse(readFileSync(join(settings, 'audio.json'), 'utf8')) as { type: string; output: string; bufferSize: number };
     expect(kept).toMatchObject({ type: now.type, output: now.output, bufferSize: chosen.current!.bufferSize });
 
-    // An empty project plays on it: the playhead moves. Nothing is heard, there is no clip.
+    // A project plays on it: the playhead moves. Nothing is heard: its one clip is two seconds of silence.
+    // (An empty project is not played at all.)
     await link.command('project.create', { meta: user, folder: join(scratch, 'Song'), name: 'Song' });
+    const frames = 2 * 48000;
+    const silence = Buffer.alloc(44 + frames * 2);
+    silence.write('RIFF', 0);
+    silence.writeUInt32LE(36 + frames * 2, 4);
+    silence.write('WAVEfmt ', 8);
+    silence.writeUInt32LE(16, 16);
+    silence.writeUInt16LE(1, 20); // PCM
+    silence.writeUInt16LE(1, 22); // one channel
+    silence.writeUInt32LE(48000, 24);
+    silence.writeUInt32LE(48000 * 2, 28);
+    silence.writeUInt16LE(2, 32);
+    silence.writeUInt16LE(16, 34);
+    silence.write('data', 36);
+    silence.writeUInt32LE(frames * 2, 40);
+    writeFileSync(join(scratch, 'silence.wav'), silence);
+    const { asset } = await link.command('asset.import', { meta: user, path: join(scratch, 'silence.wav') });
+    const { track } = await link.command('track.create', { meta: user, kind: 'audio', name: 'Silence' });
+    await link.command('clip.add', { meta: user, trackId: track.id, assetId: asset.id, at: { bar: 1 } });
     await link.command('transport.play', { meta: user });
     await sleep(600);
     const playing = await link.command('transport.get', { meta: user });

@@ -172,7 +172,7 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
       const w = globalThis as unknown as Record<string, unknown>;
       return { require: typeof w.require, process: typeof w.process, gk: Object.keys(w.gk as object).sort() };
     });
-    expect(inPage).toEqual({ require: 'undefined', process: 'undefined', gk: ['act', 'command', 'dropped', 'engineState', 'flow', 'onEngineState', 'onEvent', 'onFlow', 'onMeter'] });
+    expect(inPage).toEqual({ require: 'undefined', process: 'undefined', gk: ['act', 'agent', 'agentAct', 'command', 'dropped', 'engineState', 'flow', 'onAgent', 'onEngineState', 'onEvent', 'onFlow', 'onMeter'] });
   });
 
   test('API keys in the environment are gone before anything starts', async () => {

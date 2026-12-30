@@ -187,3 +187,39 @@ ol {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+/* Where the user writes to the AI, and the answers a question offers */
+.ag-say {
+  display: flex;
+}
+
+.ag-say > .c-in {
+  flex: 1;
+}
+
+.ag-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gk-space-2);
+  margin-top: var(--gk-space-2);
+}
+
+.c-say ul {
+  margin: 0;
+  padding-left: var(--gk-space-5);
+}
+
+/* The brief: the tracks that are left as they are */
+.w-locks {
+  max-height: calc(9 * var(--gk-space-6));
+  overflow-y: auto;
+}
+
+.w-brief {
+  display: flex;
+}
+
+.w-brief > .c-in {
+  flex: 1;
+  min-height: calc(4 * var(--gk-space-6));
+}

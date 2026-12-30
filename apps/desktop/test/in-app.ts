@@ -67,6 +67,8 @@ export async function launch(options: { project?: string; userData: string; engi
     if (message.type() === 'error') pageErrors.push(message.text());
   });
   await page.setViewportSize({ width: 1280, height: 800 });
+  // A click that cannot land says why, before the test's own time is up: Playwright's usual wait is as long as a test's
+  page.setDefaultTimeout(20000);
   return { app, page, pageErrors };
 }
 

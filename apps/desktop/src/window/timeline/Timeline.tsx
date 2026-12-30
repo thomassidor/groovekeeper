@@ -245,6 +245,21 @@ export function Timeline({ children }: { children?: ReactNode }) {
   }, [listening, settled]);
   const shown = wanted ?? listening;
   const tracks = project?.tracks;
+  // The tracks the AI is changing this moment: named by the edit, or holding an effect or a clip it names
+  const working = useStore((view) => view.agent?.working ?? null);
+  const aiRuns = useStore((view) => !!view.agent?.running);
+  const atWork = useMemo(() => {
+    if (!working || !tracks) return [];
+    return tracks
+      .filter((track) => working.trackIds.includes(track.id) || track.plugins.some((plugin) => working.pluginIds.includes(plugin.id)) || track.clips.some((clip) => working.clipIds.includes(clip.id)))
+      .map((track) => track.id);
+  }, [working, tracks]);
+  // Follow AI: the track it is at is the one that is picked, so that the detail panel shows what it changes
+  const [follow, setFollow] = useState(true);
+  const first = atWork[0];
+  useEffect(() => {
+    if (follow && first) store.select(first);
+  }, [follow, first, store]);
   const headers = useMemo(
     () =>
       tracks?.map((track) => (
@@ -257,6 +272,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
           solo={!!shown?.solo.includes(track.id)}
           muted={!!shown?.mute.includes(track.id)}
           selected={track.id === selected}
+          state={atWork.includes(track.id) ? 'now' : undefined}
           // The master is everything: there is nothing to hear it apart from
           onSolo={can && shown && track.kind !== 'master' ? () => listen('solo', track.id) : undefined}
           onMute={can && shown ? () => listen('mute', track.id) : undefined}
@@ -265,7 +281,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
         />
       )) ?? null,
     // (`listen` reads what is wanted and the store when it is pressed)
-    [tracks, shown, selected, can, store],
+    [tracks, shown, selected, can, store, atWork],
   );
 
   const scene: TimelineScene | null =
@@ -285,7 +301,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
       : null;
 
   return (
-    <TrackArea followAi={null} headers={headers} scrollY={scrollY}>
+    <TrackArea followAi={aiRuns ? follow : null} onFollowAi={setFollow} headers={headers} scrollY={scrollY}>
       <div ref={lanes} className="lanes">
         {scene && project ? (
           <TimelineCanvas

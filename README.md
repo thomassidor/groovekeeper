@@ -12,6 +12,7 @@ An AI-first DAW for Windows, macOS and Linux. You open an Ableton Live project o
 | M3 | The project format, the command layer, import | [Decisions](docs/decisions/0004-project-format-and-commands.md). Done |
 | M4 | The watching view and the bundled effects | [Decisions](docs/decisions/0005-effects-and-watching-view.md). Built; waiting for the owner to watch its check |
 | M5 | Analysis: how the agent "hears" | [Decisions](docs/decisions/0006-analysis.md). Built; its check on the EBU's own test files waits for someone to download them |
+| M6 | Mix and master agent | [Decisions](docs/decisions/0007-agent.md). The tools, the stages, runs and the agent panel are built and tested with a scripted model. Its check, the evaluation on real songs, is not done |
 
 ## Where things are
 
