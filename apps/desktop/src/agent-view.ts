@@ -17,6 +17,8 @@ export interface StageView {
   kept: number;
   turns: number;
   tokens: number;
+  /** Dollars at list prices for its runs on an API key; null when it ran on a plan. */
+  costUsd: number | null;
   /** Why it is paused: "stopped", "usage_limit", "limit", "not_ready" or "failed". */
   pausedWhy: string | null;
   pausedMessage: string | null;

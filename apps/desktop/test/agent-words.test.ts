@@ -10,7 +10,7 @@ import { currentStage, inputAsks, measuredLine, stagesFor, statusLine } from '..
 
 const dot = ' \u00b7 ';
 const stage = (name: StageView['stage'], status: StageView['status'], more: Partial<StageView> = {}): StageView => ({
-  stage: name, name: name[0]!.toUpperCase() + name.slice(1), status, edits: 0, kept: 0, turns: 0, tokens: 0, pausedWhy: null, pausedMessage: null, fromCheckpointId: null, checks: [], ...more,
+  stage: name, name: name[0]!.toUpperCase() + name.slice(1), status, edits: 0, kept: 0, turns: 0, tokens: 0, costUsd: null, pausedWhy: null, pausedMessage: null, fromCheckpointId: null, checks: [], ...more,
 });
 const view = (stages: StageView[], more: Partial<AgentView> = {}): AgentView => ({
   open: true, started: true, mode: 'staged', arrangement: 'keep', arrangementOpen: true, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages,
@@ -30,6 +30,11 @@ describe('where the AI\u2019s work stands, in words', () => {
   test('a stage at work: its turn of the turns, its tokens, the edit it is at', () => {
     const agent = view([stage('prepare', 'done', { turns: 9, tokens: 14300 }), stage('arrange', 'skipped'), stage('mix', 'running', { edits: 5, tokens: 41200 }), stage('master', 'todo')], { turn: 23, working: { reason: '', goal: '', trackIds: [], pluginIds: [], clipIds: [] } });
     expect(statusLine(agent)).toBe(`Mix${dot}turn 23 of 80${dot}41,200 tokens`);
+    // On an API key there is a bill, and the line says about what it comes to. On a plan there is none, and no money is shown.
+    const billed = view([stage('prepare', 'done', { turns: 9, tokens: 14300, costUsd: 0.2 }), stage('arrange', 'skipped'), stage('mix', 'running', { edits: 5, tokens: 41200, costUsd: 1.234 }), stage('master', 'todo')], { turn: 23 });
+    expect(statusLine(billed)).toBe(`Mix${dot}turn 23 of 80${dot}41,200 tokens${dot}about $1.23`);
+    const done = view([stage('prepare', 'done', { turns: 9, tokens: 14300, costUsd: 0.2 }), stage('arrange', 'skipped'), stage('mix', 'done', { turns: 30, tokens: 41200 }), stage('master', 'done', { turns: 4, tokens: 500, costUsd: 0.05 })]);
+    expect(statusLine(done)).toBe(`Done${dot}43 turns${dot}56,000 tokens${dot}about $0.25`);
     expect(notes(agent)).toEqual(['Prepare kept kept', 'Arrange kept kept as it was', 'Mix now edit 6 of 40', 'Master todo to come']);
     expect(inputAsks(agent)).toBe('Say something to the AI while it works');
   });

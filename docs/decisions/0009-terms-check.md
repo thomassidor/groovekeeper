@@ -53,3 +53,22 @@ What does not clearly fit, and wants a decision:
 - Until there is an answer, make the API key the backend a public build starts out with, and keep Claude Code as the user's own choice.
 - Decide point 1 either way before release.
 - Read the Commercial Terms and the Consumer Terms. They were not part of this check.
+
+## The owner's answers, 2026-12-30
+
+1. **How Claude is used is chosen in the app, and a run on an API key reports its cost.** The switch in Settings is the one place that decides. On Claude Code a run goes on the user's Claude sign-in, and an API key set elsewhere on the computer is still kept from it, so that the app's choice holds. This is my reading of the answer, and the tension with "no sign-in method may be restricted" stays open. On an API key the panel says about what each stage has cost. This changes SPEC's "never money" for runs on a key.
+2. **Accepted**: the app composes what the user's own Claude Code is asked.
+3. **The repository is public**, so this is not a question for later. See below.
+4. **The user decides** what the AI runs on, and Claude Code stays what the app starts out with. The owner runs it on Claude Code.
+
+## The Commercial Terms, for point 3
+
+`https://www.anthropic.com/legal/commercial-terms` was read on 2026-12-30 (the page says effective 17 June 2025). The Usage Policy and the Service Specific Terms it takes in were not read.
+
+- A customer is bound from when they first consent to the terms electronically or first use the services. No fee or application for agreeing is mentioned.
+- A customer can be a person or an organisation. The services under these terms are not for consumer use.
+- A customer may use the services to power products they offer to their own users.
+- A customer may not use the services to build a competing product, resell them, or reverse engineer them.
+- The terms say nothing of Claude Code, of open-source software, of desktop apps, or of a product whose users bring their own Anthropic account or key.
+
+So the terms neither name this case nor rule it out. What the Claude Code page asks of someone who runs Claude Code in a product is that they have agreed to these terms. Whether the owner has (it comes with an API account) is the owner's to know. Publishing source code may or may not count as offering a product; the pages do not say.

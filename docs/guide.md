@@ -48,7 +48,7 @@ Settings, "What the AI runs on":
 - **Your Claude Code**, on its own sign-in. The app starts the `claude` you installed. It never sees your sign-in.
 - **An API key of yours**, billed by Anthropic for what is used. The key is kept encrypted by your computer's keychain and is not shown again.
 
-The app shows turns and tokens, not money.
+On Claude Code the app shows turns and tokens, and no money: a plan has no bill per run. On an API key it also says about what each stage has cost, worked out from Anthropic's list prices. Your bill from Anthropic is what counts.
 
 Your audio never leaves the computer. What is sent to the model is text: measurements, names and the edits. The `runs/` folder in the project holds exactly what was sent.
 

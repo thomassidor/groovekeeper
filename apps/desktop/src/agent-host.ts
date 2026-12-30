@@ -164,6 +164,7 @@ export class AgentHost {
         kept: one.actions.filter((action) => action.outcome === 'kept').length,
         turns: one.turns,
         tokens: one.tokens,
+        costUsd: one.costUsd,
         pausedWhy: one.paused?.why ?? null,
         pausedMessage: one.paused?.message ?? null,
         checks: one.checks.map((check) => ({ ok: check.ok, must: check.must, words: check.words })),

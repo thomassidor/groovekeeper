@@ -51,7 +51,7 @@ export interface RunOptions {
   onAction?(action: Action): void;
   onCall?(call: Call): void;
   onWorking?: SessionOptions['onWorking'];
-  onTurn?(turn: { turns: number; usage: LoopResult['usage'] }): void;
+  onTurn?(turn: { turns: number; usage: LoopResult['usage']; costUsd: number }): void;
 }
 
 export interface RunResult {
@@ -66,6 +66,8 @@ export interface RunResult {
   /** What the user said that the model never got to see: it goes into the next run. */
   unheard: string[];
   turns: number;
+  /** What the run cost by Anthropic's list prices, as KeeperKit works it out. Only a bill on the API. */
+  costUsd: number;
   usage: LoopResult['usage'];
   /** What Claude Code said of the plan's limits, if it did. */
   rateLimit: Record<string, unknown> | null;
@@ -164,7 +166,7 @@ export async function runStage(options: RunOptions): Promise<RunResult> {
       tools: session.tools(),
       maxTurns: limits.turns,
       isFinished: (call: { name: string }, result) => (call.name === 'finish_stage' || call.name === 'ask_user') && !result.isError,
-      onTurn: ({ turn, usage }) => options.onTurn?.({ turns: turn, usage }),
+      onTurn: ({ turn, usage, costUsd }: { turn: number; usage: LoopResult['usage']; costUsd?: number }) => options.onTurn?.({ turns: turn, usage, costUsd: costUsd ?? 0 }),
       signal: options.signal,
     });
   } catch (error) {
@@ -197,6 +199,7 @@ export async function runStage(options: RunOptions): Promise<RunResult> {
       message,
       error: loop.error,
       turns: loop.turns,
+      costUsd: loop.costUsd ?? 0,
       usage: loop.usage,
       sent: { system, prompt, tools: session.tools().map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.input_schema })) },
       calls: session.calls,
@@ -215,6 +218,7 @@ export async function runStage(options: RunOptions): Promise<RunResult> {
     actions: session.actions,
     unheard: session.unheard,
     turns: loop.turns,
+    costUsd: loop.costUsd ?? 0,
     usage: loop.usage,
     rateLimit: loop.rateLimit ?? null,
     cliVersion: loop.cliVersion ?? null,

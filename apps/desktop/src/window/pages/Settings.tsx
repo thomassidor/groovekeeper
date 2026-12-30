@@ -173,7 +173,7 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
             {keyLine(runsOn)}
           </p>
           <Note icon="info">
-            {'An API key is billed by Anthropic for what is used, apart from any Claude plan. The key stays on this computer, is never shown again, and goes only to Anthropic with the calls.'}
+            {'This switch is the one place that decides it. On Claude Code a run goes on your Claude sign-in, and an API key set elsewhere on this computer is not used. On an API key, Anthropic bills what is used, apart from any Claude plan, and the AI\u2019s panel says about what each stage has cost. The key stays on this computer, is never shown again, and goes only to Anthropic with the calls.'}
           </Note>
         </div>
         <div className="w-set" data-gk="set-outside">
