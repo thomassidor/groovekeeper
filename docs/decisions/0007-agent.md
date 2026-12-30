@@ -45,7 +45,6 @@ The app looks for `claude` on the PATH and then in the places it is usually inst
 ## 9. Where the window departs from the drawing
 
 - The brief is a page over the main window, opened from the agent panel, not a step between the import report and the window. A project can be opened in many ways, and the brief can be changed later.
-- "What to do about the arrangement" is not on the brief page until there is an Arrange stage.
 - A paused stage offers Resume, with Approve off. The drawing's "Stop here" is left out: nothing says what it would do that pausing has not done.
 - Compare A/B stays beside Start when nothing runs; the button for the brief is under the brief.
 - "Approve preparation", not "Approve prepare".
@@ -68,3 +67,13 @@ The app looks for `claude` on the PATH and then in the places it is usually inst
 The lead is the track named with `--lead`, or the first whose name says voice or lead. A song without one has no answer to "lower masking of the lead".
 
 A scripted model stands in for Claude where no login is to be used (`scripted.ts`). It measures, lowers every fader if the mix has no room, turns down what covers the lead most, and puts a limiter on the master. It proves the way through, and nothing about the agent's judgement.
+
+## 12. Arrange (M7)
+
+- **A new command, `section.choose`**: which variant of a part plays in a section, or none. The project format had a place for the choice and no command to fill it. It records the choice and places nothing: the clip is put there with `clip.add`, in the same step. A variant of a linked set brings the others of its set, each for its own part. This is a change to the command layer, made without asking first, as the owner said to go on.
+- **The stage runs when the user says so.** The brief asks: keep the arrangement (no Arrange stage, the default), improve it, or build a new one. The choice stands once Arrange or a later stage has begun.
+- **`get_parts`** lists the parts with their variants, the track that plays each, which variant is chosen where, and what is used nowhere.
+- **The stretch limit is 8% either way**, held in the tool like the other small moves: beyond it an edit needs `why_further`.
+- **Finishing**: every bar from the first has a section, no section is silent, and every choice has a clip of that recording beginning in its section on the part's track. The variants left unused are listed by the app, not left to the model to remember. The same variant in every section, where there are others, is said and does not hold the stage up.
+- **Not there**: key matching is left to the model, from what `measure` says of a file; nothing checks that the keys of what plays together agree. Crossfades are fades on both clips at a join, not one crossfade object. A part without a track of its own cannot be placed.
+- **The check of M7 for a Live Set with only Session View clips is not done.** The check for a folder (four roles, three recordings each) is, with a scripted model that arranges by the book.

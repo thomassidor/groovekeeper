@@ -81,6 +81,8 @@ export class AgentHost {
       open: progress !== null,
       started: progress?.started ?? false,
       mode: progress?.mode ?? 'staged',
+      arrangement: progress?.arrangement ?? 'keep',
+      arrangementOpen: !!progress && progress.stages.filter((one) => one.stage !== 'prepare').every((one) => one.status === 'todo' || one.status === 'skipped'),
       target: progress?.target ?? presets.streaming,
       targets,
       limits: { edits: progress?.limits.edits ?? 40, turns: progress?.limits.turns ?? 80 },
@@ -175,6 +177,7 @@ export class AgentHost {
         const turns = whole(action.turns, 5, 400);
         director.configure({
           ...(action.mode === 'staged' || action.mode === 'finish' ? { mode: action.mode } : {}),
+          ...(action.arrangement === 'keep' || action.arrangement === 'improve' || action.arrangement === 'new' ? { arrangement: action.arrangement } : {}),
           ...(target ? { target } : {}),
           limits: { ...(edits !== undefined ? { edits } : {}), ...(turns !== undefined ? { turns } : {}) },
         });

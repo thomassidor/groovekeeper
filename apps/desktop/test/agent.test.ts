@@ -86,6 +86,11 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     await until('the target', () => page.locator('.cmp-pick .c-in-v').innerText(), (words) => words === `Loud${dot}\u22129 LUFS, \u22121 dBTP`);
     await page.locator('[data-gk="master-for"]').selectOption('Streaming');
     await page.locator('input[aria-label="Edits per stage"]').fill('12');
+    // The arrangement: kept unless the user says otherwise
+    await page.locator('[data-gk="arrangement"]').getByText('Build a new one').click();
+    await until('the arrangement chosen', () => page.locator('[data-gk="arrangement"] .is-on').innerText(), (words) => words.startsWith('Build a new one'));
+    await page.locator('[data-gk="arrangement"]').getByText('Keep it').click();
+    await until('the arrangement kept', () => page.locator('[data-gk="arrangement"] .is-on').innerText(), (words) => words.startsWith('Keep it'));
     // A track is left as it is from here, as from the timeline
     await page.locator('[data-gk="locks"]').getByRole('switch', { name: 'Voice' }).click();
     await until('the lock', async () => (await track(song.voice)).locked, (locked) => locked);

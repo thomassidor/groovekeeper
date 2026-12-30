@@ -67,6 +67,10 @@ export interface AgentView {
   open: boolean;
   started: boolean;
   mode: 'staged' | 'finish';
+  /** What is done about the arrangement that is there. keep: there is no Arrange stage. */
+  arrangement: 'keep' | 'improve' | 'new';
+  /** false: the Arrange stage or a later one has begun, and the choice stands. */
+  arrangementOpen: boolean;
   target: TargetView;
   /** What a master can be made for. */
   targets: TargetView[];
@@ -93,5 +97,5 @@ export type AgentAction =
   | { do: 'resume' }
   | { do: 'say'; words: string }
   | { do: 'back'; stage: StageName }
-  | { do: 'configure'; mode?: 'staged' | 'finish'; target?: string; lufs?: number; ceilingDb?: number; edits?: number; turns?: number }
+  | { do: 'configure'; mode?: 'staged' | 'finish'; arrangement?: 'keep' | 'improve' | 'new'; target?: string; lufs?: number; ceilingDb?: number; edits?: number; turns?: number }
   | { do: 'check-claude' };

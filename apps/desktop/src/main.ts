@@ -77,7 +77,7 @@ const agent: AgentHost | null = supervisor
   : null;
 
 const noAgent: AgentView = {
-  open: false, started: false, mode: 'staged', target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages: [], running: null, working: null,
+  open: false, started: false, mode: 'staged', arrangement: 'keep', arrangementOpen: false, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages: [], running: null, working: null,
   since: null, turn: 0, chat: [], actions: [], claude: { state: 'unknown', who: null, hint: null }, scripted: false,
 };
 
