@@ -1,9 +1,12 @@
 // The Arrange stage against the real engine: the check of milestone 7 for a folder of recordings (four roles, three
 // variants each, become a whole song), and what the stage holds whatever the model sends.
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { gzipSync } from 'node:zlib';
+import { readLiveSet, runLiveSetImport } from '../../ableton-import/src/index.ts';
+import { audioClip, liveSet, track } from '../../ableton-import/test/made-up.ts';
 import { listFiles, propose, runFileImport } from '../../file-import/src/index.ts';
 import { EngineClient, startEngine, type Project, type RunningEngine } from '../../protocol/src/index.ts';
 import { engineProgram } from '../../protocol/test/find-engine.ts';
@@ -91,6 +94,47 @@ describe.skipIf(!engineProgram)('the Arrange stage', () => {
     const text = partsText(before);
     expect(text).toContain('"Bass" · role bass · plays on track trk_');
     expect(text).toContain('Used nowhere: Bass: take 2; Bass: take 3; Drums: take 2;');
+  }, 240000);
+
+  test('a Live Set with only Session View clips becomes a whole song', async () => {
+    // A made-up Set: four audio tracks, three clips in the slots of each, and nothing in Arrangement View
+    const live = join(scratch, 'Made-up Set');
+    const names: Array<[string, number]> = [['Drums', 100], ['Bass', 63], ['Guitar', 400], ['Vocals', 1000]];
+    mkdirSync(join(live, 'Samples'), { recursive: true });
+    const tracks = names.map(([name, hz], i) => {
+      const session = [1, 2, 3].map((take) => {
+        writeSound(join(live, 'Samples', `${name} ${take}.wav`), 4, (t) => 0.1 * Math.sin(2 * Math.PI * hz * (1 + take / 20) * t));
+        return audioClip({ name: `idea ${take}`, loop: { start: 0, end: 4 }, frames: 192000, sample: { type: 3, relative: `Samples/${name} ${take}.wav` } });
+      });
+      return track({ id: 60 + i, name, session });
+    });
+    writeFileSync(join(live, 'made-up.als'), gzipSync(liveSet({ tracks })));
+    const target = join(scratch, 'From a Set');
+    await runLiveSetImport(client, await readLiveSet(join(live, 'made-up.als')), { projectFolder: target, name: 'From a Set' });
+
+    const before = await project();
+    expect(before.parts.map((part) => `${part.name} ${part.variants.length}`)).toEqual(['Drums 3', 'Bass 3', 'Guitar 3', 'Vocals 3']);
+    expect(before.tracks.flatMap((one) => one.clips)).toEqual([]);
+    const ids = {
+      lead: before.tracks.find((one) => one.name === 'Vocals')!.id,
+      master: before.tracks.find((one) => one.kind === 'master')!.id,
+      arrange: arrangePlan(before),
+    };
+    const director = new Director({ engine: client, backend: 'fake', runsFolder: join(target, 'runs'), script: (stage) => byTheBook(stage, presets.streaming, ids) });
+    director.configure({ mode: 'finish', arrangement: 'new' });
+    director.start();
+    await director.settled();
+
+    const progress = director.progress;
+    // Each step was measured against nothing: an empty timeline, then a section in which nothing sounded yet
+    expect(progress.stages[1]!.actions.map((action) => [action.outcome, action.before, action.after !== null])).toEqual([['kept', null, true], ['kept', null, true], ['kept', null, true], ['kept', null, true]]);
+    expect(progress.stages.map((one) => `${one.stage} ${one.status}`)).toEqual(['prepare done', 'arrange done', 'mix done', 'master done']);
+    expect(progress.stages[0]!.checks.map((check) => check.words)).toEqual(['Nothing is on the timeline yet. Levels are looked at once the arrangement is built.']);
+    expect(progress.stages[1]!.checks.filter((check) => check.must).every((check) => check.ok)).toBe(true);
+    expect(progress.stages[3]!.checks.filter((check) => check.must).every((check) => check.ok)).toBe(true);
+    const after = await project();
+    expect(after.sections.map((section) => `${section.name} ${section.startBar}+${section.lengthBars}: ${section.choices.length}`)).toEqual(['Intro 1+2: 2', 'Verse 3+2: 3', 'Chorus 5+2: 4', 'Outro 7+2: 2']);
+    expect(after.tracks.filter((one) => one.partId).map((one) => one.clips.length)).toEqual([4, 4, 2, 1]);
   }, 240000);
 
   test('whatever the model sends: a stretch beyond the limit needs a reason, and a choice without its clip does not finish', async () => {

@@ -340,7 +340,15 @@ export class Session {
       refuse(`This goes beyond a small move: ${big.join('; ')}. Stay within ${smallMoves.eqDb} dB of EQ, ${smallMoves.compressionDb} dB of compression and ${Math.round(stretchLimit * 100)}% of stretch, or send it again with "why_further" saying why this case needs more.`);
     }
 
-    const before = await goalValue(this.engine, this.meta, goal);
+    let before: number | null;
+    try {
+      before = await goalValue(this.engine, this.meta, goal);
+    } catch (error) {
+      // An arrangement that starts from an empty timeline has nothing to measure before its first clips are placed:
+      // the edit stands if what it made can be measured
+      if (!(error instanceof MeasureError) || this.stage !== 'arrange' || project.tracks.some((track) => track.clips.length)) throw error;
+      before = null;
+    }
     this.options.onWorking?.({ tool, reason: input.reason, goal: inWords, commands: edits });
     try {
       const applied = await this.engine.command('batch.apply', {
@@ -463,6 +471,11 @@ export class Session {
   /** What the stage has to have reached, measured now. */
   async checks(): Promise<Check[]> {
     const checks: Check[] = [];
+    // A Live Set that held only Session View clips comes in with parts and variants and an empty timeline: there is
+    // nothing to prepare before the arrangement is built, and the Mix stage holds the headroom afterwards
+    if (this.stage === 'prepare' && !(await this.project()).tracks.some((track) => track.clips.length)) {
+      return [{ what: 'something on the timeline', ok: true, must: false, words: 'Nothing is on the timeline yet. Levels are looked at once the arrangement is built.' }];
+    }
     let mix;
     try {
       mix = await measureMix(this.engine, this.meta);
