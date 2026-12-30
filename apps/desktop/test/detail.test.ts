@@ -84,13 +84,14 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
   const head = (): Promise<string[]> => detail().locator('.dt-head > *').allTextContents();
   const cards = (): Promise<ShownCard[]> =>
     detail()
-      .locator('.dt-body > .c-card')
+      // The devices and the levels. What was measured has a test of its own (loudness.test.ts).
+      .locator('.dt-body > .c-card:not(:has([data-gk="measured"]))')
       .evaluateAll((all) =>
         all.map((card) => ({
           n: card.querySelector('.c-card-n')?.textContent ?? '',
           title: card.querySelector('.c-card-title')!.textContent ?? '',
           labs: [...card.querySelectorAll('.c-card-head .lab, .c-card-sub .lab, .c-card-sub .c-tag')].map((one) => one.textContent ?? ''),
-          rows: [...card.querySelectorAll('.c-kv')].map((row) => `${row.children[0]!.textContent}: ${row.children[1]!.textContent}`),
+          rows: [...card.querySelectorAll('.c-kv')].filter((row) => !row.closest('[data-gk="measured-rows"]')).map((row) => `${row.children[0]!.textContent}: ${row.children[1]!.textContent}`),
           words: [...card.querySelectorAll('p, .c-state b')].map((one) => one.textContent ?? ''),
           buttons: [...card.querySelectorAll('.c-btn')].map((one) => `${one.textContent}${one.getAttribute('aria-disabled') === 'true' ? ' (not now)' : ''}`),
           graph: card.querySelector('.c-graph')?.getAttribute('aria-label') ?? null,

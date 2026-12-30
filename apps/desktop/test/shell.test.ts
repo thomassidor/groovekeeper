@@ -54,8 +54,8 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
   const down = async (name: 'Play' | 'Stop' | 'Loop'): Promise<boolean> => (await button(name).getAttribute('aria-pressed')) === 'true';
   /** How many steps of the top bar's meter are lit. */
   const lit = (): Promise<number> => page.locator('.w-loud .c-meter rect:not(.m-off):not(.m-mark)').count();
-  /** A level as the top bar writes it, "−6.0 dB", as a number. */
-  const decibels = (text: string): number => Number(text.replace('\u2212', '-').replace(' dB', ''));
+  /** A level as the top bar writes it, "−6.0 dB" or "−6.0 dBTP", as a number. */
+  const decibels = (text: string): number => Number(text.replace('\u2212', '-').replace(/ dB(TP)?$/, ''));
   const engine = async (): Promise<{ phase: string; pid: number; restarts: number }> => {
     const element = page.locator('[data-gk="engine"]');
     return { phase: (await element.getAttribute('data-phase')) ?? '', pid: Number(await element.getAttribute('data-pid')), restarts: Number(await element.getAttribute('data-restarts')) };
@@ -354,25 +354,18 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
   });
 
   test('the level shown is what goes out: the master turned down 12 dB shows 12 dB less', async () => {
-    const heard = async (): Promise<number> => {
-      await done('transport.play', { at: { seconds: 1 } });
-      await until('playback to show', () => down('Play'), (is) => is);
-      // Half a second of it, counted from this start: the highest level is counted anew at each start
-      await until('the place to move', () => text('time'), (value) => value >= '0:01.5' && value < '0:03.0');
-      await until('a level to show', () => text('peak'), (value) => value.endsWith(' dB'));
-      await done('transport.stop');
-      await until('playback to stop', () => down('Play'), (is) => !is);
-      return decibels(await text('peak'));
-    };
-
-    const before = await heard();
+    // The true peak of the whole mix, as the engine measures it a moment after each change
+    const shown = async (): Promise<number> => decibels(await text('peak'));
+    await until('a true peak to show', () => text('peak'), (value) => value.endsWith(' dBTP'), 60000);
+    await page.locator('[data-measuring="yes"]').waitFor({ state: 'detached', timeout: 60000 });
+    const before = await shown();
     expect(before).toBeLessThan(0);
     expect(before).toBeGreaterThan(-30);
     const master = (await done('project.getState', { detail: 'full' })).project!.tracks.at(-1)!.id;
     await done('track.setVolume', { trackId: master, volumeDb: -12 });
-    expect(await heard()).toBeCloseTo(before - 12, 0);
+    await until('12 dB less', shown, (value) => Math.abs(value - (before - 12)) < 0.2, 60000);
     await done('history.undo');
-    expect(await heard()).toBeCloseTo(before, 0);
+    await until('the level as it was', shown, (value) => Math.abs(value - before) < 0.2, 60000);
   });
 
   test('Loop plays the section playback stands in round and round, or the whole song, and is taken away again', async () => {

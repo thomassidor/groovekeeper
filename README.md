@@ -11,6 +11,7 @@ An AI-first DAW for Windows, macOS and Linux. You open an Ableton Live project o
 | M2 | The risky parts: an engine in its own process, the link to it, reading a Live Set | [Decisions](docs/decisions/0003-engine-and-shell.md). Done |
 | M3 | The project format, the command layer, import | [Decisions](docs/decisions/0004-project-format-and-commands.md). Done |
 | M4 | The watching view and the bundled effects | [Decisions](docs/decisions/0005-effects-and-watching-view.md). Built; waiting for the owner to watch its check |
+| M5 | Analysis: how the agent "hears" | [Decisions](docs/decisions/0006-analysis.md). Built; its check on the EBU's own test files waits for someone to download them |
 
 ## Where things are
 
@@ -63,6 +64,12 @@ npm start --workspace apps/desktop
 The app starts on its welcome page. New projects are made in a folder called Groovekeeper in your documents.
 
 `npm run demo:mix` shows the check of M4: a script of commands builds a mix of a made-up song while the window follows. Nothing is heard: it plays on a clock in place of the sound card.
+
+The check of M5 is that loudness and true peak pass the EBU's own test signals. The tests make the signals that EBU Tech 3341 and Tech 3342 describe and hold the measurements to them. The EBU's files themselves are not in this repository. To run the check on them, download the "EBU loudness test set" from tech.ebu.ch, unpack it, and run the engine's tests with the folder named:
+
+```
+GK_EBU_TEST_SET=/path/to/ebu-loudness-test-set engine/build/Release/gk_project_tests "the EBU's own*"
+```
 
 ## Licence
 

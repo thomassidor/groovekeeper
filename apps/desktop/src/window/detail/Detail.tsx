@@ -3,11 +3,12 @@
 // What can be pressed is what belongs to the user: a third-party plugin's own window, and switching a plugin on
 // again that stopped the engine.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Button, Card, Detail, DetailTitle, EqGraph, KeyValue, Meter, StateBlock } from '../../../../../packages/design/src/index.ts';
-import type { Project, Track } from '../../../../../packages/protocol/src/generated.ts';
+import { Button, Card, Detail, DetailTitle, EqGraph, KeyValue, Meter, SpectrumGraph, StateBlock } from '../../../../../packages/design/src/index.ts';
+import type { Analysis, Project, Track } from '../../../../../packages/protocol/src/generated.ts';
+import { graphLevels } from '../measured.ts';
 import { meterValue } from '../transport.ts';
 import { theStore, useStore } from '../use-store.ts';
-import { level } from '../words.ts';
+import { level, loudness, truePeak } from '../words.ts';
 import { deviceCards, kindOf, levelRows, outsideRows, type DeviceCard, type Row } from './cards.ts';
 
 // The graphs have the two sizes of their drawings, with the window's
@@ -142,9 +143,11 @@ function Device({ card, revision, wide }: { card: DeviceCard; revision: number; 
   );
 }
 
-// The track's levels. The engine measures the level of the whole mix and of nothing else yet, so "Peak now" and
-// the meter are the master's; a track's own come with the measurements.
+// The track's levels: what is set, and under it what the engine measured of the track alone, after its devices and
+// fader (of the mix, for the master). While it plays the engine tells the level of the whole mix and of nothing
+// else, so "Peak now" and the meter are the master's.
 function Levels({ track, project, wide }: { track: Track; project: Project; wide: boolean }) {
+  const { after } = useMeasured(track);
   const playing = useStore((view) => !!view.transport?.playing);
   const meter = useStore((view) => view.meter);
   const heard = playing && meter ? Math.max(meter.peakDb[0], meter.peakDb[1]) : -100;
@@ -160,7 +163,50 @@ function Levels({ track, project, wide }: { track: Track; project: Project; wide
   return (
     <Card title="Levels">
       <Rows rows={levelRows(track, project)} />
+      {after && (
+        <div className="dv-rows" data-gk="measured-rows">
+          <KeyValue name="Loudness" value={after.loudness.integratedLufs === null ? 'too quiet to say' : loudness(after.loudness.integratedLufs)} />
+          <KeyValue name="True peak" value={after.peaks.trueDb === null ? 'no signal' : truePeak(after.peaks.trueDb)} />
+        </div>
+      )}
       {ofMix}
+    </Card>
+  );
+}
+
+// What the engine measured: of the mix for the master, of the track alone for any other
+function useMeasured(track: Track): { after: Analysis | null; before: Analysis | null } {
+  const mix = useStore((view) => view.measured.mix);
+  const alone = useStore((view) => (view.measured.track?.trackId === track.id ? view.measured.track : null));
+  return track.kind === 'master' ? { after: mix?.analysis ?? null, before: null } : { after: alone?.after ?? null, before: alone?.before ?? null };
+}
+
+// The spectrum. A track is drawn twice: before its devices and fader (dashed) and after them.
+function Measured({ track, wide }: { track: Track; wide: boolean }) {
+  const { after, before } = useMeasured(track);
+  const measuring = useStore((view) => view.measuring);
+  const master = track.kind === 'master';
+  const title = master ? 'Spectrum' : 'Before and after';
+  const note = master ? 'the whole mix' : 'this track alone';
+
+  if (!after) {
+    return (
+      <Card title={title} note={note} wide>
+        <p data-gk="measured">{measuring ? 'Being measured.' : master ? 'Nothing to measure yet: the project has no clips.' : 'Nothing to measure: nothing plays on this track or into it.'}</p>
+      </Card>
+    );
+  }
+
+  // Both lines on one scale: the fullest band of either stands just under the top
+  const top = before ? after.spectrum.map((db, band) => Math.max(db, before.spectrum[band] ?? db)) : after.spectrum;
+  const label = master
+    ? 'The spectrum of the whole mix, in bands of a third of an octave.'
+    : `The spectrum of ${track.name} alone${before ? ', before its devices and fader (dashed) and after them' : ', after its devices and fader'}, in bands of a third of an octave.`;
+  return (
+    <Card title={title} note={note} wide>
+      <div data-gk="measured">
+        <SpectrumGraph width={wide ? 330 : 234} height={wide ? 150 : 104} levels={graphLevels(after.spectrum, top)} before={before ? graphLevels(before.spectrum, top) : undefined} label={label} />
+      </div>
     </Card>
   );
 }
@@ -218,6 +264,7 @@ export function TrackDetail() {
         cards.map((card) => <Device key={card.pluginId} card={card} revision={project.revision} wide={wide} />)
       )}
       <Levels track={track} project={project} wide={wide} />
+      <Measured track={track} wide={wide} />
     </Detail>
   );
 }

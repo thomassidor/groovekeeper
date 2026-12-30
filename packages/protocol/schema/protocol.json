@@ -1973,8 +1973,741 @@
         }
       }
     },
+    "MaybeNumber": {
+      "description": "A number, or null where there is none to give: silence has no loudness.",
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "BandValues": {
+      "description": "One number for each of the 30 third-octave bands from 25 Hz to 20 kHz, lowest first. bandsHz beside it has their centres.",
+      "type": "array",
+      "minItems": 30,
+      "maxItems": 30,
+      "items": {
+        "type": "number"
+      }
+    },
+    "AnalysisProblem": {
+      "description": "Something wrong with a sound, in a line a person can act on, with the number behind it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "amount",
+        "unit",
+        "words"
+      ],
+      "properties": {
+        "kind": {
+          "description": "clipping: samples cut off flat at full scale. dc-offset: the wave is off centre. hum: a tone at 50 or 60 Hz and its multiples. silence: a second or more with nothing in it. silent: there is no sound at all. polarity: the two sides are close to each other's opposite.",
+          "enum": [
+            "clipping",
+            "dc-offset",
+            "hum",
+            "silence",
+            "silent",
+            "polarity"
+          ]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "unit": {
+          "enum": [
+            "samples",
+            "dB",
+            "seconds",
+            "correlation"
+          ]
+        },
+        "words": {
+          "type": "string"
+        },
+        "fromSeconds": {
+          "description": "Of a silence: where it is, from the start of what was measured.",
+          "type": "number",
+          "minimum": 0
+        },
+        "toSeconds": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "AnalysisSection": {
+      "description": "One section of the song, measured by itself.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sectionId",
+        "name",
+        "fromSeconds",
+        "toSeconds",
+        "integratedLufs",
+        "shortTermMaxLufs",
+        "spectrum"
+      ],
+      "properties": {
+        "sectionId": {
+          "$ref": "#/definitions/SectionId"
+        },
+        "name": {
+          "$ref": "#/definitions/Name"
+        },
+        "fromSeconds": {
+          "description": "From the start of what was measured.",
+          "type": "number",
+          "minimum": 0
+        },
+        "toSeconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "integratedLufs": {
+          "$ref": "#/definitions/MaybeNumber"
+        },
+        "shortTermMaxLufs": {
+          "$ref": "#/definitions/MaybeNumber"
+        },
+        "spectrum": {
+          "$ref": "#/definitions/BandValues"
+        }
+      }
+    },
+    "Analysis": {
+      "description": "What was measured on one sound: the mix, a track alone, or one of the project's audio files. Numbers are rounded to what means something: a tenth of a dB.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "of",
+        "seconds",
+        "channels",
+        "loudness",
+        "peaks",
+        "dynamics",
+        "spectrum",
+        "bandsHz",
+        "stereo",
+        "noiseFloorDb",
+        "problems",
+        "sections",
+        "cached"
+      ],
+      "properties": {
+        "of": {
+          "enum": [
+            "mix",
+            "track",
+            "asset"
+          ]
+        },
+        "checkpointId": {
+          "description": "Of a mix: the checkpoint it is of, or null for the project as it was when the job began.",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/definitions/CheckpointId"
+            }
+          ]
+        },
+        "trackId": {
+          "$ref": "#/definitions/TrackId"
+        },
+        "where": {
+          "description": "Of a track. output: after its effects, fader and pan. source: before them.",
+          "enum": [
+            "output",
+            "source"
+          ]
+        },
+        "assetId": {
+          "$ref": "#/definitions/AssetId"
+        },
+        "fromSeconds": {
+          "description": "Where on the timeline what was measured starts.",
+          "type": "number",
+          "minimum": 0
+        },
+        "toSeconds": {
+          "description": "Where it ends, or null for the end of the last clip.",
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "channels": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "seconds": {
+          "description": "How long the sound is.",
+          "type": "number",
+          "minimum": 0
+        },
+        "loudness": {
+          "description": "ITU-R BS.1770 and EBU R 128. Integrated: of the whole, gated. Range: EBU Tech 3342. The loudest 0.4 seconds (momentary) and the loudest 3 seconds (short-term).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "integratedLufs",
+            "rangeLu",
+            "momentaryMaxLufs",
+            "shortTermMaxLufs"
+          ],
+          "properties": {
+            "integratedLufs": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "rangeLu": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "momentaryMaxLufs": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "shortTermMaxLufs": {
+              "$ref": "#/definitions/MaybeNumber"
+            }
+          }
+        },
+        "peaks": {
+          "description": "The highest sample in dBFS, and the true peak in dBTP: the highest point of the wave between the samples too.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sampleDb",
+            "trueDb"
+          ],
+          "properties": {
+            "sampleDb": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "trueDb": {
+              "$ref": "#/definitions/MaybeNumber"
+            }
+          }
+        },
+        "dynamics": {
+          "description": "The level of the whole (RMS, dBFS), how far the highest sample is above it (crest), and how far the true peak is above the integrated loudness.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rmsDb",
+            "crestDb",
+            "peakToLoudnessDb"
+          ],
+          "properties": {
+            "rmsDb": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "crestDb": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "peakToLoudnessDb": {
+              "$ref": "#/definitions/MaybeNumber"
+            }
+          }
+        },
+        "spectrum": {
+          "description": "The level in each band in dB, over the whole sound. A full-scale sine reads 0 on one channel and 3 on both.",
+          "$ref": "#/definitions/BandValues"
+        },
+        "bandsHz": {
+          "description": "The centre of each band.",
+          "type": "array",
+          "minItems": 30,
+          "maxItems": 30,
+          "items": {
+            "type": "number"
+          }
+        },
+        "stereo": {
+          "description": "How the sound is spread between the sides. correlation: 1 the same on both, 0 nothing in common, -1 opposites. balanceDb: left above right. monoLossDb: what is lost when the sides are added into one (0 for the same on both, -3 for nothing in common). widthByBand: how much of each band's energy is in the difference of the sides, from 0 to 1. Of one channel, or with one side silent, the numbers that need two sides are null.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "correlation",
+            "balanceDb",
+            "monoLossDb",
+            "widthByBand",
+            "monoLossByBand"
+          ],
+          "properties": {
+            "correlation": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "balanceDb": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "monoLossDb": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "widthByBand": {
+              "$ref": "#/definitions/BandValues"
+            },
+            "monoLossByBand": {
+              "$ref": "#/definitions/BandValues"
+            }
+          }
+        },
+        "noiseFloorDb": {
+          "description": "The level of the quietest tenth of what is not silence, in dBFS. Of a sound that never pauses, that is the sound itself.",
+          "$ref": "#/definitions/MaybeNumber"
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AnalysisProblem"
+          }
+        },
+        "sections": {
+          "description": "Each section of the song that lies in what was measured, at most 24. Empty for an audio file.",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/AnalysisSection"
+          }
+        },
+        "tempo": {
+          "description": "Of an audio file: its tempo as far as it can be told, how sure that is from 0 to 1, where a first beat is, how many starts of sounds were found and the first of them. toConfirm: the tempo is unsure, and the user has to say whether it is right before it is used. A tempo that comes from an Ableton Set is trusted over this.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "bpm",
+            "confidence",
+            "firstBeatSeconds",
+            "onsets",
+            "firstOnsets",
+            "toConfirm"
+          ],
+          "properties": {
+            "bpm": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "firstBeatSeconds": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "onsets": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "firstOnsets": {
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "toConfirm": {
+              "type": "boolean"
+            }
+          }
+        },
+        "key": {
+          "description": "Of an audio file: its key as far as it can be told, how sure that is from 0 to 1, and the key that fits next best. toConfirm: the key is unsure, and the user has to say whether it is right before it is used.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "key",
+            "confidence",
+            "second",
+            "toConfirm"
+          ],
+          "properties": {
+            "key": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "confidence": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "second": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "toConfirm": {
+              "type": "boolean"
+            }
+          }
+        },
+        "cached": {
+          "description": "This sound was measured before, and nothing was rendered for the answer.",
+          "type": "boolean"
+        }
+      }
+    },
+    "Masking": {
+      "description": "How much tracks cover each other. Each track is rendered alone; for every band and half second in which one is heard, the other covers it from 0 (10 dB or more below it) to 1 (as loud or louder). A plain measure of overlap, not a model of hearing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "trackIds",
+        "fromSeconds",
+        "toSeconds",
+        "bandsHz",
+        "pairs",
+        "leftOut",
+        "cached"
+      ],
+      "properties": {
+        "trackIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/TrackId"
+          }
+        },
+        "fromSeconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "toSeconds": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bandsHz": {
+          "type": "array",
+          "minItems": 30,
+          "maxItems": 30,
+          "items": {
+            "type": "number"
+          }
+        },
+        "pairs": {
+          "description": "The pairs with the most covering first, at most 16, and none below 0.05. It is not the same both ways: a quiet track is covered by a loud one.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "coveredTrackId",
+              "byTrackId",
+              "score",
+              "worstBands",
+              "worst"
+            ],
+            "properties": {
+              "coveredTrackId": {
+                "$ref": "#/definitions/TrackId"
+              },
+              "byTrackId": {
+                "$ref": "#/definitions/TrackId"
+              },
+              "score": {
+                "description": "Over all bands and all the time, weighted by where the covered track has its energy.",
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "worstBands": {
+                "description": "The up to three bands in which the most is covered.",
+                "type": "array",
+                "maxItems": 3,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "hz",
+                    "score"
+                  ],
+                  "properties": {
+                    "hz": {
+                      "type": "number"
+                    },
+                    "score": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    }
+                  }
+                }
+              },
+              "worst": {
+                "description": "The four seconds in which the most is covered, from the start of what was measured.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "fromSeconds",
+                  "toSeconds",
+                  "score"
+                ],
+                "properties": {
+                  "fromSeconds": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "toSeconds": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "score": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "leftOut": {
+          "description": "How many more pairs there were.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "cached": {
+          "type": "boolean"
+        }
+      }
+    },
+    "ComparedMix": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "checkpointId",
+        "seconds",
+        "loudness",
+        "peaks",
+        "dynamics",
+        "spectrum",
+        "correlation",
+        "monoLossDb"
+      ],
+      "properties": {
+        "checkpointId": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/definitions/CheckpointId"
+            }
+          ]
+        },
+        "seconds": {
+          "description": "How long the sound is.",
+          "type": "number",
+          "minimum": 0
+        },
+        "loudness": {
+          "description": "ITU-R BS.1770 and EBU R 128. Integrated: of the whole, gated. Range: EBU Tech 3342. The loudest 0.4 seconds (momentary) and the loudest 3 seconds (short-term).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "integratedLufs",
+            "rangeLu",
+            "momentaryMaxLufs",
+            "shortTermMaxLufs"
+          ],
+          "properties": {
+            "integratedLufs": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "rangeLu": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "momentaryMaxLufs": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "shortTermMaxLufs": {
+              "$ref": "#/definitions/MaybeNumber"
+            }
+          }
+        },
+        "peaks": {
+          "description": "The highest sample in dBFS, and the true peak in dBTP: the highest point of the wave between the samples too.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sampleDb",
+            "trueDb"
+          ],
+          "properties": {
+            "sampleDb": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "trueDb": {
+              "$ref": "#/definitions/MaybeNumber"
+            }
+          }
+        },
+        "dynamics": {
+          "description": "The level of the whole (RMS, dBFS), how far the highest sample is above it (crest), and how far the true peak is above the integrated loudness.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rmsDb",
+            "crestDb",
+            "peakToLoudnessDb"
+          ],
+          "properties": {
+            "rmsDb": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "crestDb": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "peakToLoudnessDb": {
+              "$ref": "#/definitions/MaybeNumber"
+            }
+          }
+        },
+        "spectrum": {
+          "description": "The level in each band in dB, over the whole sound. A full-scale sine reads 0 on one channel and 3 on both.",
+          "$ref": "#/definitions/BandValues"
+        },
+        "correlation": {
+          "$ref": "#/definitions/MaybeNumber"
+        },
+        "monoLossDb": {
+          "$ref": "#/definitions/MaybeNumber"
+        }
+      },
+      "description": "One side of a comparison in numbers: the whole mix at a checkpoint, or with null the project as it was when the job began."
+    },
+    "Comparison": {
+      "description": "Two states of the project, each rendered and measured, and what is different between them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "a",
+        "b",
+        "fromSeconds",
+        "toSeconds",
+        "bandsHz",
+        "difference",
+        "words",
+        "cached"
+      ],
+      "properties": {
+        "a": {
+          "$ref": "#/definitions/ComparedMix"
+        },
+        "b": {
+          "$ref": "#/definitions/ComparedMix"
+        },
+        "fromSeconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "toSeconds": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bandsHz": {
+          "type": "array",
+          "minItems": 30,
+          "maxItems": 30,
+          "items": {
+            "type": "number"
+          }
+        },
+        "difference": {
+          "description": "b less a. Null where one side has no such number. In spectrum a band that is next to empty on both sides is 0.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "integratedLufs",
+            "rangeLu",
+            "shortTermMaxLufs",
+            "truePeakDb",
+            "crestDb",
+            "monoLossDb",
+            "correlation",
+            "seconds",
+            "spectrum"
+          ],
+          "properties": {
+            "integratedLufs": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "rangeLu": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "shortTermMaxLufs": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "truePeakDb": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "crestDb": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "monoLossDb": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "correlation": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "seconds": {
+              "$ref": "#/definitions/MaybeNumber"
+            },
+            "spectrum": {
+              "$ref": "#/definitions/BandValues"
+            }
+          }
+        },
+        "words": {
+          "description": "The differences that are large enough to say, each in a line.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "cached": {
+          "type": "boolean"
+        }
+      }
+    },
     "Job": {
-      "description": "Work that takes a while. It runs beside the commands and reports how far it is with the event job.progress. A render is started with render.export and can be cancelled. The two renders of a comparison (kind compare) are started with transport.compare and can be cancelled, which ends the comparison. A scan for plugins is started with plugin.scan and can be cancelled: what it found up to then is kept. Stretched audio (kind stretch) is made by the engine itself when a clip needs it: until it is done that clip is silent, which the transport's warnings say, and a render is refused with BUSY and the id of the job. It ends by itself if the stretch is taken back.",
+      "description": "Work that takes a while. It runs beside the commands and reports how far it is with the event job.progress. A render is started with render.export and can be cancelled. The two renders of a comparison (kind compare) are started with transport.compare and can be cancelled, which ends the comparison. A scan for plugins is started with plugin.scan and can be cancelled: what it found up to then is kept. Stretched audio (kind stretch) is made by the engine itself when a clip needs it: until it is done that clip is silent, which the transport's warnings say, and a render is refused with BUSY and the id of the job. It ends by itself if the stretch is taken back. A measurement (kind analyze) is started with analyze.mix, analyze.track, analyze.masking, analyze.compare or asset.analyze and can be cancelled. It renders what it measures, so it waits for a render like a render does, and when it is done its answer is in analysis, masking or comparison.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1994,7 +2727,8 @@
             "render",
             "stretch",
             "scan",
-            "compare"
+            "compare",
+            "analyze"
           ]
         },
         "stage": {
@@ -2032,6 +2766,18 @@
         "scan": {
           "description": "Of a scan, as far as it has come.",
           "$ref": "#/definitions/ScanResult"
+        },
+        "analysis": {
+          "description": "Of analyze.mix, analyze.track and asset.analyze, when done.",
+          "$ref": "#/definitions/Analysis"
+        },
+        "masking": {
+          "description": "Of analyze.masking, when done.",
+          "$ref": "#/definitions/Masking"
+        },
+        "comparison": {
+          "description": "Of analyze.compare, when done.",
+          "$ref": "#/definitions/Comparison"
         }
       }
     },
@@ -3595,6 +4341,38 @@
             "description": "One byte for each level, as base64. 0 is silence, 255 is full scale or more; a level that is not silence is at least 1.",
             "type": "string",
             "pattern": "^[A-Za-z0-9+/]*={0,2}$"
+          }
+        }
+      }
+    },
+    "asset.analyze": {
+      "summary": "Measures one of the project's audio files as it is, as a job: what analyze.mix measures, and its tempo, where its sounds start and its key, each with how sure it is. An unsure tempo or key is marked toConfirm: the user has to say whether it is right. The answer is the job's analysis. One measurement or render runs at a time (BUSY). What was measured is kept in the project's cache folder by the sound itself: asked again of a sound that has not changed, the job is done at once.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "assetId"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "assetId": {
+            "$ref": "#/definitions/AssetId"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "$ref": "#/definitions/Job"
           }
         }
       }
@@ -5537,6 +6315,214 @@
         "properties": {
           "audio": {
             "$ref": "#/definitions/AudioDevices"
+          }
+        }
+      }
+    },
+    "analyze.mix": {
+      "summary": "Measures the whole mix, as a job: loudness, peaks, dynamics, spectrum, stereo, problems, and loudness and spectrum of each section. Of the project as it is, or of a checkpoint. The answer is the job's analysis. One measurement or render runs at a time (BUSY). What was measured is kept in the project's cache folder by the sound itself: asked again of a sound that has not changed, the job is done at once.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "checkpointId": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/definitions/CheckpointId"
+              }
+            ],
+            "description": "null or left out: the project as it is now."
+          },
+          "from": {
+            "description": "The start if left out.",
+            "$ref": "#/definitions/Position"
+          },
+          "to": {
+            "description": "The end of the last clip if left out. At least half a second after from.",
+            "$ref": "#/definitions/Position"
+          },
+          "background": {
+            "description": "The job gives way: it is cancelled as soon as anyone asks for a render or another measurement, which then is not refused with BUSY. For a view that keeps a readout up to date. Never for something that waits for the answer.",
+            "type": "boolean"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "$ref": "#/definitions/Job"
+          }
+        }
+      }
+    },
+    "analyze.track": {
+      "summary": "Measures one track alone, as a job. An audio track or a bus is taken straight to a master that does nothing, with what plays into it and without its sends; a return with what is sent to it and nothing else. A muted track is measured as if it were not. The answer is the job's analysis. One measurement or render runs at a time (BUSY). What was measured is kept in the project's cache folder by the sound itself: asked again of a sound that has not changed, the job is done at once.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "trackId"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "trackId": {
+            "$ref": "#/definitions/TrackId"
+          },
+          "where": {
+            "description": "output: after the track's effects, fader and pan (if left out). source: before them.",
+            "enum": [
+              "output",
+              "source"
+            ]
+          },
+          "from": {
+            "description": "The start if left out.",
+            "$ref": "#/definitions/Position"
+          },
+          "to": {
+            "description": "The end of the last clip if left out. At least half a second after from.",
+            "$ref": "#/definitions/Position"
+          },
+          "background": {
+            "description": "The job gives way: it is cancelled as soon as anyone asks for a render or another measurement, which then is not refused with BUSY. For a view that keeps a readout up to date. Never for something that waits for the answer.",
+            "type": "boolean"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "$ref": "#/definitions/Job"
+          }
+        }
+      }
+    },
+    "analyze.masking": {
+      "summary": "Measures how much tracks cover each other, as a job: each is rendered alone, as analyze.track does, and held against each other band by band over time. The answer is the job's masking. One measurement or render runs at a time (BUSY). What was measured is kept in the project's cache folder by the sound itself: asked again of a sound that has not changed, the job is done at once.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "trackIds": {
+            "description": "From 2 to 8 tracks. If left out: the audio tracks that have clips and are not muted, the first 8 of them.",
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 8,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/definitions/TrackId"
+            }
+          },
+          "from": {
+            "description": "The start if left out.",
+            "$ref": "#/definitions/Position"
+          },
+          "to": {
+            "description": "The end of the last clip if left out. At least half a second after from.",
+            "$ref": "#/definitions/Position"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "$ref": "#/definitions/Job"
+          }
+        }
+      }
+    },
+    "analyze.compare": {
+      "summary": "Measures two states of the project and says what is different, as a job: each a checkpoint, or with null the project as it is now. Nothing is played: transport.compare is for listening. The answer is the job's comparison. One measurement or render runs at a time (BUSY). What was measured is kept in the project's cache folder by the sound itself: asked again of a sound that has not changed, the job is done at once.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "a",
+          "b"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "a": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/definitions/CheckpointId"
+              }
+            ],
+            "description": "null: the project as it is now."
+          },
+          "b": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/definitions/CheckpointId"
+              }
+            ],
+            "description": "null: the project as it is now."
+          },
+          "from": {
+            "description": "The start if left out.",
+            "$ref": "#/definitions/Position"
+          },
+          "to": {
+            "description": "The end of the last clip if left out. At least half a second after from.",
+            "$ref": "#/definitions/Position"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "$ref": "#/definitions/Job"
           }
         }
       }

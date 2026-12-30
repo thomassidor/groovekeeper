@@ -111,8 +111,11 @@ function useDrop(takes: boolean): boolean {
 
 function Main() {
   const revision = useStore((view) => view.project?.revision);
+  // For whoever looks at the window from outside (the tests): what is shown of loudness and spectrum is of the
+  // project as it stands, or is still on its way
+  const measuring = useStore((view) => view.measuring);
   return (
-    <div className="gk w-main" data-gk="frame" data-revision={revision ?? ''}>
+    <div className="gk w-main" data-gk="frame" data-revision={revision ?? ''} data-measuring={measuring ? 'yes' : 'no'}>
       <TopBar />
       <Timeline>
         <Refused />

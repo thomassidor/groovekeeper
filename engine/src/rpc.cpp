@@ -9,6 +9,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 #include <random>
 
 using json = nlohmann::json;
@@ -43,7 +44,8 @@ namespace
     bool isEngineCommand (const std::string& name)
     {
         return name.rfind ("transport.", 0) == 0 || name.rfind ("render.", 0) == 0 || name.rfind ("job.", 0) == 0 || name == "plugin.scan" || name == "plugin.openWindow"
-               || name == "plugin.getProfile" || name == "plugin.setProfile" || name == "asset.getPeaks" || name.rfind ("audio.", 0) == 0;
+               || name == "plugin.getProfile" || name == "plugin.setProfile" || name == "asset.getPeaks" || name.rfind ("audio.", 0) == 0
+               || name.rfind ("analyze.", 0) == 0 || name == "asset.analyze";
     }
 
     // Bytes as text, the usual way (RFC 4648), for the few places where JSON has to carry them
@@ -267,6 +269,15 @@ Rpc::Rpc (Host& h, std::filesystem::path scannerProgram)
 {
     host.onStoppedAtEnd ([this] { event ("transport.changed", { { "transport", transportNow() } }); });
     host.onPluginState ([this] (const std::string& pluginId, const std::string& file, long long bytes) { pluginStateSaved (pluginId, file, bytes); });
+}
+
+Rpc::~Rpc()
+{
+    *alive = false;
+
+    for (auto& thread : measurers)
+        if (thread.joinable())
+            thread.join();
 }
 
 // What was changed in a third-party plugin's own window gets into the project as a command of the user: into its
@@ -705,6 +716,287 @@ void Rpc::endCompared (const std::string& stage, const std::string& why, bool sh
         std::filesystem::remove (side.file, ignored);
 }
 
+//==============================================================================
+// Measurements (analyze.* and asset.analyze)
+
+json Rpc::startMeasuring (std::unique_ptr<Measuring> next)
+{
+    namespace fs = std::filesystem;
+    const auto folder = project.folder() / "cache" / "analysis";
+    std::error_code problem;
+    fs::create_directories (folder, problem);
+
+    if (problem)
+        refuse ("IO", "The folder " + textOf (folder) + " could not be made: " + problem.message());
+
+    bool renders = false;
+
+    for (auto& take : next->takes)
+    {
+        // What was measured of this sound before
+        if (std::ifstream in (folder / (take.key + ".json"), std::ios::binary); in)
+            if (auto reading = json::parse (in, nullptr, false); reading.is_object() && reading.contains ("spectrum") && reading.contains ("bands"))
+            {
+                take.reading = std::move (reading);
+                take.kept = true;
+            }
+
+        renders = renders || (take.reading.is_null() && ! take.state.is_null());
+    }
+
+    if (renders && ! stretchJob.empty())
+        refuse ("BUSY", "Stretched audio for this project is being made, and a render needs all of it. Wait for that job to end.", { { "jobId", stretchJob } });
+
+    next->job = newJobId();
+    const auto id = next->job;
+    measuring = std::move (next);
+    runningJob = id;
+    jobs.push_back ({ { "id", id }, { "kind", "analyze" }, { "stage", "running" }, { "progress", 0.0 }, { "revision", project.state()["revision"] }, { "warnings", json::array() } });
+
+    while (jobs.size() > 20)
+        jobs.pop_front();
+
+    measureNext();
+    return { { "job", *job (id) } };
+}
+
+// The next sound that has no reading yet is rendered, or read if it is a file. With none left, the job ends with
+// the answer.
+void Rpc::measureNext()
+{
+    auto& m = *measuring;
+    const auto id = m.job;
+
+    while (m.at < m.takes.size() && ! m.takes[m.at].reading.is_null())
+        ++m.at;
+
+    if (m.at == m.takes.size())
+    {
+        json answer = m.about;
+        bool kept = true;
+
+        for (const auto& take : m.takes)
+            kept = kept && take.kept;
+
+        if (m.kind == "masking")
+        {
+            std::vector<std::pair<std::string, json>> tracks;
+
+            for (auto& take : m.takes)
+                tracks.emplace_back (take.name, std::move (take.reading));
+
+            answer.update (maskingBetween (tracks));
+        }
+        else if (m.kind == "compare")
+        {
+            for (const auto& take : m.takes)
+            {
+                const auto& r = take.reading;
+                answer[take.name].update ({ { "seconds", r["seconds"] }, { "loudness", r["loudness"] }, { "peaks", r["peaks"] }, { "dynamics", r["dynamics"] },
+                                            { "spectrum", r["spectrum"] }, { "correlation", r["stereo"]["correlation"] }, { "monoLossDb", r["stereo"]["monoLossDb"] } });
+            }
+
+            answer.update (differenceOf (m.takes[0].reading, m.takes[1].reading));
+            answer["bandsHz"] = bandCentres();
+        }
+        else
+        {
+            answer.update (analysisOf (m.takes[0].reading));
+        }
+
+        answer["cached"] = kept;
+        const auto field = m.kind == "masking" ? "masking" : m.kind == "compare" ? "comparison" : "analysis";
+        measuring.reset();
+        runningJob.clear();
+
+        if (auto* j = job (id))
+        {
+            (*j)["stage"] = "done";
+            (*j)["progress"] = 1.0;
+            (*j)[field] = std::move (answer);
+            event ("job.progress", { { "job", *j } });
+        }
+
+        return;
+    }
+
+    const auto at = m.at;
+    auto& take = m.takes[at];
+
+    // Measured beside the engine's thread: a song of some minutes takes seconds, and the engine goes on answering
+    const auto measure = [this, id, at] (const std::filesystem::path& file, bool remove)
+    {
+        auto audio = std::make_shared<AudioData>();
+        const auto read = host.readAudio (file, *audio);
+        std::error_code ignored;
+
+        if (remove)
+            std::filesystem::remove (file, ignored);
+
+        if (! read.ok || audio->frames() <= 0 || audio->channels < 1 || audio->channels > 2)
+        {
+            endMeasuring ("failed", ! read.ok ? read.error : audio->frames() <= 0 ? "There is no sound in it to measure." : "Sound of more than two channels is not measured.");
+            return;
+        }
+
+        for (auto& thread : measurers)
+            if (thread.joinable())
+                thread.join();
+
+        measurers.clear();
+        const auto& take = measuring->takes[at];
+        measurers.emplace_back ([this, id, at, audio, sections = take.sections, timingAndKey = take.timingAndKey, stillAlive = std::weak_ptr<bool> (alive)]
+        {
+            auto reading = readingOf ({ audio->samples.data(), audio->frames(), audio->channels, audio->sampleRate }, sections, timingAndKey);
+
+            host.post ([this, id, at, reading = std::move (reading), stillAlive]() mutable
+            {
+                if (! stillAlive.expired())
+                    measured (id, at, std::move (reading));
+            });
+        });
+    };
+
+    if (take.state.is_null())
+    {
+        measure (take.file, false);
+        return;
+    }
+
+    RenderRequest request;
+    request.destination = take.file;
+    request.fromSeconds = take.from;
+    request.toSeconds = take.to;
+    request.bitDepth = 32;   // as floating point: what is over full scale is measured as it is
+    std::vector<std::string> problems;
+
+    const auto started = host.startRender (take.state, project.folder(), request, [this, id, at, measure] (const RenderState& state)
+    {
+        // Ended from here, the job has been told already
+        if (measuring == nullptr || measuring->job != id)
+            return;
+
+        if (state.stage == RenderState::Stage::running)
+        {
+            if (auto* j = job (id))
+            {
+                // The render is most of the work on a sound, the measuring the rest
+                (*j)["progress"] = (static_cast<double> (at) + 0.8 * state.progress) / static_cast<double> (measuring->takes.size());
+                event ("job.progress", { { "job", *j } });
+            }
+
+            return;
+        }
+
+        if (state.stage != RenderState::Stage::done)
+        {
+            endMeasuring (state.stage == RenderState::Stage::cancelled ? "cancelled" : "failed", state.error);
+            return;
+        }
+
+        // When the host has put this render away
+        host.post ([this, id, at, measure, stillAlive = std::weak_ptr<bool> (alive)]
+        {
+            if (! stillAlive.expired() && measuring != nullptr && measuring->job == id)
+                measure (measuring->takes[at].file, true);
+        });
+    }, problems);
+
+    if (! started.ok)
+    {
+        endMeasuring ("failed", started.error);
+        return;
+    }
+
+    if (auto* j = job (id))
+        for (const auto& warning : problems)
+            if (std::find ((*j)["warnings"].begin(), (*j)["warnings"].end(), json (warning)) == (*j)["warnings"].end())
+                (*j)["warnings"].push_back (warning);
+}
+
+void Rpc::measured (const std::string& id, std::size_t at, json reading)
+{
+    if (measuring == nullptr || measuring->job != id)
+        return;
+
+    if (! reading.is_object())
+    {
+        endMeasuring ("failed", "The sound could not be measured.");
+        return;
+    }
+
+    auto& take = measuring->takes[at];
+
+    // Kept for the next time this sound is asked about. If it can't be written, it is measured again then.
+    if (project.isOpen())
+    {
+        const auto file = project.folder() / "cache" / "analysis" / (take.key + ".json");
+        auto partly = file;
+        partly += ".part";
+        std::error_code ignored;
+
+        if (std::ofstream out (partly, std::ios::binary | std::ios::trunc); out)
+        {
+            out << reading.dump();
+            out.close();
+            std::filesystem::rename (partly, file, ignored);
+        }
+
+        std::filesystem::remove (partly, ignored);
+    }
+
+    take.reading = std::move (reading);
+
+    if (auto* j = job (id))
+    {
+        (*j)["progress"] = static_cast<double> (at + 1) / static_cast<double> (measuring->takes.size());
+        event ("job.progress", { { "job", *j } });
+    }
+
+    measureNext();
+}
+
+// A measurement that was asked for as one that gives way ends here, for something else that needs to render
+void Rpc::giveWay()
+{
+    if (measuring != nullptr && measuring->background)
+        endMeasuring ("cancelled", "It gave way to something else that the engine was asked to render or measure.");
+}
+
+// Ends the measurement, in whatever state it is. A thread that is still measuring finishes by itself and finds
+// nobody waiting.
+void Rpc::endMeasuring (const std::string& stage, const std::string& why)
+{
+    if (measuring == nullptr)
+        return;
+
+    const auto over = std::move (measuring);
+
+    if (runningJob == over->job)
+    {
+        runningJob.clear();
+        host.cancelRender();
+    }
+
+    std::error_code ignored;
+
+    for (const auto& take : over->takes)
+        if (! take.state.is_null())
+            std::filesystem::remove (take.file, ignored);
+
+    if (auto* j = job (over->job); j != nullptr && (*j)["stage"] == "running")
+    {
+        (*j)["stage"] = stage;
+
+        if (stage == "failed")
+            (*j)["error"] = why;
+        else if (! why.empty())
+            (*j)["warnings"].push_back (why);
+
+        event ("job.progress", { { "job", *j } });
+    }
+}
+
 json* Rpc::job (const std::string& id)
 {
     for (auto& j : jobs)
@@ -890,6 +1182,10 @@ json Rpc::engineCommand (const std::string& command, const json& params)
         {
             endCompared ("cancelled", {}, false);
             event ("transport.changed", { { "transport", transportNow() } });
+        }
+        else if (command == "job.cancel" && measuring != nullptr && measuring->job == id)
+        {
+            endMeasuring ("cancelled", {});
         }
         else if (command == "job.cancel" && id == runningJob)
         {
@@ -1120,6 +1416,8 @@ json Rpc::engineCommand (const std::string& command, const json& params)
 
     if (command == "render.export")
     {
+        giveWay();
+
         if (! runningJob.empty())
             refuse ("BUSY", "A render is running. Wait for it, or cancel it.", { { "jobId", runningJob } });
 
@@ -1223,8 +1521,194 @@ json Rpc::engineCommand (const std::string& command, const json& params)
         return { { "job", jobs.back() } };
     }
 
+    if (command.rfind ("analyze.", 0) == 0 || command == "asset.analyze")
+    {
+        // One that gives way does not make another give way
+        if (! params.value ("background", false))
+            giveWay();
+
+        if (! runningJob.empty())
+            refuse ("BUSY", measuring != nullptr ? "A measurement is being made. Wait for it, or cancel it." : "A render is running. Wait for it, or cancel it.", { { "jobId", runningJob } });
+
+        const auto& state = project.state();
+        auto next = std::make_unique<Measuring>();
+        next->background = params.value ("background", false);
+        const auto renderIn = [&] (std::size_t n) { return project.folder() / "cache" / "analysis" / ("render " + std::to_string (n) + ".wav"); };
+
+        if (command == "asset.analyze")
+        {
+            const auto assetId = params["assetId"].get<std::string>();
+            const json* found = nullptr;
+
+            for (const auto& asset : state["assets"])
+                if (asset["id"] == assetId)
+                    found = &asset;
+
+            if (found == nullptr)
+                refuse ("NOT_FOUND", "There is no audio file " + assetId + " in this project.", { { "at", "/assetId" } });
+
+            Measuring::Take take;
+            take.name = assetId;
+            take.file = project.folder() / pathOf ((*found)["file"].get<std::string>());
+            take.key = assetKey (*found);
+            take.timingAndKey = true;
+            next->kind = "asset";
+            next->about = { { "of", "asset" }, { "assetId", assetId } };
+            next->takes.push_back (std::move (take));
+            return startMeasuring (std::move (next));
+        }
+
+        // The stretch of time. Of a checkpoint the length is not known here: its render ends where its last clip does.
+        const auto from = params.contains ("from") ? secondsOf (params["from"]) : 0.0;
+        const auto to = params.contains ("to") ? secondsOf (params["to"]) : -1.0;
+
+        if (to >= 0 && to - from < 0.5)
+            refuse ("INVALID", "A stretch of less than half a second is too short to measure.", { { "at", "/to" } });
+
+        const auto sounds = [] (const json& of)
+        {
+            bool any = false;
+
+            if (of.is_object() && of.contains ("tracks"))
+                for (const auto& track : of["tracks"])
+                    any = any || ! track.value ("clips", json::array()).empty();
+
+            return any;
+        };
+
+        const auto take = [&] (std::string name, json of, bool withSections)
+        {
+            Measuring::Take one;
+            one.name = std::move (name);
+            one.from = from;
+            one.to = to;
+            one.file = renderIn (next->takes.size());
+
+            if (withSections)
+                one.sections = sectionsIn (of, from, to >= 0 ? to : 1.0e9);
+
+            json more = json::array();
+
+            for (const auto& section : one.sections)
+                more.push_back ({ section.id, section.name, section.fromSeconds, section.toSeconds });
+
+            one.key = soundKey (of, from, to, more);
+            one.state = std::move (of);
+            next->takes.push_back (std::move (one));
+        };
+
+        const auto stateOf = [&] (const json& checkpoint, const std::string& at)
+        {
+            if (checkpoint.is_null())
+                return state;
+
+            try
+            {
+                return project.stateAt (checkpoint.get<std::string>());
+            }
+            catch (CommandError& refusal)
+            {
+                refusal.data["at"] = at;
+                throw;
+            }
+        };
+
+        next->about = { { "fromSeconds", from }, { "toSeconds", to >= 0 ? json (to) : json() } };
+
+        if (command == "analyze.mix")
+        {
+            const auto checkpoint = params.value ("checkpointId", json());
+            auto of = stateOf (checkpoint, "/checkpointId");
+
+            if (! sounds (of))
+                refuse ("INVALID", checkpoint.is_null() ? "There is nothing to measure: the project has no clips." : "There is nothing to measure: at that checkpoint the project had no clips.");
+
+            next->kind = "mix";
+            next->about.update ({ { "of", "mix" }, { "checkpointId", checkpoint } });
+            take ("mix", std::move (of), true);
+        }
+        else if (command == "analyze.track")
+        {
+            const auto trackId = params["trackId"].get<std::string>();
+            const auto where = params.value ("where", std::string ("output"));
+            auto of = trackAlone (state, trackId, where == "source");
+
+            if (! sounds (of))
+                refuse ("INVALID", "There is nothing to measure: nothing plays on that track or into it.", { { "at", "/trackId" } });
+
+            next->kind = "track";
+            next->about.update ({ { "of", "track" }, { "trackId", trackId }, { "where", where } });
+            take (trackId, std::move (of), true);
+        }
+        else if (command == "analyze.masking")
+        {
+            std::vector<std::string> ids;
+
+            if (params.contains ("trackIds"))
+            {
+                for (const auto& id : params["trackIds"])
+                    ids.push_back (id.get<std::string>());
+            }
+            else
+            {
+                // The tracks with something on them that are heard. Buses hold what is on their tracks already.
+                for (const auto& track : state["tracks"])
+                    if (track["kind"] == "audio" && ! track["clips"].empty() && track["mute"] == false && ids.size() < 8)
+                        ids.push_back (track["id"].get<std::string>());
+
+                if (ids.size() < 2)
+                    refuse ("INVALID", "Masking is between tracks, and fewer than two tracks of this project have clips and are not muted.");
+            }
+
+            next->kind = "masking";
+            next->about.update ({ { "trackIds", ids } });
+
+            for (std::size_t i = 0; i < ids.size(); ++i)
+            {
+                json of;
+
+                try
+                {
+                    of = trackAlone (state, ids[i], false);
+                }
+                catch (CommandError& refusal)
+                {
+                    refusal.data["at"] = "/trackIds/" + std::to_string (i);
+                    throw;
+                }
+
+                if (! sounds (of))
+                    refuse ("INVALID", "Nothing plays on " + ids[i] + " or into it.", { { "at", "/trackIds/" + std::to_string (i) } });
+
+                take (ids[i], std::move (of), true);
+            }
+        }
+        else
+        {
+            if (params["a"] == params["b"])
+                refuse ("INVALID", "Both sides are the same. A comparison is of two checkpoints, or of a checkpoint and the project as it is now.", { { "at", "/b" } });
+
+            next->kind = "compare";
+
+            for (const std::string letter : { "a", "b" })
+            {
+                auto of = stateOf (params[letter], "/" + letter);
+
+                if (! sounds (of))
+                    refuse ("INVALID", "There is nothing to measure on that side: the project has no clips there.", { { "at", "/" + letter } });
+
+                next->about[letter] = { { "checkpointId", params[letter] } };
+                take (letter, std::move (of), true);
+            }
+        }
+
+        return startMeasuring (std::move (next));
+    }
+
     if (command == "transport.compare")
     {
+        giveWay();
+
         if (! runningJob.empty() && (compared == nullptr || compared->job != runningJob))
             refuse ("BUSY", "A render is running, and a comparison renders its two sides. Wait for it, or cancel it.", { { "jobId", runningJob } });
 
@@ -1488,6 +1972,9 @@ std::string Rpc::handle (const std::string& message)
             // The comparison was of the project that was open
             if (compared != nullptr && (outcome.opened || ! project.isOpen()))
                 endCompared ("cancelled", "The project was closed.", false);
+
+            if (measuring != nullptr && (outcome.opened || ! project.isOpen()))
+                endMeasuring ("cancelled", "The project was closed.");
 
             // Another project: what was for listening to the one before is gone
             if (outcome.opened)

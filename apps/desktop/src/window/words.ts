@@ -21,6 +21,21 @@ export function level(db: number): string {
   return db <= -100 ? `${minus}\u221e dB` : `${number(db)} dB`;
 }
 
+/** Loudness: "−17.4 LUFS". */
+export function loudness(lufs: number): string {
+  return `${number(lufs)} LUFS`;
+}
+
+/** A true peak: "−1.0 dBTP". */
+export function truePeak(db: number): string {
+  return `${number(db)} dBTP`;
+}
+
+/** A loudness range: "6.2 LU". */
+export function loudnessRange(lu: number): string {
+  return `${number(lu)} LU`;
+}
+
 /** How long something is, in minutes and whole seconds: 212.4 is "3:32". */
 export function duration(seconds: number): string {
   const whole = Math.floor(Math.max(0, seconds) + 1e-6);

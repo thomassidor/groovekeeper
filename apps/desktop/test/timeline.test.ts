@@ -335,12 +335,19 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     await canvas().focus();
     const beats = async (): Promise<number> => (await transport()).beats;
     await page.keyboard.press('ArrowRight');
-    await until('the next bar', beats, (beat) => Math.abs(beat - 40) < 1e-6);
+    // The engine keeps its place to the sample: a bar line can be a hair off
+    const near = (beat: number, wanted: number): boolean => Math.abs(beat - wanted) < 1e-3;
+    await until('the next bar', beats, (beat) => near(beat, 40));
     await page.keyboard.press('ArrowRight');
-    await until('the bar after', beats, (beat) => Math.abs(beat - 44) < 1e-6);
+    await until('the bar after', beats, (beat) => near(beat, 44));
+    // Two at once: the second goes on from where the first sent it, whether or not the engine has answered
     await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('ArrowLeft');
-    await until('two bars back', beats, (beat) => Math.abs(beat - 36) < 1e-6);
+    await until('two bars back', beats, (beat) => near(beat, 36));
+    // From a place the engine has settled on, a hair before the bar line: the next bar, not the same one again
+    await sleep(400);
+    await page.keyboard.press('ArrowRight');
+    await until('the next bar from a settled place', beats, (beat) => near(beat, 40));
     await page.keyboard.press('End');
     await until('the end of the song', beats, (beat) => Math.abs(beat - 92 * 4) < 0.01);
     await page.keyboard.press('Home');
