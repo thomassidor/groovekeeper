@@ -6,7 +6,7 @@ import { Button, Field, KeyValue, Note, Page, Space, Switch, Table, Tabs, Tag, t
 import type { PluginRow, Screen } from '../../flow-view.ts';
 import { theStore, useStore } from '../use-store.ts';
 import { Pick } from './Pick.tsx';
-import { bufferTime, rateWords, scanLine, settingsOf } from './words.ts';
+import { bufferTime, outsideLine, rateWords, scanLine, settingsOf } from './words.ts';
 
 const SECTIONS = ['Audio', 'Plugins'] as const;
 
@@ -23,6 +23,7 @@ function two(name: string, under: string, whole = false) {
 export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' }> }) {
   const act = theStore().act;
   const engine = useStore((view) => view.engine);
+  const outside = useStore((view) => view.agent)?.outside ?? { on: false, address: null, file: null, stage: null };
   const [on, setOn] = useState<string>(SECTIONS[0]);
   const audio = screen.audio;
   const running = screen.scan.state === 'running';
@@ -142,6 +143,18 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
             </span>
           </div>
           <Note icon="info">{'The AI only uses a plugin that is switched on here. The effects that come with Groovekeeper are always there.'}</Note>
+        </div>
+        <div className="w-set" data-gk="set-outside">
+          <h2 className="w-h2">An AI from outside</h2>
+          <div className="w-row">
+            <Switch on={outside.on} title="Let an AI from outside work on the open project" onChange={(to) => theStore().agentAct({ do: 'outside', on: to })} />
+            <span className="mut small" data-gk="outside" data-on={outside.on ? 'yes' : 'no'}>
+              {outsideLine(outside)}
+            </span>
+          </div>
+          <Note icon="info">
+            {'Claude Code, or another MCP client on this computer, gets the same tools as the AI in the app, with the same rules, while this window follows. It is off every time the app starts. The token is made anew each time and is only in the file: point your client at it.'}
+          </Note>
         </div>
       </section>
     </Page>

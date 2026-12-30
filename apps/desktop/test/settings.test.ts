@@ -105,6 +105,27 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     expect(running.pageErrors).toEqual([]);
   }, 60000);
 
+
+  test('the door for an AI from outside is closed until its switch is pressed, and says where its file is', async () => {
+    const { page, app } = running;
+    await menu(app, 'settings');
+    await shown('settings');
+    const line = () => page.locator('[data-gk="outside"]');
+    const door = () => page.getByRole('switch', { name: 'Let an AI from outside work on the open project' });
+    await expect(line().textContent()).resolves.toBe('Off. Nothing listens.');
+    await door().click();
+    const words = await until('the door to be open', async () => (await line().textContent()) ?? '', (now) => now.startsWith('On, at '));
+    expect(words).toMatch(/^On, at http:\/\/127\.0\.0\.1:\d+\/mcp\. The address and its token are in .+mcp\.json\.$/);
+    // Nothing that looks like the token is on the page
+    expect(await page.locator('body').innerText()).not.toMatch(/[0-9a-f]{64}/);
+    await door().click();
+    await until('the door to be closed', async () => (await line().textContent()) ?? '', (now) => now === 'Off. Nothing listens.');
+    await button('Close').click();
+    await shown('welcome');
+    expect(running.pageErrors).toEqual([]);
+  }, 60000);
+
+
   test('the choice of sound output, as drawn, with made-up outputs', async () => {
     const { page, app } = running;
     const view: FlowView = {
