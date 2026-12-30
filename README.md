@@ -2,7 +2,7 @@
 
 An AI-first DAW for Windows, macOS and Linux. You open an Ableton Live project or a folder of recordings and say what you want. An AI agent arranges, mixes and masters it with plugins and automation, while you watch, steer in words and approve each stage.
 
-**Status: the engine and the window run; the AI is not in the app yet.** You can bring in an Ableton project or a folder of recordings, watch and hear the project, and export it. Every change goes through a command, and a script of commands can build a mix while the window follows. The agent that sends those commands by itself comes in a later milestone. Tested on Windows and Linux; macOS is not being tested at the moment.
+**Status: the engine, the window and the AI's stages are built; the AI has only been run with a scripted model.** You can bring in an Ableton project or a folder of recordings, watch and hear the project, and export it. The stages (prepare, arrange, mix, master) run in the app on your own Claude Code or on an API key of yours, and an AI from outside can do the same work over MCP. None of this has been run with a real model yet, apart from one early test of the tool loop, and no song has been judged by ear. There are no installers. Tested on Windows and Linux; macOS is not being tested at the moment.
 
 | Milestone | What | Where |
 |---|---|---|
@@ -14,6 +14,7 @@ An AI-first DAW for Windows, macOS and Linux. You open an Ableton Live project o
 | M5 | Analysis: how the agent "hears" | [Decisions](docs/decisions/0006-analysis.md). Built; its check on the EBU's own test files waits for someone to download them |
 | M6 | Mix and master agent | [Decisions](docs/decisions/0007-agent.md). The tools, the stages, runs and the agent panel are built and tested with a scripted model. Its check, the evaluation on real songs, is not done |
 | M7 | Arrange agent | [Decisions](docs/decisions/0007-agent.md), section 12. Variants are chosen per section and the Arrange stage builds a song from them. Its check (a folder of four roles with three variants each, and a Live Set with only Session View clips) passes with a scripted model. It has not met a real model |
+| M8 | MCP and release | Under way. Built: the MCP server for an AI from outside ([decisions](docs/decisions/0008-mcp.md), [how to switch it on](docs/mcp.md)), the API key backend, and the [terms check](docs/decisions/0009-terms-check.md). Neither has met Claude Code or the Claude API. Not started: installers and signing |
 
 ## Where things are
 
