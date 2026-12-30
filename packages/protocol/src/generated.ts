@@ -1081,6 +1081,20 @@ export interface Commands {
     };
     result: Changed;
   };
+  /** Says which variant of a part plays in a section, or that none is chosen. A variant that is in a linked set brings the others of its set with it, each for its own part. It records the choice: the clips are placed with clip.add. */
+  "section.choose": {
+    params: {
+      meta: Meta;
+      sectionId: SectionId;
+      partId: PartId;
+      /** One of the part's variants. null: no variant of this part is chosen for the section. */
+      variantId: VariantId | null;
+    };
+    result: {
+      revision: Revision;
+      section: Section;
+    };
+  };
   /** Adds a track. The master is always there and always last. */
   "track.create": {
     params: {
@@ -1711,6 +1725,7 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "part.linkVariantSet": { changes: true },
   "section.create": { changes: true },
   "section.delete": { changes: true },
+  "section.choose": { changes: true },
   "track.create": { changes: true },
   "track.update": { changes: true },
   "track.delete": { changes: true },

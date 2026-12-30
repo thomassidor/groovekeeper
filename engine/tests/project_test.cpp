@@ -767,10 +767,23 @@ namespace
             else if (pick < 39)  run ("history.redo", json::object());
             else if (pick == 48)
             {
-                if (random() % 3 != 0 || host.state()["sections"].empty())
-                    run ("section.create", { { "name", "Section " + number }, { "startBar", 1 + static_cast<int> (random() % 40) * 4 }, { "lengthBars", 4 } });
+                // (One number says which of the three, and one more what with, whichever it is: the commands after
+                // this one are then the same ones for a seed as they would be without the choice)
+                const auto which = random() % 3;
+                const auto with = random();
+
+                if (which == 1 && with % 2 == 0 && ! host.state()["sections"].empty() && ! host.state()["parts"].empty())
+                {
+                    // Which variant of a part plays in a section: one of its own, or none
+                    const auto& part = host.state()["parts"][with / 2 % host.state()["parts"].size()];
+                    const auto& variants = part["variants"];
+                    run ("section.choose", { { "sectionId", host.state()["sections"][with / 16 % host.state()["sections"].size()]["id"] }, { "partId", part["id"] },
+                                             { "variantId", variants.empty() || with / 64 % 4 == 0 ? json (nullptr) : variants[with / 256 % variants.size()]["id"] } });
+                }
+                else if (which != 0 || host.state()["sections"].empty())
+                    run ("section.create", { { "name", "Section " + number }, { "startBar", 1 + static_cast<int> (with % 40) * 4 }, { "lengthBars", 4 } });
                 else
-                    run ("section.delete", { { "sectionId", host.state()["sections"][random() % host.state()["sections"].size()]["id"] } });
+                    run ("section.delete", { { "sectionId", host.state()["sections"][with % host.state()["sections"].size()]["id"] } });
             }
             else if (pick == 49)
                 run ("project.setImportReport", { { "report", random() % 3 == 0 ? json (nullptr)

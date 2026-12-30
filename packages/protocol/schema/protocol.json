@@ -4696,6 +4696,58 @@
         "$ref": "#/definitions/Changed"
       }
     },
+    "section.choose": {
+      "summary": "Says which variant of a part plays in a section, or that none is chosen. A variant that is in a linked set brings the others of its set with it, each for its own part. It records the choice: the clips are placed with clip.add.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "sectionId",
+          "partId",
+          "variantId"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "sectionId": {
+            "$ref": "#/definitions/SectionId"
+          },
+          "partId": {
+            "$ref": "#/definitions/PartId"
+          },
+          "variantId": {
+            "description": "One of the part's variants. null: no variant of this part is chosen for the section.",
+            "oneOf": [
+              {
+                "$ref": "#/definitions/VariantId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "section"
+        ],
+        "properties": {
+          "revision": {
+            "$ref": "#/definitions/Revision"
+          },
+          "section": {
+            "$ref": "#/definitions/Section"
+          }
+        }
+      }
+    },
     "track.create": {
       "summary": "Adds a track. The master is always there and always last.",
       "changes": true,

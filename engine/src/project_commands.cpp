@@ -467,6 +467,90 @@ namespace
         return json::object();
     }
 
+    // Which variant of a part plays in a section. It is the record of a choice: the clips themselves are placed
+    // with clip.add. A variant of a linked set brings the others of its set with it, each for its own part.
+    json chooseVariant (json& state, Context& c)
+    {
+        const auto id = c.params["sectionId"].get<std::string>();
+        auto& sections = state["sections"];
+        const auto section = std::find_if (sections.begin(), sections.end(), [&] (const json& s) { return s["id"] == id; });
+
+        if (section == sections.end())
+        {
+            json all = json::array();
+
+            for (const auto& one : sections)
+                all.push_back ({ { "id", one["id"] }, { "name", one["name"] }, { "startBar", one["startBar"] } });
+
+            refuse ("NOT_FOUND", "There is no section " + id + ".", { { "at", "/sectionId" }, { "options", all } });
+        }
+
+        const auto partId = c.params["partId"].get<std::string>();
+        auto& parts = state["parts"];
+        const auto part = std::find_if (parts.begin(), parts.end(), [&] (const json& p) { return p["id"] == partId; });
+
+        if (part == parts.end())
+        {
+            json all = json::array();
+
+            for (const auto& one : parts)
+                all.push_back ({ { "id", one["id"] }, { "name", one["name"] } });
+
+            refuse ("NOT_FOUND", "There is no part " + partId + ".", { { "at", "/partId" }, { "options", all } });
+        }
+
+        c.basedOn (id, *section);
+
+        // For each part it is about: the variant that is chosen, or null for none
+        std::vector<std::pair<json, json>> chosen;
+
+        if (c.params["variantId"].is_null())
+        {
+            chosen.push_back ({ partId, nullptr });
+        }
+        else
+        {
+            const auto variantId = c.params["variantId"].get<std::string>();
+            const auto& variants = (*part)["variants"];
+            const auto variant = std::find_if (variants.begin(), variants.end(), [&] (const json& v) { return v["id"] == variantId; });
+
+            if (variant == variants.end())
+            {
+                json all = json::array();
+
+                for (const auto& one : variants)
+                    all.push_back ({ { "id", one["id"] }, { "name", one["name"] } });
+
+                refuse ("INVALID", "The variant " + variantId + " is not one of the part \"" + (*part)["name"].get<std::string>() + "\".", { { "at", "/variantId" }, { "options", all } });
+            }
+
+            chosen.push_back ({ partId, variantId });
+            const json set = (*variant)["variantSetId"];
+
+            if (! set.is_null())
+                for (const auto& other : parts)
+                    if (other["id"] != partId)
+                        for (const auto& one : other["variants"])
+                            if (one["variantSetId"] == set)
+                            {
+                                chosen.push_back ({ other["id"], one["id"] });
+                                break;
+                            }
+        }
+
+        auto& choices = (*section)["choices"];
+
+        for (const auto& [forPart, variantId] : chosen)
+        {
+            choices.erase (std::remove_if (choices.begin(), choices.end(), [&] (const json& choice) { return choice["partId"] == forPart; }), choices.end());
+
+            if (! variantId.is_null())
+                choices.push_back ({ { "partId", forPart }, { "variantId", variantId } });
+        }
+
+        return { { "section", *section } };
+    }
+
     //==============================================================================
     // Assets
 
@@ -1939,6 +2023,7 @@ const std::map<std::string, Handler>& commandHandlers()
         { "project.setImportReport", setImportReport },
         { "section.create", createSection },
         { "section.delete", deleteSection },
+        { "section.choose", chooseVariant },
         { "asset.import", importAsset },
         { "part.create", createPart },
         { "part.update", updatePart },
