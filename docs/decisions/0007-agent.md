@@ -54,4 +54,17 @@ The app looks for `claude` on the PATH and then in the places it is usually inst
 
 - No polarity switch: Prepare can report inverted polarity and cannot put it right.
 - No custom place for `claude` in Settings yet, only the environment variable.
-- The evaluation of SPEC section 16 against a baseline, on real songs, with blind listening. It needs songs to be downloaded, runs on the owner's Claude login, and people to listen.
+- The evaluation of SPEC section 16 on real songs, with blind listening. What makes it is there (section 11). It needs songs to be downloaded, runs on the owner's Claude login, and people to listen.
+
+## 11. The evaluation
+
+`packages/agent/src/evaluate.ts`, run by `evaluate-cli.ts`. For each song, a folder with one file a track:
+
+- **The baseline**: every audio track's fader is set so that all are equally loud (low enough that their sum has room), and a limiter on the master is given the gain that brings the mix to the target.
+- **The agent**: a fresh project from the same files, and the stages run without stopping.
+- **Measured of both**: loudness and true peak against the target; how much the lead is covered by the track that covers it most; the most any band loses in mono; clipping, silence and the like. SPEC's four measured criteria are answered yes or no for each song.
+- **To listen to**: both are exported as `<song> X.wav` and `<song> Y.wav`. Which is the agent's is left to chance and written to `key.json`, apart from the report.
+
+The lead is the track named with `--lead`, or the first whose name says voice or lead. A song without one has no answer to "lower masking of the lead".
+
+A scripted model stands in for Claude where no login is to be used (`scripted.ts`). It measures, lowers every fader if the mix has no room, turns down what covers the lead most, and puts a limiter on the master. It proves the way through, and nothing about the agent's judgement.

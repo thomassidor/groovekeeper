@@ -22,7 +22,7 @@ export class MeasureError extends Error {}
  * Starts a job and waits for its end. An engine that is busy with a render or with stretched audio is waited for
  * and asked again, for up to `patienceMs`.
  */
-async function jobDone(engine: AgentEngine, meta: Meta, start: () => Promise<{ job: Job }>, patienceMs = 180000): Promise<Job> {
+export async function jobDone(engine: AgentEngine, meta: Meta, start: () => Promise<{ job: Job }>, patienceMs = 180000): Promise<Job> {
   const end = Date.now() + patienceMs;
   for (;;) {
     let job: Job;
