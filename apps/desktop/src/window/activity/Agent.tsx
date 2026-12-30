@@ -348,7 +348,7 @@ export function AgentPanel() {
               what={entry.item.what}
               reason={entry.item.reason ?? undefined}
               // An edit of the AI's says what it measured; any other step, what it set
-              measured={(entry.item.source === 'agent' && measured.get(entry.item.revision)) || entry.item.said || undefined}
+              measured={((entry.item.source === 'agent' || entry.item.source === 'mcp') && measured.get(entry.item.revision)) || entry.item.said || undefined}
               time={entry.item.time}
               links={linksOf(entry.item)}
             />

@@ -228,6 +228,8 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     expect((await track(song.guitar)).volumeDb).toBe(-20);
     await until('the step to be in the list', () => steps.count(), (count) => count === before + 1);
     await expect(steps.last().innerText()).resolves.toContain('From outside: the guitar comes down a little more.');
+    // …with what it measured, as for the app's own AI
+    await until('what the edit measured', () => steps.last().innerText(), (words) => /Integrated loudness in LUFS of "Guitar", down: .+ before, .+ after/.test(words));
 
     // Closed again: nothing answers, the file is gone, and the window is back at the app's own work
     await door(false);

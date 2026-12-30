@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Director, presets, stageNames, startMcpServer, type AgentEngine, type McpServer, type Progress, type Stage } from '../../../packages/agent/src/index.ts';
-import type { AgentAction, AgentView, ClaudeView, TargetView } from './agent-view.ts';
+import type { ActionView, AgentAction, AgentView, ClaudeView, TargetView } from './agent-view.ts';
 
 export interface AgentHostDeps {
   engine: AgentEngine;
@@ -54,6 +54,7 @@ export class AgentHost {
     if (folder === null || folder === this.folder) return;
     this.director?.stop();
     this.folder = folder;
+    this.outsideActions = [];
     const script = this.deps.scripted?.() ?? null;
     this.director = new Director({
       engine: this.deps.engine,
@@ -118,7 +119,10 @@ export class AgentHost {
       since: progress?.since ?? null,
       turn: progress?.turn ?? 0,
       chat: (progress?.chat ?? []).map((line) => ({ from: line.from, kind: line.kind, words: line.words, stage: line.stage, at: line.at, needsEar: line.needsEar ?? [], problems: line.problems ?? [], options: line.options ?? [] })),
-      actions: (progress?.stages ?? []).flatMap((one) => one.actions.map((action) => ({ step: action.step, stage: one.stage, goal: action.goalWords, before: action.before, after: action.after, outcome: action.outcome }))),
+      actions: [
+        ...(progress?.stages ?? []).flatMap((one) => one.actions.map((action) => ({ step: action.step, stage: one.stage, goal: action.goalWords, before: action.before, after: action.after, outcome: action.outcome }))),
+        ...this.outsideActions,
+      ],
       claude: this.scripted ? { state: 'ready', who: null, hint: null } : this.claude,
       scripted: this.scripted,
       outside: { on: !!this.outside, address: this.outside?.url ?? null, file: this.outside ? this.outsideFile : null, stage: this.outsideStage },
@@ -131,6 +135,9 @@ export class AgentHost {
 
   private outside: McpServer | null = null;
   private outsideStage: string | null = null;
+  private outsideKey: Stage | null = null;
+  /** What the edits of a client from outside measured, for the list in the window. */
+  private outsideActions: ActionView[] = [];
   private switching = false;
 
   private get outsideFile(): string | null {
@@ -162,9 +169,13 @@ export class AgentHost {
           arrangement: () => (this.director?.progress.arrangement === 'new' ? 'new' : 'improve'),
           onStage: (stage, state) => {
             this.outsideStage = state === 'begun' ? stageNames[stage] : null;
+            this.outsideKey = stage;
             this.tell();
           },
-          onAction: () => this.tell(),
+          onAction: (action) => {
+            this.outsideActions.push({ step: action.step, stage: this.outsideKey ?? 'mix', goal: action.goalWords, before: action.before, after: action.after, outcome: action.outcome });
+            this.tell();
+          },
         });
         try {
           mkdirSync(this.deps.userData!, { recursive: true });
