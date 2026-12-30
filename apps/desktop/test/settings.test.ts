@@ -120,6 +120,28 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     expect(await page.locator('body').innerText()).not.toMatch(/[0-9a-f]{64}/);
     await door().click();
     await until('the door to be closed', async () => (await line().textContent()) ?? '', (now) => now === 'Off. Nothing listens.');
+
+    // What the AI runs on: Claude Code until the user says otherwise; a key is kept and never shown again
+    const runsOn = () => page.locator('[data-gk="runs-on"]');
+    const key = () => page.locator('[data-gk="key"]');
+    await expect(runsOn().textContent()).resolves.toBe('Your Claude Code, on its own sign-in.');
+    const onKey = page.getByRole('switch', { name: 'Run the AI on an API key instead of Claude Code' });
+    await onKey.click();
+    await until('the API key to be chosen', async () => (await runsOn().textContent()) ?? '', (now) => now === 'An API key of yours.');
+    if ((await key().textContent()) === 'No key is kept.') {
+      // (A made-up key, on a computer whose keychain the app can use)
+      await page.locator('input[aria-label="API key"]').fill('made-up-key-for-the-test-0123');
+      await page.locator('[data-gk="set-runs-on"] .c-btn', { hasText: 'Keep the key' }).click();
+      await until('the key to be kept', async () => (await key().textContent()) ?? '', (now) => now.startsWith('A key is kept'));
+      await expect(page.locator('input[aria-label="API key"]').inputValue()).resolves.toBe('');
+      expect(await page.content()).not.toContain('made-up-key-for-the-test-0123');
+      await page.locator('[data-gk="set-runs-on"] .c-btn', { hasText: 'Remove the key' }).click();
+      await until('the key to be gone', async () => (await key().textContent()) ?? '', (now) => now === 'No key is kept.');
+    } else {
+      await expect(key().textContent()).resolves.toBe('This computer offers the app no keychain, so a key cannot be kept here.');
+    }
+    await onKey.click();
+    await until('Claude Code to be chosen again', async () => (await runsOn().textContent()) ?? '', (now) => now === 'Your Claude Code, on its own sign-in.');
     await button('Close').click();
     await shown('welcome');
     expect(running.pageErrors).toEqual([]);

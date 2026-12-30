@@ -6,7 +6,7 @@ import { Button, Field, KeyValue, Note, Page, Space, Switch, Table, Tabs, Tag, t
 import type { PluginRow, Screen } from '../../flow-view.ts';
 import { theStore, useStore } from '../use-store.ts';
 import { Pick } from './Pick.tsx';
-import { bufferTime, outsideLine, rateWords, scanLine, settingsOf } from './words.ts';
+import { bufferTime, keyLine, outsideLine, rateWords, scanLine, settingsOf } from './words.ts';
 
 const SECTIONS = ['Audio', 'Plugins'] as const;
 
@@ -24,6 +24,8 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
   const act = theStore().act;
   const engine = useStore((view) => view.engine);
   const outside = useStore((view) => view.agent)?.outside ?? { on: false, address: null, file: null, stage: null };
+  const runsOn = useStore((view) => view.agent)?.runsOn ?? { use: 'claude-code' as const, hasKey: false, canKeep: false, held: null };
+  const [typedKey, setTypedKey] = useState('');
   const [on, setOn] = useState<string>(SECTIONS[0]);
   const audio = screen.audio;
   const running = screen.scan.state === 'running';
@@ -143,6 +145,36 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
             </span>
           </div>
           <Note icon="info">{'The AI only uses a plugin that is switched on here. The effects that come with Groovekeeper are always there.'}</Note>
+        </div>
+        <div className="w-set" data-gk="set-runs-on">
+          <h2 className="w-h2">What the AI runs on</h2>
+          <div className="w-row">
+            <Switch on={runsOn.use === 'api'} title="Run the AI on an API key instead of Claude Code" onChange={(to) => theStore().agentAct({ do: 'runs-on', use: to ? 'api' : 'claude-code' })} />
+            <span className="mut small" data-gk="runs-on">
+              {runsOn.use === 'api' ? 'An API key of yours.' : 'Your Claude Code, on its own sign-in.'}
+            </span>
+          </div>
+          <div className="w-row">
+            <span className={`c-in${typedKey ? '' : ' is-empty'}${runsOn.canKeep ? '' : ' is-disabled'}`}>
+              <input className="c-in-v" type="password" autoComplete="off" spellCheck={false} disabled={!runsOn.canKeep} value={typedKey} placeholder="An Anthropic API key" aria-label="API key" onChange={(event) => setTypedKey(event.currentTarget.value)} />
+            </span>
+            <Button
+              disabled={!runsOn.canKeep || typedKey.trim().length < 8}
+              onPress={() => {
+                theStore().agentAct({ do: 'api-key', key: typedKey });
+                setTypedKey('');
+              }}
+            >
+              Keep the key
+            </Button>
+            {runsOn.hasKey && <Button onPress={() => theStore().agentAct({ do: 'api-key-clear' })}>Remove the key</Button>}
+          </div>
+          <p className="mut small" data-gk="key">
+            {keyLine(runsOn)}
+          </p>
+          <Note icon="info">
+            {'An API key is billed by Anthropic for what is used, apart from any Claude plan. The key stays on this computer, is never shown again, and goes only to Anthropic with the calls.'}
+          </Note>
         </div>
         <div className="w-set" data-gk="set-outside">
           <h2 className="w-h2">An AI from outside</h2>
