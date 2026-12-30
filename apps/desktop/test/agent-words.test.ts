@@ -1,6 +1,6 @@
 // The AI's work in words, without a window: the status line, the stages of the top bar, what an edit measured,
 // and that Claude Code which is not there is said, and stops a start.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
@@ -14,7 +14,7 @@ const stage = (name: StageView['stage'], status: StageView['status'], more: Part
 });
 const view = (stages: StageView[], more: Partial<AgentView> = {}): AgentView => ({
   open: true, started: true, mode: 'staged', arrangement: 'keep', arrangementOpen: true, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages,
-  running: stages.find((one) => one.status === 'running')?.stage ?? null, working: null, since: null, turn: 0, chat: [], actions: [], claude: { state: 'ready', who: null, hint: null }, scripted: false, ...more,
+  running: stages.find((one) => one.status === 'running')?.stage ?? null, working: null, since: null, turn: 0, chat: [], actions: [], claude: { state: 'ready', who: null, hint: null }, scripted: false, outside: { on: false, address: null, file: null, stage: null }, ...more,
 });
 const notes = (agent: AgentView | null): string[] => stagesFor(agent).map((one) => `${one.name} ${one.state} ${one.note}`);
 
@@ -127,5 +127,42 @@ describe('Claude Code that is not there', () => {
     await host.act({ do: 'run', command: 'project.create' });
     // The engine was asked what the project holds, and nothing else: no run began
     expect(asked).toEqual(['project.getState']);
+  });
+
+  test('the door for an AI from outside is closed until the user opens it, and its token is in the file only', async () => {
+    const data = join(folder, 'app data');
+    const views: AgentView[] = [];
+    const host = new AgentHost({ engine: { command: async () => ({}) as never }, changed: (now) => views.push(now), userData: data, version: '9.9.9' });
+    expect(host.view.outside).toEqual({ on: false, address: null, file: null, stage: null });
+    expect(existsSync(join(data, 'mcp.json'))).toBe(false);
+
+    await host.act({ do: 'outside', on: true });
+    const { outside } = host.view;
+    expect(outside).toMatchObject({ on: true, file: join(data, 'mcp.json'), stage: null });
+    const kept = JSON.parse(readFileSync(outside.file!, 'utf8')) as { url: string; token: string };
+    expect(kept.url).toBe(outside.address);
+    expect(kept.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    expect(kept.token).toMatch(/^[0-9a-f]{64}$/);
+    // Windows keeps a file in the user's own folder to that user by other means than these bits
+    if (process.platform !== 'win32') expect(statSync(outside.file!).mode & 0o777).toBe(0o600);
+    // The window is told that the door is open and where the file is, never the token
+    expect(JSON.stringify(views)).not.toContain(kept.token);
+
+    const ask = (token: string): Promise<Response> =>
+      fetch(kept.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+    expect((await ask('not the token')).status).toBe(401);
+    const listed = await ask(kept.token);
+    expect(listed.status).toBe(200);
+    expect(((await listed.json()) as { result: { tools: Array<{ name: string }> } }).result.tools.map((one) => one.name)).toContain('begin_stage');
+
+    // Closed again: the file is gone and nothing answers. Opened anew, the token is another.
+    await host.act({ do: 'outside', on: false });
+    expect(host.view.outside.on).toBe(false);
+    expect(existsSync(join(data, 'mcp.json'))).toBe(false);
+    await expect(ask(kept.token)).rejects.toThrow();
+    await host.act({ do: 'outside', on: true });
+    expect((JSON.parse(readFileSync(join(data, 'mcp.json'), 'utf8')) as { token: string }).token).not.toBe(kept.token);
+    await host.shutdown();
+    expect(existsSync(join(data, 'mcp.json'))).toBe(false);
   });
 });

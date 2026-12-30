@@ -72,13 +72,15 @@ const agent: AgentHost | null = supervisor
   ? new AgentHost({
       engine: { command: (name, params) => supervisor.command(name, params) },
       changed: (view) => send('gk:agent', view),
+      userData: app.getPath('userData'),
+      version: app.getVersion(),
       scripted: () => (globalThis as { gkAgentScript?: (stage: Stage, run: number) => FakeScript }).gkAgentScript ?? null,
     })
   : null;
 
 const noAgent: AgentView = {
   open: false, started: false, mode: 'staged', arrangement: 'keep', arrangementOpen: false, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages: [], running: null, working: null,
-  since: null, turn: 0, chat: [], actions: [], claude: { state: 'unknown', who: null, hint: null }, scripted: false,
+  since: null, turn: 0, chat: [], actions: [], claude: { state: 'unknown', who: null, hint: null }, scripted: false, outside: { on: false, address: null, file: null, stage: null },
 };
 
 const noFlow: FlowView = { screen: { at: 'welcome' }, recent: [], problem: noEngine.message, roles: [], open: null };

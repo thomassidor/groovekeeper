@@ -2,10 +2,10 @@
 // the user's Claude Code, and what the window asks of both. The window sees none of the model's side: it is told
 // where the work stands and says what the user pressed.
 import { CLIS, createLlm, onPath, type FakeScript } from 'keeperkit/llm';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { Director, presets, stageNames, type AgentEngine, type Progress, type Stage } from '../../../packages/agent/src/index.ts';
+import { Director, presets, stageNames, startMcpServer, type AgentEngine, type McpServer, type Progress, type Stage } from '../../../packages/agent/src/index.ts';
 import type { AgentAction, AgentView, ClaudeView, TargetView } from './agent-view.ts';
 
 export interface AgentHostDeps {
@@ -13,6 +13,9 @@ export interface AgentHostDeps {
   changed(view: AgentView): void;
   /** The app's own tests put a scripted model here. Never set otherwise. */
   scripted?(): ((stage: Stage, run: number) => FakeScript) | null;
+  /** The app's own folder for its data: where the address and token for an AI from outside are written. */
+  userData?: string;
+  version?: string;
 }
 
 const targets: TargetView[] = [presets.streaming, presets.loud, presets.dynamic];
@@ -118,11 +121,66 @@ export class AgentHost {
       actions: (progress?.stages ?? []).flatMap((one) => one.actions.map((action) => ({ step: action.step, stage: one.stage, goal: action.goalWords, before: action.before, after: action.after, outcome: action.outcome }))),
       claude: this.scripted ? { state: 'ready', who: null, hint: null } : this.claude,
       scripted: this.scripted,
+      outside: { on: !!this.outside, address: this.outside?.url ?? null, file: this.outside ? this.outsideFile : null, stage: this.outsideStage },
     };
   }
 
   private tell(): void {
     this.deps.changed(this.view);
+  }
+
+  private outside: McpServer | null = null;
+  private outsideStage: string | null = null;
+  private switching = false;
+
+  private get outsideFile(): string | null {
+    return this.deps.userData ? join(this.deps.userData, 'mcp.json') : null;
+  }
+
+  /**
+   * Opens or closes the door for an AI from outside. It is closed when the app starts, every time. Open, the address
+   * and the token are in a file in the app's own folder, for the user to point their client at; the token is made
+   * anew each time and is given to nothing else: not to the window, a log or a command line.
+   */
+  private async setOutside(on: boolean): Promise<void> {
+    const file = this.outsideFile;
+    if (on === !!this.outside || this.switching || !file) return;
+    this.switching = true;
+    try {
+      if (!on) {
+        await this.outside!.stop();
+        this.outside = null;
+        this.outsideStage = null;
+        rmSync(file, { force: true });
+      } else {
+        const server = await startMcpServer({
+          engine: this.deps.engine,
+          busy: () => this.director?.busy ?? false,
+          ...(this.deps.version ? { version: this.deps.version } : {}),
+          target: () => this.director?.progress.target ?? presets.streaming,
+          limits: () => this.director?.progress.limits ?? {},
+          arrangement: () => (this.director?.progress.arrangement === 'new' ? 'new' : 'improve'),
+          onStage: (stage, state) => {
+            this.outsideStage = state === 'begun' ? stageNames[stage] : null;
+            this.tell();
+          },
+          onAction: () => this.tell(),
+        });
+        try {
+          mkdirSync(this.deps.userData!, { recursive: true });
+          // Made anew, so that the file is only the user's to read from its first byte (where the system knows of that)
+          rmSync(file, { force: true });
+          writeFileSync(file, `${JSON.stringify({ url: server.url, token: server.token }, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+        } catch (error) {
+          await server.stop();
+          throw error;
+        }
+        this.outside = server;
+      }
+    } finally {
+      this.switching = false;
+      this.tell();
+    }
   }
 
   /** Looks whether Claude Code is there and signed in. It asks the user's own `claude`; nothing of it is kept. */
@@ -151,6 +209,7 @@ export class AgentHost {
     if (typeof asked !== 'object' || asked === null) return;
     const action = asked as AgentAction;
     if (action.do === 'check-claude') return this.checkClaude();
+    if (action.do === 'outside') return this.setOutside(action.on === true);
     const director = this.director;
     if (!director) return;
     // Anything that sets the AI to work needs Claude Code there and signed in. It is looked for when it is first
@@ -201,6 +260,7 @@ export class AgentHost {
 
   /** Stops what is under way, as the app closes. */
   async shutdown(): Promise<void> {
+    if (this.outside) await this.setOutside(false).catch(() => undefined);
     this.director?.stop();
     await this.director?.settled();
   }

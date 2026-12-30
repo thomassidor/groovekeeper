@@ -88,6 +88,8 @@ export interface AgentView {
   claude: ClaudeView;
   /** true: the AI is a script, as in the app's own tests. */
   scripted: boolean;
+  /** The door for an AI from outside (MCP). The token is never part of this: it is in the file only. */
+  outside: { on: boolean; address: string | null; file: string | null; stage: string | null };
 }
 
 export type AgentAction =
@@ -97,5 +99,6 @@ export type AgentAction =
   | { do: 'resume' }
   | { do: 'say'; words: string }
   | { do: 'back'; stage: StageName }
+  | { do: 'outside'; on: boolean }
   | { do: 'configure'; mode?: 'staged' | 'finish'; arrangement?: 'keep' | 'improve' | 'new'; target?: string; lufs?: number; ceilingDb?: number; edits?: number; turns?: number }
   | { do: 'check-claude' };
