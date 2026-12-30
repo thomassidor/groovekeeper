@@ -2,7 +2,64 @@
 // the one obvious move of each stage, and finishes. It is no mixer. It stands where Claude would, so that the
 // evaluation and the app can be run end to end with nothing sent anywhere.
 import type { FakeScript } from 'keeperkit/llm';
+import type { Project } from '../../protocol/src/generated.ts';
+import { beatsPerBar, secondsAt } from './say.ts';
 import type { MasterTarget, Stage } from './stages.ts';
+
+export interface PlannedCall {
+  name: string;
+  input: Record<string, unknown>;
+}
+
+/**
+ * An arrangement by the book, from what the project holds: four sections of equal length, fewer parts in the first
+ * and the last, and in each section another variant of a part than in the one before. As the edits a model would
+ * send. It knows nothing of music: it shows that a song can be built from parts and variants, start to end.
+ */
+export function arrangePlan(project: Project): PlannedCall[] {
+  const parts = project.parts.map((part) => ({ part, track: project.tracks.find((track) => track.partId === part.id) })).filter((one) => one.track && !one.track.locked && one.part.variants.length > 0);
+  if (!parts.length) return [];
+  const per = beatsPerBar(project);
+  const barSeconds = secondsAt(project, per);
+  // As long as the shortest recording allows, in whole bars, and eight bars at most
+  const shortest = Math.min(...parts.flatMap((one) => one.part.variants.map((variant) => variant.lengthSeconds)));
+  const bars = Math.max(1, Math.min(8, Math.floor(shortest / barSeconds + 1e-6)));
+  const names = ['Intro', 'Verse', 'Chorus', 'Outro'];
+  const half = Math.max(1, Math.ceil(parts.length / 2));
+  const playing = [parts.slice(0, half), parts.slice(0, Math.max(half, parts.length - 1)), parts, parts.slice(0, half)];
+  const id = (kind: string, n: number): string => `${kind}_plan${String(n).padStart(8, '0')}`;
+  const problems = { measure: 'problems', of: 'mix', direction: 'down' };
+  const calls: PlannedCall[] = [];
+
+  // The first step clears the timeline and fills the first section at once: a song with nothing in it cannot be
+  // measured, and a step whose goal cannot be measured is taken back
+  const clear = [
+    ...project.sections.map((section) => ({ command: 'section.delete', params: { sectionId: section.id } })),
+    ...names.map((name, index) => ({ command: 'section.create', params: { name, startBar: 1 + index * bars, lengthBars: bars, id: id('sec', index) } })),
+    ...parts.flatMap((one) => one.track!.clips.map((clip) => ({ command: 'clip.delete', params: { clipId: clip.id } }))),
+  ];
+  let clips = 0;
+  names.forEach((name, index) => {
+    const commands = playing[index]!.flatMap((one, n) => {
+      const variant = one.part.variants[(index + n) % one.part.variants.length]!;
+      const clipId = id('clp', clips++);
+      return [
+        { command: 'section.choose', params: { sectionId: id('sec', index), partId: one.part.id, variantId: variant.id } },
+        { command: 'clip.add', params: { trackId: one.track!.id, assetId: variant.assetId, at: { bar: 1 + index * bars }, offsetSeconds: variant.offsetSeconds, lengthSeconds: Math.min(variant.lengthSeconds, bars * barSeconds), id: clipId } },
+        { command: 'clip.setFades', params: { clipId, fadeInSeconds: 0.01, fadeOutSeconds: 0.01 } },
+      ];
+    });
+    const who = `${name}: ${playing[index]!.map((one) => one.part.name).join(', ')}, each with the variant chosen for it, and a short fade at both ends.`;
+    calls.push({
+      name: 'edit_sections',
+      input:
+        index === 0
+          ? { reason: `The song gets its four sections, and what the import laid down makes way. ${who}`, goal: problems, commands: [...clear, ...commands] }
+          : { reason: who, goal: { measure: 'integrated_lufs', of: 'mix', section_id: id('sec', index), direction: 'up' }, commands },
+    });
+  });
+  return calls;
+}
 
 type Step = ReturnType<Extract<FakeScript, (...args: never[]) => unknown>>;
 const call = (name: string, input: Record<string, unknown>, text?: string): Step => ({ ...(text ? { text } : {}), calls: [{ name, input }] });
@@ -12,7 +69,20 @@ const finish = (summary: string, ear: string): Step => call('finish_stage', { su
  * What the scripted model does in a stage. `lead`: the track that is to be heard in front, and `master` the master
  * track, by their ids.
  */
-export function byTheBook(stage: Stage, target: MasterTarget, ids: { lead: string | null; master: string; faders?: Array<{ trackId: string; volumeDb: number }> }): FakeScript {
+export function byTheBook(stage: Stage, target: MasterTarget, ids: { lead: string | null; master: string; faders?: Array<{ trackId: string; volumeDb: number }>; arrange?: PlannedCall[] }): FakeScript {
+  if (stage === 'arrange' && ids.arrange?.length) {
+    let at = 0;
+    let tried = false;
+    return ({ results }) => {
+      const last = results.at(-1);
+      if (at < ids.arrange!.length) return { calls: [ids.arrange![at++]!] };
+      const summary = 'Four sections: an intro and an outro with fewer parts, a verse, and a chorus where everything plays. Each part changes its variant from section to section.';
+      // A finish that was sent back is sent again with what could not be reached
+      if (tried && last?.isError) return call('finish_stage', { summary, needs_ear: ['Whether the sections follow each other well.'], unfinished: last.text.slice(0, 300) });
+      tried = true;
+      return finish(summary, 'Whether the sections follow each other well, and whether the joins are clean.');
+    };
+  }
   if (stage === 'prepare' || stage === 'arrange') {
     return ({ results }) => {
       const last = results.at(-1);

@@ -29,7 +29,8 @@ export const allowed: Record<Stage, Partial<Record<EditTool, Command[]>>> = {
   },
   arrange: {
     edit_clips: ['clip.add', 'clip.move', 'clip.trim', 'clip.split', 'clip.delete', 'clip.setGain', 'clip.setFades', 'clip.setStretch'],
-    edit_sections: ['section.create', 'section.delete', 'part.assignVariant'],
+    // With the clip commands too: a choice and the clip that carries it out belong in one step
+    edit_sections: ['section.create', 'section.delete', 'section.choose', 'part.linkVariantSet', 'clip.add', 'clip.delete', 'clip.move', 'clip.trim', 'clip.setFades', 'clip.setStretch'],
   },
   mix: {
     edit_mix: ['track.setVolume', 'track.setPan', 'track.setMute', 'track.create', 'track.update', 'track.routeTo', 'track.setSend', 'track.delete'],
@@ -98,11 +99,23 @@ const promptFile = (name: string): string => readFileSync(new URL(`../prompts/${
 
 /** What the model is told of itself and its rules, in every stage. */
 export function systemPrompt(): string {
-  return promptFile('system');
+  return promptFile('system').replace(/\{\{(\w+)\}\}/g, (whole, name: string) => ({ eqDb: String(smallMoves.eqDb), compressionDb: String(smallMoves.compressionDb) })[name] ?? whole);
 }
 
+/** What the user wants done about the arrangement that is there. keep: nothing, and there is no Arrange stage. */
+export type Arrangement = 'keep' | 'improve' | 'new';
+
+/** How far a recording may be stretched to fit, either way, as a share of its length. */
+export const stretchLimit = 0.08;
+
+const arrangementWords: Record<Arrangement, string> = {
+  keep: 'The user wants the arrangement kept as it is.',
+  improve: 'The user wants the arrangement that is there improved. Keep what works. You may change sections, swap a variant for a better one, and fill or thin out a section. Do not start again from nothing.',
+  new: 'The user wants a new arrangement. Everything that was recorded is material to choose from. What is on the timeline now is only where the import put it: clear what you do not use, and build the song section by section.',
+};
+
 /** What a stage is for, with its numbers filled in. */
-export function stageInstructions(stage: Stage, limits: Limits, target: MasterTarget): string {
+export function stageInstructions(stage: Stage, limits: Limits, target: MasterTarget, arrangement: Arrangement = 'new'): string {
   const values: Record<string, string> = {
     edits: String(limits.edits),
     rounds: String(limits.roundsPerGoal),
@@ -112,6 +125,10 @@ export function stageInstructions(stage: Stage, limits: Limits, target: MasterTa
     targetName: target.name,
     targetLufs: String(target.lufs),
     ceilingDb: String(target.ceilingDb),
+    arrangement: arrangementWords[arrangement],
+    stretchPercent: String(Math.round(stretchLimit * 100)),
+    stretchLow: (1 - stretchLimit).toFixed(2),
+    stretchHigh: (1 + stretchLimit).toFixed(2),
   };
   return promptFile(stage).replace(/\{\{(\w+)\}\}/g, (whole, name: string) => values[name] ?? whole);
 }

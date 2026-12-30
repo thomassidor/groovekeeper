@@ -14,7 +14,7 @@ export function clock(seconds: number): string {
 
 const hz = (value: number): string => (value >= 1000 ? `${value / 1000} kHz` : `${value} Hz`);
 
-function beatsPerBar(project: Project): number {
+export function beatsPerBar(project: Project): number {
   return (project.timeSignature.numerator * 4) / project.timeSignature.denominator;
 }
 
@@ -207,6 +207,42 @@ export function maskingText(masking: Masking, project: Project): string {
     lines.push(`${name(pair.coveredTrackId)} by ${name(pair.byTrackId)}: ${two(pair.score)}. Most in: ${bands || 'no band'}. Worst from ${clock(pair.worst.fromSeconds)} to ${clock(pair.worst.toSeconds)}: ${two(pair.worst.score)}.`);
   }
   if (masking.leftOut) lines.push(`${masking.leftOut} more pairs with less covering are not listed.`);
+  return lines.join('\n');
+}
+
+/** The variants no section chose and no clip plays: each as "part: variant". */
+export function unusedVariants(project: Project): string[] {
+  const chosen = new Set(project.sections.flatMap((section) => section.choices.map((choice) => choice.variantId)));
+  const played = new Set(project.tracks.flatMap((track) => track.clips.map((clip) => `${track.partId ?? ''} ${clip.assetId}`)));
+  return project.parts.flatMap((part) => part.variants.filter((variant) => !chosen.has(variant.id) && !played.has(`${part.id} ${variant.assetId}`)).map((variant) => `${part.name}: ${variant.name}`));
+}
+
+/** The parts with their variants: what there is to choose from, the track that plays each part, and what is used where. */
+export function partsText(project: Project): string {
+  if (!project.parts.length) return 'The project has no parts: every track simply holds its clips.';
+  const lines: string[] = [];
+  for (const part of project.parts) {
+    const track = project.tracks.find((one) => one.partId === part.id);
+    lines.push(`${part.id} · "${part.name}" · role ${part.role} · ${track ? `plays on track ${track.id}${track.locked ? ' (LEFT AS IS)' : ''}` : 'NO TRACK plays it'}`);
+    for (const variant of part.variants) {
+      const asset = project.assets.find((one) => one.id === variant.assetId);
+      const inSections = project.sections.filter((section) => section.choices.some((choice) => choice.variantId === variant.id)).map((section) => `"${section.name}"`);
+      const clips = track?.clips.filter((clip) => clip.assetId === variant.assetId).length ?? 0;
+      const bits = [`  ${variant.id} · "${variant.name}" · file ${variant.assetId} · ${one(variant.lengthSeconds)} s${asset && variant.lengthSeconds < asset.lengthSeconds - 0.01 ? ` from ${one(variant.offsetSeconds)} s of its file` : ''}`];
+      if (variant.variantSetId) bits.push(`linked set ${variant.variantSetId}`);
+      if (variant.notes) bits.push(`notes: ${variant.notes}`);
+      bits.push(inSections.length ? `chosen in ${inSections.join(', ')}` : 'chosen nowhere');
+      bits.push(clips ? `${clips} clip${clips === 1 ? '' : 's'} on the track` : 'not on the timeline');
+      lines.push(bits.join(' · '));
+    }
+  }
+  lines.push('', project.sections.length ? 'Sections, with what is chosen in each:' : 'There are no sections yet.');
+  for (const section of project.sections) {
+    const chosen = section.choices.map((choice) => `${project.parts.find((part) => part.id === choice.partId)?.name ?? choice.partId}: ${project.parts.flatMap((part) => part.variants).find((variant) => variant.id === choice.variantId)?.name ?? choice.variantId}`);
+    lines.push(`${section.id} · "${section.name}" · bars ${section.startBar} to ${section.startBar + section.lengthBars - 1} · ${chosen.join('; ') || 'nothing chosen'}`);
+  }
+  const unused = unusedVariants(project);
+  lines.push('', unused.length ? `Used nowhere: ${unused.join('; ')}.` : 'Every variant is used somewhere.');
   return lines.join('\n');
 }
 

@@ -5,9 +5,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runToolLoop, type FakeScript, type LoopResult } from 'keeperkit/llm';
 import { measureMix, MeasureError, type AgentEngine } from './measure.ts';
-import { analysisText, projectText } from './say.ts';
+import { analysisText, partsText, projectText } from './say.ts';
 import { Session, type Action, type Call, type Ended, type SessionOptions } from './session.ts';
-import { presets, promptVersion, stageInstructions, stageNames, systemPrompt, usualLimits, type Limits, type MasterTarget, type Stage } from './stages.ts';
+import { presets, promptVersion, stageInstructions, stageNames, systemPrompt, usualLimits, type Arrangement, type Limits, type MasterTarget, type Stage } from './stages.ts';
 
 export type Backend = 'claude-code' | 'api' | 'fake';
 
@@ -30,6 +30,8 @@ export interface RunOptions {
   effort?: 'low' | 'medium' | 'high';
   limits?: Partial<Limits>;
   target?: MasterTarget;
+  /** Arrange: whether the arrangement that is there is improved or a new one is built. */
+  arrangement?: Arrangement;
   /** What earlier runs of this stage did, for a run that takes the stage up again. */
   earlier?: Action[];
   /** What the user has said that the stage has to take in: feedback, or the answer to a question. */
@@ -77,9 +79,10 @@ export function newRunId(): string {
 }
 
 /** What the model is given at the start of a run. */
-export async function runPrompt(options: Pick<RunOptions, 'engine' | 'stage' | 'earlier' | 'fromUser' | 'asked'>, session: Session): Promise<string> {
+export async function runPrompt(options: Pick<RunOptions, 'engine' | 'stage' | 'earlier' | 'fromUser' | 'asked' | 'arrangement'>, session: Session): Promise<string> {
   const project = (await options.engine.command('project.getState', { meta: session.meta, detail: 'full' })).project!;
-  const parts = [stageInstructions(options.stage, session.limits, session.target), `The project as it stands:\n${projectText(project)}`];
+  const parts = [stageInstructions(options.stage, session.limits, session.target, options.arrangement ?? 'new'), `The project as it stands:\n${projectText(project)}`];
+  if (options.stage === 'arrange') parts.push(`The parts and their variants:\n${partsText(project)}`);
   try {
     parts.push(`The mix, measured now:\n${analysisText(await measureMix(options.engine, session.meta), 'The whole mix')}`);
   } catch (error) {
