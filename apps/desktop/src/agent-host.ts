@@ -61,6 +61,17 @@ export class AgentHost {
       onChange: () => this.tell(),
     });
     this.tell();
+    // Nothing on the timeline and variants to choose from, as a Live Set with only Session View clips comes in:
+    // there is no arrangement to keep, so a new one is what the brief starts out with
+    const made = this.director;
+    void this.deps.engine
+      .command('project.getState', { meta: { source: 'user' }, detail: 'full' })
+      .then((state) => {
+        const project = state?.project;
+        if (!project || this.director !== made || made.progress.started) return;
+        if (!project.tracks.some((track) => track.clips.length) && project.parts.some((part) => part.variants.length)) made.configure({ arrangement: 'new' });
+      })
+      .catch(() => undefined);
   }
 
   /** Makes the director of the open project anew: for a test that scripts the model after the project was opened. */

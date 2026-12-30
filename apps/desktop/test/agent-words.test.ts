@@ -95,7 +95,8 @@ describe('Claude Code that is not there', () => {
     expect(host.view.claude.state).toBe('missing');
     expect(host.view.claude.hint).toMatch(/^Claude Code was not found\. /);
     expect(host.view).toMatchObject({ started: false, running: null });
-    expect(asked).toEqual([]);
+    // The engine was asked what the project holds, and nothing else: no run began
+    expect(asked).toEqual(['project.getState']);
 
     // What the window may set, and what it may not: numbers are held within what a run can be
     await host.act({ do: 'configure', mode: 'finish', target: 'Loud', edits: 100000, turns: 1 });
@@ -108,6 +109,15 @@ describe('Claude Code that is not there', () => {
     expect(host.view.arrangement).toBe('new');
     await host.act({ do: 'configure', arrangement: 'keep' });
     expect(host.view.stages[1]).toMatchObject({ stage: 'arrange', status: 'skipped' });
+
+    // A project with variants and nothing on the timeline starts out with a new arrangement
+    const empty = { project: { tracks: [{ clips: [] }], parts: [{ variants: [{}] }] } };
+    const other = new AgentHost({ engine: { command: async () => empty as never }, changed: () => undefined });
+    other.project(join(folder, 'From slots'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(other.view).toMatchObject({ arrangement: 'new' });
+    expect(other.view.stages[1]).toMatchObject({ stage: 'arrange', status: 'todo' });
+    await other.shutdown();
     await host.act({ do: 'configure', target: 'Custom', lufs: -11.26, ceilingDb: 3 });
     expect(host.view.target).toEqual({ name: 'Custom', lufs: -11.3, ceilingDb: 0 });
     await host.act({ do: 'configure', target: 'No such target', mode: 'anything' });
@@ -115,6 +125,7 @@ describe('Claude Code that is not there', () => {
     // Not an action at all
     await host.act('start');
     await host.act({ do: 'run', command: 'project.create' });
-    expect(asked).toEqual([]);
+    // The engine was asked what the project holds, and nothing else: no run began
+    expect(asked).toEqual(['project.getState']);
   });
 });

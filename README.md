@@ -13,6 +13,7 @@ An AI-first DAW for Windows, macOS and Linux. You open an Ableton Live project o
 | M4 | The watching view and the bundled effects | [Decisions](docs/decisions/0005-effects-and-watching-view.md). Built; waiting for the owner to watch its check |
 | M5 | Analysis: how the agent "hears" | [Decisions](docs/decisions/0006-analysis.md). Built; its check on the EBU's own test files waits for someone to download them |
 | M6 | Mix and master agent | [Decisions](docs/decisions/0007-agent.md). The tools, the stages, runs and the agent panel are built and tested with a scripted model. Its check, the evaluation on real songs, is not done |
+| M7 | Arrange agent | [Decisions](docs/decisions/0007-agent.md), section 12. Variants are chosen per section and the Arrange stage builds a song from them. Its check (a folder of four roles with three variants each, and a Live Set with only Session View clips) passes with a scripted model. It has not met a real model |
 
 ## Where things are
 
