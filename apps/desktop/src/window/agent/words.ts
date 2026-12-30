@@ -34,6 +34,8 @@ function lastDone(agent: AgentView): StageView | null {
  * null: the AI has not been started on this project, and there is nothing to say of it.
  */
 export function statusLine(agent: AgentView): string | null {
+  // An AI from outside has begun a stage, and the app's own is not at work
+  if (agent.outside.stage && !agent.running) return ['An AI from outside', agent.outside.stage].join(dot);
   if (!agent.open || !agent.started) return null;
   const stage = currentStage(agent);
   if (!stage) {

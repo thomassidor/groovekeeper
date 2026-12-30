@@ -1,7 +1,7 @@
 // The AI's work in the app, with a scripted model in place of Claude: the brief, a staged run from Prepare to
 // Master with approval and feedback, going back, and the plan's limit. No login is used and nothing is sent.
 // Driven through Playwright; the engine runs with "--device clock".
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FakeStep } from 'keeperkit/llm';
@@ -191,4 +191,50 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     expect((await track(song.master)).plugins).toHaveLength(1);
     expect(running.pageErrors).toEqual([]);
   }, 180000);
+
+  test('an AI from outside works on the song through MCP, and the window follows', async () => {
+    // The door is opened as the switch in Settings opens it
+    const door = (on: boolean): Promise<void> => page.evaluate((to) => (globalThis as unknown as { gk: { agentAct(action: unknown): Promise<void> } }).gk.agentAct({ do: 'outside', on: to }), on);
+    const file = join(folder, 'user', 'mcp.json');
+    expect(existsSync(file)).toBe(false);
+    await door(true);
+    await until('the file with the address and the token', async () => existsSync(file), (there) => there);
+    const at = JSON.parse(readFileSync(file, 'utf8')) as { url: string; token: string };
+    let id = 0;
+    const tool = async (name: string, args: Record<string, unknown>): Promise<{ text: string; isError: boolean }> => {
+      const answer = await fetch(at.url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${at.token}` },
+        body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }),
+      });
+      const { result } = (await answer.json()) as { result: { content: Array<{ text: string }>; isError?: boolean } };
+      return { text: result.content.map((one) => one.text).join('\n'), isError: !!result.isError };
+    };
+
+    const begun = await tool('begin_stage', { stage: 'mix' });
+    expect(begun.isError).toBe(false);
+    expect(begun.text).toContain('Stage: Mix.');
+    await until('the window to say who is at work', status, (line) => line === 'An AI from outside \u00b7 Mix');
+
+    const steps = page.locator('[data-gk="step"]');
+    const before = await steps.count();
+    const edit = await tool('edit_mix', {
+      reason: 'From outside: the guitar comes down a little more.',
+      goal: { measure: 'integrated_lufs', of: song.guitar, direction: 'down' },
+      commands: [{ command: 'track.setVolume', params: { trackId: song.guitar, volumeDb: -20 } }],
+    });
+    expect(edit.isError).toBe(false);
+    expect(edit.text).toMatch(/^Kept\b/);
+    expect((await track(song.guitar)).volumeDb).toBe(-20);
+    await until('the step to be in the list', () => steps.count(), (count) => count === before + 1);
+    await expect(steps.last().innerText()).resolves.toContain('From outside: the guitar comes down a little more.');
+
+    // Closed again: nothing answers, the file is gone, and the window is back at the app's own work
+    await door(false);
+    await until('the window to be back at its own work', status, (line) => /^Master /.test(line));
+    expect(existsSync(file)).toBe(false);
+    await expect(tool('get_project', {})).rejects.toThrow();
+    expect(running.pageErrors).toEqual([]);
+  }, 120000);
+
 });
