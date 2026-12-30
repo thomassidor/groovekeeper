@@ -3,7 +3,11 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 import { delimiter, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { FakeScript } from 'keeperkit/llm';
+import type { Stage } from '../../../packages/agent/src/index.ts';
 import { COMMANDS, EngineError, type Commands } from '../../../packages/protocol/src/index.ts';
+import { AgentHost } from './agent-host.ts';
+import type { AgentView } from './agent-view.ts';
 import { EngineSupervisor, type EngineState } from './engine-supervisor.ts';
 import { findEngine } from './find-engine.ts';
 import { Flow } from './flow.ts';
@@ -34,7 +38,10 @@ const supervisor = program
       program,
       device: process.env.GK_ENGINE_DEVICE === 'clock' ? 'clock' : 'system',
       settings: join(app.getPath('userData'), 'engine'),
-      onState: (state) => send('gk:engine', state),
+      onState: (state) => {
+        send('gk:engine', state);
+        agent?.project(state.projectFolder);
+      },
       onMeter: (meter) => send('gk:meter', meter),
       onEvent: (event) => send('gk:event', event),
     })
@@ -59,6 +66,20 @@ const flow = supervisor
       changed: (view) => send('gk:flow', view),
     })
   : null;
+
+// The AI's work on the open project. It reaches the engine as an agent does: through the commands, as "agent".
+const agent: AgentHost | null = supervisor
+  ? new AgentHost({
+      engine: { command: (name, params) => supervisor.command(name, params) },
+      changed: (view) => send('gk:agent', view),
+      scripted: () => (globalThis as { gkAgentScript?: (stage: Stage, run: number) => FakeScript }).gkAgentScript ?? null,
+    })
+  : null;
+
+const noAgent: AgentView = {
+  open: false, started: false, mode: 'staged', target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages: [], running: null, working: null,
+  since: null, turn: 0, chat: [], actions: [], claude: { state: 'unknown', who: null, hint: null }, scripted: false,
+};
 
 const noFlow: FlowView = { screen: { at: 'welcome' }, recent: [], problem: noEngine.message, roles: [], open: null };
 
@@ -121,6 +142,17 @@ ipcMain.handle('gk:flow-act', async (event, action: unknown) => {
   await flow?.act(action);
 });
 
+ipcMain.handle('gk:agent-state', (event) => {
+  if (!fromOurPage(event)) throw new Error('Not allowed.');
+  return agent?.view ?? noAgent;
+});
+
+// What the user pressed or wrote in the agent panel. An action names no place on the disk and no command.
+ipcMain.handle('gk:agent-act', async (event, action: unknown) => {
+  if (!fromOurPage(event)) throw new Error('Not allowed.');
+  await agent?.act(action);
+});
+
 // What the user dropped on the window. The paths are read from the dropped files by the preload script, which the
 // page can't reach into: a file the page makes up itself has no path.
 ipcMain.handle('gk:dropped', async (event, paths: unknown) => {
@@ -144,6 +176,15 @@ if (process.env.GK_TEST_DOOR === '1') {
     } catch (error) {
       return { ok: false, refusal: refusalOf(error) };
     }
+  };
+}
+
+// Also for the tests only: a scripted model in place of Claude, given as data. For each stage, the answers of each of
+// its runs, turn by turn. The app's tests have no login and must not use one.
+if (process.env.GK_TEST_DOOR === '1') {
+  (globalThis as { gkScriptAgent?: unknown }).gkScriptAgent = (scripts: Record<string, FakeScript[]>): void => {
+    (globalThis as { gkAgentScript?: unknown }).gkAgentScript = (stage: Stage, run: number): FakeScript => scripts[stage]?.[run - 1] ?? [];
+    agent?.renew();
   };
 }
 
@@ -190,7 +231,11 @@ app.on('before-quit', (event) => {
   if (quitting) return;
   quitting = true;
   event.preventDefault();
-  void (supervisor?.shutdown() ?? Promise.resolve()).catch(() => {}).finally(() => app.quit());
+  void (agent?.shutdown() ?? Promise.resolve())
+    .catch(() => {})
+    .then(() => supervisor?.shutdown())
+    .catch(() => {})
+    .finally(() => app.quit());
 });
 
 // Not "await app.whenReady()" out here: Electron holds the ready event back until this module has finished

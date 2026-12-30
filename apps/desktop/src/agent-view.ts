@@ -1,0 +1,97 @@
+// What the window is told of the AI's work on the open project, and what the user can ask of it. The main process
+// keeps it (agent-host.ts). Only types are in here, so that the page takes nothing that reads the disk.
+
+export type StageName = 'prepare' | 'arrange' | 'mix' | 'master';
+
+export interface StageView {
+  stage: StageName;
+  /** "Prepare", "Mix". */
+  name: string;
+  /**
+   * todo: not begun. running: the AI is at work. waiting: finished, yours to approve. question: the AI asked you
+   * something. paused: stopped part-way. done: finished and approved. skipped: left out.
+   */
+  status: 'todo' | 'running' | 'waiting' | 'question' | 'paused' | 'done' | 'skipped';
+  /** Edits that reached the project, and how many of them were kept. */
+  edits: number;
+  kept: number;
+  turns: number;
+  tokens: number;
+  /** Why it is paused: "stopped", "usage_limit", "limit", "not_ready" or "failed". */
+  pausedWhy: string | null;
+  pausedMessage: string | null;
+  /** The checkpoint the stage began from: what "before" is when its work is compared. null: there is none yet. */
+  fromCheckpointId: string | null;
+  /** The checks the app made when the stage finished, each in a line. */
+  checks: Array<{ ok: boolean; must: boolean; words: string }>;
+}
+
+/** An edit of the AI's, by the project revision it made: the log's line for it has the same. */
+export interface ActionView {
+  step: number;
+  stage: StageName;
+  goal: string;
+  before: number | null;
+  after: number | null;
+  outcome: 'kept' | 'reverted';
+}
+
+export interface ChatView {
+  from: 'user' | 'agent' | 'app';
+  kind: 'words' | 'summary' | 'question' | 'paused' | 'note';
+  words: string;
+  stage: StageName | null;
+  /** When, as an ISO date. */
+  at: string;
+  needsEar: string[];
+  problems: Array<{ what: string; fixed: boolean; todo: string | null }>;
+  options: string[];
+}
+
+export interface ClaudeView {
+  /** unknown: not looked yet. ready: installed and signed in. signed-out, missing: what `hint` says to do next. */
+  state: 'unknown' | 'checking' | 'ready' | 'signed-out' | 'missing';
+  /** Who is signed in, as Claude Code says it. */
+  who: string | null;
+  hint: string | null;
+}
+
+export interface TargetView {
+  name: string;
+  lufs: number;
+  ceilingDb: number;
+}
+
+export interface AgentView {
+  /** false: no project is open, and there is nothing to work on. */
+  open: boolean;
+  started: boolean;
+  mode: 'staged' | 'finish';
+  target: TargetView;
+  /** What a master can be made for. */
+  targets: TargetView[];
+  limits: { edits: number; turns: number };
+  stages: StageView[];
+  running: StageName | null;
+  /** The edit that is changing the project this moment, and what it touches. */
+  working: { reason: string; goal: string; trackIds: string[]; pluginIds: string[]; clipIds: string[] } | null;
+  /** Since when the AI has been thinking, or a tool working: an ISO date. */
+  since: string | null;
+  /** The AI's answers in the run under way. */
+  turn: number;
+  chat: ChatView[];
+  actions: ActionView[];
+  claude: ClaudeView;
+  /** true: the AI is a script, as in the app's own tests. */
+  scripted: boolean;
+}
+
+export type AgentAction =
+  | { do: 'start' }
+  | { do: 'approve' }
+  | { do: 'stop' }
+  | { do: 'resume' }
+  | { do: 'say'; words: string }
+  | { do: 'back'; stage: StageName }
+  | { do: 'configure'; mode?: 'staged' | 'finish'; target?: string; lufs?: number; ceilingDb?: number; edits?: number; turns?: number }
+  | { do: 'check-claude' };

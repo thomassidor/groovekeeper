@@ -1,13 +1,11 @@
 // The top bar with what the engine has: the drawn bar from packages/design, the project, where playback stands
 // and how loud it is from the store, and what each press asks of the engine.
-import { useEffect, useRef } from 'react';
-import { TopBar as Bar, type Stage } from '../../../../packages/design/src/index.ts';
+import { useEffect, useMemo, useRef } from 'react';
+import { TopBar as Bar } from '../../../../packages/design/src/index.ts';
+import { stagesFor } from './agent/words.ts';
 import { loopFor, meterValue } from './transport.ts';
 import { theStore, useStore } from './use-store.ts';
 import { barBeat, beatsAt, duration, level, loudness, tempo, time, truePeak } from './words.ts';
-
-// The four stages are the AI's, and it does not run yet: they stand as they are until it does
-const stages: Stage[] = ['Prepare', 'Arrange', 'Mix', 'Master'].map((name) => ({ name, state: 'todo', note: 'to come' }));
 
 const dash = '\u2013';
 
@@ -18,6 +16,9 @@ export function TopBar() {
   const peakDb = useStore((view) => view.peakDb);
   const mix = useStore((view) => view.measured.mix);
   const engineReady = useStore((view) => view.engine?.phase === 'ready');
+  // The four stages are the AI's: where each stands
+  const agent = useStore((view) => view.agent);
+  const stages = useMemo(() => stagesFor(agent), [agent]);
 
   const playing = !!transport?.playing;
   const seconds = playing && meter ? meter.seconds : (transport?.seconds ?? 0);
@@ -70,6 +71,7 @@ export function TopBar() {
       peak={truePeakDb !== null ? truePeak(truePeakDb) : peakDb === null ? null : level(peakDb)}
       peakMeans={truePeakDb !== null ? 'The true peak of the whole mix' : 'The highest level since playback started'}
       stages={stages}
+      working={!!agent?.running}
       onPlay={can && length > 0 ? play : undefined}
       onStop={can ? stop : undefined}
       onLoop={can && (transport?.loop || stretch) ? loop : undefined}

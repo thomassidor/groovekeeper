@@ -8,7 +8,7 @@ import type { LogEntry, Project, Transport } from '../../../../packages/protocol
 import { ProjectMirror, type ProjectSource } from '../../../../packages/protocol/src/mirror.ts';
 import type { Commands } from '../../../../packages/protocol/src/generated.ts';
 import type { Job } from '../../../../packages/protocol/src/generated.ts';
-import type { Answer, Bridge, EngineEvent, EngineState, FlowAction, FlowView, FromPage, Meter } from './bridge.ts';
+import type { AgentAction, AgentView, Answer, Bridge, EngineEvent, EngineState, FlowAction, FlowView, FromPage, Meter } from './bridge.ts';
 import { nothingMeasured, wantKey, wanted, withMeasured, type Measured } from './measured.ts';
 
 export interface View {
@@ -33,6 +33,10 @@ export interface View {
   measured: Measured;
   /** Something of the project as it stands is still to be measured, or is being measured. */
   measuring: boolean;
+  /** The AI's work on the open project: its stages, what it says, what it is changing now. null: not told yet. */
+  agent: AgentView | null;
+  /** The page of the brief is open over the main window. Only the window knows it. */
+  briefing: boolean;
 }
 
 /** How long the project has to stand unchanged before the window has it measured, and how long until a measurement that could not be made is asked for again. */
@@ -67,11 +71,15 @@ export interface Store {
   act(action: FlowAction): void;
   /** Files the user dropped on the window. */
   dropped(files: File[]): void;
+  /** Something the user pressed or wrote in the agent panel. What comes of it is told as `agent`. */
+  agentAct(action: AgentAction): void;
+  /** Opens the page of the brief, or closes it. */
+  brief(open: boolean): void;
 }
 
 /** Starts following the engine through the bridge. */
 export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
-  let view: View = { engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null, measured: nothingMeasured, measuring: false };
+  let view: View = { engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null, agent: null, briefing: false, measured: nothingMeasured, measuring: false };
   const listeners = new Set<() => void>();
   const eventListeners: Array<(event: EngineEvent) => void> = [];
 
@@ -258,6 +266,16 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
     if (!flowTold) set({ flow });
   });
 
+  // The same for the AI's work
+  let agentTold = false;
+  bridge.onAgent((agent) => {
+    agentTold = true;
+    set({ agent });
+  });
+  void bridge.agent().then((agent) => {
+    if (!agentTold) set({ agent });
+  });
+
   return {
     get: () => view,
     subscribe(listener) {
@@ -277,6 +295,8 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
     },
     act: (action) => void bridge.act(action),
     dropped: (files) => void bridge.dropped(files),
+    agentAct: (action) => void bridge.agentAct(action),
+    brief: (open) => set({ briefing: open }),
     async undoTo(seq) {
       // No more steps than there are to take back: the log may have gone on while this was on its way
       for (let left = historyKept; left > 0; left--) {

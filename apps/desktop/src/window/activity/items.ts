@@ -10,6 +10,12 @@ import { count, level, pan, plain, tempo } from '../words.ts';
 
 export interface Item {
   seq: number;
+  /** The project's revision after the step. */
+  revision: number;
+  /** Who did it. */
+  source: LogEntry['source'];
+  /** When, as an ISO date. */
+  at: string;
   /** In effect, or taken back. */
   state: 'kept' | 'reverted';
   /** Who and what: "Guitars · EQ", "You · Lead vocal · mute". */
@@ -309,6 +315,9 @@ export function activityItems(history: readonly LogEntry[], project: Project, cl
 
       return {
         seq: entry.seq,
+        revision: entry.revision,
+        source: entry.source,
+        at: entry.at,
         state: entry.undone ? 'reverted' : 'kept',
         what: [who[entry.source], where, thing].filter(Boolean).join(dot),
         reason: entry.reason ?? null,

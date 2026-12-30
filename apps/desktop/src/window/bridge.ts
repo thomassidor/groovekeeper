@@ -1,6 +1,7 @@
 // What the page can ask of the main process, and what it is told. The other side is preload.cjs and main.ts.
 import type { EngineEvent, Meter } from '../../../../packages/protocol/src/client.ts';
 import type { Commands } from '../../../../packages/protocol/src/generated.ts';
+import type { AgentAction, AgentView } from '../agent-view.ts';
 import type { EngineState } from '../engine-state.ts';
 import type { FlowAction, FlowView } from '../flow-view.ts';
 
@@ -27,6 +28,11 @@ export interface Bridge {
   /** Something the user pressed on a page that is not the main window. */
   act(action: FlowAction): Promise<void>;
   onFlow(listener: (flow: FlowView) => void): void;
+  /** The AI's work on the open project: where it stands. */
+  agent(): Promise<AgentView>;
+  /** Something the user pressed or wrote in the agent panel. */
+  agentAct(action: AgentAction): Promise<void>;
+  onAgent(listener: (agent: AgentView) => void): void;
   /** Files the user dropped on the window. */
   dropped(files: File[]): Promise<void>;
 }
@@ -37,4 +43,4 @@ declare global {
   }
 }
 
-export type { EngineEvent, EngineState, FlowAction, FlowView, Meter };
+export type { AgentAction, AgentView, EngineEvent, EngineState, FlowAction, FlowView, Meter };

@@ -17,6 +17,10 @@ contextBridge.exposeInMainWorld('gk', {
   flow: () => ipcRenderer.invoke('gk:flow-state'),
   act: (action) => ipcRenderer.invoke('gk:flow-act', action),
   onFlow: listen('gk:flow'),
+  // The AI's work on the open project: where it stands, and what the user pressed or wrote
+  agent: () => ipcRenderer.invoke('gk:agent-state'),
+  agentAct: (action) => ipcRenderer.invoke('gk:agent-act', action),
+  onAgent: listen('gk:agent'),
   // Files the user dropped on the window. Where they are is read here and sent on: the page is not told.
   dropped: (files) => ipcRenderer.invoke('gk:dropped', Array.from(files, (file) => webUtils.getPathForFile(file))),
 });

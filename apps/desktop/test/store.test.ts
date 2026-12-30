@@ -86,6 +86,10 @@ function made() {
     },
     onFlow: (listener) => void (onFlow = listener),
     dropped: () => Promise.resolve(),
+    // The AI's work is not this file's: never told, never asked for
+    agent: () => new Promise(() => {}),
+    agentAct: () => Promise.resolve(),
+    onAgent: () => {},
   };
 
   return {
@@ -108,7 +112,7 @@ describe('the window\'s store', () => {
   test('it starts with what the engine has', async () => {
     const m = made();
     const store = follow(m.bridge);
-    expect(store.get()).toEqual({ engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null, measured: { mix: null, track: null }, measuring: false });
+    expect(store.get()).toEqual({ engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null, agent: null, briefing: false, measured: { mix: null, track: null }, measuring: false });
     await tick();
     expect(store.get().engine).toMatchObject({ phase: 'ready', pid: 100 });
     expect(store.get().project).toMatchObject({ name: 'Song', revision: 1 });
