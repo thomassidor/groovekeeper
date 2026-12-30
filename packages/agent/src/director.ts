@@ -78,7 +78,10 @@ export interface Progress {
 
 export interface DirectorOptions {
   engine: AgentEngine;
-  backend: Backend;
+  /** What the model runs on. A function is asked when a run begins: the user may have changed it in Settings. */
+  backend: Backend | (() => Backend);
+  /** api: makes the client for a run, with the user's key. Asked when a run begins, and the client is not kept. */
+  client?(): unknown | Promise<unknown>;
   model?: string;
   /** claude-code: where the `claude` command is. */
   command?: string;
@@ -329,10 +332,12 @@ export class Director {
       const tokensBefore = stage.tokens;
       this.changed();
 
+      const backend = typeof this.options.backend === 'function' ? this.options.backend() : this.options.backend;
       const run = await runStage({
         engine,
         stage: stage.stage,
-        backend: this.options.backend,
+        backend,
+        ...(backend === 'api' ? { client: await this.options.client?.() } : {}),
         model: this.options.model,
         command: this.options.command,
         script: this.options.script?.(stage.stage, stage.runs),

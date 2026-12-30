@@ -269,7 +269,9 @@ export function AgentPanel() {
         {stage.pausedMessage ?? ''}
       </Banner>
     );
-  } else if (!banner && agent?.open && (agent.claude.state === 'missing' || agent.claude.state === 'signed-out')) {
+  } else if (!banner && agent?.open && agent.runsOn.held) {
+    banner = <Banner title="No API key">{agent.runsOn.held}</Banner>;
+  } else if (!banner && agent?.open && agent.runsOn.use === 'claude-code' && (agent.claude.state === 'missing' || agent.claude.state === 'signed-out')) {
     banner = (
       <Banner
         title={agent.claude.state === 'missing' ? 'Claude Code was not found' : 'Claude Code is not signed in'}

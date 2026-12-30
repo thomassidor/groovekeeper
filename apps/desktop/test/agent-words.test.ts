@@ -14,7 +14,7 @@ const stage = (name: StageView['stage'], status: StageView['status'], more: Part
 });
 const view = (stages: StageView[], more: Partial<AgentView> = {}): AgentView => ({
   open: true, started: true, mode: 'staged', arrangement: 'keep', arrangementOpen: true, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages,
-  running: stages.find((one) => one.status === 'running')?.stage ?? null, working: null, since: null, turn: 0, chat: [], actions: [], claude: { state: 'ready', who: null, hint: null }, scripted: false, outside: { on: false, address: null, file: null, stage: null }, ...more,
+  running: stages.find((one) => one.status === 'running')?.stage ?? null, working: null, since: null, turn: 0, chat: [], actions: [], claude: { state: 'ready', who: null, hint: null }, scripted: false, runsOn: { use: 'claude-code', hasKey: false, canKeep: false, held: null }, outside: { on: false, address: null, file: null, stage: null }, ...more,
 });
 const notes = (agent: AgentView | null): string[] => stagesFor(agent).map((one) => `${one.name} ${one.state} ${one.note}`);
 
@@ -165,4 +165,73 @@ describe('Claude Code that is not there', () => {
     await host.shutdown();
     expect(existsSync(join(data, 'mcp.json'))).toBe(false);
   });
+
+  test('an API key is kept by the keychain, shown nowhere, and handed only to the client of a run', async () => {
+    const data = join(folder, 'key data');
+    const key = 'made-up-key-0123456789';
+    // A stand-in for the system's keychain: what it gives back is not the text it was given
+    const secrets = { available: () => true, encrypt: (text: string) => Buffer.from(text, 'utf8').reverse(), decrypt: (kept: Buffer) => Buffer.from(kept).reverse().toString('utf8') };
+    const handed: string[] = [];
+    const views: AgentView[] = [];
+    const make = (): AgentHost =>
+      new AgentHost({
+        engine: { command: async (name) => (name === 'history.checkpoint' ? { checkpoint: { id: 'chk_000000000000' } } : {}) as never },
+        changed: (now) => views.push(now),
+        userData: data,
+        secrets,
+        makeClient: (apiKey) => {
+          handed.push(apiKey);
+          throw new Error('No calls are made in a test.');
+        },
+      });
+    const host = make();
+    host.project(join(folder, 'Keyed song'));
+    expect(host.view.runsOn).toEqual({ use: 'claude-code', hasKey: false, canKeep: true, held: null });
+
+    // The API key is chosen and none is kept: a start is held, and says why
+    await host.act({ do: 'runs-on', use: 'api' });
+    await host.act({ do: 'runs-on', use: 'something else' });
+    await host.act({ do: 'start' });
+    expect(host.view.runsOn).toMatchObject({ use: 'api', hasKey: false });
+    expect(host.view.runsOn.held).toContain('none is kept');
+    expect(host.view.started).toBe(false);
+    expect(host.view.claude.state).toBe('unknown');
+
+    // What is no key is not kept; a key is, and not as it was typed
+    await host.act({ do: 'api-key', key: 'short' });
+    await host.act({ do: 'api-key', key: 'two words here' });
+    expect(host.view.runsOn.hasKey).toBe(false);
+    await host.act({ do: 'api-key', key: `  ${key}\n` });
+    expect(host.view.runsOn).toMatchObject({ hasKey: true, held: null });
+    expect(readFileSync(join(data, 'api-key')).toString('latin1')).not.toContain(key);
+    if (process.platform !== 'win32') expect(statSync(join(data, 'api-key')).mode & 0o777).toBe(0o600);
+    expect(JSON.stringify(views)).not.toContain(key);
+
+    // A run begins, and the key goes to the client's maker and nowhere else
+    await host.act({ do: 'start' });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(handed).toEqual([key]);
+    // (The stand-in makes no client: the stage says so and is paused, and nothing is lost)
+    expect(host.view.stages[0]).toMatchObject({ stage: 'prepare', status: 'paused', pausedWhy: 'failed' });
+    expect(host.view.stages[0]!.pausedMessage).toContain('No calls are made in a test.');
+    expect(JSON.stringify(views)).not.toContain(key);
+    expect(JSON.stringify(host.view)).not.toContain(key);
+    await host.shutdown();
+
+    // The choice is remembered by the next start of the app; the key can be taken away
+    const again = make();
+    expect(again.view.runsOn).toMatchObject({ use: 'api', hasKey: true });
+    await again.act({ do: 'api-key-clear' });
+    expect(again.view.runsOn.hasKey).toBe(false);
+    expect(existsSync(join(data, 'api-key'))).toBe(false);
+    await again.act({ do: 'runs-on', use: 'claude-code' });
+    expect(make().view.runsOn.use).toBe('claude-code');
+
+    // Without a keychain nothing is kept
+    const bare = new AgentHost({ engine: { command: async () => ({}) as never }, changed: () => undefined, userData: join(folder, 'bare'), secrets: { ...secrets, available: () => false } });
+    await bare.act({ do: 'api-key', key });
+    expect(bare.view.runsOn).toMatchObject({ hasKey: false, canKeep: false });
+    expect(existsSync(join(folder, 'bare', 'api-key'))).toBe(false);
+  });
+
 });

@@ -25,6 +25,8 @@ export interface RunOptions {
   backend: Backend;
   /** fake: what the model answers. */
   script?: FakeScript;
+  /** api: the Anthropic client the calls go through. It carries the user's key; nothing here reads or keeps it. */
+  client?: unknown;
   /** A name the backend takes. claude-code: "opus". */
   model?: string;
   effort?: 'low' | 'medium' | 'high';
@@ -156,6 +158,7 @@ export async function runStage(options: RunOptions): Promise<RunResult> {
       ...(options.backend === 'fake' ? { script: options.script } : { model: options.model ?? 'opus', effort: options.effort ?? 'high' }),
       // The user's own login, never an API key that happens to be in the environment
       ...(options.backend === 'claude-code' ? { name: 'groovekeeper', ignoreApiKeys: true, timeoutSeconds: 3600, toolTimeoutSeconds: 600, ...(options.command ? { command: options.command } : {}) } : {}),
+      ...(options.backend === 'api' && options.client ? { client: options.client } : {}),
       system,
       prompt,
       tools: session.tools(),

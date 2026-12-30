@@ -2,7 +2,7 @@
 // the user's Claude Code, and what the window asks of both. The window sees none of the model's side: it is told
 // where the work stands and says what the user pressed.
 import { CLIS, createLlm, onPath, type FakeScript } from 'keeperkit/llm';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Director, presets, stageNames, startMcpServer, type AgentEngine, type McpServer, type Progress, type Stage } from '../../../packages/agent/src/index.ts';
@@ -16,7 +16,13 @@ export interface AgentHostDeps {
   /** The app's own folder for its data: where the address and token for an AI from outside are written. */
   userData?: string;
   version?: string;
+  /** Keeps a secret so that only this user on this computer reads it back: the system's own keychain. Without it no API key is kept. */
+  secrets?: { available(): boolean; encrypt(text: string): Buffer; decrypt(data: Buffer): string };
+  /** Makes the API client from the key. Tests put a stand-in here. */
+  makeClient?(apiKey: string): unknown | Promise<unknown>;
 }
+
+const noKey = 'An API key is chosen in Settings, and none is kept there. Enter one in Settings, or choose Claude Code.';
 
 const targets: TargetView[] = [presets.streaming, presets.loud, presets.dynamic];
 
@@ -44,8 +50,55 @@ export class AgentHost {
   private claude: ClaudeView = { state: 'unknown', who: null, hint: null };
   private command: string | null = null;
 
+  /** What the AI runs on: the user's Claude Code, or their API key. */
+  private use: 'claude-code' | 'api' = 'claude-code';
+  private held: string | null = null;
+
   constructor(deps: AgentHostDeps) {
     this.deps = deps;
+    try {
+      if (deps.userData && (JSON.parse(readFileSync(join(deps.userData, 'agent.json'), 'utf8')) as { use?: unknown }).use === 'api') this.use = 'api';
+    } catch {
+      // No file yet, or one that cannot be read: Claude Code, as at first
+    }
+  }
+
+  private get keyFile(): string | null {
+    return this.deps.userData ? join(this.deps.userData, 'api-key') : null;
+  }
+
+  private get hasKey(): boolean {
+    return !!this.keyFile && existsSync(this.keyFile);
+  }
+
+  /**
+   * Keeps the user's API key, encrypted by the system's keychain, in the app's own folder. It is read back only
+   * when a run begins, handed to the client that makes the calls, and held nowhere else: not in the window, a
+   * log, the project or its runs files.
+   */
+  private setKey(given: unknown): void {
+    const key = typeof given === 'string' ? given.trim() : '';
+    const file = this.keyFile;
+    if (!file || !this.deps.secrets?.available() || key.length < 8 || key.length > 400 || /\s/.test(key)) return;
+    mkdirSync(this.deps.userData!, { recursive: true });
+    rmSync(file, { force: true });
+    writeFileSync(file, this.deps.secrets.encrypt(key), { mode: 0o600, flag: 'wx' });
+    this.held = null;
+  }
+
+  private setUse(use: unknown): void {
+    if ((use !== 'claude-code' && use !== 'api') || !this.deps.userData || this.director?.busy) return;
+    this.use = use;
+    this.held = null;
+    mkdirSync(this.deps.userData, { recursive: true });
+    writeFileSync(join(this.deps.userData, 'agent.json'), `${JSON.stringify({ use })}\n`);
+  }
+
+  private async client(): Promise<unknown> {
+    const key = this.deps.secrets!.decrypt(readFileSync(this.keyFile!));
+    if (this.deps.makeClient) return this.deps.makeClient(key);
+    const { default: Anthropic } = await import('@anthropic-ai/sdk');
+    return new Anthropic({ apiKey: key });
   }
 
   /** The project that is open, by its folder. null: none. A director is made for each, and reads where its work stood. */
@@ -58,7 +111,8 @@ export class AgentHost {
     const script = this.deps.scripted?.() ?? null;
     this.director = new Director({
       engine: this.deps.engine,
-      backend: script ? 'fake' : 'claude-code',
+      backend: script ? 'fake' : () => this.use,
+      client: () => this.client(),
       ...(script ? { script } : {}),
       ...(this.command ? { command: this.command } : {}),
       runsFolder: join(folder, 'runs'),
@@ -125,6 +179,7 @@ export class AgentHost {
       ],
       claude: this.scripted ? { state: 'ready', who: null, hint: null } : this.claude,
       scripted: this.scripted,
+      runsOn: { use: this.use, hasKey: this.hasKey, canKeep: !!this.deps.secrets?.available() && !!this.deps.userData, held: this.held },
       outside: { on: !!this.outside, address: this.outside?.url ?? null, file: this.outside ? this.outsideFile : null, stage: this.outsideStage },
     };
   }
@@ -221,6 +276,12 @@ export class AgentHost {
     const action = asked as AgentAction;
     if (action.do === 'check-claude') return this.checkClaude();
     if (action.do === 'outside') return this.setOutside(action.on === true);
+    if (action.do === 'runs-on' || action.do === 'api-key' || action.do === 'api-key-clear') {
+      if (action.do === 'runs-on') this.setUse(action.use);
+      else if (action.do === 'api-key') this.setKey(action.key);
+      else if (this.keyFile) rmSync(this.keyFile, { force: true });
+      return this.tell();
+    }
     const director = this.director;
     if (!director) return;
     // Anything that sets the AI to work needs Claude Code there and signed in. It is looked for when it is first
@@ -228,8 +289,14 @@ export class AgentHost {
     // (Approving is never held up: the stage after it then says for itself that Claude Code is not ready.)
     const starts = action.do === 'start' || action.do === 'resume' || action.do === 'say';
     if (starts && !this.scripted && !director.busy) {
-      if (this.claude.state !== 'ready') await this.checkClaude();
-      if (this.claude.state !== 'ready') return;
+      if (this.use === 'api') {
+        // The user's own key: Claude Code is not asked for, and nothing begins without a key
+        this.held = this.hasKey && this.deps.secrets?.available() ? null : noKey;
+        if (this.held) return this.tell();
+      } else {
+        if (this.claude.state !== 'ready') await this.checkClaude();
+        if (this.claude.state !== 'ready') return;
+      }
     }
     switch (action.do) {
       case 'start':
