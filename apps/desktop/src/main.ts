@@ -9,7 +9,7 @@ import { COMMANDS, EngineError, type Commands } from '../../../packages/protocol
 import { AgentHost } from './agent-host.ts';
 import type { AgentView } from './agent-view.ts';
 import { EngineSupervisor, type EngineState } from './engine-supervisor.ts';
-import { findEngine } from './find-engine.ts';
+import { findEngine, noEngineMessage, pageFile, preloadFile } from './where.ts';
 import { Flow } from './flow.ts';
 import { PluginLearner } from './plugin-learner.ts';
 import type { FlowView } from './flow-view.ts';
@@ -19,8 +19,7 @@ import type { FlowView } from './flow-view.ts';
 delete process.env.ANTHROPIC_API_KEY;
 delete process.env.ANTHROPIC_AUTH_TOKEN;
 
-// The window's page, as "npm run build" in this folder leaves it
-const page = join(import.meta.dirname, '..', 'dist', 'window', 'index.html');
+const page = pageFile;
 const pageUrl = pathToFileURL(page).href;
 let window: BrowserWindow | null = null;
 
@@ -30,7 +29,7 @@ const send = (channel: string, value: unknown): void => {
 
 const noEngine: EngineState = {
   phase: 'failed', pid: null, device: null, deviceProblem: null, restarts: 0, lastOutageMs: null, projectFolder: null, fell: [],
-  message: 'The engine program was not found. Build it first.',
+  message: noEngineMessage,
 };
 
 const program = findEngine();
@@ -331,7 +330,7 @@ void app.whenReady().then(async () => {
     title: 'Groovekeeper',
     backgroundColor: '#0E0F11', // the ground colour of the design, so the window is not white before the page is there
     webPreferences: {
-      preload: join(import.meta.dirname, 'window', 'preload.cjs'),
+      preload: preloadFile,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

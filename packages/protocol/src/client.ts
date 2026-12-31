@@ -2,6 +2,7 @@
 // Uses the WebSocket that Node 24 (and so Electron's main process) has built in.
 
 import type { Commands, ErrorCode, Events } from './generated.ts';
+import { lastWordsOf } from './last-words.ts';
 
 export interface Meter {
   seconds: number;
@@ -50,9 +51,11 @@ export class EngineClient {
   private meterListeners: Array<(meter: Meter) => void> = [];
   private eventListeners: Array<(event: EngineEvent) => void> = [];
   private closeListeners: Array<() => void> = [];
+  private readonly port: number;
 
-  private constructor(socket: WebSocket) {
+  private constructor(socket: WebSocket, port: number) {
     this.socket = socket;
+    this.port = port;
     socket.binaryType = 'arraybuffer';
     socket.addEventListener('message', (event) => this.received(event.data));
     socket.addEventListener('close', () => this.closed());
@@ -70,7 +73,7 @@ export class EngineClient {
         'open',
         () => {
           socket.removeEventListener('error', refused);
-          resolve(new EngineClient(socket));
+          resolve(new EngineClient(socket, port));
         },
         { once: true },
       );
@@ -181,8 +184,15 @@ export class EngineClient {
   }
 
   private closed(): void {
-    for (const waiting of this.waiting.values()) waiting.reject(new Error('The engine went away before it answered.'));
+    // What was asked and never answered is refused with how the engine ended, where this process started it and
+    // so can know (last-words.ts). That takes a moment; who listens for the close is told at once.
+    const unanswered = [...this.waiting.values()];
     this.waiting.clear();
+    if (unanswered.length) {
+      void lastWordsOf(this.port).then((words) => {
+        for (const waiting of unanswered) waiting.reject(new Error(`The engine went away before it answered.${words ? ` ${words}` : ''}`));
+      });
+    }
     for (const listener of this.closeListeners) listener();
     this.closeListeners = [];
   }
