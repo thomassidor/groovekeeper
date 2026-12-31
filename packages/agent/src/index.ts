@@ -25,4 +25,4 @@ export { goalKey, goalMeasures, goalText, jobDone, MeasureError, type AgentEngin
 export { analysisText, barOf, clock, comparisonText, maskingText, projectText, songSeconds, trackText } from './say.ts';
 export { commandLine, effectText, effectsList } from './protocol-text.ts';
 export { Director, type ChatLine, type DirectorOptions, type Mode, type Progress, type StageProgress, type StageStatus } from './director.ts';
-export { describe, hear, learnAndKeep, learnPlugin, makeBench, pluginText, toKeep, placeOf, quietBelowLoudDb, settingsOf, sweep, writeTestSound, type Bench, type Heard, type Heardness, type Learned, type LearnedParameter, type LearnOptions, type Place, type Setting } from './learn.ts';
+export { describe, hear, heardAt, learnAndKeep, learnPlugin, makeBench, pluginText, toKeep, placeOf, quietBelowLoudDb, settingsOf, sweep, writeTestSound, whereOf, type Bench, type Heard, type KeptPlace, type Heardness, type Learned, type LearnedParameter, type LearnOptions, type Place, type Setting } from './learn.ts';

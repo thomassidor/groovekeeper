@@ -412,16 +412,83 @@ export async function learnPlugin(engine: AgentEngine, options: LearnOptions): P
   };
 }
 
-/** What was learned, as the engine keeps it with the plugin: the words and the kinds, without the single numbers. */
+/** What was learned, as the engine keeps it with the plugin: the words, the kinds, and of each place the numbers a rule can go by. */
 export function toKeep(learned: Learned): PluginLearned {
   return {
     method: learned.method,
     at: learned.at,
     atDefaults: learned.atDefaults,
     heard: learned.heard,
-    parameters: learned.parameters.map((parameter) => ({ id: parameter.id, heard: parameter.heard, does: parameter.does })),
+    parameters: learned.parameters.map((parameter) => ({
+      id: parameter.id,
+      heard: parameter.heard,
+      does: parameter.does,
+      // Where nothing came out, or more than can be measured, there are no numbers to go by
+      places: parameter.places
+        .filter((place) => !place.silent && !place.tooLoud)
+        .map((place) => ({ text: place.text, levelDb: place.levelDb, toneDb: place.tone?.db ?? 0, dynamicsDb: place.loudOverQuietDb })),
+    })),
     left: learned.left,
   };
+}
+
+/** One place of a parameter as it is kept. */
+export type KeptPlace = PluginLearned['parameters'][number]['places'][number];
+
+/** The number a text begins with, and what follows it: "7.2 dB" is 7.2 and "db". */
+const numberOf = (text: string): { number: number; unit: string } | null => {
+  const found = /^\s*([+\u2212-]?\d+(?:\.\d+)?)\s*(.*?)\s*$/.exec(text);
+  return found ? { number: Number(found[1]!.replace('\u2212', '-')), unit: found[2]!.toLowerCase() } : null;
+};
+
+/**
+ * Where on its way from 0 to 1 a parameter stands at a setting: a text the plugin shows, a value from 0 to 1, or off
+ * and on. A text the scan did not read is placed between the two it lies between, when they carry the same unit.
+ * null: it cannot be told.
+ */
+export function whereOf(parameter: ProfileParameter, setting: string | number | boolean): number | null {
+  if (typeof setting === 'boolean') return setting ? 1 : 0;
+  if (typeof setting === 'number') return setting >= 0 && setting <= 1 ? setting : null;
+  const wanted = setting.trim().toLowerCase();
+  const same = parameter.texts.find((one) => one.text.trim().toLowerCase() === wanted);
+  if (same) return same.value;
+  const asked = numberOf(setting);
+  if (!asked) return null;
+  for (let index = 0; index + 1 < parameter.texts.length; index++) {
+    const low = parameter.texts[index]!;
+    const high = parameter.texts[index + 1]!;
+    const from = numberOf(low.text);
+    const to = numberOf(high.text);
+    if (!from || !to || from.unit !== to.unit || from.number === to.number || (asked.unit !== '' && asked.unit !== from.unit)) continue;
+    const part = (asked.number - from.number) / (to.number - from.number);
+    if (part >= 0 && part <= 1) return low.value + part * (high.value - low.value);
+  }
+  return null;
+}
+
+/**
+ * What a setting of a parameter was heard to do, from the places that were tried: at one of them what was measured
+ * there, between two of them a straight line from the one to the other. null: it is not known, because the setting
+ * cannot be placed or lies beyond the places that could be measured.
+ */
+export function heardAt(parameter: ProfileParameter, places: KeptPlace[], setting: string | number | boolean): { levelDb: number; toneDb: number; dynamicsDb: number } | null {
+  const at = whereOf(parameter, setting);
+  if (at === null) return null;
+  const known = places
+    .map((place) => ({ place, at: whereOf(parameter, place.text) }))
+    .filter((one): one is { place: KeptPlace; at: number } => one.at !== null)
+    .sort((a, b) => a.at - b.at);
+  const on = known.find((one) => Math.abs(one.at - at) < 1e-6);
+  if (on) return { levelDb: on.place.levelDb, toneDb: on.place.toneDb, dynamicsDb: on.place.dynamicsDb };
+  for (let index = 0; index + 1 < known.length; index++) {
+    const low = known[index]!;
+    const high = known[index + 1]!;
+    if (at < low.at || at > high.at) continue;
+    const part = (at - low.at) / (high.at - low.at);
+    const between = (from: number, to: number): number => one(from + part * (to - from));
+    return { levelDb: between(low.place.levelDb, high.place.levelDb), toneDb: between(low.place.toneDb, high.place.toneDb), dynamicsDb: between(low.place.dynamicsDb, high.place.dynamicsDb) };
+  }
+  return null;
 }
 
 /** Listens to a plugin in `engine`, which is left with the project made for it, and has `keeper` keep what was found. */

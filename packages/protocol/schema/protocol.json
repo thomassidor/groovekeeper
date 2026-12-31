@@ -848,7 +848,8 @@
             "required": [
               "id",
               "heard",
-              "does"
+              "does",
+              "places"
             ],
             "properties": {
               "id": {
@@ -865,6 +866,40 @@
                 "description": "What it was heard to do, in words with the numbers.",
                 "type": "string",
                 "maxLength": 4000
+              },
+              "places": {
+                "description": "What was measured at each place that was tried and that gave a sound that could be measured, against the sound at the defaults. A rule can go by these numbers; the words in \"does\" are for reading.",
+                "type": "array",
+                "maxItems": 12,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "text",
+                    "levelDb",
+                    "toneDb",
+                    "dynamicsDb"
+                  ],
+                  "properties": {
+                    "text": {
+                      "description": "What the plugin shows there.",
+                      "type": "string",
+                      "maxLength": 120
+                    },
+                    "levelDb": {
+                      "description": "How much louder the sound is there.",
+                      "type": "number"
+                    },
+                    "toneDb": {
+                      "description": "The greatest change in one part of the spectrum once the change of level is taken out. 0: the spectrum keeps its shape.",
+                      "type": "number"
+                    },
+                    "dynamicsDb": {
+                      "description": "How much more loud sound was turned up than quiet sound. Below 0: loud sound is held back, as by a compressor.",
+                      "type": "number"
+                    }
+                  }
+                }
               }
             }
           }

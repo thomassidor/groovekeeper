@@ -260,6 +260,17 @@ export interface PluginLearned {
     heard: Array<Heardness>;
     /** What it was heard to do, in words with the numbers. */
     does: string;
+    /** What was measured at each place that was tried and that gave a sound that could be measured, against the sound at the defaults. A rule can go by these numbers; the words in "does" are for reading. */
+    places: Array<{
+      /** What the plugin shows there. */
+      text: string;
+      /** How much louder the sound is there. */
+      levelDb: number;
+      /** The greatest change in one part of the spectrum once the change of level is taken out. 0: the spectrum keeps its shape. */
+      toneDb: number;
+      /** How much more loud sound was turned up than quiet sound. Below 0: loud sound is held back, as by a compressor. */
+      dynamicsDb: number;
+    }>;
   }>;
   /** How many of the plugin's parameters were not tried. */
   left: number;

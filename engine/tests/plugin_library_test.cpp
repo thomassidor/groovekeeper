@@ -218,7 +218,8 @@ TEST_CASE ("the plugin library: what listening to a plugin found is kept with it
     const auto id = made ("Tape", tape).id;
     const json learned = { { "method", "listening-1" }, { "at", "2026-12-31T15:00:00Z" }, { "atDefaults", "With everything at its defaults it changes nothing that was measured." },
                            { "heard", json::array ({ "level" }) }, { "left", 1 },
-                           { "parameters", json::array ({ { { "id", "p1" }, { "heard", json::array ({ "level" }) }, { "does", "Level: 0.0 dB at \"0.0 dB\", +24.0 dB at \"24.0 dB\"." } } }) } };
+                           { "parameters", json::array ({ { { "id", "p1" }, { "heard", json::array ({ "level" }) }, { "does", "Level: 0.0 dB at \"0.0 dB\", +24.0 dB at \"24.0 dB\"." },
+                                                          { "places", json::array ({ { { "text", "24.0 dB" }, { "levelDb", 24.0 }, { "toneDb", 0.0 }, { "dynamicsDb", 0.0 } } }) } } }) } };
     std::string unknown, problem;
 
     {

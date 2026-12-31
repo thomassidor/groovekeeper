@@ -3,7 +3,7 @@
 // goal worse is taken back. The same tools serve the built-in agent and, from milestone 8, the MCP server.
 import type { Tool } from 'keeperkit/llm';
 import { EngineError } from '../../protocol/src/client.ts';
-import { EFFECTS, type Analysis, type Commands, type Meta, type Project, type Track } from '../../protocol/src/generated.ts';
+import { EFFECTS, type Analysis, type Commands, type Meta, type PluginProfile, type Project, type Track } from '../../protocol/src/generated.ts';
 import { commandLine, effectText, shapeLines } from './protocol-text.ts';
 import {
   goalKey,
@@ -23,7 +23,7 @@ import {
   type Goal,
   type Range,
 } from './measure.ts';
-import { pluginText } from './learn.ts';
+import { heardAt, pluginText } from './learn.ts';
 import { analysisText, beatsPerBar, comparisonText, maskingText, partsText, projectText, trackText, unusedVariants, type MeasureDetail } from './say.ts';
 import {
   allowed,
@@ -207,9 +207,22 @@ export class Session {
     return byId ?? byPlugin ?? byClip ?? null;
   }
 
+  /** The plugin of the user's whose parameters an edit sets, if that is what it does. */
+  private ownPluginSet(project: Project, edit: EditCommand): Track['plugins'][number] | null {
+    if (edit.command !== 'plugin.setParameters') return null;
+    const device = project.tracks.flatMap((track) => track.plugins).find((plugin) => plugin.id === edit.params.pluginId);
+    return device?.type === 'vst3' ? device : null;
+  }
+
   /** What a stage does not do, whatever the commands allow. */
   private rules(project: Project, edits: EditCommand[]): void {
     const effects = effectsOf[this.stage];
+    // A plugin of the user's keeps its settings itself: the engine sets them in the plugin it has loaded, which it
+    // cannot do as one of several commands that are applied together or not at all
+    const own = edits.map((edit) => this.ownPluginSet(project, edit)).find((device) => device);
+    if (own && edits.length > 1) {
+      refuse(`Setting "${own.plugin?.name ?? own.id}", a plugin of the user's, is an edit of its own: the plugin is set while it is loaded, which does not go together with other commands. Send plugin.setParameters for it alone, with as many of its parameters as you want to set, and the rest as another edit.`);
+    }
     for (const edit of edits) {
       const track = this.touched(project, edit);
       if (this.stage === 'master' && (!track || track.kind !== 'master')) {
@@ -245,6 +258,22 @@ export class Session {
       return peaks.get(track.id)!;
     };
 
+    // What is known of a plugin of the user's, read once for an edit. null: nothing is, and the engine says why
+    // when the command itself is sent
+    const profiles = new Map<string, PluginProfile | null>();
+    const profileOf = async (plugin: string): Promise<PluginProfile | null> => {
+      if (!profiles.has(plugin)) {
+        let profile: PluginProfile | null = null;
+        try {
+          profile = (await this.engine.command('plugin.getProfile', { meta: this.meta, plugin })).profile;
+        } catch (error) {
+          if (!(error instanceof EngineError)) throw error;
+        }
+        profiles.set(plugin, profile);
+      }
+      return profiles.get(plugin)!;
+    };
+
     for (const edit of edits) {
       const { params } = edit;
       const set = (params.parameters ?? {}) as Record<string, unknown>;
@@ -258,6 +287,27 @@ export class Session {
         if (type === 'eq') {
           for (const [id, value] of Object.entries(set)) {
             if (eqGain.test(id) && typeof value === 'number' && Math.abs(value) > smallMoves.eqDb) big.push(`${id} of the EQ on "${track?.name}" at ${value} dB`);
+          }
+        }
+        // A plugin of the user's has no ranges that are known beforehand. Once it has been listened to, what a
+        // setting was heard to do to the test sound is: its greatest change of tone, and how far it held loud
+        // sound back. Where that is not known, nothing is said.
+        const scanned = type === 'vst3' ? (edit.command === 'plugin.insert' ? params.plugin : device?.plugin?.id) : undefined;
+        const profile = typeof scanned === 'string' ? await profileOf(scanned) : null;
+        if (profile?.learned) {
+          for (const [id, value] of Object.entries(set)) {
+            const parameter = profile.parameters.find((one) => one.id === id);
+            const kept = profile.learned.parameters.find((one) => one.id === id);
+            if (!parameter || !kept || (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')) continue;
+            const heard = heardAt(parameter, kept.places, value);
+            if (!heard) continue;
+            const where = `"${parameter.name}" of "${profile.name}" on "${track?.name}" at ${typeof value === 'string' ? `"${value}"` : String(value)}`;
+            if (Math.abs(heard.toneDb) > smallMoves.eqDb + 0.05) {
+              big.push(`${where}, which was heard to change the tone by about ${heard.toneDb > 0 ? '+' : '\u2212'}${Math.abs(heard.toneDb).toFixed(1)} dB when the plugin was listened to`);
+            }
+            if (-heard.dynamicsDb > smallMoves.compressionDb + 0.05) {
+              big.push(`${where}, which was heard to hold loud sound back by about ${(-heard.dynamicsDb).toFixed(1)} dB when the plugin was listened to`);
+            }
           }
         }
         if ((type === 'compressor' || type === 'busCompressor') && track) {
@@ -352,10 +402,15 @@ export class Session {
     }
     this.options.onWorking?.({ tool, reason: input.reason, goal: inWords, commands: edits });
     try {
-      const applied = await this.engine.command('batch.apply', {
-        meta: { ...this.meta, reason: input.reason.slice(0, 300), ...(this.seen !== null ? { baseRevision: this.seen } : {}) },
-        commands: edits,
-      });
+      const meta = { ...this.meta, reason: input.reason.slice(0, 300), ...(this.seen !== null ? { baseRevision: this.seen } : {}) };
+      let applied: { revision: number; results: unknown[] };
+      if (this.ownPluginSet(project, edits[0]!)) {
+        // Alone, as the rules have seen to, and sent as itself: a step like any other, which undo takes back
+        const set = await this.engine.command('plugin.setParameters', { ...(edits[0]!.params as Omit<Commands['plugin.setParameters']['params'], 'meta'>), meta });
+        applied = { revision: set.revision, results: [set] };
+      } else {
+        applied = await this.engine.command('batch.apply', { meta, commands: edits });
+      }
       this.seen = applied.revision;
       this.rounds.set(key, tried + 1);
 
@@ -565,14 +620,14 @@ export class Session {
             return `${got.plugin.id} on ${got.trackId}${got.plugin.bypass ? ', bypassed' : ''}:\n${effectText(got.plugin.type)}\nSet now: ${JSON.stringify(got.plugin.parameters)}`;
           }
           const { profile } = await this.engine.command('plugin.getProfile', { meta: this.meta, plugin: got.plugin.plugin!.id });
-          return `${got.plugin.id} on ${got.trackId}${got.plugin.bypass ? ', bypassed' : ''}: "${profile.name}", a plugin of the user's. Its parameters are set by what the plugin shows, as text.\n${pluginText(profile, got.shown ?? {})}`;
+          return `${got.plugin.id} on ${got.trackId}${got.plugin.bypass ? ', bypassed' : ''}: "${profile.name}", a plugin of the user's. Its parameters are set by what the plugin shows, as text, with plugin.setParameters in an edit that holds nothing else.\n${pluginText(profile, got.shown ?? {})}`;
         }
         if (input.plugin) {
           const { plugins } = await this.engine.command('plugin.list', { meta: this.meta });
           const found = plugins.find((plugin) => plugin.id === input.plugin && plugin.aiMayUse);
           if (!found) return refuse(`There is no plugin "${input.plugin}" that the user lets you use. The ones you may use: ${plugins.filter((plugin) => plugin.aiMayUse).map((plugin) => `"${plugin.name}" (${plugin.id})`).join('; ') || 'none'}.`);
           const { profile } = await this.engine.command('plugin.getProfile', { meta: this.meta, plugin: found.id });
-          return `"${profile.name}" by ${profile.maker}, a plugin of the user's (plugin.insert with type "vst3" and "plugin": "${found.id}"). Its parameters are set by what the plugin shows, as text.\n${pluginText(profile)}`;
+          return `"${profile.name}" by ${profile.maker}, a plugin of the user's (plugin.insert with type "vst3" and "plugin": "${found.id}"; it starts as it comes and takes no parameters there). Once it is on a track its parameters are set by what the plugin shows, as text, with plugin.setParameters in an edit that holds nothing else.\n${pluginText(profile)}`;
         }
         if (input.type) {
           if (mine && !mine.includes(input.type)) return refuse(`The ${stageNames[stage]} stage has these effects: ${mine.join(', ') || 'none'}.`);

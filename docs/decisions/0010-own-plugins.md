@@ -35,6 +35,18 @@ It is kept with the stamp of the plugin's file. When the file has changed since,
 
 Its `get_effect` tool lists the plugins it may use with the kinds of change each was heard to make. Asked for one plugin, it gives the parameters that matter, from where to where each goes, and what each was heard to do. For a plugin on a track, the same with what each stands at now.
 
+## What the AI may do with one
+
+The AI's edits go to the engine as a batch: all of the commands, or none. The engine takes no parameters of a third-party plugin in a batch, because it sets them in the plugin it has loaded. So until now the AI could put a plugin of the user's on a track and could not set it. Now an edit that sets one holds nothing else, and the session sends it as itself. It is a step like any other: measured against its goal, and taken back by undo when the goal got worse, which puts the plugin's settings back too. With another command beside it, the AI is told to send it alone.
+
+The rule of small moves reaches a plugin that has been listened to. Mine, and yours to change:
+
+- With the words, the numbers of each place that was tried are kept: how much louder, the greatest change of tone, and how far loud sound was held back. Places where nothing came out, or more than can be measured, are left out. This is one more change to the command layer (`places` in `learned`).
+- A setting the AI asks for is placed among them: at a place that was tried, what was measured there; between two, a straight line from one to the other. A text the scan did not read ("15 dB") is placed between the two it lies between, when they carry the same unit.
+- A setting heard to change the tone by more than 6 dB, or to hold loud sound back by more than 6 dB, needs the AI's reason, as with the bundled EQ and compressors.
+- What is not known is not held back: a plugin that was not listened to, a setting that cannot be placed, and one beyond the places that could be measured.
+- The numbers are of the test sound and of one parameter moved alone. A compressor's threshold was heard against noise at one level, not against the track it is put on. A filter's cutoff counts as a change of tone, where the bundled EQ's filters are not counted. Automation of a plugin's parameter is not looked at: the engine does not automate third-party parameters.
+
 ## Where the listening happens
 
 In an engine of its own for each plugin, beside the one the app plays with, with no sound card. **Mine.**
@@ -51,7 +63,6 @@ The list of plugins in the settings gets a column that says what each was heard 
 
 - **Learning by looking** (pictures of the plugin's window, the owner's idea). The pictures would go to the model the user runs on, and a plugin's window can show a name or an email. That needs the owner's word first. Whether a picture of a plugin's window can be taken at all on each system has not been tried.
 - **A real run** where the AI uses one of the owner's plugins. It needs the owner's scan of their own plugin folders, a plugin switched on, and their word for a run on their Claude sign-in.
-- The rule "no more than 6 dB of EQ or compression without a reason" does not reach a third-party plugin. With what is learned now, it could.
 - The owner cannot yet read the full text of what was learned in the app, or correct it, or say which parameters matter. The settings say it in a few words only.
 - No test has listened to a real plugin of somebody else's. The test plugin has six parameters, of which two are heard.
 - macOS is not tested.

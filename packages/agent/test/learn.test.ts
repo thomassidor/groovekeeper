@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { EngineClient, startEngine, type RunningEngine } from '../../protocol/src/index.ts';
 import { engineProgram, testPluginFolder } from '../../protocol/test/find-engine.ts';
-import { describe as describePlaces, hear, jobDone, learnPlugin, makeBench, newRunId, pluginText, quietBelowLoudDb, Session, sweep, toKeep, type Bench, type Heard, type Heardness, type Place } from '../src/index.ts';
+import { describe as describePlaces, hear, heardAt, jobDone, learnPlugin, makeBench, newRunId, pluginText, quietBelowLoudDb, Session, sweep, toKeep, whereOf, type Bench, type Heard, type Heardness, type Place } from '../src/index.ts';
 import { call, user } from './song.ts';
 
 describe.skipIf(!engineProgram)('learning an effect by listening', () => {
@@ -187,6 +187,80 @@ describe.skipIf(!engineProgram || !testPluginFolder)('learning a third-party plu
     const on = await asText({ plugin_id: device.id });
     // Every parameter went back to its default between the turns of listening: the drive stands at nothing
     expect(on).toContain('"Drive": from "0.0 dB" to "24.0 dB", now "0.0 dB". Heard: Level:');
+
+    // The numbers of each place that could be measured are kept too: not the lowest of the gain, where nothing came out
+    const keptOf = (name: string) => profile.learned!.parameters.find((parameter) => parameter.id === by(name).id)!;
+    expect(keptOf('Drive').places).toEqual([0, 7.2, 12, 19.2, 24].map((db) => ({ text: `${db.toFixed(1)} dB`, levelDb: db, toneDb: 0, dynamicsDb: 0 })));
+    expect(keptOf('Gain').places.map((place) => place.text)).toEqual(by('Gain').places.slice(1).map((place) => place.text));
+
+    // A setting is placed on the parameter's way from 0 to 1: by a text the scan read, by one between two of them,
+    // by a value, and not at all where the text says nothing or is beyond what the plugin has
+    const drive = profile.parameters.find((parameter) => parameter.id === by('Drive').id)!;
+    expect(whereOf(drive, '12.0 dB')).toBe(0.5);
+    expect(whereOf(drive, '15 dB')).toBeCloseTo(0.625, 6);
+    expect(whereOf(drive, '15')).toBeCloseTo(0.625, 6);
+    expect(whereOf(drive, 0.3)).toBe(0.3);
+    expect([whereOf(drive, '30 dB'), whereOf(drive, '15 Hz'), whereOf(drive, 'a lot'), whereOf(drive, 1.5)]).toEqual([null, null, null, null]);
+    // What it was heard to do there: at a place that was tried what was measured, between two a straight line
+    expect(heardAt(drive, keptOf('Drive').places, '19.2 dB')).toEqual({ levelDb: 19.2, toneDb: 0, dynamicsDb: 0 });
+    expect(heardAt(drive, keptOf('Drive').places, '15 dB')).toEqual({ levelDb: 15, toneDb: 0, dynamicsDb: 0 });
+    // Beyond the places that could be measured nothing is known
+    const gain = profile.parameters.find((parameter) => parameter.id === by('Gain').id)!;
+    expect(heardAt(gain, keptOf('Gain').places, 0)).toBeNull();
+
+    // A setting that was heard to change the tone or to hold loud sound back by more than a small move needs the
+    // AI's reason, as with the bundled EQ and compressors. The test plugin does neither, so here what was learned of
+    // it is made up: its drive as if it lifted a part of the spectrum by half its dB and held loud sound back by a
+    // third of them.
+    const madeUp = { ...toKeep(learned), parameters: toKeep(learned).parameters.map((parameter) => (parameter.id !== drive.id ? parameter : { ...parameter, places: parameter.places.map((place) => ({ ...place, toneDb: place.levelDb / 2, dynamicsDb: -place.levelDb / 3 })) })) };
+    await client.command('plugin.setProfile', { meta: user, plugin: found.id, learned: madeUp });
+    const trackOf = (await client.command('project.getState', { meta: user, detail: 'full' })).project!.tracks.find((track) => track.plugins.some((plugin) => plugin.id === device.id))!;
+    const driven = (text: string | number, more: Record<string, unknown> = {}) =>
+      call(session, 'edit_plugins', {
+        reason: 'More of the drive.',
+        goal: { measure: 'band_db', of: trackOf.id, hz: 1000, direction: 'up' },
+        commands: [{ command: 'plugin.setParameters', params: { pluginId: device.id, parameters: { [drive.id]: text } } }],
+        ...more,
+      });
+    const far = await driven('19.2 dB');
+    expect(far.isError).toBe(true);
+    expect(far.text).toBe(
+      `This goes beyond a small move: "Drive" of "GK Test Gain" on "${trackOf.name}" at "19.2 dB", which was heard to change the tone by about +9.6 dB when the plugin was listened to; "Drive" of "GK Test Gain" on "${trackOf.name}" at "19.2 dB", which was heard to hold loud sound back by about 6.4 dB when the plugin was listened to. Stay within 6 dB of EQ, 6 dB of compression and 8% of stretch, or send it again with "why_further" saying why this case needs more.`,
+    );
+    // Between two places that were tried: 15 dB lies between 12 and 19.2, and so does what it does
+    expect((await driven('15 dB')).text).toContain('at "15 dB", which was heard to change the tone by about +7.5 dB when the plugin was listened to. Stay within');
+    // As a value from 0 to 1 it is the same setting
+    expect((await driven(0.8)).text).toContain('at 0.8, which was heard to change the tone by about +9.6 dB');
+    // A small move goes through, and so does a big one with a reason. The plugin's own parameters are set by an
+    // edit that holds nothing else, which the session sends as itself: the engine takes none in a batch.
+    expect((await driven('10 dB')).text).toMatch(/^Kept\. the band around 1000 Hz of /);
+    expect(await asText({ plugin_id: device.id })).toContain('"Drive": from "0.0 dB" to "24.0 dB", now "10.0 dB".');
+    expect((await driven('19.2 dB', { why_further: 'The track is far too clean for this song.' })).text).toMatch(/^Kept\./);
+    expect(await asText({ plugin_id: device.id })).toContain('"Drive": from "0.0 dB" to "24.0 dB", now "19.2 dB".');
+    expect(session.actions.at(-1)).toMatchObject({ outcome: 'kept', whyFurther: 'The track is far too clean for this song.', commands: [{ command: 'plugin.setParameters' }] });
+
+    // One that makes its own goal worse is taken back, and the plugin stands where it stood
+    const worse = await call(session, 'edit_plugins', {
+      reason: 'Less at 1 kHz.',
+      goal: { measure: 'band_db', of: trackOf.id, hz: 1000, direction: 'down' },
+      commands: [{ command: 'plugin.setParameters', params: { pluginId: device.id, parameters: { [drive.id]: '24.0 dB' } } }],
+      why_further: 'To see what it does.',
+    });
+    expect(worse.text).toMatch(/^TAKEN BACK: the goal got worse\./);
+    expect(await asText({ plugin_id: device.id })).toContain('now "19.2 dB".');
+
+    // With another command beside it, it is sent back with what to do instead
+    const two = await call(session, 'edit_plugins', {
+      reason: 'Two at once.',
+      goal: { measure: 'band_db', of: trackOf.id, hz: 1000, direction: 'up' },
+      commands: [
+        { command: 'plugin.setParameters', params: { pluginId: device.id, parameters: { [drive.id]: '2.4 dB' } } },
+        { command: 'plugin.bypass', params: { pluginId: device.id, bypass: true } },
+      ],
+    });
+    expect(two.isError).toBe(true);
+    expect(two.text).toContain('Setting "GK Test Gain", a plugin of the user\'s, is an edit of its own');
+    expect(await asText({ plugin_id: device.id })).toContain('now "19.2 dB".');
 
     // Forgotten again with null
     expect((await client.command('plugin.setProfile', { meta: user, plugin: found.id, learned: null })).profile.learned).toBeUndefined();
