@@ -44,7 +44,7 @@ namespace
 
     bool isEngineCommand (const std::string& name)
     {
-        return name.rfind ("transport.", 0) == 0 || name.rfind ("render.", 0) == 0 || name.rfind ("job.", 0) == 0 || name == "plugin.scan" || name == "plugin.openWindow"
+        return name.rfind ("transport.", 0) == 0 || name.rfind ("render.", 0) == 0 || name.rfind ("job.", 0) == 0 || name == "plugin.scan" || name == "plugin.openWindow" || name == "plugin.picture"
                || name == "plugin.getProfile" || name == "plugin.setProfile" || name == "asset.getPeaks" || name.rfind ("audio.", 0) == 0
                || name.rfind ("analyze.", 0) == 0 || name == "asset.analyze";
     }
@@ -1245,7 +1245,7 @@ json Rpc::engineCommand (const std::string& command, const json& params)
         {
             // What an agent may use is not an agent's to say
             if (params["meta"]["source"] != "user")
-                refuse ("UNSUPPORTED", "Only the user says which plugins an agent may use, and which of their parameters matter.", { { "at", "/meta/source" } });
+                refuse ("UNSUPPORTED", "Only the user says which plugins an agent may use or be given pictures of, and which of their parameters matter.", { { "at", "/meta/source" } });
 
             std::string unknown, problem;
             const auto matters = params.value ("matters", json::object()).get<std::map<std::string, bool>>();
@@ -1257,6 +1257,9 @@ json Rpc::engineCommand (const std::string& command, const json& params)
 
                 refuse ("NOT_FOUND", "The plugin has no parameter " + unknown + ". plugin.getProfile gives the ones it has.", { { "at", "/matters/" + unknown } });
             }
+
+            if (params.contains ("aiMayLook") && ! host.letPluginBeLookedAt (plugin, params["aiMayLook"].get<bool>(), problem))
+                unknownPlugin();
 
             if (params.contains ("learned") && ! host.keepPluginLearned (plugin, params["learned"], unknown, problem))
             {
@@ -1415,6 +1418,40 @@ json Rpc::engineCommand (const std::string& command, const json& params)
             refuse ("UNSUPPORTED", done.error, { { "at", "/pluginId" } });
 
         return { { "window", { { "open", window.showing }, { "title", window.title }, { "width", window.width }, { "height", window.height } } } };
+    }
+
+    if (command == "plugin.picture")
+    {
+        const auto id = params["pluginId"].get<std::string>();
+        const json* found = nullptr;
+
+        for (const auto& track : project.state()["tracks"])
+            for (const auto& plugin : track["plugins"])
+                if (plugin["id"] == id)
+                    found = &plugin;
+
+        if (found == nullptr)
+            refuse ("NOT_FOUND", "There is no effect " + id + ".", { { "at", "/pluginId" } });
+
+        if ((*found)["type"] != "vst3")
+            refuse ("INVALID", "Only a third-party plugin has a window of its own to take a picture of. This is a bundled effect: plugin.getParameters says all there is to it.", { { "at", "/pluginId" } });
+
+        // A picture given to an agent leaves the computer with it, and a plugin's window can show whose it is
+        if (const auto source = params["meta"]["source"].get<std::string>(); source == "agent" || source == "mcp")
+        {
+            const auto name = (*found)["plugin"]["name"].get<std::string>();
+            const auto profile = host.pluginProfile ((*found)["plugin"]["id"].get<std::string>());
+
+            if (profile.is_null() || profile["aiMayLook"] != true)
+                refuse ("UNSUPPORTED", "The user has not let agents be given pictures of \"" + name + "\". Work from its parameters, or ask the user to allow pictures of it.", { { "at", "/pluginId" } });
+        }
+
+        PluginPicture picture;
+
+        if (const auto done = host.picturePluginWindow (id, picture); ! done.ok)
+            refuse ("UNSUPPORTED", done.error, { { "at", "/pluginId" } });
+
+        return { { "picture", { { "width", picture.width }, { "height", picture.height }, { "mediaType", "image/png" }, { "data", base64 (picture.png) } } } };
     }
 
     if (command == "plugin.getParameters" || command == "plugin.setParameters")

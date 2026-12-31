@@ -175,6 +175,13 @@ struct PluginWindow
     std::string title;
 };
 
+/// What a third-party plugin has drawn in its window, as a PNG file's bytes.
+struct PluginPicture
+{
+    int width = 0, height = 0;
+    std::vector<std::uint8_t> png;
+};
+
 /// Everything here is called on the thread that made the Host (the engine's thread), except post() and quit().
 class Host
 {
@@ -337,6 +344,13 @@ public:
     Result showPluginWindow (const std::string& pluginId, bool show, PluginWindow& into);
     /// true if that plugin's window is open.
     bool pluginWindowShowing (const std::string& pluginId) const;
+    /// The longest side a picture of a plugin's window has. A larger window is scaled down to it.
+    static constexpr int longestPictureSide = 1568;
+    /// A picture of what that plugin has drawn in its window, as it stands now, without the window's own title bar.
+    /// The window has to be open, and a plugin needs a moment after it opened or was changed to draw: that moment
+    /// is the caller's to give, between commands. Fails, saying so, when the system hands over nothing or a picture
+    /// with nothing in it, which some plugins that draw through the graphics card give.
+    Result picturePluginWindow (const std::string& pluginId, PluginPicture& into);
     /// How many third-party plugins of the shown project could not be loaded: the sound passes them unchanged.
     int pluginsNotLoaded() const;
 
@@ -355,6 +369,8 @@ public:
     /// nothing is changed, if the plugin is not known or, with its id in `unknown`, has no such parameter.
     /// `problem`: it holds for this run, but could not be written to the library's file.
     bool choosePluginProfile (const std::string& plugin, std::optional<bool> aiMayUse, const std::map<std::string, bool>& matters, std::string& unknown, std::string& problem);
+    /// The user's say on whether an agent may be given pictures of a plugin's window. As choosePluginProfile.
+    bool letPluginBeLookedAt (const std::string& plugin, bool mayLook, std::string& problem);
     /// Keeps what listening to a plugin found, or forgets it with null. As choosePluginProfile.
     bool keepPluginLearned (const std::string& plugin, const nlohmann::json& learned, std::string& unknown, std::string& problem);
 

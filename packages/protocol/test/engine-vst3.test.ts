@@ -196,6 +196,57 @@ describe.skipIf(!engineProgram || !testPluginFolder)('third-party plugins in a p
     expect(await run.renderedLevel()).toBeCloseTo(plain - 6.02, 1);
   });
 
+  test('a picture of its window: the user gets it as it is, an agent only with the user\'s say, and it shows a value that changed', async () => {
+    const agent: Meta = { source: 'agent', runId: 'run_0123456789ab', reason: 'Looking at the plugin.' };
+    const picture = (meta: Meta) => run.client.command('plugin.picture', { meta, pluginId });
+    const refusal = (meta: Meta) => picture(meta).then(() => null, (error: unknown) => error as EngineError);
+    // A plugin draws a moment after its window opened or a value changed. The moment is the caller's to give.
+    const drawn = () => new Promise((resolve) => setTimeout(resolve, 500));
+
+    // No window, no picture
+    const closed = await refusal(user);
+    expect(closed?.reason).toBe('UNSUPPORTED');
+    expect(closed?.message).toBe('The window of "GK Test Gain" is not open.');
+
+    await run.client.command('plugin.openWindow', { meta: user, pluginId });
+    await drawn();
+    const first = (await picture(user)).picture;
+    expect(first.mediaType).toBe('image/png');
+    const png = Buffer.from(first.data, 'base64');
+    expect([...png.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    expect(png.readUInt32BE(16)).toBe(first.width);
+    expect(png.readUInt32BE(20)).toBe(first.height);
+    expect(first.width).toBeGreaterThan(100);
+    expect(first.height).toBeGreaterThan(40);
+
+    // A picture given to an agent leaves the computer: not before the user's word, which is not an agent's to
+    // give, and which is another word than the one that lets an agent use the plugin
+    expect((await run.client.command('plugin.getProfile', { meta: agent, plugin: scannedId })).profile).toMatchObject({ aiMayUse: true, aiMayLook: false });
+    const early = await refusal(agent);
+    expect(early?.reason).toBe('UNSUPPORTED');
+    expect(early?.message).toContain('has not let agents be given pictures of "GK Test Gain"');
+    const notTheirs = await run.client.command('plugin.setProfile', { meta: agent, plugin: scannedId, aiMayLook: true }).catch((error: unknown) => error);
+    expect((notTheirs as EngineError).reason).toBe('UNSUPPORTED');
+    expect((await run.client.command('plugin.setProfile', { meta: user, plugin: scannedId, aiMayLook: true })).profile).toMatchObject({ aiMayUse: true, aiMayLook: true });
+
+    // Nothing has changed in the window: the agent's picture is the user's
+    expect((await picture(agent)).picture.data).toBe(first.data);
+
+    // A value changed: the plugin draws its control somewhere else
+    const drive = (await run.client.command('plugin.getProfile', { meta: user, plugin: scannedId })).profile.parameters.find((parameter) => parameter.name === 'Drive')!;
+    await run.client.command('plugin.setParameters', { meta: user, pluginId, parameters: { [drive.id]: '18.0 dB' } });
+    await drawn();
+    const moved = (await picture(agent)).picture;
+    expect([moved.width, moved.height]).toEqual([first.width, first.height]);
+    expect(moved.data).not.toBe(first.data);
+    await run.client.command('history.undo', { meta: user });
+
+    // Taken back, it is taken back
+    expect((await run.client.command('plugin.setProfile', { meta: user, plugin: scannedId, aiMayLook: false })).profile.aiMayLook).toBe(false);
+    expect((await refusal(agent))?.reason).toBe('UNSUPPORTED');
+    await run.client.command('plugin.openWindow', { meta: user, pluginId, open: false });
+  });
+
   test('the next run of the engine knows the plugin without a scan, and plays the project with it', async () => {
     await run.stop();
     run = await Run.start(settings);

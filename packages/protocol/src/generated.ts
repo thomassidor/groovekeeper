@@ -237,6 +237,8 @@ export interface PluginProfile {
   maker: string;
   /** true: the user has said an agent may put this plugin on a track and set it. */
   aiMayUse: boolean;
+  /** true: the user has said an agent may be given pictures of this plugin's window. A picture leaves the computer with the agent, and a plugin's window can show a name or an email address. */
+  aiMayLook: boolean;
   parameters: Array<ProfileParameter>;
   /** What listening to the plugin found, if it was listened to. */
   learned?: PluginLearned;
@@ -316,6 +318,15 @@ export interface PluginWindow {
   title: string;
   width: number;
   height: number;
+}
+
+/** What a third-party plugin has drawn in its window, without the window's title bar. No side is longer than 1568 pixels: a larger window is scaled down. */
+export interface PluginPicture {
+  width: number;
+  height: number;
+  mediaType: "image/png";
+  /** The PNG file, in base64. */
+  data: string;
 }
 
 /** The sound output the engine plays on, with what it can be set to. */
@@ -1378,12 +1389,14 @@ export interface Commands {
       profile: PluginProfile;
     };
   };
-  /** Says whether an agent may use a third-party plugin and which of its parameters matter, and keeps what listening to it found. Only the user can. Needs no project. */
+  /** Says whether an agent may use a third-party plugin, whether it may be given pictures of its window, and which of its parameters matter, and keeps what listening to it found. Only the user can. Needs no project. */
   "plugin.setProfile": {
     params: {
       meta: Meta;
       plugin: ScannedPluginId;
       aiMayUse?: boolean;
+      /** true: an agent may be given pictures of the plugin's window, which leave the computer with it. */
+      aiMayLook?: boolean;
       /** By parameter id: true for one an agent is shown and may set. */
       matters?: Record<string, boolean>;
       /** What listening found, to be kept with the plugin; null to forget it. `stale` is not taken. */
@@ -1489,6 +1502,16 @@ export interface Commands {
     };
     result: {
       window: PluginWindow;
+    };
+  };
+  /** A picture of what a third-party plugin has drawn in its window, as it stands now. The window has to be open, and a plugin needs a moment to draw after its window opened or a value changed. An agent gets one only of a plugin the user has allowed pictures of. Refused when the system hands over nothing, or a picture with nothing in it. */
+  "plugin.picture": {
+    params: {
+      meta: Meta;
+      pluginId: PluginId;
+    };
+    result: {
+      picture: PluginPicture;
     };
   };
   /** Sets all the points of one automation lane: what was there before is replaced. Straight lines between the points, in the unit of what is automated; before the first point and after the last one the value stays. While the lane is there, the plain value of the same thing can't be set. */
@@ -1797,6 +1820,7 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "plugin.getParameters": { changes: false },
   "plugin.setState": { changes: true },
   "plugin.openWindow": { changes: false },
+  "plugin.picture": { changes: false },
   "automation.setPoints": { changes: true },
   "automation.clear": { changes: true },
   "automation.get": { changes: false },

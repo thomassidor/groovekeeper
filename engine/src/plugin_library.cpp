@@ -54,7 +54,7 @@ PluginLibrary::PluginLibrary (fs::path file) : path (std::move (file))
 
         for (const auto& [id, entry] : read.at ("choices").items())
             choices[id] = { entry.at ("aiMayUse").get<bool>(), entry.at ("matters").get<std::map<std::string, bool>>(),
-                            entry.value ("learned", json()), entry.value ("learnedStamp", std::string()) };
+                            entry.value ("learned", json()), entry.value ("learnedStamp", std::string()), entry.value ("aiMayLook", false) };
     }
     catch (const json::exception&)
     {
@@ -81,6 +81,21 @@ bool PluginLibrary::aiMayUse (const std::string& id) const
     return found != choices.end() && found->second.aiMayUse && find (id) != nullptr;
 }
 
+bool PluginLibrary::aiMayLook (const std::string& id) const
+{
+    const auto found = choices.find (id);
+    return found != choices.end() && found->second.aiMayLook && find (id) != nullptr;
+}
+
+bool PluginLibrary::letLook (const std::string& id, bool mayLook)
+{
+    if (find (id) == nullptr)
+        return false;
+
+    choices[id].aiMayLook = mayLook;
+    return true;
+}
+
 std::optional<json> PluginLibrary::profile (const std::string& id) const
 {
     const auto* plugin = find (id);
@@ -97,7 +112,7 @@ std::optional<json> PluginLibrary::profile (const std::string& id) const
                 parameter["matters"] = said->second;
 
     json profile = { { "plugin", plugin->id }, { "name", plugin->name }, { "maker", plugin->maker }, { "aiMayUse", chosen != choices.end() && chosen->second.aiMayUse },
-                     { "parameters", std::move (parameters) } };
+                     { "aiMayLook", chosen != choices.end() && chosen->second.aiMayLook }, { "parameters", std::move (parameters) } };
 
     if (chosen != choices.end() && chosen->second.learned.is_object())
     {
@@ -307,6 +322,9 @@ bool PluginLibrary::save (std::string& problem) const
     for (const auto& [id, choice] : choices)
     {
         all["choices"][id] = { { "aiMayUse", choice.aiMayUse }, { "matters", choice.matters } };
+
+        if (choice.aiMayLook)
+            all["choices"][id]["aiMayLook"] = true;
 
         if (choice.learned.is_object())
         {

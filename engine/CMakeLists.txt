@@ -60,7 +60,9 @@ add_library(gk_engine STATIC
     src/outline.cpp
     src/outline.h
     src/stretch.cpp
-    src/stretch.h)
+    src/stretch.h
+    src/window_picture.cpp
+    src/window_picture.h)
 target_include_directories(gk_engine PUBLIC src)
 target_compile_definitions(gk_engine PRIVATE
     GK_TRACKTION_VERSION="${GK_TRACKTION_VERSION}"

@@ -388,8 +388,16 @@ export class Flow {
       case 'ai-may-use': {
         const row = this.plugins[asked.row];
         if (at !== 'settings' || row?.state !== 'ready' || !row.id || typeof asked.on !== 'boolean') return;
-        const { profile } = await this.deps.command('plugin.setProfile', { meta: user, plugin: row.id, aiMayUse: asked.on });
-        Object.assign(row, { aiMayUse: profile.aiMayUse, shown: profile.aiMayUse ? profile.parameters.filter((one) => one.matters).length : null });
+        // A plugin the AI may not use is not one it may see either: that word goes with this one when it is taken back
+        const { profile } = await this.deps.command('plugin.setProfile', { meta: user, plugin: row.id, aiMayUse: asked.on, ...(asked.on ? {} : { aiMayLook: false }) });
+        Object.assign(row, { aiMayUse: profile.aiMayUse, aiMayLook: profile.aiMayLook, shown: profile.aiMayUse ? profile.parameters.filter((one) => one.matters).length : null });
+        return this.show({ screen: this.settingsScreen() });
+      }
+      case 'ai-may-look': {
+        const row = this.plugins[asked.row];
+        if (at !== 'settings' || row?.state !== 'ready' || !row.id || !row.aiMayUse || typeof asked.on !== 'boolean') return;
+        const { profile } = await this.deps.command('plugin.setProfile', { meta: user, plugin: row.id, aiMayLook: asked.on });
+        row.aiMayLook = profile.aiMayLook;
         return this.show({ screen: this.settingsScreen() });
       }
       case 'listen':
@@ -678,10 +686,10 @@ export class Flow {
       // Which of its settings matter only says something for a plugin the AI may use
       const shown = plugin.aiMayUse ? profile.parameters.filter((one) => one.matters).length : null;
       const listening = this.plugins.find((row) => row.id === plugin.id)?.listening ?? null;
-      ready.push({ id: plugin.id, file: plugin.file, name: plugin.name, maker: plugin.maker, state: 'ready', reason: null, aiMayUse: plugin.aiMayUse, settings: plugin.parameters, shown, learned: learnedOf(profile), listening });
+      ready.push({ id: plugin.id, file: plugin.file, name: plugin.name, maker: plugin.maker, state: 'ready', reason: null, aiMayUse: plugin.aiMayUse, aiMayLook: profile.aiMayLook, settings: plugin.parameters, shown, learned: learnedOf(profile), listening });
     }
     const blocked: KnownPlugin[] = listed.blocked.map((one) => ({
-      id: null, file: one.file, name: basename(one.file).replace(/\.vst3$/i, ''), maker: '', state: 'blocked', reason: one.reason, aiMayUse: false, settings: 0, shown: null, learned: null, listening: null,
+      id: null, file: one.file, name: basename(one.file).replace(/\.vst3$/i, ''), maker: '', state: 'blocked', reason: one.reason, aiMayUse: false, aiMayLook: false, settings: 0, shown: null, learned: null, listening: null,
     }));
     const missing = new Map<string, KnownPlugin>();
     if (this.open) {
@@ -689,7 +697,7 @@ export class Flow {
       for (const track of project?.tracks ?? []) {
         for (const { plugin } of track.plugins) {
           if (!plugin || listed.plugins.some((one) => one.id === plugin.id)) continue;
-          missing.set(plugin.id, { id: null, file: null, name: plugin.name, maker: plugin.maker, state: 'missing', reason: null, aiMayUse: false, settings: 0, shown: null, learned: null, listening: null });
+          missing.set(plugin.id, { id: null, file: null, name: plugin.name, maker: plugin.maker, state: 'missing', reason: null, aiMayUse: false, aiMayLook: false, settings: 0, shown: null, learned: null, listening: null });
         }
       }
     }

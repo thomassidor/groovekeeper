@@ -59,9 +59,23 @@ In an engine of its own for each plugin, beside the one the app plays with, with
 
 The list of plugins in the settings gets a column that says what each was heard to do, with a button to listen to it, and one button for every plugin the AI may use. **This is a proposal and not approved**: SPEC asks for the owner's word on a change to an approved screen. It is built so that there is something true to look at: `apps/desktop/screenshots/win32/settings.png` and `settings-listening.png`.
 
+## Looking at a plugin
+
+The owner's idea: the AI opens a plugin, changes a setting and looks at a picture of its window, to learn which control is which setting and what kind of plugin it is. What is built of it, **mine, and yours to change**:
+
+- **The engine takes the picture** (`plugin.picture`): what the plugin has drawn in its window, without the window's title bar, as a PNG no longer than 1568 pixels on a side. A plugin draws in a window of its own inside the engine's, where JUCE sees nothing, so the system is asked: on Windows for what it has composed for the window, which also reaches what is drawn through the graphics card; on Linux for what the display holds. macOS is not built.
+- **The window has to be open**, and the moment a plugin needs to draw is given between commands: the engine does not wait inside one.
+- **A picture with nothing in it is refused**, one colour all over, which is what some plugins that draw through the graphics card may give. Better no picture than one that is read as a plugin showing nothing.
+- **The user's word, for each plugin.** A picture given to the AI goes to the model and so leaves the computer, and a plugin's window can show a name or an email address. So the engine gives an agent a picture only of a plugin the user has allowed pictures of (`aiMayLook` in its profile). It is another word than the one that lets the AI use the plugin, only the user can give it, it is off until given, and it is taken back with the other. The settings have a switch for it under the first, with a note that says why. **That switch and note are a proposal, like the rest of this section of the settings.**
+- **The AI's tool, `look_at_plugin`**, in the Mix and Master stages: it opens the window of a plugin that is on a track, gives the plugin half a second to draw, and answers with the picture. The window stays open on the user's screen: what the AI looks at, the user sees too. The record of the call keeps that there was a picture and its size, not the picture. Through MCP the picture goes on as MCP has pictures.
+
+Not built of it: a pass that looks at every setting of a plugin by itself and keeps what it found with the plugin, as listening does. Today the AI looks when it wants to, in a run. Such a pass costs turns of a model for every plugin, and what it should keep is best decided after a real model has looked at a real plugin.
+
 ## Not done
 
-- **Learning by looking** (pictures of the plugin's window, the owner's idea). The pictures would go to the model the user runs on, and a plugin's window can show a name or an email. That needs the owner's word first. Whether a picture of a plugin's window can be taken at all on each system has not been tried.
+- **No model has looked at a picture**, and no picture has been taken of a real plugin of somebody else's. The test plugin draws six controls with JUCE. Whether a picture given in a tool's answer reaches Claude Code as a picture has not been tried.
+- **On Linux only what is on the screen can be taken**: a window that reaches past the screen's edge is refused, saying so. A desktop that draws its windows without X11 gives none.
+
 - **A real run** where the AI uses one of the owner's plugins. It needs the owner's scan of their own plugin folders, a plugin switched on, and their word for a run on their Claude sign-in.
 - The owner cannot yet read the full text of what was learned in the app, or correct it, or say which parameters matter. The settings say it in a few words only.
 - No test has listened to a real plugin of somebody else's. The test plugin has six parameters, of which two are heard.
