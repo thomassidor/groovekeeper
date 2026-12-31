@@ -40,11 +40,13 @@ export interface Running {
  * `userData`: where the app keeps what is its own, and its engine the plugins it has found. A folder of the test's,
  * so that nothing of the person's is read or changed.
  * `video`: a folder to record the window into, as a film. It is whole once the app is closed (see `keepVideo`).
+ * `packaged`: the program of the app as it is installed, in place of Electron with the sources. It brings its own
+ * engine and takes no other, so `engine` is not used then.
  */
-export async function launch(options: { project?: string; userData: string; engine: string; projects?: string; video?: string; plugins?: string }): Promise<Running> {
+export async function launch(options: { project?: string; userData: string; engine: string; projects?: string; video?: string; plugins?: string; packaged?: string }): Promise<Running> {
   const app = await electron.launch({
-    executablePath: electronProgram(),
-    args: [appFolder, `--user-data-dir=${options.userData}`, '--force-device-scale-factor=1', '--disable-lcd-text'],
+    executablePath: options.packaged ?? electronProgram(),
+    args: [...(options.packaged ? [] : [appFolder]), `--user-data-dir=${options.userData}`, '--force-device-scale-factor=1', '--disable-lcd-text'],
     ...(options.video ? { recordVideo: { dir: options.video, size: { width: 1280, height: 800 } } } : {}),
     env: {
       ...(process.env as Record<string, string>), GK_ENGINE: options.engine, GK_ENGINE_DEVICE: 'clock', GK_TEST_DOOR: '1',

@@ -89,6 +89,31 @@ jobs:
         run: npm test
         env:
           GK_ENGINE_REQUIRED: 1
+      # The app as it is installed, made for this system from what was just built and tested: the installers, and
+      # the same app as a folder, which is started once with a scripted model in place of Claude. Nothing is
+      # signed (docs/release.md).
+      - name: Make the installers
+        run: npm run installers
+      - name: The installed app starts and works (Linux, on a display that is not there)
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum npx vitest run apps/desktop/test/packaged.test.ts
+        env:
+          GK_PACKAGED: apps/desktop/dist/installers/linux-unpacked/groovekeeper
+      - name: The installed app starts and works
+        if: runner.os != 'Linux'
+        run: npx vitest run apps/desktop/test/packaged.test.ts
+        env:
+          GK_PACKAGED: apps/desktop/dist/installers/win-unpacked/Groovekeeper.exe
+      - name: Keep the installers
+        uses: actions/upload-artifact@v7
+        with:
+          name: installers-${{ matrix.os }}
+          path: |
+            apps/desktop/dist/installers/*.exe
+            apps/desktop/dist/installers/*.AppImage
+            apps/desktop/dist/installers/*.deb
+          if-no-files-found: error
+          retention-days: 14
       # The components and the window as this system draws them: where no screenshots are kept for it yet, or
       # where they no longer match the kept ones, the new ones are here to be looked at. And how fast the timeline
       # was painted here.
