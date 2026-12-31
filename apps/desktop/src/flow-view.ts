@@ -56,6 +56,31 @@ export interface PluginRow {
   settings: number;
   /** How many of them the AI is shown and may set. null: not asked, because the AI may not use it. */
   shown: number | null;
+  /** What listening to it found. null: it has not been listened to. */
+  learned: LearnedView | null;
+  /** Where listening to it stands: while it waits or is listened to, and after that went wrong or was stopped. */
+  listening: ListeningView | null;
+}
+
+/** What listening to a plugin found, as the settings say it. */
+export interface LearnedView {
+  /** The kinds of change its settings were heard to make: level, tone, dynamics, overtones, tail, width. */
+  heard: string[];
+  /** How many of its settings were listened to. */
+  settings: number;
+  /** When, as a time in UTC. */
+  at: string;
+  /** The plugin's file has changed since: it may be another version now. */
+  stale: boolean;
+}
+
+export interface ListeningView {
+  state: 'waiting' | 'listening' | 'failed' | 'stopped';
+  /** How many of its settings have been listened to, of how many, and which one is listened to now. */
+  done: number;
+  of: number;
+  setting: string;
+  problem: string | null;
 }
 
 /** The sound output, as the settings show it: what is in use and what there is to choose from. */
@@ -94,6 +119,8 @@ export type Screen =
       at: 'settings';
       audio: AudioView;
       plugins: PluginRow[];
+      /** Plugins are being listened to. */
+      listens: boolean;
       scan: ScanView;
       /** How many places a scan searches. null: the system's usual VST3 folders. */
       places: number | null;
@@ -172,6 +199,9 @@ export type FlowAction =
   | { do: 'scan-stop' }
   | { do: 'scan-again'; row: number }
   | { do: 'ai-may-use'; row: number; on: boolean }
+  | { do: 'listen'; row: number }
+  | { do: 'listen-all' }
+  | { do: 'listen-stop' }
   | { do: 'audio-type'; type: string }
   | { do: 'audio-output'; output: string }
   | { do: 'audio-rate'; hz: number }

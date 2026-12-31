@@ -4,7 +4,6 @@ import type { Commands } from '../../../../packages/protocol/src/generated.ts';
 import type { AgentAction, AgentView } from '../agent-view.ts';
 import type { EngineState } from '../engine-state.ts';
 import type { FlowAction, FlowView } from '../flow-view.ts';
-import type { LearnAction, LearnView } from '../learn-view.ts';
 
 /** Why a command did not go through: the engine's words, its error code if it gave one, and what it sent to help. */
 export interface Refusal {
@@ -34,11 +33,6 @@ export interface Bridge {
   /** Something the user pressed or wrote in the agent panel. */
   agentAct(action: AgentAction): Promise<void>;
   onAgent(listener: (agent: AgentView) => void): void;
-  /** Learning the user's plugins by listening to them: where it stands. */
-  learn(): Promise<LearnView>;
-  /** Listen to these plugins, or stop. */
-  learnAct(action: LearnAction): Promise<void>;
-  onLearn(listener: (learning: LearnView) => void): void;
   /** Files the user dropped on the window. */
   dropped(files: File[]): Promise<void>;
 }

@@ -188,6 +188,22 @@ ol {
   overflow-wrap: anywhere;
 }
 
+/* The settings: the list of plugins says more than the sound output does, and gets the room */
+.pg .is-settings .w-body {
+  /* The first column is as wide as the design has it */
+  grid-template-columns: calc(var(--gk-space-8) * 4 + var(--gk-space-3)) minmax(0, 0.72fr) minmax(0, 1.5fr);
+}
+
+.pg .pg-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--gk-space-2);
+  padding: var(--gk-space-2) 0;
+  min-width: 0;
+  white-space: normal;
+}
+
 /* Where the user writes to the AI, and the answers a question offers */
 .ag-say {
   display: flex;

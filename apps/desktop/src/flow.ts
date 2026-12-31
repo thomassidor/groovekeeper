@@ -8,8 +8,9 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync,
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { listStems, matchStems, planLiveSetImport, readLiveSet, runLiveSetImport, type LiveSetSummary } from '../../../packages/ableton-import/src/index.ts';
 import { AUDIO_ENDINGS, ROLE_NAMES, listFiles, propose, runFileImport, type Proposal } from '../../../packages/file-import/src/index.ts';
-import type { AudioDevices, Commands, EngineClient } from '../../../packages/protocol/src/index.ts';
-import type { AudioView, FilesRow, FlowAction, FlowView, NeedsAudio, PluginRow, RecentView, ScanView, Screen, TaskView } from './flow-view.ts';
+import type { AudioDevices, Commands, EngineClient, PluginProfile } from '../../../packages/protocol/src/index.ts';
+import type { AudioView, FilesRow, FlowAction, FlowView, LearnedView, NeedsAudio, PluginRow, RecentView, ScanView, Screen, TaskView } from './flow-view.ts';
+import type { LearnAction, LearnView } from './learn-view.ts';
 
 export interface FlowDeps {
   /** A command to the engine. */
@@ -22,8 +23,16 @@ export interface FlowDeps {
   projects: string;
   /** Where a scan looks for plugins. null: the system's usual VST3 folders, which the engine knows. */
   pluginFolders: string[] | null;
+  /** Listening to plugins, where the app can: asked to start with plugin ids, or to stop. */
+  listen?(action: LearnAction): Promise<void>;
   /** Told whenever what the page shows has changed. */
   changed(view: FlowView): void;
+}
+
+/** What listening found, as the settings say it. */
+function learnedOf(profile: PluginProfile): LearnedView | null {
+  const learned = profile.learned;
+  return learned ? { heard: learned.heard, settings: learned.parameters.length, at: learned.at, stale: learned.stale ?? false } : null;
 }
 
 /** A row of the settings' list of plugins, with what the page is not told: what the engine calls it and where it is. */
@@ -129,6 +138,7 @@ export class Flow {
   private exporting: Exporting | null = null;
   /** The rows of the settings' list of plugins, each with what the engine calls it. */
   private plugins: KnownPlugin[] = [];
+  private listens = false;
   /** Kept beside the page: a scan goes on when the settings are closed. */
   private scan: ScanView & { jobId: string | null } = { state: 'idle', looked: 0, found: 0, blocked: 0, skipped: 0, message: null, jobId: null };
   /** The sound outputs, as the engine last gave them. */
@@ -382,9 +392,41 @@ export class Flow {
         Object.assign(row, { aiMayUse: profile.aiMayUse, shown: profile.aiMayUse ? profile.parameters.filter((one) => one.matters).length : null });
         return this.show({ screen: this.settingsScreen() });
       }
+      case 'listen':
+      case 'listen-all': {
+        if (at !== 'settings' || this.listens || !this.deps.listen) return;
+        // One that was asked for; or every one the AI may use that has not been listened to as it is now
+        const rows = asked.do === 'listen' ? [this.plugins[asked.row]] : this.plugins.filter((row) => row.aiMayUse && (!row.learned || row.learned.stale));
+        const ids = rows.filter((row) => row?.state === 'ready').map((row) => row!.id).filter((id): id is string => !!id);
+        if (ids.length) await this.deps.listen({ do: 'start', plugins: ids });
+        return;
+      }
+      case 'listen-stop': {
+        if (at !== 'settings' || !this.deps.listen) return;
+        await this.deps.listen({ do: 'stop' });
+        return;
+      }
       default:
         return;
     }
+  }
+
+  /** Where the listening to plugins stands, told by the one who does it. What was learned is read from the engine. */
+  async learning(view: LearnView): Promise<void> {
+    this.listens = view.running;
+    for (const row of this.plugins) {
+      const item = view.items.find((one) => one.plugin === row.id);
+      if (!item) {
+        row.listening = null;
+      } else if (item.state === 'done') {
+        // Read once, when it has just ended
+        if (row.listening && row.id) row.learned = learnedOf((await this.deps.command('plugin.getProfile', { meta: user, plugin: row.id })).profile);
+        row.listening = null;
+      } else {
+        row.listening = { state: item.state, done: item.done, of: item.of, setting: item.parameter, problem: item.problem };
+      }
+    }
+    if (this.screen.at === 'settings') this.show({ screen: this.settingsScreen() });
   }
 
   //============================================================================
@@ -623,7 +665,7 @@ export class Flow {
       fixed: devices?.fixed ?? true,
       problem: devices?.problem ?? null,
     };
-    return { at: 'settings', audio, plugins, scan, places: this.deps.pluginFolders?.length ?? null };
+    return { at: 'settings', audio, plugins, listens: this.listens, scan, places: this.deps.pluginFolders?.length ?? null };
   }
 
   /** What the scans have found and what they blocked, and what the open project uses that is not here. */
@@ -632,12 +674,14 @@ export class Flow {
     const byName = (a: KnownPlugin, b: KnownPlugin): number => a.name.localeCompare(b.name);
     const ready: KnownPlugin[] = [];
     for (const plugin of listed.plugins) {
-      // Which of its settings matter is only asked where it says something: for a plugin the AI may use
-      const shown = plugin.aiMayUse ? (await this.deps.command('plugin.getProfile', { meta: user, plugin: plugin.id })).profile.parameters.filter((one) => one.matters).length : null;
-      ready.push({ id: plugin.id, file: plugin.file, name: plugin.name, maker: plugin.maker, state: 'ready', reason: null, aiMayUse: plugin.aiMayUse, settings: plugin.parameters, shown });
+      const { profile } = await this.deps.command('plugin.getProfile', { meta: user, plugin: plugin.id });
+      // Which of its settings matter only says something for a plugin the AI may use
+      const shown = plugin.aiMayUse ? profile.parameters.filter((one) => one.matters).length : null;
+      const listening = this.plugins.find((row) => row.id === plugin.id)?.listening ?? null;
+      ready.push({ id: plugin.id, file: plugin.file, name: plugin.name, maker: plugin.maker, state: 'ready', reason: null, aiMayUse: plugin.aiMayUse, settings: plugin.parameters, shown, learned: learnedOf(profile), listening });
     }
     const blocked: KnownPlugin[] = listed.blocked.map((one) => ({
-      id: null, file: one.file, name: basename(one.file).replace(/\.vst3$/i, ''), maker: '', state: 'blocked', reason: one.reason, aiMayUse: false, settings: 0, shown: null,
+      id: null, file: one.file, name: basename(one.file).replace(/\.vst3$/i, ''), maker: '', state: 'blocked', reason: one.reason, aiMayUse: false, settings: 0, shown: null, learned: null, listening: null,
     }));
     const missing = new Map<string, KnownPlugin>();
     if (this.open) {
@@ -645,7 +689,7 @@ export class Flow {
       for (const track of project?.tracks ?? []) {
         for (const { plugin } of track.plugins) {
           if (!plugin || listed.plugins.some((one) => one.id === plugin.id)) continue;
-          missing.set(plugin.id, { id: null, file: null, name: plugin.name, maker: plugin.maker, state: 'missing', reason: null, aiMayUse: false, settings: 0, shown: null });
+          missing.set(plugin.id, { id: null, file: null, name: plugin.name, maker: plugin.maker, state: 'missing', reason: null, aiMayUse: false, settings: 0, shown: null, learned: null, listening: null });
         }
       }
     }
