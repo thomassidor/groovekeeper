@@ -95,12 +95,10 @@ jobs:
         if: always()
         shell: bash
         run: |
+          suite() { if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run --auto-servernum npm test; else npm test; fi; }
           for round in 1 2 3; do
             echo "::group::round $round"
-            if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run --auto-servernum npm test; else npm test; fi
-            failed=$?
-            echo "::endgroup::"
-            if [ $failed -ne 0 ]; then echo "Round $round failed: see above."; break; fi
+            if suite; then echo "::endgroup::"; else echo "::endgroup::"; echo "Round $round failed: see above."; break; fi
           done
           exit 0
         env:
