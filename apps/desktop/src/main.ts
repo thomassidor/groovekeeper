@@ -182,7 +182,18 @@ ipcMain.handle('gk:dropped', async (event, paths: unknown) => {
 // reach it; a test reaches it through Playwright, which started the app. Places on the disk are not taken here
 // either.
 if (process.env.GK_TEST_DOOR === '1') {
+  // What a test runs here comes in through the debugger, and the debugger does not wait for the code that is
+  // running to end: it lands in the middle of it. Landed in the middle of a send to the engine, a second send
+  // loses its bytes: the stream it writes to is cleared by the send it interrupted, and the command is never seen
+  // by the engine and never answered. So a door does nothing where it lands. It first lets the code it landed in
+  // run to its end, and then takes a turn of the loop of its own.
+  const landed = async (): Promise<void> => {
+    await null;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+  (globalThis as { gkLanded?: unknown }).gkLanded = landed;
   (globalThis as { gkDoor?: unknown }).gkDoor = async (name: unknown, params: unknown): Promise<unknown> => {
+    await landed();
     try {
       if (typeof name !== 'string' || !Object.hasOwn(COMMANDS, name)) throw new Error('That is not a command.');
       if (typeof params !== 'object' || params === null || Array.isArray(params)) throw new Error('A command takes its values by name.');
@@ -225,7 +236,10 @@ if (process.env.GK_TEST_DOOR === '1') {
     return Promise.race([asked.catch((error: unknown) => `refused: ${error instanceof Error ? error.message : String(error)}`), late]).finally(() => clearTimeout(timer));
   };
   (globalThis as { gkDiagnose?: unknown }).gkDiagnose = async (): Promise<unknown> => {
+    await landed();
     const now = Date.now();
+    // First of all, before the questions below add to it: what the engine saw on its link
+    const trace = supervisor ? await within(3000, supervisor.trace()) : 'no engine';
     const asked = Date.now();
     const ping = supervisor ? await within(3000, supervisor.command('transport.get', { meta: { source: 'user' } }).then(() => `answered in ${Date.now() - asked} ms`)) : 'no engine';
     const steps = supervisor
@@ -238,6 +252,7 @@ if (process.env.GK_TEST_DOOR === '1') {
       supervisor: supervisor?.diagnose() ?? null,
       engineNow: ping,
       lastSteps: steps,
+      engineSaw: trace,
     };
   };
 }

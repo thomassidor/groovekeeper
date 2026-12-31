@@ -3989,9 +3989,9 @@ void Host::run()
     juce::MessageManager::getInstance()->runDispatchLoop();
 }
 
-void Host::post (std::function<void()> job)
+bool Host::post (std::function<void()> job)
 {
-    juce::MessageManager::callAsync (std::move (job));
+    return juce::MessageManager::callAsync (std::move (job));
 }
 
 void Host::quit()

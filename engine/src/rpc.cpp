@@ -2,6 +2,7 @@
 
 #include "loudness.h"
 #include "project_commands.h"
+#include "trace.h"
 
 #include <nlohmann/json.hpp>
 
@@ -2014,6 +2015,10 @@ std::string Rpc::handle (const std::string& message)
                          : std::string();
         }
     }
+
+    // For finding a fault, and only with the test door: the last things that went over the link
+    if (method == "engine.trace")
+        return hasId ? text ({ { "jsonrpc", "2.0" }, { "id", id }, { "result", { { "lines", Trace::the().last (60) } } } }) : std::string();
 
     // The app, after an engine went away by itself: the plugins the marks said it was inside
     if (method == "engine.fell")
