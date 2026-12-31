@@ -1,4 +1,5 @@
 #include "link_server.h"
+#include "trace.h"
 
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/post.hpp>
@@ -133,21 +134,41 @@ struct LinkServer::Impl::Session : std::enable_shared_from_this<Session>
         stream.async_read (buffer, [self = shared_from_this()] (beast::error_code error, std::size_t)
         {
             if (error)
+            {
+                Trace::the().note ("link: reading ended: " + error.message());
                 return self->gone();
+            }
 
             if (self->stream.got_text())
             {
                 std::weak_ptr<Session> weak = self;
                 auto& io = self->server.io;
+                auto message = beast::buffers_to_string (self->buffer.data());
 
-                self->server.onText (beast::buffers_to_string (self->buffer.data()), [weak, &io] (std::string answer)
+                if (Trace::the().on())
+                    Trace::the().note ("link: read " + std::to_string (message.size()) + " bytes: " + Trace::head (message));
+
+                self->server.onText (std::move (message), [weak, &io] (std::string answer)
                 {
                     asio::post (io, [weak, answer = std::move (answer)]() mutable
                     {
                         if (auto session = weak.lock())
+                        {
+                            if (Trace::the().on())
+                                Trace::the().note ("link: answer to send, behind " + std::to_string (session->waiting.size()) + ": " + Trace::head (answer));
+
                             session->send (std::move (answer), false);
+                        }
+                        else
+                        {
+                            Trace::the().note ("link: answer with nobody to send it to: " + Trace::head (answer));
+                        }
                     });
                 });
+            }
+            else
+            {
+                Trace::the().note ("link: read something that is not text, " + std::to_string (self->buffer.size()) + " bytes");
             }
 
             self->buffer.consume (self->buffer.size());
@@ -173,7 +194,13 @@ struct LinkServer::Impl::Session : std::enable_shared_from_this<Session>
         stream.async_write (asio::buffer (waiting.front().data), [self = shared_from_this()] (beast::error_code error, std::size_t)
         {
             if (error)
+            {
+                Trace::the().note ("link: writing ended: " + error.message());
                 return self->gone();
+            }
+
+            if (Trace::the().on() && ! self->waiting.front().binary && self->waiting.front().data.find ("\"id\"") != std::string::npos)
+                Trace::the().note ("link: sent " + Trace::head (self->waiting.front().data));
 
             self->waiting.pop_front();
 

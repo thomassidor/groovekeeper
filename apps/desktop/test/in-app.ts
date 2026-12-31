@@ -121,7 +121,12 @@ export async function pickNext(app: ElectronApplication, folder: string | null):
 
 /** Chooses an item of the app's menu, by the id it has there. */
 export async function menu(app: ElectronApplication, id: string): Promise<void> {
-  await app.evaluate(({ Menu }, item) => Menu.getApplicationMenu()!.getMenuItemById(item)!.click(), id);
+  // What is run in the main process lands in the middle of whatever runs there (see the doors in main.ts): the
+  // item is only pressed once that has run to its end
+  await app.evaluate(async ({ Menu }, item) => {
+    await (globalThis as unknown as { gkLanded: () => Promise<void> }).gkLanded();
+    Menu.getApplicationMenu()!.getMenuItemById(item)!.click();
+  }, id);
 }
 
 /** Who the AI of a test is: one run, as the engine's log keeps it. */

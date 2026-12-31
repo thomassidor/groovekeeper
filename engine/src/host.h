@@ -397,7 +397,8 @@ public:
 
     /// Runs the engine's thread until quit(). post() hands it something to do, from any thread.
     void run();
-    void post (std::function<void()>);
+    /// false: the job could not be put in the queue, and will not run.
+    bool post (std::function<void()>);
     void quit();
 
     /// "Tracktion Engine 3.2.0, JUCE 8.0.6"
