@@ -1,5 +1,6 @@
 export { byTheBook, gainRange, levelPrompt, runLevelTask, type LevelRunOptions, type LevelRunResult, type Levels, type Step } from './level-run.ts';
 export { Session, type Action, type Call, type Check, type EditCommand, type Ended, type ReportedProblem, type SessionOptions } from './session.ts';
+export { startMcpServer, type McpServer, type McpServerOptions } from './mcp.ts';
 export { newRunId, runPrompt, runStage, type Backend, type RunOptions, type RunOutcome, type RunResult } from './run.ts';
 export {
   allowed,

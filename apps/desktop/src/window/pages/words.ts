@@ -81,6 +81,19 @@ export const roleWord = (role: string): string => role.charAt(0).toUpperCase() +
 
 const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
+/** What is said of the API key: whether one is kept, never the key. */
+export function keyLine(runsOn: { hasKey: boolean; canKeep: boolean }): string {
+  if (!runsOn.canKeep) return 'This computer offers the app no keychain, so a key cannot be kept here.';
+  return runsOn.hasKey ? 'A key is kept, encrypted by this computer\u2019s keychain.' : 'No key is kept.';
+}
+
+/** What is said beside the switch that lets an AI from outside in. */
+export function outsideLine(outside: { on: boolean; address: string | null; file: string | null; stage: string | null }): string {
+  if (!outside.on) return 'Off. Nothing listens.';
+  const work = outside.stage ? ` At work now: ${outside.stage}.` : '';
+  return `On, at ${outside.address}. The address and its token are in ${outside.file}.${work}`;
+}
+
 /** What is said beside the button that scans for plugins. `places`: how many are searched; null for the system's own. */
 export function scanLine(scan: { state: 'idle' | 'running' | 'done' | 'stopped' | 'failed'; looked: number; found: number; blocked: number; skipped: number; message: string | null }, places: number | null): string {
   const where = places === null ? 'The system\u2019s VST3 folders are searched.' : `${count(places, 'place is', 'places are')} searched, as GK_PLUGIN_FOLDERS says.`;

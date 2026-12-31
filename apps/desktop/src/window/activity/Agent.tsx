@@ -269,7 +269,9 @@ export function AgentPanel() {
         {stage.pausedMessage ?? ''}
       </Banner>
     );
-  } else if (!banner && agent?.open && (agent.claude.state === 'missing' || agent.claude.state === 'signed-out')) {
+  } else if (!banner && agent?.open && agent.runsOn.held) {
+    banner = <Banner title="No API key">{agent.runsOn.held}</Banner>;
+  } else if (!banner && agent?.open && agent.runsOn.use === 'claude-code' && (agent.claude.state === 'missing' || agent.claude.state === 'signed-out')) {
     banner = (
       <Banner
         title={agent.claude.state === 'missing' ? 'Claude Code was not found' : 'Claude Code is not signed in'}
@@ -348,7 +350,7 @@ export function AgentPanel() {
               what={entry.item.what}
               reason={entry.item.reason ?? undefined}
               // An edit of the AI's says what it measured; any other step, what it set
-              measured={(entry.item.source === 'agent' && measured.get(entry.item.revision)) || entry.item.said || undefined}
+              measured={((entry.item.source === 'agent' || entry.item.source === 'mcp') && measured.get(entry.item.revision)) || entry.item.said || undefined}
               time={entry.item.time}
               links={linksOf(entry.item)}
             />

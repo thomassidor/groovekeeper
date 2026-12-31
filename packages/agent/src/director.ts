@@ -31,9 +31,11 @@ export interface StageProgress {
   options: string[];
   /** Why it is paused, and what to do. */
   paused: { why: RunOutcome; message: string } | null;
-  /** Answers of the model and tokens over every run of the stage. Not money: on a plan there is no bill. */
+  /** Answers of the model and tokens over every run of the stage. */
   turns: number;
   tokens: number;
+  /** What its runs on an API key cost, in dollars at list prices. null when none ran on a key: on a plan there is no bill. */
+  costUsd: number | null;
   runs: number;
   /** The checkpoint left when the stage finished. */
   checkpointId: string | null;
@@ -78,7 +80,10 @@ export interface Progress {
 
 export interface DirectorOptions {
   engine: AgentEngine;
-  backend: Backend;
+  /** What the model runs on. A function is asked when a run begins: the user may have changed it in Settings. */
+  backend: Backend | (() => Backend);
+  /** api: makes the client for a run, with the user's key. Asked when a run begins, and the client is not kept. */
+  client?(): unknown | Promise<unknown>;
   model?: string;
   /** claude-code: where the `claude` command is. */
   command?: string;
@@ -105,6 +110,7 @@ const freshStage = (stage: Stage, status: StageStatus = 'todo'): StageProgress =
   paused: null,
   turns: 0,
   tokens: 0,
+  costUsd: null,
   runs: 0,
   checkpointId: null,
 });
@@ -327,12 +333,15 @@ export class Director {
       this.stopper = new AbortController();
       const turnsBefore = stage.turns;
       const tokensBefore = stage.tokens;
+      const costBefore = stage.costUsd;
       this.changed();
 
+      const backend = typeof this.options.backend === 'function' ? this.options.backend() : this.options.backend;
       const run = await runStage({
         engine,
         stage: stage.stage,
-        backend: this.options.backend,
+        backend,
+        ...(backend === 'api' ? { client: await this.options.client?.() } : {}),
         model: this.options.model,
         command: this.options.command,
         script: this.options.script?.(stage.stage, stage.runs),
@@ -357,10 +366,11 @@ export class Director {
           this.state.working = working;
           this.changed();
         },
-        onTurn: ({ turns, usage }) => {
+        onTurn: ({ turns, usage, costUsd }) => {
           this.state.turn = turns;
           stage.turns = turnsBefore + turns;
           stage.tokens = tokensBefore + tokensOf(usage);
+          if (backend === 'api') stage.costUsd = (costBefore ?? 0) + costUsd;
           this.changed();
         },
       });
@@ -368,6 +378,7 @@ export class Director {
       stage.actions = run.actions;
       stage.turns = turnsBefore + run.turns;
       stage.tokens = tokensBefore + tokensOf(run.usage);
+      if (backend === 'api') stage.costUsd = (costBefore ?? 0) + run.costUsd;
       this.state.working = null;
       // What the user said too late for the model to see goes into the next run
       this.toSay.push(...run.unheard);

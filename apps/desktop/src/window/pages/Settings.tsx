@@ -6,7 +6,7 @@ import { Button, Field, KeyValue, Note, Page, Space, Switch, Table, Tabs, Tag, t
 import type { PluginRow, Screen } from '../../flow-view.ts';
 import { theStore, useStore } from '../use-store.ts';
 import { Pick } from './Pick.tsx';
-import { bufferTime, rateWords, scanLine, settingsOf } from './words.ts';
+import { bufferTime, keyLine, outsideLine, rateWords, scanLine, settingsOf } from './words.ts';
 
 const SECTIONS = ['Audio', 'Plugins'] as const;
 
@@ -23,6 +23,9 @@ function two(name: string, under: string, whole = false) {
 export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' }> }) {
   const act = theStore().act;
   const engine = useStore((view) => view.engine);
+  const outside = useStore((view) => view.agent)?.outside ?? { on: false, address: null, file: null, stage: null };
+  const runsOn = useStore((view) => view.agent)?.runsOn ?? { use: 'claude-code' as const, hasKey: false, canKeep: false, held: null };
+  const [typedKey, setTypedKey] = useState('');
   const [on, setOn] = useState<string>(SECTIONS[0]);
   const audio = screen.audio;
   const running = screen.scan.state === 'running';
@@ -142,6 +145,48 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
             </span>
           </div>
           <Note icon="info">{'The AI only uses a plugin that is switched on here. The effects that come with Groovekeeper are always there.'}</Note>
+        </div>
+        <div className="w-set" data-gk="set-runs-on">
+          <h2 className="w-h2">What the AI runs on</h2>
+          <div className="w-row">
+            <Switch on={runsOn.use === 'api'} title="Run the AI on an API key instead of Claude Code" onChange={(to) => theStore().agentAct({ do: 'runs-on', use: to ? 'api' : 'claude-code' })} />
+            <span className="mut small" data-gk="runs-on">
+              {runsOn.use === 'api' ? 'An API key of yours.' : 'Your Claude Code, on its own sign-in.'}
+            </span>
+          </div>
+          <div className="w-row">
+            <span className={`c-in${typedKey ? '' : ' is-empty'}${runsOn.canKeep ? '' : ' is-disabled'}`}>
+              <input className="c-in-v" type="password" autoComplete="off" spellCheck={false} disabled={!runsOn.canKeep} value={typedKey} placeholder="An Anthropic API key" aria-label="API key" onChange={(event) => setTypedKey(event.currentTarget.value)} />
+            </span>
+            <Button
+              disabled={!runsOn.canKeep || typedKey.trim().length < 8}
+              onPress={() => {
+                theStore().agentAct({ do: 'api-key', key: typedKey });
+                setTypedKey('');
+              }}
+            >
+              Keep the key
+            </Button>
+            {runsOn.hasKey && <Button onPress={() => theStore().agentAct({ do: 'api-key-clear' })}>Remove the key</Button>}
+          </div>
+          <p className="mut small" data-gk="key">
+            {keyLine(runsOn)}
+          </p>
+          <Note icon="info">
+            {'This switch is the one place that decides it. On Claude Code a run goes on your Claude sign-in, and an API key set elsewhere on this computer is not used. On an API key, Anthropic bills what is used, apart from any Claude plan, and the AI\u2019s panel says about what each stage has cost. The key stays on this computer, is never shown again, and goes only to Anthropic with the calls.'}
+          </Note>
+        </div>
+        <div className="w-set" data-gk="set-outside">
+          <h2 className="w-h2">An AI from outside</h2>
+          <div className="w-row">
+            <Switch on={outside.on} title="Let an AI from outside work on the open project" onChange={(to) => theStore().agentAct({ do: 'outside', on: to })} />
+            <span className="mut small" data-gk="outside" data-on={outside.on ? 'yes' : 'no'}>
+              {outsideLine(outside)}
+            </span>
+          </div>
+          <Note icon="info">
+            {'Claude Code, or another MCP client on this computer, gets the same tools as the AI in the app, with the same rules, while this window follows. It is off every time the app starts. The token is made anew each time and is only in the file: point your client at it.'}
+          </Note>
         </div>
       </section>
     </Page>

@@ -1,6 +1,6 @@
 // The AI's work in words, without a window: the status line, the stages of the top bar, what an edit measured,
 // and that Claude Code which is not there is said, and stops a start.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
@@ -10,11 +10,11 @@ import { currentStage, inputAsks, measuredLine, stagesFor, statusLine } from '..
 
 const dot = ' \u00b7 ';
 const stage = (name: StageView['stage'], status: StageView['status'], more: Partial<StageView> = {}): StageView => ({
-  stage: name, name: name[0]!.toUpperCase() + name.slice(1), status, edits: 0, kept: 0, turns: 0, tokens: 0, pausedWhy: null, pausedMessage: null, fromCheckpointId: null, checks: [], ...more,
+  stage: name, name: name[0]!.toUpperCase() + name.slice(1), status, edits: 0, kept: 0, turns: 0, tokens: 0, costUsd: null, pausedWhy: null, pausedMessage: null, fromCheckpointId: null, checks: [], ...more,
 });
 const view = (stages: StageView[], more: Partial<AgentView> = {}): AgentView => ({
   open: true, started: true, mode: 'staged', arrangement: 'keep', arrangementOpen: true, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages,
-  running: stages.find((one) => one.status === 'running')?.stage ?? null, working: null, since: null, turn: 0, chat: [], actions: [], claude: { state: 'ready', who: null, hint: null }, scripted: false, ...more,
+  running: stages.find((one) => one.status === 'running')?.stage ?? null, working: null, since: null, turn: 0, chat: [], actions: [], claude: { state: 'ready', who: null, hint: null }, scripted: false, runsOn: { use: 'claude-code', hasKey: false, canKeep: false, held: null }, outside: { on: false, address: null, file: null, stage: null }, ...more,
 });
 const notes = (agent: AgentView | null): string[] => stagesFor(agent).map((one) => `${one.name} ${one.state} ${one.note}`);
 
@@ -30,6 +30,11 @@ describe('where the AI\u2019s work stands, in words', () => {
   test('a stage at work: its turn of the turns, its tokens, the edit it is at', () => {
     const agent = view([stage('prepare', 'done', { turns: 9, tokens: 14300 }), stage('arrange', 'skipped'), stage('mix', 'running', { edits: 5, tokens: 41200 }), stage('master', 'todo')], { turn: 23, working: { reason: '', goal: '', trackIds: [], pluginIds: [], clipIds: [] } });
     expect(statusLine(agent)).toBe(`Mix${dot}turn 23 of 80${dot}41,200 tokens`);
+    // On an API key there is a bill, and the line says about what it comes to. On a plan there is none, and no money is shown.
+    const billed = view([stage('prepare', 'done', { turns: 9, tokens: 14300, costUsd: 0.2 }), stage('arrange', 'skipped'), stage('mix', 'running', { edits: 5, tokens: 41200, costUsd: 1.234 }), stage('master', 'todo')], { turn: 23 });
+    expect(statusLine(billed)).toBe(`Mix${dot}turn 23 of 80${dot}41,200 tokens${dot}about $1.23`);
+    const done = view([stage('prepare', 'done', { turns: 9, tokens: 14300, costUsd: 0.2 }), stage('arrange', 'skipped'), stage('mix', 'done', { turns: 30, tokens: 41200 }), stage('master', 'done', { turns: 4, tokens: 500, costUsd: 0.05 })]);
+    expect(statusLine(done)).toBe(`Done${dot}43 turns${dot}56,000 tokens${dot}about $0.25`);
     expect(notes(agent)).toEqual(['Prepare kept kept', 'Arrange kept kept as it was', 'Mix now edit 6 of 40', 'Master todo to come']);
     expect(inputAsks(agent)).toBe('Say something to the AI while it works');
   });
@@ -128,4 +133,110 @@ describe('Claude Code that is not there', () => {
     // The engine was asked what the project holds, and nothing else: no run began
     expect(asked).toEqual(['project.getState']);
   });
+
+  test('the door for an AI from outside is closed until the user opens it, and its token is in the file only', async () => {
+    const data = join(folder, 'app data');
+    const views: AgentView[] = [];
+    const host = new AgentHost({ engine: { command: async () => ({}) as never }, changed: (now) => views.push(now), userData: data, version: '9.9.9' });
+    expect(host.view.outside).toEqual({ on: false, address: null, file: null, stage: null });
+    expect(existsSync(join(data, 'mcp.json'))).toBe(false);
+
+    await host.act({ do: 'outside', on: true });
+    const { outside } = host.view;
+    expect(outside).toMatchObject({ on: true, file: join(data, 'mcp.json'), stage: null });
+    const kept = JSON.parse(readFileSync(outside.file!, 'utf8')) as { url: string; token: string };
+    expect(kept.url).toBe(outside.address);
+    expect(kept.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    expect(kept.token).toMatch(/^[0-9a-f]{64}$/);
+    // Windows keeps a file in the user's own folder to that user by other means than these bits
+    if (process.platform !== 'win32') expect(statSync(outside.file!).mode & 0o777).toBe(0o600);
+    // The window is told that the door is open and where the file is, never the token
+    expect(JSON.stringify(views)).not.toContain(kept.token);
+
+    const ask = (token: string): Promise<Response> =>
+      fetch(kept.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+    expect((await ask('not the token')).status).toBe(401);
+    const listed = await ask(kept.token);
+    expect(listed.status).toBe(200);
+    expect(((await listed.json()) as { result: { tools: Array<{ name: string }> } }).result.tools.map((one) => one.name)).toContain('begin_stage');
+
+    // Closed again: the file is gone and nothing answers. Opened anew, the token is another.
+    await host.act({ do: 'outside', on: false });
+    expect(host.view.outside.on).toBe(false);
+    expect(existsSync(join(data, 'mcp.json'))).toBe(false);
+    await expect(ask(kept.token)).rejects.toThrow();
+    await host.act({ do: 'outside', on: true });
+    expect((JSON.parse(readFileSync(join(data, 'mcp.json'), 'utf8')) as { token: string }).token).not.toBe(kept.token);
+    await host.shutdown();
+    expect(existsSync(join(data, 'mcp.json'))).toBe(false);
+  });
+
+  test('an API key is kept by the keychain, shown nowhere, and handed only to the client of a run', async () => {
+    const data = join(folder, 'key data');
+    const key = 'made-up-key-0123456789';
+    // A stand-in for the system's keychain: what it gives back is not the text it was given
+    const secrets = { available: () => true, encrypt: (text: string) => Buffer.from(text, 'utf8').reverse(), decrypt: (kept: Buffer) => Buffer.from(kept).reverse().toString('utf8') };
+    const handed: string[] = [];
+    const views: AgentView[] = [];
+    const make = (): AgentHost =>
+      new AgentHost({
+        engine: { command: async (name) => (name === 'history.checkpoint' ? { checkpoint: { id: 'chk_000000000000' } } : {}) as never },
+        changed: (now) => views.push(now),
+        userData: data,
+        secrets,
+        makeClient: (apiKey) => {
+          handed.push(apiKey);
+          throw new Error('No calls are made in a test.');
+        },
+      });
+    const host = make();
+    host.project(join(folder, 'Keyed song'));
+    expect(host.view.runsOn).toEqual({ use: 'claude-code', hasKey: false, canKeep: true, held: null });
+
+    // The API key is chosen and none is kept: a start is held, and says why
+    await host.act({ do: 'runs-on', use: 'api' });
+    await host.act({ do: 'runs-on', use: 'something else' });
+    await host.act({ do: 'start' });
+    expect(host.view.runsOn).toMatchObject({ use: 'api', hasKey: false });
+    expect(host.view.runsOn.held).toContain('none is kept');
+    expect(host.view.started).toBe(false);
+    expect(host.view.claude.state).toBe('unknown');
+
+    // What is no key is not kept; a key is, and not as it was typed
+    await host.act({ do: 'api-key', key: 'short' });
+    await host.act({ do: 'api-key', key: 'two words here' });
+    expect(host.view.runsOn.hasKey).toBe(false);
+    await host.act({ do: 'api-key', key: `  ${key}\n` });
+    expect(host.view.runsOn).toMatchObject({ hasKey: true, held: null });
+    expect(readFileSync(join(data, 'api-key')).toString('latin1')).not.toContain(key);
+    if (process.platform !== 'win32') expect(statSync(join(data, 'api-key')).mode & 0o777).toBe(0o600);
+    expect(JSON.stringify(views)).not.toContain(key);
+
+    // A run begins, and the key goes to the client's maker and nowhere else
+    await host.act({ do: 'start' });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(handed).toEqual([key]);
+    // (The stand-in makes no client: the stage says so and is paused, and nothing is lost)
+    expect(host.view.stages[0]).toMatchObject({ stage: 'prepare', status: 'paused', pausedWhy: 'failed' });
+    expect(host.view.stages[0]!.pausedMessage).toContain('No calls are made in a test.');
+    expect(JSON.stringify(views)).not.toContain(key);
+    expect(JSON.stringify(host.view)).not.toContain(key);
+    await host.shutdown();
+
+    // The choice is remembered by the next start of the app; the key can be taken away
+    const again = make();
+    expect(again.view.runsOn).toMatchObject({ use: 'api', hasKey: true });
+    await again.act({ do: 'api-key-clear' });
+    expect(again.view.runsOn.hasKey).toBe(false);
+    expect(existsSync(join(data, 'api-key'))).toBe(false);
+    await again.act({ do: 'runs-on', use: 'claude-code' });
+    expect(make().view.runsOn.use).toBe('claude-code');
+
+    // Without a keychain nothing is kept
+    const bare = new AgentHost({ engine: { command: async () => ({}) as never }, changed: () => undefined, userData: join(folder, 'bare'), secrets: { ...secrets, available: () => false } });
+    await bare.act({ do: 'api-key', key });
+    expect(bare.view.runsOn).toMatchObject({ hasKey: false, canKeep: false });
+    expect(existsSync(join(folder, 'bare', 'api-key'))).toBe(false);
+  });
+
 });

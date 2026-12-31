@@ -1,0 +1,65 @@
+# Using Groovekeeper
+
+This is how the app works today. It is built and tested with a scripted model standing in for the AI; see the README for what has and has not been tried for real.
+
+## Bring a song in
+
+From the welcome page, open one of:
+
+- **An Ableton Live Set.** It is read where it is and nothing in it is changed. Tracks, clips, tempo, sends and locators come across. Clips in Session View and in take lanes become variants: alternative recordings the AI can choose from. A report says what came across and what did not.
+- **A folder of recordings.** Files are grouped into parts by their folders and names (`Bass/take 1.wav`, `Bass/take 2.wav`). You correct the table before anything is made.
+
+The result is a project in a folder of its own. Your recordings are copied into it.
+
+## Say what you want
+
+The panel on the right is the AI's. Open the brief:
+
+- **What you want**, in your own words.
+- **Staged** or **Just finish it**. Staged stops after every stage for your yes.
+- **The arrangement**: keep it, improve it, or build a new one. A project with nothing on the timeline starts out with a new one.
+- **Master for**: streaming, loud, dynamic, or your own loudness and ceiling.
+- **Limits**: how many edits and turns a stage may use.
+- **Leave as is**: tracks the AI must not touch.
+
+## The stages
+
+1. **Prepare**: levels are brought in line, so that the mix has room.
+2. **Arrange**: sections, and which variant of each part plays in them. Left out when you keep the arrangement.
+3. **Mix**: balance, EQ, compression, space.
+4. **Master**: loudness and ceiling, on the master track only.
+
+Every edit has a reason you can read, and a goal that is measured before and after. An edit that made its goal worse is taken back. After a stage the panel says what was reached, what could not be, and what needs your ear.
+
+You can:
+
+- **Approve**, or write what you want changed: the stage then runs again with your words.
+- **Stop** at any time. Nothing is lost.
+- **Go back** to before a stage.
+- **Compare A/B**: the project as it was before a stage against now, at matched loudness.
+- **Undo** a single step from the list.
+
+The AI never plays, exports, undoes history or unlocks a track. Those are yours.
+
+## What the AI runs on
+
+Settings, "What the AI runs on":
+
+- **Your Claude Code**, on its own sign-in. The app starts the `claude` you installed. It never sees your sign-in.
+- **An API key of yours**, billed by Anthropic for what is used. The key is kept encrypted by your computer's keychain and is not shown again.
+
+On Claude Code the app shows turns and tokens, and no money: a plan has no bill per run. On an API key it also says about what each stage has cost, worked out from Anthropic's list prices. Your bill from Anthropic is what counts.
+
+Your audio never leaves the computer. What is sent to the model is text: measurements, names and the edits. The `runs/` folder in the project holds exactly what was sent.
+
+## Your own plugins
+
+Settings, "Plugins": a scan finds your VST3 effects, each tested in a process of its own first. The AI uses one only after you switch it on there.
+
+## An AI from outside
+
+Settings, "An AI from outside": lets Claude Code or another MCP client on this computer do the same work with the same rules. See [mcp.md](mcp.md).
+
+## Export
+
+Export writes the whole song as one WAV file, at the bit depth you choose.

@@ -15,6 +15,10 @@ const minus = '\u2212';
 
 const many = (amount: number): string => amount.toLocaleString('en-US');
 const tokens = (amount: number): string => `${many(amount)} tokens`;
+/** Money, only where there is a bill: a run on an API key. Worked out from list prices, so "about". */
+export const cost = (usd: number): string => `about $${usd.toFixed(2)}`;
+/** What a stage used: its tokens, and what they cost when it ran on an API key. */
+const used = (one: { tokens: number; costUsd: number | null }): string => (one.costUsd === null ? tokens(one.tokens) : [tokens(one.tokens), cost(one.costUsd)].join(dot));
 
 /** What a stage makes, for "approve the mix" and "resume the master". */
 export const stageNoun: Record<StageView['stage'], string> = { prepare: 'preparation', arrange: 'arrangement', mix: 'mix', master: 'master' };
@@ -30,28 +34,31 @@ function lastDone(agent: AgentView): StageView | null {
 }
 
 /**
- * One line: the stage, its turns, its tokens. Tokens and turns, never money: on a plan there is no bill to show.
+ * One line: the stage, its turns, its tokens. On a plan there is no bill, so no money. On an API key there is one,
+ * and the line says about what it comes to.
  * null: the AI has not been started on this project, and there is nothing to say of it.
  */
 export function statusLine(agent: AgentView): string | null {
+  // An AI from outside has begun a stage, and the app's own is not at work
+  if (agent.outside.stage && !agent.running) return ['An AI from outside', agent.outside.stage].join(dot);
   if (!agent.open || !agent.started) return null;
   const stage = currentStage(agent);
   if (!stage) {
     const worked = agent.stages.filter((one) => one.status === 'done');
-    return ['Done', count(worked.reduce((sum, one) => sum + one.turns, 0), 'turn'), tokens(worked.reduce((sum, one) => sum + one.tokens, 0))].join(dot);
+    return ['Done', count(worked.reduce((sum, one) => sum + one.turns, 0), 'turn'), used({ tokens: worked.reduce((sum, one) => sum + one.tokens, 0), costUsd: worked.some((one) => one.costUsd !== null) ? worked.reduce((sum, one) => sum + (one.costUsd ?? 0), 0) : null })].join(dot);
   }
   switch (stage.status) {
     case 'running':
-      return [stage.name, `turn ${Math.max(1, agent.turn)} of ${agent.limits.turns}`, tokens(stage.tokens)].join(dot);
+      return [stage.name, `turn ${Math.max(1, agent.turn)} of ${agent.limits.turns}`, used(stage)].join(dot);
     case 'waiting':
-      return [stage.name, `finished in ${count(stage.turns, 'turn')}`, tokens(stage.tokens)].join(dot);
+      return [stage.name, `finished in ${count(stage.turns, 'turn')}`, used(stage)].join(dot);
     case 'question':
-      return [stage.name, 'asks you something', tokens(stage.tokens)].join(dot);
+      return [stage.name, 'asks you something', used(stage)].join(dot);
     case 'paused':
-      return [stage.name, `paused at edit ${stage.edits} of ${agent.limits.edits}`, tokens(stage.tokens)].join(dot);
+      return [stage.name, `paused at edit ${stage.edits} of ${agent.limits.edits}`, used(stage)].join(dot);
     default: {
       const before = lastDone(agent);
-      return before ? ['Ready', `${before.name} took ${count(before.turns, 'turn')}`, tokens(before.tokens)].join(dot) : 'Ready';
+      return before ? ['Ready', `${before.name} took ${count(before.turns, 'turn')}`, used(before)].join(dot) : 'Ready';
     }
   }
 }

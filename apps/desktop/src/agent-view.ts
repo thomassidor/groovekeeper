@@ -17,6 +17,8 @@ export interface StageView {
   kept: number;
   turns: number;
   tokens: number;
+  /** Dollars at list prices for its runs on an API key; null when it ran on a plan. */
+  costUsd: number | null;
   /** Why it is paused: "stopped", "usage_limit", "limit", "not_ready" or "failed". */
   pausedWhy: string | null;
   pausedMessage: string | null;
@@ -88,6 +90,10 @@ export interface AgentView {
   claude: ClaudeView;
   /** true: the AI is a script, as in the app's own tests. */
   scripted: boolean;
+  /** What the AI runs on. The key itself is never part of this. held: why a start did not begin. */
+  runsOn: { use: 'claude-code' | 'api'; hasKey: boolean; canKeep: boolean; held: string | null };
+  /** The door for an AI from outside (MCP). The token is never part of this: it is in the file only. */
+  outside: { on: boolean; address: string | null; file: string | null; stage: string | null };
 }
 
 export type AgentAction =
@@ -97,5 +103,9 @@ export type AgentAction =
   | { do: 'resume' }
   | { do: 'say'; words: string }
   | { do: 'back'; stage: StageName }
+  | { do: 'outside'; on: boolean }
+  | { do: 'runs-on'; use: 'claude-code' | 'api' }
+  | { do: 'api-key'; key: string }
+  | { do: 'api-key-clear' }
   | { do: 'configure'; mode?: 'staged' | 'finish'; arrangement?: 'keep' | 'improve' | 'new'; target?: string; lufs?: number; ceilingDb?: number; edits?: number; turns?: number }
   | { do: 'check-claude' };

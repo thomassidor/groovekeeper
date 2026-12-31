@@ -10,6 +10,7 @@ Versions and licences were read at the npm registry and each project's repositor
 |---|---|---|---|---|
 | typescript | 7.1.2 | Type checking | No | Apache-2.0 |
 | vitest | 5.1.2 | Tests of the TypeScript packages | No | MIT |
+| @anthropic-ai/sdk | 1.25.0 | The calls to the Claude API when the user runs the AI on their own API key instead of their Claude Code | Yes | Apache-2.0 |
 | electron | 45.8.2 | The app's shell: Chromium and Node in one program | Yes | MIT. It ships Chromium and Node with their own notices (`LICENSES.chromium.html`), which go out with the app |
 | playwright-core | 1.66.1 | Drives the app in tests | No | Apache-2.0 |
 | keeperkit | 0.12.0 | The agent's tool loop, on the Claude Code CLI's own login. Installed from its release tarball on GitHub, pinned by the lock file's checksum. No dependencies of its own | Yes | MIT |

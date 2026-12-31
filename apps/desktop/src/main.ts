@@ -1,6 +1,6 @@
 // The app's main process. It keeps the engine running and is the only one that talks to it: the window asks through
 // a narrow bridge (window/preload.cjs) and is told what the engine says. The page itself gets no Node and no files.
-import { app, BrowserWindow, dialog, ipcMain, Menu, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 import { delimiter, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { FakeScript } from 'keeperkit/llm';
@@ -72,13 +72,16 @@ const agent: AgentHost | null = supervisor
   ? new AgentHost({
       engine: { command: (name, params) => supervisor.command(name, params) },
       changed: (view) => send('gk:agent', view),
+      userData: app.getPath('userData'),
+      version: app.getVersion(),
+      secrets: { available: () => safeStorage.isEncryptionAvailable(), encrypt: (text) => safeStorage.encryptString(text), decrypt: (data) => safeStorage.decryptString(data) },
       scripted: () => (globalThis as { gkAgentScript?: (stage: Stage, run: number) => FakeScript }).gkAgentScript ?? null,
     })
   : null;
 
 const noAgent: AgentView = {
   open: false, started: false, mode: 'staged', arrangement: 'keep', arrangementOpen: false, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages: [], running: null, working: null,
-  since: null, turn: 0, chat: [], actions: [], claude: { state: 'unknown', who: null, hint: null }, scripted: false,
+  since: null, turn: 0, chat: [], actions: [], claude: { state: 'unknown', who: null, hint: null }, scripted: false, runsOn: { use: 'claude-code', hasKey: false, canKeep: false, held: null }, outside: { on: false, address: null, file: null, stage: null },
 };
 
 const noFlow: FlowView = { screen: { at: 'welcome' }, recent: [], problem: noEngine.message, roles: [], open: null };
