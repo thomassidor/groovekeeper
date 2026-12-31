@@ -89,18 +89,16 @@ jobs:
         run: npm test
         env:
           GK_ENGINE_REQUIRED: 1
-      # FOR NOW, while a hang in the activity tests is hunted: the whole suite up to three more times, to the
-      # first run that fails. What a failing run prints says where the command got stuck. To be taken out again.
-      - name: Hunt for the hang
-        if: always()
+      # FOR NOW, to prove that the hang in the activity tests is gone: the whole suite three more times. A round
+      # that fails fails the job. To be taken out again.
+      - name: Prove the hang is gone
         shell: bash
         run: |
           suite() { if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run --auto-servernum npm test; else npm test; fi; }
           for round in 1 2 3; do
             echo "::group::round $round"
-            if suite; then echo "::endgroup::"; else echo "::endgroup::"; echo "Round $round failed: see above."; break; fi
+            if suite; then echo "::endgroup::"; else echo "::endgroup::"; echo "Round $round failed: see above."; exit 1; fi
           done
-          exit 0
         env:
           GK_ENGINE_REQUIRED: 1
       # The components and the window as this system draws them: where no screenshots are kept for it yet, or
