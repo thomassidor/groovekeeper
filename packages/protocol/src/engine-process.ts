@@ -4,6 +4,7 @@
 // read command lines. The engine quits by itself when that input closes, so it can't outlive the app.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { forgetLastWords, tellLastWords } from './last-words.ts';
 
 export interface EngineOptions {
   /** Path of the groovekeeper-engine program. */
@@ -47,7 +48,13 @@ export function startEngine(options: EngineOptions): Promise<RunningEngine> {
     windowsHide: true,
     env: options.env ? { ...process.env, ...options.env } : process.env,
   });
-  const exited = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)));
+  let endedBy: string | null = null;
+  const exited = new Promise<number | null>((resolve) =>
+    child.once('exit', (code, signal) => {
+      endedBy = signal;
+      resolve(code);
+    }),
+  );
 
   const stop = async (): Promise<number | null> => {
     child.stdin?.end();
@@ -76,8 +83,12 @@ export function startEngine(options: EngineOptions): Promise<RunningEngine> {
 
     child.once('error', (error) => fail(`The engine could not be started: ${error.message}`));
     child.once('exit', (code) => fail(`The engine stopped before it was ready (exit code ${code}).`));
+    // The first of what it says explains a start that failed, the last an end that was not asked for
+    let lastSaid = '';
     child.stderr?.on('data', (chunk: Buffer) => {
-      if (err.length < 4000) err += chunk.toString('utf8');
+      const said = chunk.toString('utf8');
+      if (err.length < 4000) err += said;
+      lastSaid = (lastSaid + said).slice(-1500);
     });
     child.stdin?.on('error', () => {}); // the engine may be gone already; "exit" reports that
 
@@ -102,7 +113,33 @@ export function startEngine(options: EngineOptions): Promise<RunningEngine> {
 
       settled = true;
       clearTimeout(timer);
-      resolve({ port, token, protocol, process: child, exited, stop });
+      // For finding a fault (last-words.ts): how this engine ended, for a client whose commands it left unanswered.
+      // The link closes a moment before the program is known to be gone, so that is waited for, but not for long.
+      let asked = false;
+      const stopping = stop;
+      tellLastWords(port, async () => {
+        const still = Symbol('still');
+        const code = await Promise.race([exited, new Promise<typeof still>((done) => setTimeout(() => done(still), 1000))]);
+        const how =
+          code === still
+            ? 'Its program was still running a second later.'
+            : endedBy
+              ? `Its program was ended by ${endedBy}.`
+              : `Its program ended with exit code ${code}${typeof code === 'number' && code > 255 ? ` (0x${code.toString(16).toUpperCase()})` : ''}${asked ? ', after it was asked to stop' : ', without being asked to'}.`;
+        return lastSaid.trim() ? `${how} The last it said: ${lastSaid.trim().slice(-800)}` : `${how} It said nothing.`;
+      });
+      void exited.then(() => setTimeout(() => forgetLastWords(port), 5000).unref());
+      resolve({
+        port,
+        token,
+        protocol,
+        process: child,
+        exited,
+        stop: () => {
+          asked = true;
+          return stopping();
+        },
+      });
     });
 
     child.stdin?.write(`${token}\n`);
