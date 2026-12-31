@@ -97,8 +97,8 @@ export interface Call {
   text: string;
   isError: boolean;
   ms: number;
-  /** The call answered with a picture as well. The picture itself is not kept: only that there was one, and its size. */
-  picture?: { width: number; height: number };
+  /** The call answered with a picture as well. Here is that there was one and its size; `file` names it where a run has kept it, beside its own file. */
+  picture?: { width: number; height: number; file?: string };
 }
 
 /** A tool's answer that has a picture with it. */
@@ -124,6 +124,8 @@ export interface SessionOptions {
   onWorking?(working: { tool: EditTool; reason: string; goal: string; commands: EditCommand[] } | null): void;
   /** How long a plugin is given to draw before a picture of its window is taken, in milliseconds. 500 if left out. */
   drawMs?: number;
+  /** true: the pictures that tools answered with are held in `pictures`, for a run to write beside its file. */
+  keepPictures?: boolean;
 }
 
 /** A tool says no, in words the model can act on. */
@@ -146,6 +148,8 @@ export class Session {
   /** Every edit of this stage that reached the project: the earlier runs' and this one's. */
   readonly actions: Action[];
   readonly calls: Call[] = [];
+  /** With keepPictures: each picture a tool answered with, and which of `calls` it belongs to. */
+  readonly pictures: Array<{ call: number; mediaType: string; data: string }> = [];
   ended: Ended | null = null;
 
   private readonly options: SessionOptions;
@@ -877,6 +881,7 @@ export class Session {
       }
       const call: Call = { tool, input, text, isError, ms: Date.now() - started, ...(picture ? { picture: { width: picture.width, height: picture.height } } : {}) };
       this.calls.push(call);
+      if (picture && this.options.keepPictures) this.pictures.push({ call: this.calls.length - 1, mediaType: picture.mediaType, data: picture.data });
       this.options.onCall?.(call);
       return picture ? { text, isError, image: { mediaType: picture.mediaType, data: picture.data } } : { text, isError };
     });

@@ -2,7 +2,7 @@
 // with the session's tools until it finishes the stage, asks the user, is stopped, or runs out. The loop itself is
 // KeeperKit's: on the user's own Claude Code login, on the Claude API, or on a scripted model in tests.
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { runToolLoop, type FakeScript, type LoopResult } from 'keeperkit/llm';
 import { measureMix, MeasureError, type AgentEngine } from './measure.ts';
 import { analysisText, partsText, projectText } from './say.ts';
@@ -130,6 +130,7 @@ export async function runStage(options: RunOptions): Promise<RunResult> {
   const started = new Date();
   const limits = { ...usualLimits, ...options.limits };
   const session = new Session({
+    keepPictures: !!options.runsFolder,
     engine: options.engine,
     stage: options.stage,
     runId,
@@ -185,7 +186,16 @@ export async function runStage(options: RunOptions): Promise<RunResult> {
   if (options.runsFolder) {
     mkdirSync(options.runsFolder, { recursive: true });
     file = join(options.runsFolder, `${started.toISOString().replace(/[:.]/g, '-')} ${options.stage} ${runId}.json`);
-    // Everything that went to the model, and everything that came back. No sound: only words and numbers.
+    // A picture of a plugin's window that went to the model is kept beside the run's file, and the call names it:
+    // the folder shows all that was sent
+    for (const [index, picture] of session.pictures.entries()) {
+      const name = `${basename(file, '.json')} picture ${index + 1}.png`;
+      writeFileSync(join(options.runsFolder, name), Buffer.from(picture.data, 'base64'));
+      const call = session.calls[picture.call];
+      if (call?.picture) call.picture.file = name;
+    }
+    // Everything that went to the model, and everything that came back. No sound: words and numbers, and of
+    // pictures the files above.
     const record = {
       runId,
       stage: options.stage,

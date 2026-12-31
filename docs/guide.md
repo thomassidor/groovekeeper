@@ -50,11 +50,20 @@ Settings, "What the AI runs on":
 
 On Claude Code the app shows turns and tokens, and no money: a plan has no bill per run. On an API key it also says about what each stage has cost, worked out from Anthropic's list prices. Your bill from Anthropic is what counts.
 
-Your audio never leaves the computer. What is sent to the model is text: measurements, names and the edits. The `runs/` folder in the project holds exactly what was sent.
+Your audio never leaves the computer. What is sent to the model is text: measurements, names and the edits. There is one exception, and it is yours to switch on: pictures of the window of a plugin you have let the AI see (see "Your own plugins"). The `runs/` folder in the project holds exactly what was sent, pictures included.
 
 ## Your own plugins
 
-Settings, "Plugins": a scan finds your VST3 effects, each tested in a process of its own first. The AI uses one only after you switch it on there.
+Settings, "Plugins": a scan finds your VST3 effects, each tested in a process of its own first. The AI uses one only after you switch it on there. The effects that come with Groovekeeper are always there.
+
+A plugin says little about what its settings do, so the app can find out for the AI in two ways:
+
+- **Listening.** "Listen" plays test sounds through the plugin while one setting at a time is moved, and measures what changes: level, tone, how much loud sound is held back, and so on. The list then says what the plugin was heard to do, and the AI is told. It happens beside the app, without a sound card: nothing is heard, your song is not touched, and nothing leaves the computer. If the plugin's file changes later, the list says "Changed since" and offers to listen again.
+- **Looking.** "May see it", under a plugin's switch, lets the AI open that plugin's window while it works and get pictures of it, to find out which control is which setting. A picture goes to the AI and so leaves the computer, and a plugin's window can show your name or email address. It is off until you switch it on, for each plugin by itself. The window opens on your screen and stays open, so you see what the AI looks at.
+
+A project that uses your plugins only opens fully on a computer that has the same plugins. Where one is missing, the rest still plays, and the plugin's settings are kept.
+
+Not tried yet: no real model has used, or looked at, a plugin of somebody else's, and a plugin that draws its window through the graphics card may give no picture.
 
 ## An AI from outside
 
