@@ -752,12 +752,27 @@ struct Host::Impl : private juce::Timer
     {
         auto& known = engine.getPluginManager().knownPluginList;
         known.clear();
+        kinds.clear();
 
         for (const auto& one : library.all())
             if (const auto xml = juce::parseXML (juce::String::fromUTF8 (one.description.c_str())))
                 if (juce::PluginDescription description; description.loadFromXml (*xml))
+                {
                     known.addType (description);
+
+                    // What a VST3 plugin says of its kind: "Fx|Dynamics", "Instrument|Synth". The first says which of
+                    // the two it is, and the plugin's description has that already; the rest is its own words.
+                    auto words = juce::StringArray::fromTokens (description.category, "|", "");
+                    words.trim();
+                    words.removeEmptyStrings();
+                    words.removeString ("Fx");
+                    words.removeString ("Instrument");
+                    kinds[one.id] = { description.isInstrument, words.joinIntoString (", ").toStdString() };
+                }
     }
+
+    // By plugin id: true for an instrument, and what else the plugin says of its kind
+    std::map<std::string, std::pair<bool, std::string>> kinds;
 
     // The scanned plugin a project means: the one with that id, or, where the same plugin was found in another
     // place than on the computer the project comes from, the one of that name by that maker
@@ -3548,7 +3563,18 @@ Result Host::usePluginLibrary (const std::filesystem::path& file)
 
 nlohmann::json Host::pluginLibrary() const
 {
-    return impl->library.listed();
+    auto listed = impl->library.listed();
+
+    for (auto& plugin : listed["plugins"])
+    {
+        const auto kind = impl->kinds.find (plugin.value ("id", std::string()));
+        plugin["kind"] = kind != impl->kinds.end() && kind->second.first ? "instrument" : "effect";
+
+        if (kind != impl->kinds.end() && ! kind->second.second.empty())
+            plugin["category"] = kind->second.second;
+    }
+
+    return listed;
 }
 
 std::vector<std::filesystem::path> Host::usualPluginFolders()

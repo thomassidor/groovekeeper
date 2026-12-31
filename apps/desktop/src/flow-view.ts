@@ -47,6 +47,10 @@ export interface PluginRow {
   name: string;
   /** Who made it. Empty for a file that could not be read. */
   maker: string;
+  /** What the plugin says it is. null where that is not known: a file that could not be read, a plugin that is not installed. */
+  kind: 'effect' | 'instrument' | null;
+  /** What else it says of its kind, in its own words, such as "Dynamics". null: nothing more. */
+  category: string | null;
   /** ready: a scan found it. blocked: its scan went wrong. missing: the open project uses it, and no scan has found it here. */
   state: 'ready' | 'blocked' | 'missing';
   /** Why it is blocked, in the engine's words. */

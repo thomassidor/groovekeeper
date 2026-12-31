@@ -476,7 +476,8 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     expect(screen('settings').plugins[0]!.aiMayLook).toBe(true);
     expect(await mayLook()).toBe(true);
     await flow.act({ do: 'ai-may-use', row: 0, on: false });
-    expect(screen('settings').plugins[0]).toMatchObject({ aiMayUse: false, aiMayLook: false });
+    // What it says of its own kind comes with the list. Its settings are not asked for while the AI may not use it.
+    expect(screen('settings').plugins[0]).toMatchObject({ aiMayUse: false, aiMayLook: false, kind: 'effect', category: 'Tools', shown: null, learned: null });
     expect(await mayLook()).toBe(false);
     await flow.act({ do: 'ai-may-look', row: 0, on: true });
     expect(await mayLook()).toBe(false);
@@ -629,7 +630,7 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
       expect(elsewhere.view.screen.at).toBe('project');
       await elsewhere.act({ do: 'settings' });
       const there = elsewhere.view.screen as At<'settings'>;
-      expect(there.plugins).toEqual([{ name: 'GK Test Gain', maker: gain.maker, state: 'missing', reason: null, aiMayUse: false, aiMayLook: false, settings: 0, shown: null, learned: null, listening: null }]);
+      expect(there.plugins).toEqual([{ name: 'GK Test Gain', maker: gain.maker, kind: null, category: null, state: 'missing', reason: null, aiMayUse: false, aiMayLook: false, settings: 0, shown: null, learned: null, listening: null }]);
       // Nothing of it can be switched or scanned again
       await elsewhere.act({ do: 'ai-may-use', row: 0, on: true });
       await elsewhere.act({ do: 'scan-again', row: 0 });

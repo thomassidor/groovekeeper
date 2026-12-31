@@ -778,14 +778,15 @@ export class Flow {
     const byName = (a: KnownPlugin, b: KnownPlugin): number => a.name.localeCompare(b.name);
     const ready: KnownPlugin[] = [];
     for (const plugin of listed.plugins) {
-      const { profile } = await this.deps.command('plugin.getProfile', { meta: user, plugin: plugin.id });
-      // Which of its settings matter only says something for a plugin the AI may use
-      const shown = plugin.aiMayUse ? profile.parameters.filter((one) => one.matters).length : null;
+      // A plugin's settings are only asked for where something of them is shown: a plugin can have thousands, and
+      // there can be a hundred plugins. Which of them matter only says something for a plugin the AI may use.
+      const profile = plugin.aiMayUse || plugin.listened ? (await this.deps.command('plugin.getProfile', { meta: user, plugin: plugin.id })).profile : null;
+      const shown = plugin.aiMayUse && profile ? profile.parameters.filter((one) => one.matters).length : null;
       const listening = this.plugins.find((row) => row.id === plugin.id)?.listening ?? null;
-      ready.push({ id: plugin.id, file: plugin.file, name: plugin.name, maker: plugin.maker, state: 'ready', reason: null, aiMayUse: plugin.aiMayUse, aiMayLook: profile.aiMayLook, settings: plugin.parameters, shown, learned: learnedOf(profile), listening });
+      ready.push({ id: plugin.id, file: plugin.file, name: plugin.name, maker: plugin.maker, kind: plugin.kind, category: plugin.category ?? null, state: 'ready', reason: null, aiMayUse: plugin.aiMayUse, aiMayLook: plugin.aiMayLook, settings: plugin.parameters, shown, learned: profile ? learnedOf(profile) : null, listening });
     }
     const blocked: KnownPlugin[] = listed.blocked.map((one) => ({
-      id: null, file: one.file, name: basename(one.file).replace(/\.vst3$/i, ''), maker: '', state: 'blocked', reason: one.reason, aiMayUse: false, aiMayLook: false, settings: 0, shown: null, learned: null, listening: null,
+      id: null, file: one.file, name: basename(one.file).replace(/\.vst3$/i, ''), maker: '', kind: null, category: null, state: 'blocked', reason: one.reason, aiMayUse: false, aiMayLook: false, settings: 0, shown: null, learned: null, listening: null,
     }));
     const missing = new Map<string, KnownPlugin>();
     if (this.open) {
@@ -793,7 +794,7 @@ export class Flow {
       for (const track of project?.tracks ?? []) {
         for (const { plugin } of track.plugins) {
           if (!plugin || listed.plugins.some((one) => one.id === plugin.id)) continue;
-          missing.set(plugin.id, { id: null, file: null, name: plugin.name, maker: plugin.maker, state: 'missing', reason: null, aiMayUse: false, aiMayLook: false, settings: 0, shown: null, learned: null, listening: null });
+          missing.set(plugin.id, { id: null, file: null, name: plugin.name, maker: plugin.maker, kind: null, category: null, state: 'missing', reason: null, aiMayUse: false, aiMayLook: false, settings: 0, shown: null, learned: null, listening: null });
         }
       }
     }

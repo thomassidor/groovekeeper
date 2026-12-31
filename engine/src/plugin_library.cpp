@@ -207,6 +207,12 @@ bool PluginLibrary::aiMayLook (const std::string& id) const
     return found != choices.end() && found->second.aiMayLook && find (id) != nullptr;
 }
 
+bool PluginLibrary::listened (const std::string& id) const
+{
+    const auto found = choices.find (id);
+    return found != choices.end() && found->second.learned.is_object() && find (id) != nullptr;
+}
+
 bool PluginLibrary::letLook (const std::string& id, bool mayLook)
 {
     if (find (id) == nullptr)
@@ -381,7 +387,7 @@ json PluginLibrary::listed() const
 
     for (const auto& plugin : all())
         plugins.push_back ({ { "id", plugin.id }, { "name", plugin.name }, { "maker", plugin.maker }, { "format", "vst3" }, { "file", fileOf[plugin.id] },
-                             { "aiMayUse", aiMayUse (plugin.id) }, { "parameters", plugin.parameters } });
+                             { "aiMayUse", aiMayUse (plugin.id) }, { "aiMayLook", aiMayLook (plugin.id) }, { "listened", listened (plugin.id) }, { "parameters", plugin.parameters } });
 
     for (const auto& [name, entry] : blocked)
         block.push_back ({ { "file", name }, { "reason", entry.reason }, { "since", entry.since } });

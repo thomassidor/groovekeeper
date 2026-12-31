@@ -3,6 +3,7 @@
 // something is changed in their own window. The plugin is "GK Test Gain", built from tests/test_plugin: it halves
 // the signal. Copies of it under other names misbehave on purpose.
 #include "host.h"
+#include "plugin_library.h"
 #include "project.h"
 #include "project_fixture.h"
 #include "rpc.h"
@@ -266,6 +267,11 @@ TEST_CASE ("a scan beside everything else: the good plugin is found, the one tha
         CHECK (listed["plugins"][0]["maker"] == "Groovekeeper");
         CHECK (listed["plugins"][0]["format"] == "vst3");
         CHECK (contains (listed["plugins"][0]["file"].get<std::string>(), "GK Good.vst3"));
+        CHECK (listed["plugins"][0]["kind"] == "effect");       // it says "Fx|Tools" of itself
+        CHECK (listed["plugins"][0]["category"] == "Tools");
+        CHECK (listed["plugins"][0]["aiMayLook"] == false);
+        CHECK (listed["plugins"][0]["listened"] == false);
+        CHECK_FALSE (sharedSchemas().checkResult ("plugin.list", { { "effects", json::array() }, { "plugins", listed["plugins"] }, { "blocked", listed["blocked"] } }).has_value());
         REQUIRE (listed["blocked"].size() == 2);
         CHECK (contains (reasonFor (listed, dies), "stopped without a result"));
         CHECK (contains (reasonFor (listed, hangs), "did not answer within 2 seconds"));
@@ -313,6 +319,47 @@ TEST_CASE ("a scan beside everything else: the good plugin is found, the one tha
         mix.insert (listed["plugins"][0]["id"].get<std::string>());
         CHECK (worst (mix.render(), mix.sound, 0.5) < 1.0e-6);
         CHECK (mix.problems.empty());
+    }
+
+    SECTION ("the list says which plugins are instruments, from what each says of itself")
+    {
+        // Made-up plugins in a kept list, as a scan would have left them: nothing is loaded for this
+        const auto settings = scratch.path / "kinds";
+        fs::create_directories (settings);
+        const auto file = [&] (const std::string& name)
+        {
+            const auto path = settings / (name + ".vst3");
+            { std::ofstream (path) << "a plugin"; }
+            const auto utf8 = path.u8string();
+            return std::string (utf8.begin(), utf8.end());
+        };
+        const auto entry = [&] (const std::string& name, const std::string& category, bool instrument)
+        {
+            const auto path = file (name);
+            const std::string description = "<PLUGIN name=\"" + name + "\" format=\"VST3\" category=\"" + category + "\" manufacturer=\"Nobody &amp; Sons\" version=\"1\" file=\"" + path
+                                            + "\" uniqueId=\"1\" isInstrument=\"" + (instrument ? "1" : "0") + "\" fileTime=\"0\" infoUpdateTime=\"0\" numInputs=\"2\" numOutputs=\"2\" isShell=\"0\" hasARAExtension=\"0\" uid=\"1\"/>";
+            return std::pair<std::string, json> { path, { { "stamp", gk::PluginLibrary::stampOf (settings / (name + ".vst3")) },
+                                                          { "plugins", json::array ({ { { "id", "VST3-" + name + "-1-1" }, { "name", name }, { "maker", "Nobody & Sons" }, { "description", description }, { "parameters", 0 } } }) } } };
+        };
+        json files = json::object();
+
+        for (const auto& [path, one] : { entry ("Made Up Keys", "Instrument|Synth", true), entry ("Made Up Squash", "Fx|EQ|Dynamics", false), entry ("Made Up Plain", "Fx", false) })
+            files[path] = one;
+
+        { std::ofstream (settings / "plugins.json", std::ios::binary) << json { { "version", 3 }, { "files", files }, { "blocked", json::object() }, { "choices", json::object() } }.dump(); }
+
+        gk::Host host;
+        REQUIRE (host.usePluginLibrary (settings / "plugins.json").ok);
+        const auto listed = host.pluginLibrary();
+        REQUIRE (listed["plugins"].size() == 3);
+        CHECK (listed["plugins"][0]["name"] == "Made Up Keys");
+        CHECK (listed["plugins"][0]["kind"] == "instrument");
+        CHECK (listed["plugins"][0]["category"] == "Synth");
+        CHECK (listed["plugins"][1]["kind"] == "effect");
+        CHECK_FALSE (listed["plugins"][1].contains ("category"));   // "Fx" and no more
+        CHECK (listed["plugins"][2]["kind"] == "effect");
+        CHECK (listed["plugins"][2]["category"] == "EQ, Dynamics");
+        CHECK_FALSE (sharedSchemas().checkResult ("plugin.list", { { "effects", json::array() }, { "plugins", listed["plugins"] }, { "blocked", listed["blocked"] } }).has_value());
     }
 
     SECTION ("a plugin file that is gone is forgotten, on the blocklist or not")

@@ -942,7 +942,10 @@
         "maker",
         "format",
         "file",
+        "kind",
         "aiMayUse",
+        "aiMayLook",
+        "listened",
         "parameters"
       ],
       "properties": {
@@ -963,8 +966,28 @@
         "file": {
           "type": "string"
         },
+        "kind": {
+          "description": "What the plugin says it is. An instrument makes sound from notes; an effect changes sound that is given to it.",
+          "enum": [
+            "effect",
+            "instrument"
+          ]
+        },
+        "category": {
+          "description": "What else the plugin says of its kind, in its own words, such as \"Dynamics\" or \"EQ, Filter\". Left out when it says nothing more.",
+          "type": "string",
+          "minLength": 1
+        },
         "aiMayUse": {
           "description": "true: the user has said an agent may use it.",
+          "type": "boolean"
+        },
+        "aiMayLook": {
+          "description": "true: the user has said an agent may be given pictures of its window.",
+          "type": "boolean"
+        },
+        "listened": {
+          "description": "true: it has been listened to, and plugin.getProfile gives what was found in `learned`.",
           "type": "boolean"
         },
         "parameters": {

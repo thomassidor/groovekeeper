@@ -291,8 +291,16 @@ export interface ScannedPlugin {
   maker: string;
   format: "vst3";
   file: string;
+  /** What the plugin says it is. An instrument makes sound from notes; an effect changes sound that is given to it. */
+  kind: "effect" | "instrument";
+  /** What else the plugin says of its kind, in its own words, such as "Dynamics" or "EQ, Filter". Left out when it says nothing more. */
+  category?: string;
   /** true: the user has said an agent may use it. */
   aiMayUse: boolean;
+  /** true: the user has said an agent may be given pictures of its window. */
+  aiMayLook: boolean;
+  /** true: it has been listened to, and plugin.getProfile gives what was found in `learned`. */
+  listened: boolean;
   /** How many parameters its profile has. */
   parameters: number;
 }

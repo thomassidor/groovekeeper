@@ -53,9 +53,15 @@ TEST_CASE ("the plugin library: what was found, what is blocked, and what a file
         CHECK (listed["plugins"][0]["name"] == "Another Tape");
         CHECK (listed["plugins"][1]["name"] == "Tape");
         CHECK (listed["plugins"][2] == json { { "id", made ("Verb", verb).id }, { "name", "Verb" }, { "maker", "Nobody & Sons" }, { "format", "vst3" }, { "file", verb },
-                                              { "aiMayUse", false }, { "parameters", 2 } });
+                                              { "aiMayUse", false }, { "aiMayLook", false }, { "listened", false }, { "parameters", 2 } });
         CHECK (library.all()[1].description == "<PLUGIN name=\"Tape\"/>");
-        CHECK_FALSE (sharedSchemas().checkResult ("plugin.list", { { "effects", json::array() }, { "plugins", listed["plugins"] }, { "blocked", listed["blocked"] } }).has_value());
+        // The engine adds each plugin's kind, which it reads from the description; with it this is what plugin.list gives
+        auto withKinds = listed["plugins"];
+
+        for (auto& plugin : withKinds)
+            plugin["kind"] = "effect";
+
+        CHECK_FALSE (sharedSchemas().checkResult ("plugin.list", { { "effects", json::array() }, { "plugins", withKinds }, { "blocked", listed["blocked"] } }).has_value());
     }
 
     SECTION ("a file on the blocklist stays there while it is as it was, and is forgiven when it has changed or is found well")

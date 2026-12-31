@@ -48,6 +48,7 @@ public:
 
     /// { "plugins": [...], "blocked": [...] } as plugin.list hands them out: the plugins in the order of their
     /// names, the blocked files in the order of their paths.
+    /// Without what the engine reads from a plugin's description: its kind.
     nlohmann::json listed() const;
     /// Every plugin with its description, in the same order.
     std::vector<Known> all() const;
@@ -68,6 +69,8 @@ public:
     bool aiMayUse (const std::string& id) const;
     /// true if the user has said an agent may be given pictures of its window.
     bool aiMayLook (const std::string& id) const;
+    /// true if what listening to it found is kept.
+    bool listened (const std::string& id) const;
     /// The user's say on that. false if the plugin is not known.
     bool letLook (const std::string& id, bool mayLook);
     /// The user's own words: on the plugin as a whole (`whole`, if given) and on its parameters, by parameter id.
