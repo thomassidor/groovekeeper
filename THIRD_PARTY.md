@@ -24,8 +24,9 @@ Versions and licences were read at the npm registry and each project's repositor
 | @vitejs/plugin-react | 6.4.0 | Lets Vite build React's JSX | No | MIT |
 | @types/react | 19.3.4 | Type checking of the window's code | No | MIT |
 | @types/react-dom | 19.3.0 | Type checking of the window's code | No | MIT |
+| electron-builder | 26.18.0 | Makes the installers: puts the app, Electron and the engine together, as a Windows installer, an AppImage and a .deb. Read at the npm registry on 2026-12-31 | No. It is a build tool; what it puts around the app on Windows is NSIS (zlib/libpng licence), and on Linux the AppImage runtime (MIT) | MIT |
 
-What these bring in themselves is under MIT, Apache-2.0, MPL-2.0, ISC, BSD-3-Clause or, for one package (graceful-fs, which only helps to download Electron and is not shipped), the Blue Oak Model License 1.0.0. The check reads each one's licence from `package-lock.json` and prints the count.
+What these bring in themselves is under MIT, Apache-2.0, MPL-2.0, ISC, BSD-3-Clause BSD-2-Clause, Unlicense, 0BSD or CC0-1.0, or, for packages that only help to download Electron or to make the installers and are not shipped, the Blue Oak Model License 1.0.0 (graceful-fs and others), the Python Software Foundation's licence (argparse) or the WTFPL (truncate-utf8-bytes). The check reads each one's licence from `package-lock.json` and prints the count.
 
 saxes brings in xmlchars and nothing else. The saxes package on npm holds no licence file. Its licence text is the `LICENSE` file of [lddubeau/saxes](https://github.com/lddubeau/saxes) at the tag `v6.0.0`: ISC for saxes, and ISC for sax, which it was forked from. That text and the one in xmlchars' package must go into the app's licence notices when the app is packaged.
 
