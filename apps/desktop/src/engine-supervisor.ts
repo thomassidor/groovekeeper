@@ -75,6 +75,11 @@ export class EngineSupervisor {
     return result;
   }
 
+  /** For finding a fault: where the supervisor stands and what the engine has not answered yet. */
+  diagnose(): { phase: string; restarts: number; outstanding: Array<{ id: number; method: string; waitedMs: number }> } {
+    return { phase: this.current.phase, restarts: this.current.restarts, outstanding: this.client?.outstanding() ?? [] };
+  }
+
   /** Stops the engine for good. */
   async shutdown(): Promise<void> {
     this.stopping = true;

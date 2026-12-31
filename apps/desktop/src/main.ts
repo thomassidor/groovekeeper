@@ -172,10 +172,56 @@ if (process.env.GK_TEST_DOOR === '1') {
       if (namesAPlace.has(name) || (Object.hasOwn(placeIn, name) && placeIn[name]! in params)) throw new Error('The door does not choose places on the disk.');
       if (!supervisor) throw new Error(noEngine.message!);
       const command = name as keyof Commands;
-      return { ok: true, value: await supervisor.command(command, params as Commands[typeof command]['params']) };
+      const entry = { name: command as string, at: Date.now(), ms: null as number | null };
+      doorLog.push(entry);
+      if (doorLog.length > 12) doorLog.shift();
+      try {
+        return { ok: true, value: await supervisor.command(command, params as Commands[typeof command]['params']) };
+      } finally {
+        entry.ms = Date.now() - entry.at;
+      }
     } catch (error) {
       return { ok: false, refusal: refusalOf(error) };
     }
+  };
+
+  // For a test whose command was never answered: where it got stuck. What came through the door last and how long
+  // each took, how long this process's own loop has stood still at worst, what the engine has not answered, whether
+  // the engine answers now, and the last steps it has done.
+  const doorLog: Array<{ name: string; at: number; ms: number | null }> = [];
+  let worstStallMs = 0;
+  let stallAt = 0;
+  let ticked = Date.now();
+  setInterval(() => {
+    const now = Date.now();
+    if (now - ticked - 200 > worstStallMs) {
+      worstStallMs = now - ticked - 200;
+      stallAt = now;
+    }
+    ticked = now;
+  }, 200).unref();
+  const within = async <T>(ms: number, asked: Promise<T>): Promise<T | string> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve(`not answered within ${ms} ms`), ms);
+    });
+    return Promise.race([asked.catch((error: unknown) => `refused: ${error instanceof Error ? error.message : String(error)}`), late]).finally(() => clearTimeout(timer));
+  };
+  (globalThis as { gkDiagnose?: unknown }).gkDiagnose = async (): Promise<unknown> => {
+    const now = Date.now();
+    const asked = Date.now();
+    const ping = supervisor ? await within(3000, supervisor.command('transport.get', { meta: { source: 'user' } }).then(() => `answered in ${Date.now() - asked} ms`)) : 'no engine';
+    const steps = supervisor
+      ? await within(3000, supervisor.command('history.list', { meta: { source: 'user' }, limit: 4 }).then((list) => list.entries.map((entry) => `${entry.seq} ${entry.command}`)))
+      : 'no engine';
+    return {
+      door: doorLog.map((one) => `${one.name}: ${one.ms === null ? `unanswered for ${now - one.at} ms` : `${one.ms} ms`}`),
+      worstStallOfThisProcessMs: worstStallMs,
+      thatStallWasMsAgo: stallAt ? now - stallAt : null,
+      supervisor: supervisor?.diagnose() ?? null,
+      engineNow: ping,
+      lastSteps: steps,
+    };
   };
 }
 
