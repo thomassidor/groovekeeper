@@ -89,6 +89,39 @@ jobs:
         run: npm test
         env:
           GK_ENGINE_REQUIRED: 1
+      # The app as it is installed, made for this system from what was just built and tested. An installer is then
+      # run as a person would run it, and the app it installed is started once, with a scripted model in place of
+      # Claude. Nothing is signed (docs/release.md). The AppImage is made and not started.
+      - name: Make the installers
+        run: npm run installers
+      - name: Install the .deb and start what it installed (Linux, on a display that is not there)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./apps/desktop/dist/installers/Groovekeeper-*-linux-amd64.deb
+          xvfb-run --auto-servernum npx vitest run apps/desktop/test/packaged.test.ts
+        env:
+          GK_PACKAGED: /opt/Groovekeeper/groovekeeper
+      # Without a window and without questions (/S), into a folder of the build's own (/D, which has to come last)
+      - name: Run the setup program and start what it installed
+        if: runner.os != 'Linux'
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem apps/desktop/dist/installers/Groovekeeper-*-win-x64.exe).FullName
+          $to = Join-Path $env:RUNNER_TEMP 'Groovekeeper'
+          Start-Process -FilePath $setup -ArgumentList '/S', "/D=$to" -Wait
+          if (-not (Test-Path "$to\Groovekeeper.exe")) { throw "The setup program did not install the app to $to." }
+          $env:GK_PACKAGED = "$to\Groovekeeper.exe"
+          npx vitest run apps/desktop/test/packaged.test.ts
+      - name: Keep the installers
+        uses: actions/upload-artifact@v7
+        with:
+          name: installers-${{ matrix.os }}
+          path: |
+            apps/desktop/dist/installers/*.exe
+            apps/desktop/dist/installers/*.AppImage
+            apps/desktop/dist/installers/*.deb
+          if-no-files-found: error
+          retention-days: 14
       # The components and the window as this system draws them: where no screenshots are kept for it yet, or
       # where they no longer match the kept ones, the new ones are here to be looked at. And how fast the timeline
       # was painted here.

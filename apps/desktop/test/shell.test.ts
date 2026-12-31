@@ -339,18 +339,26 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     await until('the start', () => text('time'), (value) => value === '0:00.0');
     expect(await text('bar')).toBe('1.1');
 
-    // By keyboard: Enter on the button, and Space wherever no part takes keys of its own
+    // By keyboard: Enter on the button, and Space wherever no part takes keys of its own. Space starts or stops by
+    // what the window shows, and the window hears of a change a moment after the engine has made it. So each
+    // press waits until the window shows what the press before it did: one that came sooner asked for the same
+    // again, and nothing played.
+    const shownPlaying = (): Promise<boolean> => until('the button to stay down', () => down('Play'), (is) => is);
+    const shownStopped = (): Promise<boolean> => until('the button to come up', () => down('Play'), (is) => !is);
     await button('Play').focus();
     await page.keyboard.press('Enter');
     await until('the engine to play', playing, (is) => is);
+    await shownPlaying();
     await page.locator('.w-detail').click();
     await page.keyboard.press('Space');
     await until('the engine to stop', playing, (is) => !is);
+    await shownStopped();
     await page.keyboard.press('Space');
     await until('the engine to play', playing, (is) => is);
+    await shownPlaying();
     await page.keyboard.press('Space');
     await until('the engine to stop', playing, (is) => !is);
-    await until('the button to come up', () => down('Play'), (is) => !is);
+    await shownStopped();
   });
 
   test('the level shown is what goes out: the master turned down 12 dB shows 12 dB less', async () => {

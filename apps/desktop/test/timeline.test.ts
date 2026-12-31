@@ -366,8 +366,13 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
 
     await page.keyboard.press('Space');
     await until('playback', async () => (await transport()).playing, (playing) => playing);
+    // Space starts or stops by what the window shows, which comes a moment after the engine: a second press
+    // before the window shows playback would ask for it again
+    const play = page.getByRole('button', { name: 'Play', exact: true });
+    await until('the window to show playback', () => play.getAttribute('aria-pressed'), (pressed) => pressed === 'true');
     await page.keyboard.press('Space');
     await until('it to stop', async () => (await transport()).playing, (playing) => !playing);
+    await until('the window to show it stopped', () => play.getAttribute('aria-pressed'), (pressed) => pressed !== 'true');
     await done('transport.seek', { at: { beats: 0 } });
   });
 

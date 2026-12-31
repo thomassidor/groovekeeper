@@ -19,6 +19,11 @@ const ACCEPTED = new Set([
   // Blue Oak Model License 1.0.0, read on 2026-12-28: everything is allowed; the one condition is to pass on the
   // licence text or a link to it. It came in with graceful-fs, which only helps to download Electron.
   'BlueOak-1.0.0',
+  // Read on 2026-12-31, when electron-builder came in. Neither is shipped: both help to make the installers.
+  // Python-2.0 (argparse, through js-yaml): the Python Software Foundation's licence. Everything is allowed; the
+  // condition is to keep its notice. The FSF lists it as compatible with the GPL.
+  // WTFPL (truncate-utf8-bytes, through sanitize-filename): everything is allowed, without a condition.
+  'Python-2.0', 'WTFPL',
   'MPL-2.0', 'LGPL-2.1-or-later', 'LGPL-3.0-or-later', 'GPL-3.0-or-later', 'GPL-3.0-only', 'AGPL-3.0-only', 'AGPL-3.0-or-later',
 ]);
 // "(MIT OR Apache-2.0)": one accepted choice is enough. "MIT AND ISC": all of them.
