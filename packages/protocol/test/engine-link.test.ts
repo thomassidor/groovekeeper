@@ -234,7 +234,8 @@ describe.skipIf(!engineProgram)('the engine program', () => {
       () => null,
       (problem: Error) => problem,
     );
-    expect(error?.message).toMatch(/^The engine went away before it answered\. Its program was ended by SIGKILL\. It said nothing\.$/);
+    // What it wrote before is told too: on Linux a line about a part of the sound system that is not there
+    expect(error?.message).toMatch(/^The engine went away before it answered\. Its program was ended by SIGKILL\. (It said nothing\.|The last it said: [\s\S]+)$/);
     await engine.exited;
   });
 
