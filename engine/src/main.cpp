@@ -19,6 +19,7 @@
 #include "host.h"
 #include "link_server.h"
 #include "rpc.h"
+#include "trace.h"
 
 #include <filesystem>
 #include <iostream>
@@ -87,11 +88,20 @@ namespace
 
         gk::LinkServer server (std::move (options), [&] (std::string message, gk::LinkServer::Reply reply)
         {
-            host.post ([&rpc, message = std::move (message), reply = std::move (reply)]
+            const auto head = gk::Trace::the().on() ? gk::Trace::head (message) : std::string();
+
+            const auto posted = host.post ([&rpc, head, message = std::move (message), reply = std::move (reply)]
             {
-                if (const auto answer = rpc.handle (message); ! answer.empty())
+                gk::Trace::the().note ("handle: begins " + head);
+                const auto answer = rpc.handle (message);
+                gk::Trace::the().note ("handle: ends with " + std::to_string (answer.size()) + " bytes for " + head);
+
+                if (! answer.empty())
                     reply (answer);
             });
+
+            if (! posted)
+                gk::Trace::the().note ("post: REFUSED " + head);
         });
 
         if (const auto started = server.start(); ! started.ok)

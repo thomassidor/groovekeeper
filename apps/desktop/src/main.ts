@@ -209,6 +209,8 @@ if (process.env.GK_TEST_DOOR === '1') {
   };
   (globalThis as { gkDiagnose?: unknown }).gkDiagnose = async (): Promise<unknown> => {
     const now = Date.now();
+    // First of all, before the questions below add to it: what the engine saw on its link
+    const trace = supervisor ? await within(3000, supervisor.trace()) : 'no engine';
     const asked = Date.now();
     const ping = supervisor ? await within(3000, supervisor.command('transport.get', { meta: { source: 'user' } }).then(() => `answered in ${Date.now() - asked} ms`)) : 'no engine';
     const steps = supervisor
@@ -221,6 +223,7 @@ if (process.env.GK_TEST_DOOR === '1') {
       supervisor: supervisor?.diagnose() ?? null,
       engineNow: ping,
       lastSteps: steps,
+      engineSaw: trace,
     };
   };
 }

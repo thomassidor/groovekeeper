@@ -87,6 +87,11 @@ export class EngineClient {
     });
   }
 
+  /** For finding a fault: how many bytes were given to the socket and have not gone out yet. */
+  unsentBytes(): number {
+    return this.socket.bufferedAmount;
+  }
+
   /** What was asked and is not answered yet, oldest first, with how long each has waited. For finding a fault. */
   outstanding(): Array<{ id: number; method: string; waitedMs: number }> {
     const now = Date.now();
