@@ -31,6 +31,8 @@ export type EngineEvent = { [K in keyof Events]: { name: K; params: Events[K] } 
 interface Waiting {
   resolve(value: unknown): void;
   reject(error: Error): void;
+  method: string;
+  askedAt: number;
 }
 
 /** A meter frame is 20 bytes, little-endian: "GKM1", seconds as float64, two levels as float32. */
@@ -80,9 +82,20 @@ export class EngineClient {
     if (this.socket.readyState !== WebSocket.OPEN) return Promise.reject(new Error('The engine is not connected.'));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
-      this.waiting.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      this.waiting.set(id, { resolve: resolve as (value: unknown) => void, reject, method, askedAt: Date.now() });
       this.socket.send(JSON.stringify(params === undefined ? { jsonrpc: '2.0', id, method } : { jsonrpc: '2.0', id, method, params }));
     });
+  }
+
+  /** For finding a fault: how many bytes were given to the socket and have not gone out yet. */
+  unsentBytes(): number {
+    return this.socket.bufferedAmount;
+  }
+
+  /** What was asked and is not answered yet, oldest first, with how long each has waited. For finding a fault. */
+  outstanding(): Array<{ id: number; method: string; waitedMs: number }> {
+    const now = Date.now();
+    return [...this.waiting].map(([id, one]) => ({ id, method: one.method, waitedMs: now - one.askedAt }));
   }
 
   /** Runs a command of the protocol. Throws EngineError, with `reason`, when the engine refuses it. */

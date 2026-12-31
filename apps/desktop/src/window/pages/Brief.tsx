@@ -1,6 +1,5 @@
 // The brief: what the song should become, in the user's words, and how the AI is to go about it. Drawn as "brief"
-// in docs/identity.html, of which this is the part the app can do today: what to do about the arrangement comes
-// with the Arrange stage, and is not shown as if it were there.
+// in docs/identity.html.
 //
 // It lies over the main window and is the window's own: the brief itself is the project's (project.setBrief),
 // the rest is told to the main process, which keeps it with the project's runs.
@@ -104,6 +103,18 @@ export function Brief({ agent }: { agent: AgentView }) {
           </Choice>
           <Choice title="Just finish it" on={agent.mode === 'finish'} onPress={() => store.agentAct({ do: 'configure', mode: 'finish' })}>
             All stages run without stopping. Each still leaves a checkpoint to return to.
+          </Choice>
+        </div>
+        <h2 className="w-h2">The arrangement</h2>
+        <div className="w-trio" role="radiogroup" data-gk="arrangement">
+          <Choice title="Keep it" on={agent.arrangement === 'keep'} disabled={!agent.arrangementOpen} onPress={() => store.agentAct({ do: 'configure', arrangement: 'keep' })}>
+            No sections are moved and no variants are swapped. Only prepare, mix and master.
+          </Choice>
+          <Choice title="Improve it" on={agent.arrangement === 'improve'} disabled={!agent.arrangementOpen} onPress={() => store.agentAct({ do: 'configure', arrangement: 'improve' })}>
+            The AI may change sections and swap variants.
+          </Choice>
+          <Choice title="Build a new one" on={agent.arrangement === 'new'} disabled={!agent.arrangementOpen} onPress={() => store.agentAct({ do: 'configure', arrangement: 'new' })}>
+            Everything is treated as material to choose from.
           </Choice>
         </div>
         {notReady && (

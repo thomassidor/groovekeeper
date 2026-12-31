@@ -75,6 +75,17 @@ export class EngineSupervisor {
     return result;
   }
 
+  /** For finding a fault: where the supervisor stands and what the engine has not answered yet. */
+  diagnose(): { phase: string; restarts: number; unsentBytes: number | null; outstanding: Array<{ id: number; method: string; waitedMs: number }> } {
+    return { phase: this.current.phase, restarts: this.current.restarts, unsentBytes: this.client?.unsentBytes() ?? null, outstanding: this.client?.outstanding() ?? [] };
+  }
+
+  /** For finding a fault: the last things that went over the engine's link, as the engine saw them. */
+  async trace(): Promise<string[]> {
+    const got = (await this.client?.call('engine.trace', {})) as { lines?: string[] } | undefined;
+    return got?.lines ?? [];
+  }
+
   /** Stops the engine for good. */
   async shutdown(): Promise<void> {
     this.stopping = true;

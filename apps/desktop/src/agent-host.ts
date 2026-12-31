@@ -61,6 +61,17 @@ export class AgentHost {
       onChange: () => this.tell(),
     });
     this.tell();
+    // Nothing on the timeline and variants to choose from, as a Live Set with only Session View clips comes in:
+    // there is no arrangement to keep, so a new one is what the brief starts out with
+    const made = this.director;
+    void this.deps.engine
+      .command('project.getState', { meta: { source: 'user' }, detail: 'full' })
+      .then((state) => {
+        const project = state?.project;
+        if (!project || this.director !== made || made.progress.started) return;
+        if (!project.tracks.some((track) => track.clips.length) && project.parts.some((part) => part.variants.length)) made.configure({ arrangement: 'new' });
+      })
+      .catch(() => undefined);
   }
 
   /** Makes the director of the open project anew: for a test that scripts the model after the project was opened. */
@@ -81,6 +92,8 @@ export class AgentHost {
       open: progress !== null,
       started: progress?.started ?? false,
       mode: progress?.mode ?? 'staged',
+      arrangement: progress?.arrangement ?? 'keep',
+      arrangementOpen: !!progress && progress.stages.filter((one) => one.stage !== 'prepare').every((one) => one.status === 'todo' || one.status === 'skipped'),
       target: progress?.target ?? presets.streaming,
       targets,
       limits: { edits: progress?.limits.edits ?? 40, turns: progress?.limits.turns ?? 80 },
@@ -175,6 +188,7 @@ export class AgentHost {
         const turns = whole(action.turns, 5, 400);
         director.configure({
           ...(action.mode === 'staged' || action.mode === 'finish' ? { mode: action.mode } : {}),
+          ...(action.arrangement === 'keep' || action.arrangement === 'improve' || action.arrangement === 'new' ? { arrangement: action.arrangement } : {}),
           ...(target ? { target } : {}),
           limits: { ...(edits !== undefined ? { edits } : {}), ...(turns !== undefined ? { turns } : {}) },
         });

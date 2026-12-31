@@ -105,6 +105,7 @@ namespace
               { { "report", { { "carriedOver", json::array() }, { "changed", json::array() }, { "leftOut", json::array ({ { { "kind", "track" }, { "name", "Keys" }, { "note", "MIDI" } } }) } } } } },
             { "section.create", { { "name", "Chorus" }, { "startBar", 9 }, { "lengthBars", 8 } }, { { "name", "Chorus" }, { "startBar", 0 }, { "lengthBars", 8 } }, "/startBar", "", nullptr, nullptr },
             { "section.delete", { { "sectionId", S1 } }, { { "sectionId", "sec_000000000000" } }, "/sectionId", "", nullptr, nullptr },
+            { "section.choose", { { "sectionId", S1 }, { "partId", P1 }, { "variantId", V1 } }, { { "sectionId", S1 }, { "partId", P1 }, { "variantId", V2 } }, "/variantId", "", "section.choose", { { "sectionId", S1 }, { "partId", P2 }, { "variantId", V2 } } },
             { "asset.import", { { "path", file } }, { { "path", "bass take.wav" } }, "/path", "", nullptr, nullptr },
             { "part.create", { { "name", "Keys" }, { "role", "keys" } }, { { "name", "" } }, "/name", "", nullptr, nullptr },
             { "part.update", { { "partId", P1 }, { "name", "Bass DI" } }, { { "partId", P1 } }, "", "", "part.update", { { "partId", P1 }, { "role", "sub" } } },
@@ -1082,6 +1083,44 @@ TEST_CASE ("parts hold variants: stretches of imported files that are one role's
         CHECK (refusal ([&] { song.run ("part.assignVariant", { { "partId", P1 }, { "assetId", A }, { "id", V2 } }); }).code == "EXISTS");
         CHECK (refusal ([&] { song.run ("part.create", { { "name", "Again" }, { "id", P2 } }); }).code == "EXISTS");
     }
+}
+
+TEST_CASE ("a section says which variant of a part plays in it, and a linked variant brings its set")
+{
+    Song song;
+    const auto choices = [&] { return song.host.state()["sections"][0]["choices"]; };
+    CHECK (choices().empty());
+
+    const auto chosen = song.run ("section.choose", { { "sectionId", S1 }, { "partId", P1 }, { "variantId", V1 } }).result["section"];
+    CHECK (chosen["choices"] == json::array ({ { { "partId", P1 }, { "variantId", V1 } } }));
+
+    // Another variant of the same part takes the place of the first
+    const auto second = song.run ("part.assignVariant", { { "partId", P1 }, { "assetId", A }, { "name", "second half" }, { "offsetSeconds", 6 } }).result["variant"]["id"].get<std::string>();
+    song.run ("section.choose", { { "sectionId", S1 }, { "partId", P1 }, { "variantId", second } });
+    CHECK (choices() == json::array ({ { { "partId", P1 }, { "variantId", second } } }));
+
+    // A variant that is in a set is chosen with the others of its set, each for its own part
+    song.run ("part.linkVariantSet", { { "variantIds", { V1, V2 } } });
+    song.run ("section.choose", { { "sectionId", S1 }, { "partId", P2 }, { "variantId", V2 } });
+    CHECK (choices() == json::array ({ { { "partId", P2 }, { "variantId", V2 } }, { { "partId", P1 }, { "variantId", V1 } } }));
+
+    // None chosen for a part
+    song.run ("section.choose", { { "sectionId", S1 }, { "partId", P1 }, { "variantId", nullptr } });
+    CHECK (choices() == json::array ({ { { "partId", P2 }, { "variantId", V2 } } }));
+
+    // A variant of another part, a part and a section that are not there
+    const auto wrong = refusal ([&] { song.run ("section.choose", { { "sectionId", S1 }, { "partId", P1 }, { "variantId", V2 } }); });
+    CHECK (wrong.code == "INVALID");
+    CHECK (wrong.data["at"] == "/variantId");
+    CHECK (wrong.data["options"].size() == 2);
+    CHECK (refusal ([&] { song.run ("section.choose", { { "sectionId", S1 }, { "partId", "prt_000000000000" }, { "variantId", V1 } }); }).data["at"] == "/partId");
+    CHECK (refusal ([&] { song.run ("section.choose", { { "sectionId", "sec_000000000000" }, { "partId", P1 }, { "variantId", V1 } }); }).code == "NOT_FOUND");
+
+    // It is a step like any other: undo gives the choices from before, and a variant that is taken away is no longer chosen
+    song.run ("history.undo", json::object());
+    CHECK (choices().size() == 2);
+    song.run ("part.removeVariant", { { "variantId", V2 } });
+    CHECK (choices() == json::array ({ { { "partId", P1 }, { "variantId", V1 } } }));
 }
 
 TEST_CASE ("variants of different parts are linked into a set, and a set of one is none")

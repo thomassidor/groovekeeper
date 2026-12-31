@@ -77,7 +77,7 @@ const agent: AgentHost | null = supervisor
   : null;
 
 const noAgent: AgentView = {
-  open: false, started: false, mode: 'staged', target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages: [], running: null, working: null,
+  open: false, started: false, mode: 'staged', arrangement: 'keep', arrangementOpen: false, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages: [], running: null, working: null,
   since: null, turn: 0, chat: [], actions: [], claude: { state: 'unknown', who: null, hint: null }, scripted: false,
 };
 
@@ -165,17 +165,78 @@ ipcMain.handle('gk:dropped', async (event, paths: unknown) => {
 // reach it; a test reaches it through Playwright, which started the app. Places on the disk are not taken here
 // either.
 if (process.env.GK_TEST_DOOR === '1') {
+  // What a test runs here comes in through the debugger, and the debugger does not wait for the code that is
+  // running to end: it lands in the middle of it. Landed in the middle of a send to the engine, a second send
+  // loses its bytes: the stream it writes to is cleared by the send it interrupted, and the command is never seen
+  // by the engine and never answered. So a door does nothing where it lands. It first lets the code it landed in
+  // run to its end, and then takes a turn of the loop of its own.
+  const landed = async (): Promise<void> => {
+    await null;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+  (globalThis as { gkLanded?: unknown }).gkLanded = landed;
   (globalThis as { gkDoor?: unknown }).gkDoor = async (name: unknown, params: unknown): Promise<unknown> => {
+    await landed();
     try {
       if (typeof name !== 'string' || !Object.hasOwn(COMMANDS, name)) throw new Error('That is not a command.');
       if (typeof params !== 'object' || params === null || Array.isArray(params)) throw new Error('A command takes its values by name.');
       if (namesAPlace.has(name) || (Object.hasOwn(placeIn, name) && placeIn[name]! in params)) throw new Error('The door does not choose places on the disk.');
       if (!supervisor) throw new Error(noEngine.message!);
       const command = name as keyof Commands;
-      return { ok: true, value: await supervisor.command(command, params as Commands[typeof command]['params']) };
+      const entry = { name: command as string, at: Date.now(), ms: null as number | null };
+      doorLog.push(entry);
+      if (doorLog.length > 12) doorLog.shift();
+      try {
+        return { ok: true, value: await supervisor.command(command, params as Commands[typeof command]['params']) };
+      } finally {
+        entry.ms = Date.now() - entry.at;
+      }
     } catch (error) {
       return { ok: false, refusal: refusalOf(error) };
     }
+  };
+
+  // For a test whose command was never answered: where it got stuck. What came through the door last and how long
+  // each took, how long this process's own loop has stood still at worst, what the engine has not answered, whether
+  // the engine answers now, and the last steps it has done.
+  const doorLog: Array<{ name: string; at: number; ms: number | null }> = [];
+  let worstStallMs = 0;
+  let stallAt = 0;
+  let ticked = Date.now();
+  setInterval(() => {
+    const now = Date.now();
+    if (now - ticked - 200 > worstStallMs) {
+      worstStallMs = now - ticked - 200;
+      stallAt = now;
+    }
+    ticked = now;
+  }, 200).unref();
+  const within = async <T>(ms: number, asked: Promise<T>): Promise<T | string> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<string>((resolve) => {
+      timer = setTimeout(() => resolve(`not answered within ${ms} ms`), ms);
+    });
+    return Promise.race([asked.catch((error: unknown) => `refused: ${error instanceof Error ? error.message : String(error)}`), late]).finally(() => clearTimeout(timer));
+  };
+  (globalThis as { gkDiagnose?: unknown }).gkDiagnose = async (): Promise<unknown> => {
+    await landed();
+    const now = Date.now();
+    // First of all, before the questions below add to it: what the engine saw on its link
+    const trace = supervisor ? await within(3000, supervisor.trace()) : 'no engine';
+    const asked = Date.now();
+    const ping = supervisor ? await within(3000, supervisor.command('transport.get', { meta: { source: 'user' } }).then(() => `answered in ${Date.now() - asked} ms`)) : 'no engine';
+    const steps = supervisor
+      ? await within(3000, supervisor.command('history.list', { meta: { source: 'user' }, limit: 4 }).then((list) => list.entries.map((entry) => `${entry.seq} ${entry.command}`)))
+      : 'no engine';
+    return {
+      door: doorLog.map((one) => `${one.name}: ${one.ms === null ? `unanswered for ${now - one.at} ms` : `${one.ms} ms`}`),
+      worstStallOfThisProcessMs: worstStallMs,
+      thatStallWasMsAgo: stallAt ? now - stallAt : null,
+      supervisor: supervisor?.diagnose() ?? null,
+      engineNow: ping,
+      lastSteps: steps,
+      engineSaw: trace,
+    };
   };
 }
 

@@ -13,6 +13,8 @@ export {
   stages,
   systemPrompt,
   usualLimits,
+  stretchLimit,
+  type Arrangement,
   type EditTool,
   type Limits,
   type MasterTarget,

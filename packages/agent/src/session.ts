@@ -3,7 +3,7 @@
 // goal worse is taken back. The same tools serve the built-in agent and, from milestone 8, the MCP server.
 import type { Tool } from 'keeperkit/llm';
 import { EngineError } from '../../protocol/src/client.ts';
-import { EFFECTS, type Commands, type Meta, type Project, type Track } from '../../protocol/src/generated.ts';
+import { EFFECTS, type Analysis, type Commands, type Meta, type Project, type Track } from '../../protocol/src/generated.ts';
 import { commandLine, effectText, shapeLines } from './protocol-text.ts';
 import {
   goalKey,
@@ -23,7 +23,7 @@ import {
   type Goal,
   type Range,
 } from './measure.ts';
-import { analysisText, comparisonText, maskingText, projectText, trackText, type MeasureDetail } from './say.ts';
+import { analysisText, beatsPerBar, comparisonText, maskingText, partsText, projectText, trackText, unusedVariants, type MeasureDetail } from './say.ts';
 import {
   allowed,
   editToolDoes,
@@ -34,6 +34,7 @@ import {
   shapesOf,
   smallMoves,
   stageNames,
+  stretchLimit,
   usualLimits,
   type EditTool,
   type Limits,
@@ -247,6 +248,9 @@ export class Session {
       const { params } = edit;
       const set = (params.parameters ?? {}) as Record<string, unknown>;
       const track = this.touched(project, edit);
+      // A recording is stretched to fit only so far: beyond that it no longer sounds like itself
+      const ratio = edit.command === 'clip.setStretch' ? (params.stretch as { timeRatio?: number } | null)?.timeRatio : undefined;
+      if (typeof ratio === 'number' && Math.abs(ratio - 1) > stretchLimit + 1e-9) big.push(`a clip on "${track?.name}" stretched to ${ratio.toFixed(2)} of its length (the limit is ${Math.round(stretchLimit * 100)}% either way)`);
       if (edit.command === 'plugin.insert' || edit.command === 'plugin.setParameters') {
         const device = track?.plugins.find((plugin) => plugin.id === params.pluginId);
         const type = edit.command === 'plugin.insert' ? String(params.type) : device?.type;
@@ -333,10 +337,18 @@ export class Session {
     const big = await this.bigMoves(project, edits);
     const why = input.why_further?.trim() ?? '';
     if (big.length && !why) {
-      refuse(`This goes beyond a small move: ${big.join('; ')}. Stay within ${smallMoves.eqDb} dB of EQ and ${smallMoves.compressionDb} dB of compression, or send it again with "why_further" saying why this case needs more.`);
+      refuse(`This goes beyond a small move: ${big.join('; ')}. Stay within ${smallMoves.eqDb} dB of EQ, ${smallMoves.compressionDb} dB of compression and ${Math.round(stretchLimit * 100)}% of stretch, or send it again with "why_further" saying why this case needs more.`);
     }
 
-    const before = await goalValue(this.engine, this.meta, goal);
+    let before: number | null;
+    try {
+      before = await goalValue(this.engine, this.meta, goal);
+    } catch (error) {
+      // An arrangement that starts from an empty timeline has nothing to measure before its first clips are placed:
+      // the edit stands if what it made can be measured
+      if (!(error instanceof MeasureError) || this.stage !== 'arrange' || project.tracks.some((track) => track.clips.length)) throw error;
+      before = null;
+    }
     this.options.onWorking?.({ tool, reason: input.reason, goal: inWords, commands: edits });
     try {
       const applied = await this.engine.command('batch.apply', {
@@ -401,9 +413,69 @@ export class Session {
     }
   }
 
+  /** What an arrangement has to be: sections without gaps, none of them silent, and what is chosen is on the timeline. */
+  private arrangeChecks(project: Project, mix: Analysis): Check[] {
+    const checks: Check[] = [];
+    const sections = [...project.sections].sort((a, b) => a.startBar - b.startBar);
+    const gaps: string[] = [];
+    let next = 1;
+    for (const section of sections) {
+      if (section.startBar > next) gaps.push(`bars ${next} to ${section.startBar - 1}`);
+      next = section.startBar + section.lengthBars;
+    }
+    checks.push({
+      what: 'sections from the first bar on, without gaps',
+      ok: sections.length > 0 && gaps.length === 0,
+      must: true,
+      words: !sections.length ? 'The song has no sections.' : gaps.length ? `No section holds ${gaps.join(', ')}.` : `${sections.length} sections hold bars 1 to ${next - 1}, without a gap.`,
+    });
+    const silent = mix.sections.filter((one) => one.integratedLufs === null || one.integratedLufs < -60).map((one) => `"${one.name}"`);
+    checks.push({ what: 'no section is silent', ok: silent.length === 0, must: true, words: silent.length ? `Nothing sounds in ${silent.join(', ')}.` : 'Something sounds in every section.' });
+
+    // What a section says is chosen has to be there: a clip of that recording on the part's track, beginning in the section
+    const per = beatsPerBar(project);
+    const missing: string[] = [];
+    for (const section of sections) {
+      const from = (section.startBar - 1) * per;
+      const to = from + section.lengthBars * per;
+      for (const choice of section.choices) {
+        const part = project.parts.find((one) => one.id === choice.partId);
+        const variant = part?.variants.find((one) => one.id === choice.variantId);
+        const track = project.tracks.find((one) => one.partId === choice.partId);
+        const there = !!variant && !!track?.clips.some((clip) => clip.assetId === variant.assetId && clip.startBeats >= from - 1e-6 && clip.startBeats < to - 1e-6);
+        if (!there) missing.push(`"${variant?.name ?? choice.variantId}" of ${part?.name ?? choice.partId} in "${section.name}"`);
+      }
+    }
+    const chosen = sections.reduce((sum, section) => sum + section.choices.length, 0);
+    checks.push({
+      what: 'what is chosen is on the timeline',
+      ok: chosen > 0 && missing.length === 0,
+      must: true,
+      words: !chosen ? 'No variant is chosen in any section: record each choice with section.choose.' : missing.length ? `Chosen and not placed with a clip that begins in its section: ${missing.join('; ')}.` : `${chosen} choices, each with its clip in place.`,
+    });
+
+    // Where a part has alternatives and plays in several sections, the same one throughout is worth a word
+    const same = project.parts
+      .filter((part) => part.variants.length > 1)
+      .filter((part) => {
+        const used = sections.flatMap((section) => section.choices.filter((choice) => choice.partId === part.id).map((choice) => choice.variantId));
+        return used.length > 1 && new Set(used).size === 1;
+      })
+      .map((part) => part.name);
+    if (same.length) checks.push({ what: 'variants change across the song', ok: false, must: false, words: `The same variant plays in every section it is in, though there are others: ${same.join(', ')}.` });
+    const unused = unusedVariants(project);
+    checks.push({ what: 'variants left unused', ok: true, must: false, words: unused.length ? `Left unused: ${unused.join('; ')}.` : 'Every variant is used.' });
+    return checks;
+  }
+
   /** What the stage has to have reached, measured now. */
   async checks(): Promise<Check[]> {
     const checks: Check[] = [];
+    // A Live Set that held only Session View clips comes in with parts and variants and an empty timeline: there is
+    // nothing to prepare before the arrangement is built, and the Mix stage holds the headroom afterwards
+    if (this.stage === 'prepare' && !(await this.project()).tracks.some((track) => track.clips.length)) {
+      return [{ what: 'something on the timeline', ok: true, must: false, words: 'Nothing is on the timeline yet. Levels are looked at once the arrangement is built.' }];
+    }
     let mix;
     try {
       mix = await measureMix(this.engine, this.meta);
@@ -433,10 +505,12 @@ export class Session {
       checks.push({
         what: 'room left for mastering',
         ok: peak !== null && peak <= mixHeadroomDb + 0.05,
-        must: true,
+        // Arrange has no faders: a mix that got louder with more parts playing is said, and is the Mix stage's to put right
+        must: this.stage !== 'arrange',
         words: `True peak of the mix ${fixed(peak)} dBTP; it should be at or below ${mixHeadroomDb} dBTP.`,
       });
     }
+    if (this.stage === 'arrange') checks.push(...this.arrangeChecks(await this.project(), mix));
     if (this.stage !== 'prepare' && mix.channels === 2) {
       const worst = Math.min(...mix.stereo.monoLossByBand);
       const at = mix.bandsHz[mix.stereo.monoLossByBand.indexOf(worst)]!;
@@ -471,6 +545,12 @@ export class Session {
         return trackText(project, input.track_id) ?? refuse(`There is no track ${input.track_id}. get_project lists the tracks with their ids.`);
       },
     );
+
+    add('get_parts', 'The parts with their variants: the alternative recordings of each musical role, the track that plays it, which variant is chosen in which section, and what is used nowhere.', object({}), async () => {
+      const project = await this.project();
+      this.seen = project.revision;
+      return partsText(project);
+    });
 
     add(
       'get_effect',

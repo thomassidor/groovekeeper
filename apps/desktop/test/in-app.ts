@@ -69,12 +69,37 @@ export async function launch(options: { project?: string; userData: string; engi
   await page.setViewportSize({ width: 1280, height: 800 });
   // A click that cannot land says why, before the test's own time is up: Playwright's usual wait is as long as a test's
   page.setDefaultTimeout(20000);
+  started = app;
   return { app, page, pageErrors };
 }
 
 /** A command, sent as the page sends one: through its bridge, as the user. */
 export function command<K extends keyof Commands>(page: Page, name: K, params?: FromPage<K>): Promise<Answer<Commands[K]['result']>> {
-  return page.evaluate(([n, p]) => (globalThis as unknown as { gk: Bridge }).gk.command(n as never, p as never), [name, params ?? {}] as const) as Promise<Answer<Commands[K]['result']>>;
+  const asked = page.evaluate(([n, p]) => (globalThis as unknown as { gk: Bridge }).gk.command(n as never, p as never), [name, params ?? {}] as const) as Promise<Answer<Commands[K]['result']>>;
+  return answeredInTime(asked, `${name} (through the window)`);
+}
+
+/** The app a test last started: asked where a command got stuck, should one never be answered. */
+let started: ElectronApplication | null = null;
+
+/**
+ * A command that is never answered says which one it was, well before the test's own time is up, and what the app's
+ * main process knows of where it got stuck.
+ */
+function answeredInTime<T>(asked: Promise<T>, what: string, seconds = 20): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      const found = started
+        ? Promise.race([
+            started.evaluate(() => (globalThis as unknown as { gkDiagnose: () => Promise<unknown> }).gkDiagnose()).then((known) => JSON.stringify(known)),
+            new Promise<string>((resolve) => setTimeout(() => resolve('the main process did not answer either, within 8 seconds'), 8000)),
+          ]).catch((error: unknown) => `asking the main process failed: ${String(error)}`)
+        : Promise.resolve('no app to ask');
+      void found.then((known) => reject(new Error(`${what} was not answered within ${seconds} seconds. What the main process knows: ${known}`)));
+    }, seconds * 1000);
+  });
+  return Promise.race([asked, late]).finally(() => clearTimeout(timer));
 }
 
 /** A command that has to go through. */
@@ -96,7 +121,12 @@ export async function pickNext(app: ElectronApplication, folder: string | null):
 
 /** Chooses an item of the app's menu, by the id it has there. */
 export async function menu(app: ElectronApplication, id: string): Promise<void> {
-  await app.evaluate(({ Menu }, item) => Menu.getApplicationMenu()!.getMenuItemById(item)!.click(), id);
+  // What is run in the main process lands in the middle of whatever runs there (see the doors in main.ts): the
+  // item is only pressed once that has run to its end
+  await app.evaluate(async ({ Menu }, item) => {
+    await (globalThis as unknown as { gkLanded: () => Promise<void> }).gkLanded();
+    Menu.getApplicationMenu()!.getMenuItemById(item)!.click();
+  }, id);
 }
 
 /** Who the AI of a test is: one run, as the engine's log keeps it. */
@@ -107,10 +137,11 @@ export const testRun = 'run_test00000001';
  * for tests. It has to go through.
  */
 export async function asAi<K extends keyof Commands>(app: ElectronApplication, name: K, params: FromPage<K>, reason: string): Promise<Commands[K]['result']> {
-  const answer = (await app.evaluate(
+  const asked = app.evaluate(
     (_electron, [n, p]) => (globalThis as unknown as { gkDoor: (name: string, params: unknown) => Promise<unknown> }).gkDoor(n, p),
     [name, { ...params, meta: { source: 'agent', runId: testRun, reason } }] as const,
-  )) as Answer<Commands[K]['result']>;
+  );
+  const answer = (await answeredInTime(asked, `${name} (as the AI)`)) as Answer<Commands[K]['result']>;
   if (!answer.ok) throw new Error(`${name} was refused: ${answer.refusal.message}`);
   return answer.value;
 }

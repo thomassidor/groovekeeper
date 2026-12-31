@@ -8,7 +8,7 @@ import type { FakeScript } from 'keeperkit/llm';
 import type { AgentEngine } from './measure.ts';
 import { runStage, type Backend, type RunOutcome } from './run.ts';
 import type { Action, Check, EditCommand, ReportedProblem, Session } from './session.ts';
-import { presets, stageNames, stages, usualLimits, type EditTool, type Limits, type MasterTarget, type Stage } from './stages.ts';
+import { presets, stageNames, stages, usualLimits, type Arrangement, type EditTool, type Limits, type MasterTarget, type Stage } from './stages.ts';
 
 /**
  * todo: not begun. running: the model is at work. waiting: finished, and the user has to approve it.
@@ -56,6 +56,8 @@ export type Mode = 'staged' | 'finish';
 
 export interface Progress {
   mode: Mode;
+  /** What is done about the arrangement that is there. keep: there is no Arrange stage. */
+  arrangement: Arrangement;
   target: MasterTarget;
   limits: Limits;
   /** false until the user has started the work once. */
@@ -124,6 +126,7 @@ export class Director {
     const skip = options.skip ?? ['arrange'];
     this.state = {
       mode: 'staged',
+      arrangement: skip.includes('arrange') ? 'keep' : 'new',
       target: presets.streaming,
       limits: usualLimits,
       started: false,
@@ -195,9 +198,16 @@ export class Director {
   }
 
   /** How the work is to go. Not while a stage runs. */
-  configure(set: { mode?: Mode; target?: MasterTarget; limits?: Partial<Limits> }): void {
+  configure(set: { mode?: Mode; target?: MasterTarget; limits?: Partial<Limits>; arrangement?: Arrangement }): void {
     if (this.busy) return;
     if (set.mode) this.state.mode = set.mode;
+    // The arrangement can be decided until the Arrange stage or a later one has begun
+    const arrange = this.state.stages.find((one) => one.stage === 'arrange')!;
+    const later = this.state.stages.slice(this.state.stages.indexOf(arrange) + 1).some((one) => one.status !== 'todo' && one.status !== 'skipped');
+    if (set.arrangement && !later && (arrange.status === 'todo' || arrange.status === 'skipped')) {
+      this.state.arrangement = set.arrangement;
+      arrange.status = set.arrangement === 'keep' ? 'skipped' : 'todo';
+    }
     if (set.target) this.state.target = set.target;
     if (set.limits) this.state.limits = { ...this.state.limits, ...set.limits };
     this.changed();
@@ -328,6 +338,7 @@ export class Director {
         script: this.options.script?.(stage.stage, stage.runs),
         limits: this.state.limits,
         target: this.state.target,
+        arrangement: this.state.arrangement === 'keep' ? 'new' : this.state.arrangement,
         earlier: stage.actions,
         fromUser,
         ...(asked ? { asked } : {}),

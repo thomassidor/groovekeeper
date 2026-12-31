@@ -49,7 +49,7 @@ describe.skipIf(!engineProgram)("the agent's tools", () => {
 
   test('each stage is offered its own tools, described from the protocol', () => {
     const names = (stage: Stage): string[] => session(stage).tools().map((tool) => tool.name);
-    const reading = ['get_project', 'get_track', 'get_effect', 'measure', 'compare', 'get_actions'];
+    const reading = ['get_project', 'get_track', 'get_parts', 'get_effect', 'measure', 'compare', 'get_actions'];
     expect(names('prepare')).toEqual([...reading, 'edit_mix', 'edit_plugins', 'edit_clips', 'ask_user', 'finish_stage']);
     expect(names('mix')).toEqual([...reading, 'edit_mix', 'edit_plugins', 'edit_automation', 'edit_clips', 'ask_user', 'finish_stage']);
     expect(names('master')).toEqual([...reading, 'edit_mix', 'edit_plugins', 'edit_automation', 'ask_user', 'finish_stage']);
@@ -232,7 +232,7 @@ describe.skipIf(!engineProgram)("the agent's tools", () => {
 
     const far = await cut(-9);
     expect(far.isError).toBe(true);
-    expect(far.text).toBe('This goes beyond a small move: band3.gainDb of the EQ on "Guitar" at -9 dB. Stay within 6 dB of EQ and 6 dB of compression, or send it again with "why_further" saying why this case needs more.');
+    expect(far.text).toBe('This goes beyond a small move: band3.gainDb of the EQ on "Guitar" at -9 dB. Stay within 6 dB of EQ, 6 dB of compression and 8% of stretch, or send it again with "why_further" saying why this case needs more.');
     expect((await track(song.guitar)).plugins).toHaveLength(0);
 
     const small = await cut(-5);
