@@ -469,6 +469,19 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     expect(allowed.shown).toBeLessThanOrEqual(allowed.settings);
     const listed = await client.command('plugin.list', { meta: user });
     expect(listed.plugins.map((one) => one.aiMayUse)).toEqual([true]);
+    // Pictures of its window are another word, asked only of a plugin the AI may use, and taken back with that one
+    const mayLook = async (): Promise<boolean> => (await client.command('plugin.getProfile', { meta: user, plugin: listed.plugins[0]!.id })).profile.aiMayLook;
+    expect(allowed.aiMayLook).toBe(false);
+    await flow.act({ do: 'ai-may-look', row: 0, on: true });
+    expect(screen('settings').plugins[0]!.aiMayLook).toBe(true);
+    expect(await mayLook()).toBe(true);
+    await flow.act({ do: 'ai-may-use', row: 0, on: false });
+    expect(screen('settings').plugins[0]).toMatchObject({ aiMayUse: false, aiMayLook: false });
+    expect(await mayLook()).toBe(false);
+    await flow.act({ do: 'ai-may-look', row: 0, on: true });
+    expect(await mayLook()).toBe(false);
+    await flow.act({ do: 'ai-may-use', row: 0, on: true });
+    expect(screen('settings').plugins[0]).toMatchObject({ aiMayUse: true, aiMayLook: false });
     // Listening to a plugin is asked for by its row, and only for one a scan has found
     const gainId = listed.plugins[0]!.id;
     await flow.act({ do: 'listen', row: 1 });
@@ -547,7 +560,7 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
       expect(elsewhere.view.screen.at).toBe('project');
       await elsewhere.act({ do: 'settings' });
       const there = elsewhere.view.screen as At<'settings'>;
-      expect(there.plugins).toEqual([{ name: 'GK Test Gain', maker: gain.maker, state: 'missing', reason: null, aiMayUse: false, settings: 0, shown: null, learned: null, listening: null }]);
+      expect(there.plugins).toEqual([{ name: 'GK Test Gain', maker: gain.maker, state: 'missing', reason: null, aiMayUse: false, aiMayLook: false, settings: 0, shown: null, learned: null, listening: null }]);
       // Nothing of it can be switched or scanned again
       await elsewhere.act({ do: 'ai-may-use', row: 0, on: true });
       await elsewhere.act({ do: 'scan-again', row: 0 });

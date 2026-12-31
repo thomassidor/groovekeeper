@@ -73,6 +73,13 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await until('the switch', () => allow.getAttribute('aria-checked'), (on) => on === 'true');
     expect((await done(page, 'plugin.list')).plugins.map((one) => one.aiMayUse)).toEqual([true]);
     await expect(rows().first().textContent()).resolves.toMatch(/\d+ of \d+ settings?/);
+    // Only now is there a second switch: pictures of its window, which is another word and starts off
+    const look = page.getByRole('switch', { name: /^The AI may see the window of GK Test Gain\./ });
+    await expect(look.getAttribute('aria-checked')).resolves.toBe('false');
+    await look.click();
+    await until('the second switch', () => look.getAttribute('aria-checked'), (on) => on === 'true');
+    await look.click();
+    await until('the second switch', () => look.getAttribute('aria-checked'), (on) => on === 'false');
     await looksAsKept(page, 'settings-plugins', '[data-gk="page"]');
 
     // With the keyboard too: the switch is reached and turned
@@ -80,6 +87,7 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await page.keyboard.press('Space');
     await until('the switch', () => allow.getAttribute('aria-checked'), (on) => on === 'false');
     expect((await done(page, 'plugin.list')).plugins.map((one) => one.aiMayUse)).toEqual([false]);
+    await expect(look.count()).resolves.toBe(0);
 
     // The file that is none is looked at again when asked, and is what it was
     await button('Try it again').click();
@@ -192,11 +200,11 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
           problem: null,
         },
         plugins: [
-          { name: 'Vintage Plate', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: true, settings: 31, shown: 9, learned: { heard: ['tone', 'tail', 'width'], settings: 9, at: '2026-12-30T19:04:00Z', stale: false }, listening: null },
-          { name: 'Glue Bus', maker: 'Northfield Audio', state: 'ready', reason: null, aiMayUse: true, settings: 14, shown: 7, learned: { heard: ['level', 'dynamics'], settings: 7, at: '2026-11-02T10:30:00Z', stale: true }, listening: null },
-          { name: 'Tilt', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: false, settings: 12, shown: null, learned: null, listening: null },
-          { name: 'Tape Deck 2', maker: '', state: 'blocked', reason: 'Its scan stopped without a result (exit code 70).', aiMayUse: false, settings: 0, shown: null, learned: null, listening: null },
-          { name: 'Wide Boy', maker: 'Northfield Audio', state: 'missing', reason: null, aiMayUse: false, settings: 0, shown: null, learned: null, listening: null },
+          { name: 'Vintage Plate', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: true, aiMayLook: true, settings: 31, shown: 9, learned: { heard: ['tone', 'tail', 'width'], settings: 9, at: '2026-12-30T19:04:00Z', stale: false }, listening: null },
+          { name: 'Glue Bus', maker: 'Northfield Audio', state: 'ready', reason: null, aiMayUse: true, aiMayLook: false, settings: 14, shown: 7, learned: { heard: ['level', 'dynamics'], settings: 7, at: '2026-11-02T10:30:00Z', stale: true }, listening: null },
+          { name: 'Tilt', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: false, aiMayLook: false, settings: 12, shown: null, learned: null, listening: null },
+          { name: 'Tape Deck 2', maker: '', state: 'blocked', reason: 'Its scan stopped without a result (exit code 70).', aiMayUse: false, aiMayLook: false, settings: 0, shown: null, learned: null, listening: null },
+          { name: 'Wide Boy', maker: 'Northfield Audio', state: 'missing', reason: null, aiMayUse: false, aiMayLook: false, settings: 0, shown: null, learned: null, listening: null },
         ],
         listens: false,
         scan: { state: 'done', looked: 4, found: 3, blocked: 1, skipped: 0, message: null },
@@ -237,10 +245,10 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
         ...(view.screen as Extract<FlowView['screen'], { at: 'settings' }>),
         listens: true,
         plugins: [
-          { name: 'Vintage Plate', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: true, settings: 31, shown: 9, learned: null, listening: { state: 'listening', done: 3, of: 9, setting: 'Decay', problem: null } },
-          { name: 'Glue Bus', maker: 'Northfield Audio', state: 'ready', reason: null, aiMayUse: true, settings: 14, shown: 7, learned: { heard: ['level', 'dynamics'], settings: 7, at: '2026-11-02T10:30:00Z', stale: true }, listening: { state: 'waiting', done: 0, of: 0, setting: '', problem: null } },
-          { name: 'Hum Lifter', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: true, settings: 5, shown: 5, learned: null, listening: { state: 'failed', done: 0, of: 0, setting: '', problem: 'The plugin stopped the engine it was listened to in. Nothing was learned of it.' } },
-          { name: 'Tilt', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: false, settings: 12, shown: null, learned: null, listening: null },
+          { name: 'Vintage Plate', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: true, aiMayLook: false, settings: 31, shown: 9, learned: null, listening: { state: 'listening', done: 3, of: 9, setting: 'Decay', problem: null } },
+          { name: 'Glue Bus', maker: 'Northfield Audio', state: 'ready', reason: null, aiMayUse: true, aiMayLook: false, settings: 14, shown: 7, learned: { heard: ['level', 'dynamics'], settings: 7, at: '2026-11-02T10:30:00Z', stale: true }, listening: { state: 'waiting', done: 0, of: 0, setting: '', problem: null } },
+          { name: 'Hum Lifter', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: true, aiMayLook: false, settings: 5, shown: 5, learned: null, listening: { state: 'failed', done: 0, of: 0, setting: '', problem: 'The plugin stopped the engine it was listened to in. Nothing was learned of it.' } },
+          { name: 'Tilt', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: false, aiMayLook: false, settings: 12, shown: null, learned: null, listening: null },
         ],
       },
     };

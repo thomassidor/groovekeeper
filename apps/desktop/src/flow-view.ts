@@ -52,6 +52,8 @@ export interface PluginRow {
   /** Why it is blocked, in the engine's words. */
   reason: string | null;
   aiMayUse: boolean;
+  /** The AI may be given pictures of its window, which leave the computer with it. Only asked where it may use it. */
+  aiMayLook: boolean;
   /** How many settings it has. */
   settings: number;
   /** How many of them the AI is shown and may set. null: not asked, because the AI may not use it. */
@@ -199,6 +201,7 @@ export type FlowAction =
   | { do: 'scan-stop' }
   | { do: 'scan-again'; row: number }
   | { do: 'ai-may-use'; row: number; on: boolean }
+  | { do: 'ai-may-look'; row: number; on: boolean }
   | { do: 'listen'; row: number }
   | { do: 'listen-all' }
   | { do: 'listen-stop' }

@@ -67,11 +67,11 @@ export async function makeSong(client: EngineClient, scratch: string, name: stri
 }
 
 /** Calls one of a session's tools as a model would, and gives what it answered. */
-export async function call(session: Session, name: string, input: Record<string, unknown> = {}): Promise<{ text: string; isError: boolean }> {
+export async function call(session: Session, name: string, input: Record<string, unknown> = {}): Promise<{ text: string; isError: boolean; image?: { mediaType: string; data: string } }> {
   const tool = session.tools().find((one: Tool) => one.name === name);
   if (!tool) throw new Error(`The stage has no tool ${name}.`);
   const result = await tool.run(input, { call: { name, input }, turn: 0, messages: [] });
-  return typeof result === 'string' ? { text: result, isError: false } : { text: result.text, isError: !!result.isError };
+  return typeof result === 'string' ? { text: result, isError: false } : { text: result.text, isError: !!result.isError, ...(result.image ? { image: result.image } : {}) };
 }
 
 /**

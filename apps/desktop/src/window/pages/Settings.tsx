@@ -96,6 +96,11 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
         <span className="pg-stack">
           <Switch on={plugin.aiMayUse} title={`The AI may use ${plugin.name}`} onChange={(to) => act({ do: 'ai-may-use', row: index, on: to })} />
           <span className="mut small">{settingsOf(plugin)}</span>
+          {plugin.aiMayUse && (
+            <Switch on={plugin.aiMayLook} title={`The AI may see the window of ${plugin.name}. Pictures of it leave this computer with the AI.`} onChange={(to) => act({ do: 'ai-may-look', row: index, on: to })}>
+              May see it
+            </Switch>
+          )}
         </span>,
       ],
     };
@@ -207,6 +212,11 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
           <Note icon="ear">
             {'A plugin says little about what its settings do. Listening finds out: test sounds go through it while one setting at a time is moved, and what changes is measured. The AI is told what was found. It happens beside the app, without a sound card, and nothing leaves this computer.'}
           </Note>
+          {screen.plugins.some((one) => one.aiMayUse) && (
+            <Note icon="info">
+              {'"May see it" lets the AI open a plugin\u2019s window and get pictures of it, to find out which control is which setting. A picture goes to the AI and so leaves this computer, and a plugin\u2019s window can show your name or email address. It is off until you switch it on for a plugin.'}
+            </Note>
+          )}
         </div>
         <div className="w-set" data-gk="set-runs-on">
           <h2 className="w-h2">What the AI runs on</h2>

@@ -188,6 +188,35 @@ describe.skipIf(!engineProgram || !testPluginFolder)('learning a third-party plu
     // Every parameter went back to its default between the turns of listening: the drive stands at nothing
     expect(on).toContain('"Drive": from "0.0 dB" to "24.0 dB", now "0.0 dB". Heard: Level:');
 
+    // Looking at it. A picture leaves the computer with the model, so not before the user has allowed pictures of
+    // this plugin, which is another word than the one that lets the AI use it. Nothing is opened before that.
+    const look = () => call(session, 'look_at_plugin', { plugin_id: device.id });
+    expect(on).not.toContain('look_at_plugin');
+    const early = await look();
+    expect(early).toEqual({ text: 'The user has not allowed pictures of "GK Test Gain". Work from what get_effect says of it, or ask the user to allow pictures of it in Settings.', isError: true });
+    const unopened = await client.command('plugin.picture', { meta: user, pluginId: device.id }).then(() => null, (error: Error) => error.message);
+    expect(unopened).toBe('The window of "GK Test Gain" is not open.');
+    await client.command('plugin.setProfile', { meta: user, plugin: found.id, aiMayLook: true });
+    expect(await asText({ plugin_id: device.id })).toContain('look_at_plugin shows its window.');
+    const looked = await look();
+    expect(looked.isError).toBe(false);
+    expect(looked.text).toMatch(/^The window of "GK Test Gain" \(plg_\w+ on trk_\w+\) as it is drawn now, \d+ by \d+ pixels\. Its window is open on the user's screen\.$/);
+    expect(looked.image?.mediaType).toBe('image/png');
+    const png = Buffer.from(looked.image!.data, 'base64');
+    expect([...png.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    // The record of the call says that there was a picture and how big, and does not keep it
+    const record = session.calls.at(-1)!;
+    expect(record).toMatchObject({ tool: 'look_at_plugin', isError: false, picture: { width: png.readUInt32BE(16), height: png.readUInt32BE(20) } });
+    expect(JSON.stringify(record).length).toBeLessThan(600);
+    // After a value changed, what it sees is another picture
+    await client.command('plugin.setParameters', { meta: user, pluginId: device.id, parameters: { [by('Drive').id]: '19.2 dB' } });
+    const moved = await look();
+    expect(moved.image!.data).not.toBe(looked.image!.data);
+    await client.command('history.undo', { meta: user });
+    await client.command('plugin.openWindow', { meta: user, pluginId: device.id, open: false });
+    // The stages that put none of the user's plugins on a track have no such tool
+    expect(new Session({ engine: client, stage: 'prepare', runId: newRunId() }).tools().map((tool) => tool.name)).not.toContain('look_at_plugin');
+
     // The numbers of each place that could be measured are kept too: not the lowest of the gain, where nothing came out
     const keptOf = (name: string) => profile.learned!.parameters.find((parameter) => parameter.id === by(name).id)!;
     expect(keptOf('Drive').places).toEqual([0, 7.2, 12, 19.2, 24].map((db) => ({ text: `${db.toFixed(1)} dB`, levelDb: db, toneDb: 0, dynamicsDb: 0 })));

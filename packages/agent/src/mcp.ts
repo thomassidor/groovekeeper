@@ -95,7 +95,9 @@ export async function startMcpServer(options: McpServerOptions): Promise<McpServ
             current = null;
             options.onStage?.(session.stage, 'finished');
           }
-          return typeof result === 'string' ? { text: result } : { text: result.text, isError: !!result.isError };
+          if (typeof result === 'string') return { text: result };
+          // A picture goes on as MCP has it
+          return { text: result.text, isError: !!result.isError, ...(result.image ? { image: { data: result.image.data, mimeType: result.image.mediaType } } : {}) };
         },
       });
     }

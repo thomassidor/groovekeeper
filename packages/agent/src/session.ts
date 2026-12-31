@@ -97,6 +97,14 @@ export interface Call {
   text: string;
   isError: boolean;
   ms: number;
+  /** The call answered with a picture as well. The picture itself is not kept: only that there was one, and its size. */
+  picture?: { width: number; height: number };
+}
+
+/** A tool's answer that has a picture with it. */
+interface Seen {
+  text: string;
+  picture: { width: number; height: number; mediaType: string; data: string };
 }
 
 export interface SessionOptions {
@@ -114,6 +122,8 @@ export interface SessionOptions {
   onCall?(call: Call): void;
   /** Called when an edit is about to change the project, and when it is over: the window shows what the AI is at. */
   onWorking?(working: { tool: EditTool; reason: string; goal: string; commands: EditCommand[] } | null): void;
+  /** How long a plugin is given to draw before a picture of its window is taken, in milliseconds. 500 if left out. */
+  drawMs?: number;
 }
 
 /** A tool says no, in words the model can act on. */
@@ -581,7 +591,7 @@ export class Session {
     const stage = this.stage;
     const position = { type: 'object', description: 'A place: {"bar": 9}, {"bar": 9, "beat": 3}, {"beats": 32} or {"seconds": 12.5}.' };
     const tools: Tool[] = [];
-    const add = (name: string, description: string, input_schema: Record<string, unknown>, run: (input: never) => Promise<string>): void => {
+    const add = (name: string, description: string, input_schema: Record<string, unknown>, run: (input: never) => Promise<string | Seen>): void => {
       tools.push({ name, description, input_schema, run: (input: unknown) => this.inLine(name, input, () => run(input as never)) });
     };
 
@@ -620,7 +630,7 @@ export class Session {
             return `${got.plugin.id} on ${got.trackId}${got.plugin.bypass ? ', bypassed' : ''}:\n${effectText(got.plugin.type)}\nSet now: ${JSON.stringify(got.plugin.parameters)}`;
           }
           const { profile } = await this.engine.command('plugin.getProfile', { meta: this.meta, plugin: got.plugin.plugin!.id });
-          return `${got.plugin.id} on ${got.trackId}${got.plugin.bypass ? ', bypassed' : ''}: "${profile.name}", a plugin of the user's. Its parameters are set by what the plugin shows, as text, with plugin.setParameters in an edit that holds nothing else.\n${pluginText(profile, got.shown ?? {})}`;
+          return `${got.plugin.id} on ${got.trackId}${got.plugin.bypass ? ', bypassed' : ''}: "${profile.name}", a plugin of the user's. Its parameters are set by what the plugin shows, as text, with plugin.setParameters in an edit that holds nothing else.${profile.aiMayLook ? ' look_at_plugin shows its window.' : ''}\n${pluginText(profile, got.shown ?? {})}`;
         }
         if (input.plugin) {
           const { plugins } = await this.engine.command('plugin.list', { meta: this.meta });
@@ -650,6 +660,27 @@ export class Session {
         return lines.join('\n') || 'This stage puts no effects on tracks.';
       },
     );
+
+    // Where the user's own plugins can be used, one can be looked at
+    if (!effectsOf[stage]) {
+      add(
+        'look_at_plugin',
+        'A picture of the window of a plugin of the user\'s that is on a track ("plugin_id", a device id from get_track), as the plugin draws it now: its controls, their labels and what they stand at. For finding out which control is which parameter and what kind of plugin it is: set one parameter, look again, and see what moved. Only for a plugin the user has allowed pictures of. It opens the plugin\'s window on the user\'s screen and leaves it open. A picture costs far more than text: for what the parameters stand at, use get_effect.',
+        object({ plugin_id: { type: 'string' } }, ['plugin_id']),
+        async (input: { plugin_id: string }): Promise<Seen> => {
+          const got = await this.engine.command('plugin.getParameters', { meta: this.meta, pluginId: input.plugin_id });
+          if (got.plugin.type !== 'vst3') return refuse(`${got.plugin.id} is a bundled effect, which has no window of its own. get_effect with "plugin_id" says all there is to it.`);
+          // Asked before the window is opened: a window that opens and then shows nothing to you is no use to the user
+          const { profile } = await this.engine.command('plugin.getProfile', { meta: this.meta, plugin: got.plugin.plugin!.id });
+          if (!profile.aiMayLook) return refuse(`The user has not allowed pictures of "${profile.name}". Work from what get_effect says of it, or ask the user to allow pictures of it in Settings.`);
+          await this.engine.command('plugin.openWindow', { meta: this.meta, pluginId: got.plugin.id });
+          // A plugin draws a moment after its window opened or a value changed, and the engine does not wait inside a command
+          await new Promise((resolve) => setTimeout(resolve, this.options.drawMs ?? 500));
+          const { picture } = await this.engine.command('plugin.picture', { meta: this.meta, pluginId: got.plugin.id });
+          return { text: `The window of "${profile.name}" (${got.plugin.id} on ${got.trackId}) as it is drawn now, ${picture.width} by ${picture.height} pixels. Its window is open on the user's screen.`, picture };
+        },
+      );
+    }
 
     add(
       'measure',
@@ -814,17 +845,20 @@ export class Session {
   }
 
   /** Runs one tool at a time, in the order the calls came, and writes each down with what it answered. */
-  private inLine(tool: string, input: unknown, run: () => Promise<string>): Promise<{ text: string; isError: boolean }> {
+  private inLine(tool: string, input: unknown, run: () => Promise<string | Seen>): Promise<{ text: string; isError: boolean; image?: { mediaType: string; data: string } }> {
     const next = this.line.then(async () => {
       const started = Date.now();
       let text: string;
       let isError = false;
+      let picture: Seen['picture'] | null = null;
       if (this.stopped) {
         text = 'The run has been stopped. Nothing was done.';
         isError = true;
       } else {
         try {
-          text = await run();
+          const answer = await run();
+          text = typeof answer === 'string' ? answer : answer.text;
+          if (typeof answer !== 'string') picture = answer.picture;
         } catch (error) {
           isError = true;
           if (error instanceof Refusal || error instanceof MeasureError) text = error.message;
@@ -841,10 +875,10 @@ export class Session {
         text += `\n\nMESSAGE FROM THE USER, sent while you worked. It outranks your own goals; act on it first:\n${this.said.map((words) => JSON.stringify(words)).join('\n')}`;
         this.said = [];
       }
-      const call: Call = { tool, input, text, isError, ms: Date.now() - started };
+      const call: Call = { tool, input, text, isError, ms: Date.now() - started, ...(picture ? { picture: { width: picture.width, height: picture.height } } : {}) };
       this.calls.push(call);
       this.options.onCall?.(call);
-      return { text, isError };
+      return picture ? { text, isError, image: { mediaType: picture.mediaType, data: picture.data } } : { text, isError };
     });
     this.line = next.catch(() => undefined);
     return next;
