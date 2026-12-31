@@ -224,6 +224,20 @@ describe.skipIf(!engineProgram)('the engine program', () => {
     await expect(client.call('engine.hello')).rejects.toThrow();
   });
 
+  test('a call the engine left unanswered says how the engine ended, where this process started it', async () => {
+    const engine = await startEngine({ program: engineProgram!, device: 'clock' });
+    const client = await EngineClient.connect(engine.port, engine.token);
+
+    // Ended and asked in the same moment: the question goes out on a link that is still open, to nobody
+    engine.process.kill('SIGKILL');
+    const error = await client.call('engine.hello').then(
+      () => null,
+      (problem: Error) => problem,
+    );
+    expect(error?.message).toMatch(/^The engine went away before it answered\. Its program was ended by SIGKILL\. It said nothing\.$/);
+    await engine.exited;
+  });
+
   test('without a proper token on its input it does not start', async () => {
     for (const input of ['short\n', '\n', '']) {
       const child = spawn(engineProgram!, ['--serve', '--device', 'clock'], { stdio: ['pipe', 'pipe', 'pipe'] });
