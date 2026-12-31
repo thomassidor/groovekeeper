@@ -3,7 +3,7 @@
 // is not touched. Those engines have no sound card: nothing of this is heard.
 //
 // What is learned is kept by the app's own engine, with the plugin, as the user's.
-import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { learnAndKeep, type AgentEngine } from '../../../packages/agent/src/index.ts';
 import { EngineClient, startEngine, type RunningEngine } from '../../../packages/protocol/src/index.ts';
@@ -21,7 +21,9 @@ export interface PluginLearnerOptions {
   changed(view: LearnView): void;
 }
 
+// The engine's list of plugins, and beside it the folder with what it read of each plugin's parameters
 const libraryFile = 'plugins.json';
+const libraryFolder = 'plugins';
 
 export class PluginLearner {
   private items: LearnItem[] = [];
@@ -141,6 +143,8 @@ export class PluginLearner {
     const library = join(this.options.settings, libraryFile);
     if (!existsSync(library)) throw new Error('No scan has found any plugins yet.');
     copyFileSync(library, join(settings, libraryFile));
+    const parameters = join(this.options.settings, libraryFolder);
+    if (existsSync(parameters)) cpSync(parameters, join(settings, libraryFolder), { recursive: true });
     const engine = await startEngine({ program: this.options.program, device: 'clock', settings });
     try {
       const client = await EngineClient.connect(engine.port, engine.token);

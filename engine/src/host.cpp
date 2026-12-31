@@ -3533,6 +3533,15 @@ Result Host::usePluginLibrary (const std::filesystem::path& file)
 {
     impl->library = PluginLibrary (file);
     impl->library.forgetMissing();
+
+    // A file of the version before held every plugin's parameters: it is written once as it is kept now, so that
+    // the next start does not read all of it again. If that fails it is tried again at the next start.
+    if (impl->library.olderKind())
+    {
+        std::string problem;
+        impl->library.save (problem);
+    }
+
     impl->refreshKnown();
     return {};
 }

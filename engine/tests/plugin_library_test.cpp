@@ -223,13 +223,126 @@ TEST_CASE ("the plugin library: what was found, what is blocked, and what a file
         CHECK_FALSE (fs::exists (scratch.path / "settings" / "deep" / "plugins.json.new"));
     }
 
+    SECTION ("the list is small: each plugin's parameters are in a file of their own, read when they are asked for")
+    {
+        const auto file = scratch.path / "settings" / "plugins.json", folder = scratch.path / "settings" / "plugins";
+        const auto tapeId = made ("Tape", tape).id, verbId = made ("Verb", verb).id;
+        std::string problem, unknown;
+        const auto filesIn = [] (const fs::path& where)
+        {
+            int count = 0;
+
+            for (const auto& entry : fs::directory_iterator (where))
+                count += entry.is_regular_file() ? 1 : 0;
+
+            return count;
+        };
+
+        {
+            PluginLibrary library (file);
+            library.found (tape, "7", { made ("Tape", tape) });
+            library.found (verb, "8", { made ("Verb", verb) });
+            REQUIRE (library.save (problem));
+            CHECK_FALSE (library.olderKind());
+        }
+
+        // The list says how many parameters there are, and holds none of them
+        const auto list = json::parse (std::ifstream (file, std::ios::binary));
+        CHECK (list["version"] == 3);
+        CHECK (list["files"][tape]["plugins"][0]["parameters"] == 2);
+        CHECK (list.dump().find ("Oversampling") == std::string::npos);
+        CHECK (filesIn (folder) == 2);
+
+        {
+            PluginLibrary again (file);
+            CHECK (again.listed()["plugins"][0]["parameters"] == 2);
+            const auto profile = *again.profile (tapeId);
+            REQUIRE (profile["parameters"].size() == 2);
+            CHECK (profile["parameters"][1]["name"] == "Oversampling");
+            CHECK_FALSE (sharedSchemas().checkResult ("plugin.getProfile", { { "profile", profile } }).has_value());
+
+            // What the user says is checked against them, and keeping it leaves their files alone
+            const auto before = fs::last_write_time (folder / fs::directory_iterator (folder)->path().filename());
+            CHECK (again.choose (verbId, true, { { "p2", true } }, unknown));
+            CHECK_FALSE (again.choose (verbId, {}, { { "p9", true } }, unknown));
+            CHECK (unknown == "p9");
+            REQUIRE (again.save (problem));
+            CHECK (filesIn (folder) == 2);
+            CHECK (fs::last_write_time (folder / fs::directory_iterator (folder)->path().filename()) == before);
+        }
+
+        // A copy made while nothing has been read yet reads for itself
+        {
+            const PluginLibrary first (file);
+            const PluginLibrary copy = first;
+            CHECK ((*copy.profile (verbId))["parameters"][1]["matters"] == true);
+            CHECK ((*first.profile (verbId))["aiMayUse"] == true);
+        }
+
+        // A plugin that has gone takes its parameters with it at the next save, and no other's
+        {
+            PluginLibrary again (file);
+            fs::remove (pathOf (verb));
+            CHECK (again.forgetMissing() == 1);
+            REQUIRE (again.save (problem));
+            CHECK (filesIn (folder) == 1);
+            CHECK ((*PluginLibrary (file).profile (tapeId))["parameters"].size() == 2);
+        }
+
+        // A file of parameters that is lost or spoiled: the plugin is still known, with none. A scan fills it again.
+        {
+            for (const auto& entry : fs::directory_iterator (folder))
+                std::ofstream (entry.path(), std::ios::binary | std::ios::trunc) << "{\"plugin\":\"another\",\"parameters\":[{\"id\":\"p1\"}]}";
+
+            PluginLibrary spoiled (file);
+            CHECK (spoiled.listed()["plugins"].size() == 1);
+            CHECK ((*spoiled.profile (tapeId))["parameters"].empty());
+            CHECK_FALSE (spoiled.choose (tapeId, {}, { { "p1", false } }, unknown));
+            spoiled.found (tape, "7", { made ("Tape", tape) });
+            REQUIRE (spoiled.save (problem));
+            CHECK ((*PluginLibrary (file).profile (tapeId))["parameters"].size() == 2);
+        }
+    }
+
+    SECTION ("a file of the version before, with everything in it, is read whole and written as it is kept now")
+    {
+        const auto file = scratch.path / "plugins.json";
+        const auto one = made ("Tape", tape);
+        const json before = { { "version", 2 },
+                              { "files", { { tape, { { "stamp", PluginLibrary::stampOf (pathOf (tape)) }, { "plugins", json::array ({ { { "id", one.id }, { "name", one.name }, { "maker", one.maker },
+                                                                                                                             { "description", one.description }, { "parameters", one.parameters } } }) } } } } },
+                              { "blocked", { { bad, { { "stamp", "9" }, { "reason", "It hung." }, { "since", "2026-12-29T10:00:00Z" } } } } },
+                              { "choices", { { one.id, { { "aiMayUse", true }, { "matters", { { "p2", true } } }, { "words", "Mine." } } } } } };
+        { std::ofstream (file, std::ios::binary) << before.dump(); }
+        std::string problem;
+
+        PluginLibrary library (file);
+        CHECK (library.olderKind());
+        const auto profile = *library.profile (one.id);
+        CHECK (profile["parameters"].size() == 2);
+        CHECK (profile["parameters"][1]["matters"] == true);
+        CHECK (profile["aiMayUse"] == true);
+        CHECK (profile["words"] == "Mine.");
+        CHECK (library.isBlocked (bad, "9"));
+
+        REQUIRE (library.save (problem));
+        CHECK_FALSE (library.olderKind());
+        CHECK (json::parse (std::ifstream (file, std::ios::binary))["version"] == 3);
+
+        PluginLibrary again (file);
+        CHECK_FALSE (again.olderKind());
+        CHECK (*again.profile (one.id) == profile);
+        CHECK (again.listed() == library.listed());
+    }
+
     SECTION ("a file that is no library, half of one, or of a later kind counts as empty, and is written over")
     {
         const auto file = scratch.path / "plugins.json";
 
         for (const std::string content : { "not json at all", "{\"version\":2,\"files\":{\"x\":{\"stamp\":3}},\"blocked\":{},\"choices\":{}}",
                                            "{\"version\":2,\"files\":{\"x\":{\"stamp\":\"3\",\"plugins\":[{\"id\":\"a\",\"name\":\"a\",\"maker\":\"a\",\"description\":\"a\"}]}},\"blocked\":{},\"choices\":{}}",
-                                           "{\"version\":1,\"files\":{},\"blocked\":{}}", "{\"version\":3,\"files\":{},\"blocked\":{},\"choices\":{}}", "[]" })
+                                           "{\"version\":1,\"files\":{},\"blocked\":{}}", "{\"version\":4,\"files\":{},\"blocked\":{},\"choices\":{}}",
+                                           "{\"version\":3,\"files\":{\"x\":{\"stamp\":\"3\",\"plugins\":[{\"id\":\"a\",\"name\":\"a\",\"maker\":\"a\",\"description\":\"a\",\"parameters\":[]}]}},\"blocked\":{},\"choices\":{}}", "[]" })
         {
             CAPTURE (content);
             { std::ofstream (file, std::ios::binary) << content; }

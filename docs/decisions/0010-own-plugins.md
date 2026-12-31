@@ -31,6 +31,8 @@ This is a change to the command layer, which SPEC asks to be approved: `PluginPr
 
 It is kept with the stamp of the plugin's file. When the file has changed since, the profile says `stale`, and both the settings and the AI are told that it may be of an older version.
 
+**The list is small, and each plugin's parameters are in a file of their own** (2026-12-31). The first scan of the owner's plugins found 94, several with 2,000 to 4,000 parameters, and the one file came to 77 MB: the engine took 2.9 seconds to start in place of 0.6, and every change in the settings took 2 seconds, because all of it was written again. Now `plugins.json` holds the list, the blocklist and what the user said, with only the number of parameters of each plugin, and a folder `plugins` beside it holds one file for each plugin with what was read of its parameters, named by a hash of the plugin's id and read when first asked for. A file of the kind before is read whole and written once as it is kept now. On the owner's list: 0.65 seconds to start, 5 ms for the list, 3 to 4 ms to keep a change. The app copies the folder with the list for the engine it listens in.
+
 ## What the AI is told
 
 Its `get_effect` tool lists the plugins it may use with the kinds of change each was heard to make. Asked for one plugin, it gives the parameters that matter, from where to where each goes, and what each was heard to do. For a plugin on a track, the same with what each stands at now.
