@@ -3720,6 +3720,15 @@ bool Host::choosePluginProfile (const std::string& plugin, std::optional<bool> a
     return true;
 }
 
+bool Host::keepPluginLearned (const std::string& plugin, const nlohmann::json& learned, std::string& unknown, std::string& problem)
+{
+    if (! impl->library.learn (plugin, learned, unknown))
+        return false;
+
+    impl->library.save (problem);
+    return true;
+}
+
 Result Host::pluginValues (const std::string& pluginId, std::vector<PluginValue>& into)
 {
     const auto found = impl->live.outside.find (pluginId);

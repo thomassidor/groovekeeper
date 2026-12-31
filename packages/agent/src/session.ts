@@ -23,6 +23,7 @@ import {
   type Goal,
   type Range,
 } from './measure.ts';
+import { pluginText } from './learn.ts';
 import { analysisText, beatsPerBar, comparisonText, maskingText, partsText, projectText, trackText, unusedVariants, type MeasureDetail } from './say.ts';
 import {
   allowed,
@@ -554,17 +555,24 @@ export class Session {
 
     add(
       'get_effect',
-      'The bundled effects you can put on a track in this stage. With "type": every parameter of that effect, with its id, its range and its default. With "plugin_id": a device that is on a track, with what each parameter stands at.',
-      object({ type: { type: 'string' }, plugin_id: { type: 'string' } }),
-      async (input: { type?: string; plugin_id?: string }) => {
+      'The bundled effects you can put on a track in this stage. With "type": every parameter of that effect, with its id, its range and its default. With "plugin_id": a device that is on a track, with what each parameter stands at. With "plugin": a plugin of the user\u2019s before it is on a track, with its parameters and what listening to it found each to do.',
+      object({ type: { type: 'string' }, plugin_id: { type: 'string' }, plugin: { type: 'string' } }),
+      async (input: { type?: string; plugin_id?: string; plugin?: string }) => {
         const mine = effectsOf[stage];
         if (input.plugin_id) {
           const got = await this.engine.command('plugin.getParameters', { meta: this.meta, pluginId: input.plugin_id });
           if (got.plugin.type !== 'vst3') {
             return `${got.plugin.id} on ${got.trackId}${got.plugin.bypass ? ', bypassed' : ''}:\n${effectText(got.plugin.type)}\nSet now: ${JSON.stringify(got.plugin.parameters)}`;
           }
-          const lines = (got.profile ?? []).slice(0, 80).map((parameter) => `  ${parameter.id}: "${parameter.name}" shows ${JSON.stringify(got.shown?.[parameter.id] ?? '')}`);
-          return `${got.plugin.id} on ${got.trackId}: "${got.plugin.plugin?.name}", a plugin of the user's. Its parameters are set by what the plugin shows, as text:\n${lines.join('\n')}`;
+          const { profile } = await this.engine.command('plugin.getProfile', { meta: this.meta, plugin: got.plugin.plugin!.id });
+          return `${got.plugin.id} on ${got.trackId}${got.plugin.bypass ? ', bypassed' : ''}: "${profile.name}", a plugin of the user's. Its parameters are set by what the plugin shows, as text.\n${pluginText(profile, got.shown ?? {})}`;
+        }
+        if (input.plugin) {
+          const { plugins } = await this.engine.command('plugin.list', { meta: this.meta });
+          const found = plugins.find((plugin) => plugin.id === input.plugin && plugin.aiMayUse);
+          if (!found) return refuse(`There is no plugin "${input.plugin}" that the user lets you use. The ones you may use: ${plugins.filter((plugin) => plugin.aiMayUse).map((plugin) => `"${plugin.name}" (${plugin.id})`).join('; ') || 'none'}.`);
+          const { profile } = await this.engine.command('plugin.getProfile', { meta: this.meta, plugin: found.id });
+          return `"${profile.name}" by ${profile.maker}, a plugin of the user's (plugin.insert with type "vst3" and "plugin": "${found.id}"). Its parameters are set by what the plugin shows, as text.\n${pluginText(profile)}`;
         }
         if (input.type) {
           if (mine && !mine.includes(input.type)) return refuse(`The ${stageNames[stage]} stage has these effects: ${mine.join(', ') || 'none'}.`);
@@ -574,7 +582,15 @@ export class Session {
         if (!mine) {
           const { plugins } = await this.engine.command('plugin.list', { meta: this.meta });
           const usable = plugins.filter((plugin) => plugin.aiMayUse);
-          if (usable.length) lines.push(`Plugins of the user's that you may use (plugin.insert with type "vst3" and "plugin"): ${usable.map((plugin) => `"${plugin.name}" by ${plugin.maker} (${plugin.id})`).join('; ')}`);
+          if (usable.length) {
+            const said: string[] = [];
+            for (const plugin of usable.slice(0, 30)) {
+              const { profile } = await this.engine.command('plugin.getProfile', { meta: this.meta, plugin: plugin.id });
+              const heard = profile.learned?.heard ?? [];
+              said.push(`"${plugin.name}" by ${plugin.maker} (${plugin.id})${profile.learned ? (heard.length ? `, heard to change: ${heard.join(', ')}` : ', heard to change nothing by one parameter alone') : ', not listened to yet'}`);
+            }
+            lines.push(`Plugins of the user's that you may use (plugin.insert with type "vst3" and "plugin"; get_effect with "plugin" says what one's parameters do): ${said.join('; ')}`);
+          }
         }
         return lines.join('\n') || 'This stage puts no effects on tracks.';
       },

@@ -209,3 +209,61 @@ TEST_CASE ("the plugin library: what was found, what is blocked, and what a file
         CHECK (inMemory.save (problem));
     }
 }
+
+TEST_CASE ("the plugin library: what listening to a plugin found is kept with it, and said to be old when the file has changed")
+{
+    Scratch scratch;
+    const auto tape = text (pretendPluginFile (scratch.path / "vst3" / "Tape.vst3"));
+    const auto file = scratch.path / "library.json";
+    const auto id = made ("Tape", tape).id;
+    const json learned = { { "method", "listening-1" }, { "at", "2026-12-31T15:00:00Z" }, { "atDefaults", "With everything at its defaults it changes nothing that was measured." },
+                           { "heard", json::array ({ "level" }) }, { "left", 1 },
+                           { "parameters", json::array ({ { { "id", "p1" }, { "heard", json::array ({ "level" }) }, { "does", "Level: 0.0 dB at \"0.0 dB\", +24.0 dB at \"24.0 dB\"." } } }) } };
+    std::string unknown, problem;
+
+    {
+        PluginLibrary library (file);
+        library.found (tape, "1", { made ("Tape", tape) });
+        CHECK_FALSE (library.profile (id)->contains ("learned"));
+
+        // Of a plugin no scan has found, or with a parameter the plugin does not have: nothing is kept
+        CHECK_FALSE (library.learn ("VST3-Nothing-1-1", learned, unknown));
+        CHECK (unknown.empty());
+        auto wrong = learned;
+        wrong["parameters"][0]["id"] = "p9";
+        CHECK_FALSE (library.learn (id, wrong, unknown));
+        CHECK (unknown == "p9");
+        CHECK_FALSE (library.profile (id)->contains ("learned"));
+
+        // Kept as given, with the engine's own word on whether it is old. What the caller says of that is not taken.
+        auto given = learned;
+        given["stale"] = true;
+        unknown.clear();
+        REQUIRE (library.learn (id, given, unknown));
+        auto expected = learned;
+        expected["stale"] = false;
+        CHECK ((*library.profile (id))["learned"] == expected);
+        CHECK_FALSE (sharedSchemas().checkResult ("plugin.getProfile", { { "profile", *library.profile (id) } }).has_value());
+        REQUIRE (library.save (problem));
+    }
+
+    {
+        // Read again: still there. What the user said of the plugin and what was learned of it do not disturb each other.
+        PluginLibrary library (file);
+        CHECK ((*library.profile (id))["learned"]["parameters"][0]["does"] == learned["parameters"][0]["does"]);
+        REQUIRE (library.choose (id, true, {}, unknown));
+        CHECK ((*library.profile (id))["aiMayUse"] == true);
+        CHECK ((*library.profile (id))["learned"]["stale"] == false);
+
+        // The file is another one now: found again with another stamp, what was learned is of the old one
+        library.found (tape, "2", { made ("Tape", tape) });
+        CHECK ((*library.profile (id))["learned"]["stale"] == true);
+
+        // Listened to again: of this file. And forgotten with null.
+        REQUIRE (library.learn (id, learned, unknown));
+        CHECK ((*library.profile (id))["learned"]["stale"] == false);
+        REQUIRE (library.learn (id, json(), unknown));
+        CHECK_FALSE (library.profile (id)->contains ("learned"));
+        CHECK ((*library.profile (id))["aiMayUse"] == true);
+    }
+}

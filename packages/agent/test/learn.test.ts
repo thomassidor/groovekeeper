@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { EngineClient, startEngine, type RunningEngine } from '../../protocol/src/index.ts';
 import { engineProgram, testPluginFolder } from '../../protocol/test/find-engine.ts';
-import { describe as describePlaces, hear, jobDone, learnedText, learnPlugin, makeBench, quietBelowLoudDb, sweep, type Bench, type Heard, type Heardness, type Place } from '../src/index.ts';
-import { user } from './song.ts';
+import { describe as describePlaces, hear, jobDone, learnPlugin, makeBench, newRunId, pluginText, quietBelowLoudDb, Session, sweep, toKeep, type Bench, type Heard, type Heardness, type Place } from '../src/index.ts';
+import { call, user } from './song.ts';
 
 describe.skipIf(!engineProgram)('learning an effect by listening', () => {
   let folder: string;
@@ -159,10 +159,37 @@ describe.skipIf(!engineProgram || !testPluginFolder)('learning a third-party plu
     expect(seen.slice(0, -1)).toEqual(learned.parameters.map((parameter) => parameter.name));
     expect(learned.heard).toEqual(['level']);
 
-    const text = learnedText(learned);
-    expect(text).toContain('"Drive": Level: 0.0 dB at "0.0 dB", +7.2 dB at "7.2 dB"');
-    // Every parameter went back to its default between the turns: the last one heard is as the first
-    const { shown } = await client.command('plugin.getParameters', { meta: user, pluginId: (await client.command('project.getState', { meta: user, detail: 'full' })).project!.tracks.flatMap((track) => track.plugins)[0]!.id });
-    expect(Object.values(shown!)).toContain('0.0 dB');
+    // Kept with the plugin by the engine, and there when the profile is asked for
+    const { profile } = await client.command('plugin.setProfile', { meta: user, plugin: found.id, learned: toKeep(learned) });
+    expect(profile.learned).toMatchObject({ method: 'listening-1', stale: false, heard: ['level'], left: 0 });
+    // Its own six and the bypass every VST3 has, which was listened to as well because all were asked for
+    expect(profile.learned!.parameters.map((parameter) => parameter.id)).toEqual(learned.parameters.map((parameter) => parameter.id));
+    expect(learned.parameters.map((parameter) => parameter.name).sort()).toEqual(['Bypass', 'Cutoff', 'Drive', 'Gain', 'Invert', 'Mode', 'Width']);
+
+    // What a model is told of it: the parameters that matter, from where to where, and what each was heard to do
+    const text = pluginText(profile);
+    expect(text).toContain('found: Level: \u22126.0 dB at "its defaults".');
+    expect(text).toContain('"Drive": from "0.0 dB" to "24.0 dB". Heard: Level: 0.0 dB at "0.0 dB", +7.2 dB at "7.2 dB"');
+    expect(text).not.toContain('not listened to');
+
+    // The AI's own tool says it: in the list of what it may use once the user has said so, of the plugin before it
+    // is on a track, and of the device that is
+    const session = new Session({ engine: client, stage: 'mix', runId: newRunId() });
+    const asText = async (input: Record<string, string>): Promise<string> => (await call(session, 'get_effect', input)).text;
+    expect(await asText({})).not.toContain('GK Test Gain');
+    expect(await asText({ plugin: found.id })).toContain('There is no plugin');
+    await client.command('plugin.setProfile', { meta: user, plugin: found.id, aiMayUse: true });
+    expect(await asText({})).toContain(`"GK Test Gain" by ${found.maker} (${found.id}), heard to change: level`);
+    const before = await asText({ plugin: found.id });
+    expect(before).toContain('plugin.insert with type "vst3"');
+    expect(before).toContain('"Drive": from "0.0 dB" to "24.0 dB". Heard: Level: 0.0 dB at "0.0 dB"');
+    const device = (await client.command('project.getState', { meta: user, detail: 'full' })).project!.tracks.flatMap((track) => track.plugins)[0]!;
+    const on = await asText({ plugin_id: device.id });
+    // Every parameter went back to its default between the turns of listening: the drive stands at nothing
+    expect(on).toContain('"Drive": from "0.0 dB" to "24.0 dB", now "0.0 dB". Heard: Level:');
+
+    // Forgotten again with null
+    expect((await client.command('plugin.setProfile', { meta: user, plugin: found.id, learned: null })).profile.learned).toBeUndefined();
+    expect(await asText({ plugin: found.id })).toContain('It has not been listened to');
   }, 180000);
 });

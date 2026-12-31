@@ -54,6 +54,11 @@ public:
     /// plugin is not known, or with the id in `unknown` if it has no such parameter. What is said stays when the
     /// plugin is scanned again.
     bool choose (const std::string& id, std::optional<bool> aiMayUse, const std::map<std::string, bool>& matters, std::string& unknown);
+    /// What listening to a plugin found (the protocol's PluginLearned), kept as it is given; null forgets it. It is
+    /// kept with the stamp of the plugin's file, so that a profile can say when the file has changed since. Nothing
+    /// is changed and false comes back if the plugin is not known, or with the id in `unknown` if what was learned
+    /// names a parameter the plugin does not have.
+    bool learn (const std::string& id, const nlohmann::json& learned, std::string& unknown);
 
     /// Forgets the files that are no longer there. Returns how many.
     int forgetMissing();
@@ -77,9 +82,13 @@ private:
     {
         bool aiMayUse = false;
         std::map<std::string, bool> matters;
+        nlohmann::json learned;       // null: not listened to
+        std::string learnedStamp;     // the stamp of the plugin's file when it was
     };
 
     const Found* find (const std::string& id) const;
+    /// The stamp of the file a plugin is in, or nothing.
+    std::string stampWhereFound (const std::string& id) const;
     std::map<std::string, Choice> choices;   // by plugin id
 
     std::filesystem::path path;

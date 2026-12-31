@@ -12,7 +12,7 @@
 // and is said to show nothing, not to do nothing.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Analysis, Meta, ProfileParameter } from '../../protocol/src/generated.ts';
+import type { Analysis, Meta, PluginLearned, PluginProfile, ProfileParameter } from '../../protocol/src/generated.ts';
 import { measureTrack, type AgentEngine } from './measure.ts';
 
 const meta: Meta = { source: 'user' };
@@ -412,10 +412,44 @@ export async function learnPlugin(engine: AgentEngine, options: LearnOptions): P
   };
 }
 
-/** What was learned, as the text a model is given beside the plugin's parameters. */
-export function learnedText(learned: Learned): string {
-  const lines = [`What listening to "${learned.name}" found (test sounds through it, one parameter moved at a time):`, `  ${learned.atDefaults}`];
-  for (const parameter of learned.parameters) lines.push(`  ${parameter.id} "${parameter.name}": ${parameter.does}`);
-  if (learned.left > 0) lines.push(`  ${learned.left} more parameters were not tried.`);
+/** What was learned, as the engine keeps it with the plugin: the words and the kinds, without the single numbers. */
+export function toKeep(learned: Learned): PluginLearned {
+  return {
+    method: learned.method,
+    at: learned.at,
+    atDefaults: learned.atDefaults,
+    heard: learned.heard,
+    parameters: learned.parameters.map((parameter) => ({ id: parameter.id, heard: parameter.heard, does: parameter.does })),
+    left: learned.left,
+  };
+}
+
+/** Listens to a plugin in `engine`, which is left with the project made for it, and has `keeper` keep what was found. */
+export async function learnAndKeep(engine: AgentEngine, keeper: AgentEngine, options: LearnOptions): Promise<PluginProfile> {
+  const learned = await learnPlugin(engine, options);
+  return (await keeper.command('plugin.setProfile', { meta, plugin: options.plugin, learned: toKeep(learned) })).profile;
+}
+
+/**
+ * What a model is told of a plugin of the user's that it may use: its parameters, what each shows from one end to
+ * the other, and what listening found each to do. `shown`: what each stands at now, for a plugin that is on a track.
+ */
+export function pluginText(profile: PluginProfile, shown?: Record<string, string>): string {
+  const learned = profile.learned;
+  const lines: string[] = [];
+  if (learned) {
+    lines.push(`Listening to it (test sounds through it, one parameter moved at a time, the others at their defaults) found: ${learned.atDefaults}`);
+    if (learned.stale) lines.push('The plugin\u2019s file has changed since it was listened to: this may be of an older version of it.');
+  } else {
+    lines.push('It has not been listened to, so what its parameters do is known from their names only.');
+  }
+  const heard = new Map((learned?.parameters ?? []).map((parameter) => [parameter.id, parameter.does]));
+  for (const parameter of profile.parameters.filter((one) => one.matters).slice(0, 80)) {
+    const range = parameter.kind === 'number' ? `from "${parameter.texts[0]?.text ?? ''}" to "${parameter.texts.at(-1)?.text ?? ''}"` : `one of ${parameter.texts.map((one) => `"${one.text}"`).join(', ')}`;
+    const now = shown && parameter.id in shown ? `, now "${shown[parameter.id]}"` : '';
+    const does = heard.get(parameter.id);
+    lines.push(`  ${parameter.id} "${parameter.name}": ${range}${now}.${does ? ` Heard: ${does}` : ''}`);
+  }
+  if (learned && learned.left > 0) lines.push(`  ${learned.left} of its parameters were not listened to.`);
   return lines.join('\n');
 }

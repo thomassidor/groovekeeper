@@ -238,6 +238,33 @@ export interface PluginProfile {
   /** true: the user has said an agent may put this plugin on a track and set it. */
   aiMayUse: boolean;
   parameters: Array<ProfileParameter>;
+  /** What listening to the plugin found, if it was listened to. */
+  learned?: PluginLearned;
+}
+
+/** A way a parameter was heard to change sound. level: how loud. tone: where in the spectrum. dynamics: loud sound treated differently from quiet. overtones: added to a pure tone. tail: sound after the end. width: how alike the sides are. */
+export type Heardness = "level" | "tone" | "dynamics" | "overtones" | "tail" | "width";
+
+/** What listening to a third-party plugin found: test sounds went through it while one parameter at a time was moved through its range, with the others at their defaults, and what changed was measured. It says what was heard, not what the plugin is. A parameter that showed nothing may need another one switched on. */
+export interface PluginLearned {
+  /** How it was learned, so that what was learned in an older way can be told apart and done again. */
+  method: string;
+  /** When, as a time in UTC. */
+  at: string;
+  /** What the plugin does to the test sound with everything at its defaults. */
+  atDefaults: string;
+  /** Every kind of change any of its parameters was heard to make. */
+  heard: Array<Heardness>;
+  parameters: Array<{
+    id: ProfileParameterId;
+    heard: Array<Heardness>;
+    /** What it was heard to do, in words with the numbers. */
+    does: string;
+  }>;
+  /** How many of the plugin's parameters were not tried. */
+  left: number;
+  /** Only in what the engine hands out: true when the plugin's file has changed since, so that it may be another version than the one that was listened to. */
+  stale?: boolean;
 }
 
 /** A third-party plugin a scan found on this computer. */
@@ -1340,7 +1367,7 @@ export interface Commands {
       profile: PluginProfile;
     };
   };
-  /** Says whether an agent may use a third-party plugin, and which of its parameters matter. Only the user can. Needs no project. */
+  /** Says whether an agent may use a third-party plugin and which of its parameters matter, and keeps what listening to it found. Only the user can. Needs no project. */
   "plugin.setProfile": {
     params: {
       meta: Meta;
@@ -1348,6 +1375,8 @@ export interface Commands {
       aiMayUse?: boolean;
       /** By parameter id: true for one an agent is shown and may set. */
       matters?: Record<string, boolean>;
+      /** What listening found, to be kept with the plugin; null to forget it. `stale` is not taken. */
+      learned?: PluginLearned | null;
     };
     result: {
       profile: PluginProfile;
