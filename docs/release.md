@@ -29,9 +29,9 @@ To make the installers, electron-builder fetches its own helpers once: NSIS on W
 
 ## In CI
 
-Every run of the `engine` job makes the installers for its system after the tests have passed, starts the app from the folder with a scripted model in place of Claude (`apps/desktop/test/packaged.test.ts`), and keeps the installers for 14 days as `installers-<system>`.
+Every run of the `engine` job makes the installers for its system after the tests have passed. It then runs one as a person would: the setup program on Windows, without questions, and the .deb on Linux. The app that was installed is started with a scripted model in place of Claude (`apps/desktop/test/packaged.test.ts`): it has to come up with the engine that came with it, open a project that plays, and run a stage of the AI. The installers are kept for 14 days as `installers-<system>`.
 
-To try the folder yourself:
+The same test runs on the folder:
 
 ```
 GK_PACKAGED=apps/desktop/dist/installers/win-unpacked/Groovekeeper.exe npx vitest run apps/desktop/test/packaged.test.ts
@@ -62,6 +62,7 @@ With those, the certificate goes into the repository's secrets and `scripts/pack
 
 - No updates from inside the app.
 - No Flatpak. SPEC asks for an AppImage and a Flatpak or a .deb.
-- Nobody has installed one of the installers on a clean computer. CI starts the app from the folder the installers are made of, not from an installed copy.
-- On Ubuntu 24.04 an AppImage of an Electron app may refuse to start until the system lets it make its sandbox. The .deb is the surer way there.
+- Nobody has installed one on a computer of their own. CI installs on its build machines, which have more on them than a fresh computer: something the app needs and the installer does not bring would not be missed there.
+- Nobody has started the AppImage. On Ubuntu 24.04 an AppImage of an Electron app may refuse to start until the system lets it make its sandbox. The .deb is the surer way there.
+- Nobody has tried the uninstaller, or installing a newer version over an older one.
 - Electron's switches for what a packaged app may be started with (its "fuses") are as they come.

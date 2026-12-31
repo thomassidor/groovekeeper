@@ -131,8 +131,15 @@ const made = await pack({
       synopsis: 'An AI-first DAW',
       maintainer,
     },
-    // What the engine needs of the system, beside what Electron needs (which the tool lists itself)
-    deb: { depends: ['libasound2 | libasound2t64', 'libfreetype6', 'libfontconfig1'] },
+    // What a .deb asks of the system. Naming any replaces the tool's own list of what Electron needs, so that list
+    // is here as the tool has it (app-builder-lib 26.18.0, FpmTarget), and after it what the engine needs: sound,
+    // and the two libraries JUCE draws text with. `ldd` on the engine, printed below, is where the last three are from.
+    deb: {
+      depends: [
+        'libgtk-3-0', 'libnotify4', 'libnss3', 'libxss1', 'libxtst6', 'xdg-utils', 'libatspi2.0-0', 'libuuid1', 'libsecret-1-0',
+        'libasound2 | libasound2t64', 'libfreetype6', 'libfontconfig1',
+      ],
+    },
   },
 });
 

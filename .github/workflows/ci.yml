@@ -89,21 +89,29 @@ jobs:
         run: npm test
         env:
           GK_ENGINE_REQUIRED: 1
-      # The app as it is installed, made for this system from what was just built and tested: the installers, and
-      # the same app as a folder, which is started once with a scripted model in place of Claude. Nothing is
-      # signed (docs/release.md).
+      # The app as it is installed, made for this system from what was just built and tested. An installer is then
+      # run as a person would run it, and the app it installed is started once, with a scripted model in place of
+      # Claude. Nothing is signed (docs/release.md). The AppImage is made and not started.
       - name: Make the installers
         run: npm run installers
-      - name: The installed app starts and works (Linux, on a display that is not there)
+      - name: Install the .deb and start what it installed (Linux, on a display that is not there)
         if: runner.os == 'Linux'
-        run: xvfb-run --auto-servernum npx vitest run apps/desktop/test/packaged.test.ts
+        run: |
+          sudo apt-get install -y ./apps/desktop/dist/installers/Groovekeeper-*-linux-amd64.deb
+          xvfb-run --auto-servernum npx vitest run apps/desktop/test/packaged.test.ts
         env:
-          GK_PACKAGED: apps/desktop/dist/installers/linux-unpacked/groovekeeper
-      - name: The installed app starts and works
+          GK_PACKAGED: /opt/Groovekeeper/groovekeeper
+      # Without a window and without questions (/S), into a folder of the build's own (/D, which has to come last)
+      - name: Run the setup program and start what it installed
         if: runner.os != 'Linux'
-        run: npx vitest run apps/desktop/test/packaged.test.ts
-        env:
-          GK_PACKAGED: apps/desktop/dist/installers/win-unpacked/Groovekeeper.exe
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem apps/desktop/dist/installers/Groovekeeper-*-win-x64.exe).FullName
+          $to = Join-Path $env:RUNNER_TEMP 'Groovekeeper'
+          Start-Process -FilePath $setup -ArgumentList '/S', "/D=$to" -Wait
+          if (-not (Test-Path "$to\Groovekeeper.exe")) { throw "The setup program did not install the app to $to." }
+          $env:GK_PACKAGED = "$to\Groovekeeper.exe"
+          npx vitest run apps/desktop/test/packaged.test.ts
       - name: Keep the installers
         uses: actions/upload-artifact@v7
         with:

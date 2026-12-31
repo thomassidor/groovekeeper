@@ -24,7 +24,7 @@ The other switches the tests use still work in an installed app (the clock in pl
 
 ## What CI holds
 
-After the tests, the `engine` job makes the installers for its system and starts the app from the folder they are made of: it has to come up with the engine that came with it, open a project that plays, and run a stage of the AI with a scripted model. That shows the pieces found each other. It does not run an installer.
+After the tests, the `engine` job makes the installers for its system, runs one as a person would (the setup program on Windows, the .deb on Linux), and starts the app that was installed: it has to come up with the engine that came with it, open a project that plays, and run a stage of the AI with a scripted model. That shows the pieces found each other and that the installer puts them where they work. A build machine is not a fresh computer, and the AppImage is made and not started.
 
 ## Smaller choices
 
@@ -32,8 +32,8 @@ After the tests, the `engine` job makes the installers for its system and starts
 - **The app's id:** `io.github.thomassidor.groovekeeper`. It should be one the owner controls, and settled before the first release.
 - **Who a .deb says keeps it:** "Groovekeeper", at the GitHub address that takes no mail. A .deb must name someone.
 - **The version** is the one in `apps/desktop/package.json`, `0.0.0`. Naming a release is the owner's.
-- **What the .deb asks of the system for the engine:** sound (ALSA), and the two libraries JUCE draws text with.
+- **What the .deb asks of the system:** what Electron needs, as the tool lists it, and for the engine sound (ALSA) and the two libraries JUCE draws text with. Naming the engine's replaces the tool's own list, so both are written out in `scripts/package.mjs`. The first .deb that CI made had only the engine's three: that was caught by reading the tool, before anyone installed it.
 
 ## Not done
 
-Signing, macOS, updates from inside the app, a Flatpak, a run of an installer on a clean computer, and building the Linux ones on an older system so that they run on more. `docs/release.md` lists them with what each needs.
+Signing, macOS, updates from inside the app, a Flatpak, a run of an installer on a fresh computer, a start of the AppImage, and building the Linux ones on an older system so that they run on more. `docs/release.md` lists them with what each needs.
