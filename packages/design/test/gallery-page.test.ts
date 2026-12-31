@@ -213,9 +213,14 @@ describe.skipIf(!hasElectron)('the gallery page, in the browser the app has', ()
   test('Tab reaches what can be pressed, in order, with the focus outline, and passes what is not now', async () => {
     const button = page.locator('[data-gk="live-button"] .c-btn').first();
     await button.focus();
+    // The button is the first thing on the page that Tab reaches. Back from it, the focus leaves the page by the
+    // window and comes in again at the page's end, and forward from there the same way round: the browser does
+    // that in its own time, after the key has been taken. So each key waits for the focus to have landed: a key
+    // that came before it had was followed by the landing of the one before, at the wrong end of the page.
     await page.keyboard.press('Shift+Tab');
+    await expect.poll(() => button.evaluate((element) => document.activeElement !== element && document.activeElement !== document.body && document.activeElement !== null)).toBe(true);
     await page.keyboard.press('Tab');
-    expect(await button.evaluate((element) => element === document.activeElement)).toBe(true);
+    await expect.poll(() => button.evaluate((element) => element === document.activeElement)).toBe(true);
     // Reached by keyboard, it has the outline of the design: 2 px, in the focus colour
     expect(await css('[data-gk="live-button"] .c-btn', 'outline-style')).toBe('solid');
     expect(await css('[data-gk="live-button"] .c-btn', 'outline-width')).toBe('2px');
