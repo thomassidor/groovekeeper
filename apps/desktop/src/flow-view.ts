@@ -76,6 +76,37 @@ export interface LearnedView {
   stale: boolean;
 }
 
+/** One setting of a plugin, on the plugin's own page. Drawn, not built: see window/pages/Plugin.tsx. */
+export interface PluginSetting {
+  name: string;
+  /** From where to where it goes, in the plugin's own words. */
+  from: string;
+  to: string;
+  /** What listening found of it, in words. null: nothing was heard from it alone, or it was not listened to. */
+  heard: string | null;
+  /** The user's own words on it, which the AI is told beside what was heard. */
+  words: string;
+  /** The AI is shown it and may set it. */
+  matters: boolean;
+}
+
+/** A plugin's own page. Drawn, not built. */
+export interface PluginPage {
+  /** Its row in the settings' list. */
+  row: number;
+  name: string;
+  maker: string;
+  aiMayUse: boolean;
+  aiMayLook: boolean;
+  learned: LearnedView | null;
+  /** The user's own words on the plugin as a whole. */
+  words: string;
+  /** The settings that are shown: the ones the AI may set, and with "more" asked for, the rest. */
+  settings: PluginSetting[];
+  /** How many more it has that are switched off and not shown. */
+  more: number;
+}
+
 export interface ListeningView {
   state: 'waiting' | 'listening' | 'failed' | 'stopped';
   /** How many of its settings have been listened to, of how many, and which one is listened to now. */
@@ -127,6 +158,7 @@ export type Screen =
       /** How many places a scan searches. null: the system's usual VST3 folders. */
       places: number | null;
     }
+  | { at: 'plugin'; plugin: PluginPage }
   | { at: 'files'; name: string; folder: string; rows: FilesRow[]; bpm: number; skipped: number }
   | {
       at: 'set';
@@ -202,6 +234,11 @@ export type FlowAction =
   | { do: 'scan-again'; row: number }
   | { do: 'ai-may-use'; row: number; on: boolean }
   | { do: 'ai-may-look'; row: number; on: boolean }
+  // Of a plugin's own page, which is drawn and not built: the flow does nothing with these yet
+  | { do: 'plugin-close' }
+  | { do: 'plugin-more' }
+  | { do: 'plugin-words'; setting: number | null; words: string }
+  | { do: 'plugin-matters'; setting: number; on: boolean }
   | { do: 'listen'; row: number }
   | { do: 'listen-all' }
   | { do: 'listen-stop' }

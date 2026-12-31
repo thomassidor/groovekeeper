@@ -272,4 +272,48 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.send('gk:flow', null));
     expect(running.pageErrors).toEqual([]);
   }, 60000);
+
+  // A PROPOSAL, for the owner to look at before it is built: the app never shows this page. Its picture is taken here
+  // with made-up content.
+  test('a plugin\'s own page, as drawn, with made-up content: what was heard of each setting, the user\'s words, and what the AI may set', async () => {
+    const { page, app } = running;
+    const view: FlowView = {
+      screen: {
+        at: 'plugin',
+        plugin: {
+          row: 0,
+          name: 'Vintage Plate',
+          maker: 'Greyfield',
+          aiMayUse: true,
+          aiMayLook: true,
+          learned: { heard: ['tone', 'tail', 'width'], settings: 9, at: '2026-12-30T10:00:00Z', stale: false },
+          words: 'A plate reverb. For voices and the snare, not for the bass.',
+          settings: [
+            { name: 'Decay', from: '0.2 s', to: '12.0 s', heard: 'Tail: 0.3 s at "0.2 s", 4.1 s at "4.0 s", 11.6 s at "12.0 s".', words: 'Under 3 s on a voice', matters: true },
+            { name: 'Pre-delay', from: '0 ms', to: '250 ms', heard: null, words: 'Sets the reverb back in time. 20 to 40 ms keeps a voice clear', matters: true },
+            { name: 'Damping', from: '1.0 kHz', to: '16.0 kHz', heard: 'Tone: \u22129.4 dB at 8 kHz at "1.0 kHz", \u22123.1 dB at 8 kHz at "4.0 kHz".', words: '', matters: true },
+            { name: 'Low cut', from: '20 Hz', to: '1.0 kHz', heard: 'Tone: \u22127.8 dB at 125 Hz at "500 Hz", \u221212.2 dB at 250 Hz at "1.0 kHz".', words: '', matters: true },
+            { name: 'Width', from: '0 %', to: '100 %', heard: 'Width: the sides alike at "0 %", far apart at "100 %".', words: '', matters: true },
+            { name: 'Mix', from: '0 %', to: '100 %', heard: 'Tail: none at "0 %", 2.4 s at "100 %". Level: \u22124.2 dB at "100 %".', words: 'On a send it stays at 100 %', matters: true },
+            { name: 'Drive', from: '0.0 dB', to: '18.0 dB', heard: 'Level: +6.9 dB at "18.0 dB". Overtones: none at "0.0 dB", clear at "18.0 dB".', words: '', matters: true },
+            { name: 'Modulation', from: '0 %', to: '100 %', heard: null, words: '', matters: true },
+            { name: 'Freeze', from: 'Off', to: 'On', heard: 'Tail: goes on to the end of the sound at "On".', words: 'Never', matters: false },
+          ],
+          more: 22,
+        },
+      },
+      recent: [],
+      problem: null,
+      roles: [],
+      open: null,
+    };
+    await app.evaluate(({ BrowserWindow }, shownView) => BrowserWindow.getAllWindows()[0]!.webContents.send('gk:flow', shownView), view);
+    await shown('plugin');
+    await expect(page.getByRole('switch', { name: /^The AI is shown / }).count()).resolves.toBe(9);
+    await expect(page.getByRole('switch', { name: 'The AI is shown Freeze and may set it' }).getAttribute('aria-checked')).resolves.toBe('false');
+    await expect(page.getByRole('textbox', { name: 'Your words on Decay' }).inputValue()).resolves.toBe('Under 3 s on a voice');
+    await expect(button('Show 22 more').count()).resolves.toBe(1);
+    await looksAsKept(page, 'plugin', '[data-gk="page"]');
+    expect(running.pageErrors).toEqual([]);
+  }, 60000);
 });

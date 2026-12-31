@@ -72,6 +72,18 @@ The owner's idea: the AI opens a plugin, changes a setting and looks at a pictur
 
 Not built of it: a pass that looks at every setting of a plugin by itself and keeps what it found with the plugin, as listening does. Today the AI looks when it wants to, in a run. Such a pass costs turns of a model for every plugin, and what it should keep is best decided after a real model has looked at a real plugin.
 
+## A plugin's own page: drawn, not built
+
+SPEC asks for a new screen to be drawn and approved before it is built. This one is drawn: `apps/desktop/screenshots/win32/plugin.png`, made from the real components with made-up content. The app never shows it, and what is pressed or typed on it goes nowhere. **It waits for the owner's word.** What it proposes, mine:
+
+- It opens from a plugin's row in the settings, which would get one small button for it.
+- A row for each setting the AI may set: its name, from where to where it goes, what listening heard of it, a field for the owner's own words on it, and the switch that says the AI is shown it and may set it. The settings that are switched off are behind "Show more".
+- At the side: what the plugin was heard to do and when, "Listen again", the two switches from the settings' list, and the owner's words on the plugin as a whole.
+- The owner's words are told to the AI beside what was heard, and where they differ, the owner's count. Listening again keeps them.
+- What was heard is not itself changed by hand: a correction is the owner's words beside it. That keeps what was measured apart from what was said.
+
+Building it needs one more change to the command layer: the owner's words, kept with the plugin.
+
 ## Not done
 
 - **The app's own words on what goes to the model do not mention pictures yet.** The welcome page and the brief say "Only the brief, names, the project's structure and measurements go to the model". With "May see it" switched on for a plugin, pictures of that plugin's window go too. The settings say so where the switch is. Changing the words on those two approved screens needs the owner's word, which is asked for.
@@ -79,6 +91,6 @@ Not built of it: a pass that looks at every setting of a plugin by itself and ke
 - **On Linux only what is on the screen can be taken**: a window that reaches past the screen's edge is refused, saying so. A desktop that draws its windows without X11 gives none.
 
 - **A real run** where the AI uses one of the owner's plugins. It needs the owner's scan of their own plugin folders, a plugin switched on, and their word for a run on their Claude sign-in.
-- The owner cannot yet read the full text of what was learned in the app, or correct it, or say which parameters matter. The settings say it in a few words only.
+- The owner cannot yet read the full text of what was learned in the app, or correct it, or say which parameters matter. The settings say it in a few words only. The page for it is drawn and waits for the owner (above).
 - No test has listened to a real plugin of somebody else's. The test plugin has six parameters, of which two are heard.
 - macOS is not tested.
