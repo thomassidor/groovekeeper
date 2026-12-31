@@ -89,18 +89,6 @@ jobs:
         run: npm test
         env:
           GK_ENGINE_REQUIRED: 1
-      # FOR NOW, to prove that the hang in the activity tests is gone: the whole suite three more times. A round
-      # that fails fails the job. To be taken out again.
-      - name: Prove the hang is gone
-        shell: bash
-        run: |
-          suite() { if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run --auto-servernum npm test; else npm test; fi; }
-          for round in 1 2 3; do
-            echo "::group::round $round"
-            if suite; then echo "::endgroup::"; else echo "::endgroup::"; echo "Round $round failed: see above."; exit 1; fi
-          done
-        env:
-          GK_ENGINE_REQUIRED: 1
       # The components and the window as this system draws them: where no screenshots are kept for it yet, or
       # where they no longer match the kept ones, the new ones are here to be looked at. And how fast the timeline
       # was painted here.
