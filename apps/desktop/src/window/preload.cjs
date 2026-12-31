@@ -21,6 +21,10 @@ contextBridge.exposeInMainWorld('gk', {
   agent: () => ipcRenderer.invoke('gk:agent-state'),
   agentAct: (action) => ipcRenderer.invoke('gk:agent-act', action),
   onAgent: listen('gk:agent'),
+  // Learning the user's plugins by listening to them: where it stands, and what the user asked for
+  learn: () => ipcRenderer.invoke('gk:learn-state'),
+  learnAct: (action) => ipcRenderer.invoke('gk:learn-act', action),
+  onLearn: listen('gk:learn'),
   // Files the user dropped on the window. Where they are is read here and sent on: the page is not told.
   dropped: (files) => ipcRenderer.invoke('gk:dropped', Array.from(files, (file) => webUtils.getPathForFile(file))),
 });

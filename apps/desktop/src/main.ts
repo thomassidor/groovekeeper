@@ -11,6 +11,8 @@ import type { AgentView } from './agent-view.ts';
 import { EngineSupervisor, type EngineState } from './engine-supervisor.ts';
 import { findEngine } from './find-engine.ts';
 import { Flow } from './flow.ts';
+import type { LearnView } from './learn-view.ts';
+import { PluginLearner } from './plugin-learner.ts';
 import type { FlowView } from './flow-view.ts';
 
 // A key in the environment would take priority over the user's own Claude login and cost them money (SPEC section 9).
@@ -78,6 +80,19 @@ const agent: AgentHost | null = supervisor
       scripted: () => (globalThis as { gkAgentScript?: (stage: Stage, run: number) => FakeScript }).gkAgentScript ?? null,
     })
   : null;
+
+// Learning the user's plugins by listening to them: in engines of its own, beside the one the app plays with
+const learner: PluginLearner | null = supervisor && program
+  ? new PluginLearner({
+      program,
+      settings: join(app.getPath('userData'), 'engine'),
+      folder: join(app.getPath('userData'), 'learning'),
+      keeper: { command: (name, params) => supervisor.command(name, params) },
+      changed: (view) => send('gk:learn', view),
+    })
+  : null;
+
+const noLearning: LearnView = { running: false, items: [] };
 
 const noAgent: AgentView = {
   open: false, started: false, mode: 'staged', arrangement: 'keep', arrangementOpen: false, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages: [], running: null, working: null,
@@ -154,6 +169,17 @@ ipcMain.handle('gk:agent-state', (event) => {
 ipcMain.handle('gk:agent-act', async (event, action: unknown) => {
   if (!fromOurPage(event)) throw new Error('Not allowed.');
   await agent?.act(action);
+});
+
+ipcMain.handle('gk:learn-state', (event) => {
+  if (!fromOurPage(event)) throw new Error('Not allowed.');
+  return learner?.view ?? noLearning;
+});
+
+// Which plugins to listen to, or to stop. An action names plugins by the engine's ids and no place on the disk.
+ipcMain.handle('gk:learn-act', async (event, action: unknown) => {
+  if (!fromOurPage(event)) throw new Error('Not allowed.');
+  await learner?.act(action);
 });
 
 // What the user dropped on the window. The paths are read from the dropped files by the preload script, which the
@@ -281,6 +307,8 @@ app.on('before-quit', (event) => {
   quitting = true;
   event.preventDefault();
   void (agent?.shutdown() ?? Promise.resolve())
+    .catch(() => {})
+    .then(() => learner?.shutdown())
     .catch(() => {})
     .then(() => supervisor?.shutdown())
     .catch(() => {})

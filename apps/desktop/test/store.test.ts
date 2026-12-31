@@ -90,6 +90,9 @@ function made() {
     agent: () => new Promise(() => {}),
     agentAct: () => Promise.resolve(),
     onAgent: () => {},
+    learn: () => Promise.resolve({ running: false, items: [] }),
+    learnAct: () => Promise.resolve(),
+    onLearn: () => {},
   };
 
   return {
