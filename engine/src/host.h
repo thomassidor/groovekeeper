@@ -355,6 +355,8 @@ public:
     /// nothing is changed, if the plugin is not known or, with its id in `unknown`, has no such parameter.
     /// `problem`: it holds for this run, but could not be written to the library's file.
     bool choosePluginProfile (const std::string& plugin, std::optional<bool> aiMayUse, const std::map<std::string, bool>& matters, std::string& unknown, std::string& problem);
+    /// Keeps what listening to a plugin found, or forgets it with null. As choosePluginProfile.
+    bool keepPluginLearned (const std::string& plugin, const nlohmann::json& learned, std::string& unknown, std::string& problem);
 
     /// Where a parameter of a third-party plugin stands, and what the plugin shows for it.
     struct PluginValue

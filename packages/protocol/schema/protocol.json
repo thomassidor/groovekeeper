@@ -783,6 +783,135 @@
           "items": {
             "$ref": "#/definitions/ProfileParameter"
           }
+        },
+        "learned": {
+          "description": "What listening to the plugin found, if it was listened to.",
+          "$ref": "#/definitions/PluginLearned"
+        }
+      }
+    },
+    "Heardness": {
+      "description": "A way a parameter was heard to change sound. level: how loud. tone: where in the spectrum. dynamics: loud sound treated differently from quiet. overtones: added to a pure tone. tail: sound after the end. width: how alike the sides are.",
+      "enum": [
+        "level",
+        "tone",
+        "dynamics",
+        "overtones",
+        "tail",
+        "width"
+      ]
+    },
+    "PluginLearned": {
+      "description": "What listening to a third-party plugin found: test sounds went through it while one parameter at a time was moved through its range, with the others at their defaults, and what changed was measured. It says what was heard, not what the plugin is. A parameter that showed nothing may need another one switched on.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "method",
+        "at",
+        "atDefaults",
+        "heard",
+        "parameters",
+        "left"
+      ],
+      "properties": {
+        "method": {
+          "description": "How it was learned, so that what was learned in an older way can be told apart and done again.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "at": {
+          "description": "When, as a time in UTC.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "atDefaults": {
+          "description": "What the plugin does to the test sound with everything at its defaults.",
+          "type": "string",
+          "maxLength": 4000
+        },
+        "heard": {
+          "description": "Every kind of change any of its parameters was heard to make.",
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "$ref": "#/definitions/Heardness"
+          }
+        },
+        "parameters": {
+          "type": "array",
+          "maxItems": 400,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "heard",
+              "does",
+              "places"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/ProfileParameterId"
+              },
+              "heard": {
+                "type": "array",
+                "maxItems": 6,
+                "items": {
+                  "$ref": "#/definitions/Heardness"
+                }
+              },
+              "does": {
+                "description": "What it was heard to do, in words with the numbers.",
+                "type": "string",
+                "maxLength": 4000
+              },
+              "places": {
+                "description": "What was measured at each place that was tried and that gave a sound that could be measured, against the sound at the defaults. A rule can go by these numbers; the words in \"does\" are for reading.",
+                "type": "array",
+                "maxItems": 12,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "text",
+                    "levelDb",
+                    "toneDb",
+                    "dynamicsDb"
+                  ],
+                  "properties": {
+                    "text": {
+                      "description": "What the plugin shows there.",
+                      "type": "string",
+                      "maxLength": 120
+                    },
+                    "levelDb": {
+                      "description": "How much louder the sound is there.",
+                      "type": "number"
+                    },
+                    "toneDb": {
+                      "description": "The greatest change in one part of the spectrum once the change of level is taken out. 0: the spectrum keeps its shape.",
+                      "type": "number"
+                    },
+                    "dynamicsDb": {
+                      "description": "How much more loud sound was turned up than quiet sound. Below 0: loud sound is held back, as by a compressor.",
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "left": {
+          "description": "How many of the plugin's parameters were not tried.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "stale": {
+          "description": "Only in what the engine hands out: true when the plugin's file has changed since, so that it may be another version than the one that was listened to.",
+          "type": "boolean"
         }
       }
     },
@@ -5554,7 +5683,7 @@
       }
     },
     "plugin.setProfile": {
-      "summary": "Says whether an agent may use a third-party plugin, and which of its parameters matter. Only the user can. Needs no project.",
+      "summary": "Says whether an agent may use a third-party plugin and which of its parameters matter, and keeps what listening to it found. Only the user can. Needs no project.",
       "changes": false,
       "params": {
         "type": "object",
@@ -5580,6 +5709,17 @@
               "type": "boolean"
             },
             "maxProperties": 4000
+          },
+          "learned": {
+            "description": "What listening found, to be kept with the plugin; null to forget it. `stale` is not taken.",
+            "oneOf": [
+              {
+                "$ref": "#/definitions/PluginLearned"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

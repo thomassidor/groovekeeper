@@ -13,6 +13,7 @@ import { EngineClient, startEngine, type Project, type RunningEngine } from '../
 import { engineProgram, testPluginFolder } from '../../../packages/protocol/test/find-engine.ts';
 import { writeTone } from '../../../packages/protocol/test/tone.ts';
 import { Flow, LEFT_OUT, safeName } from '../src/flow.ts';
+import type { LearnAction } from '../src/learn-view.ts';
 import type { FlowView, Screen } from '../src/flow-view.ts';
 
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
@@ -42,6 +43,7 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     return flow.view.screen as At<K>;
   };
   const projectNow = async (): Promise<Project> => (await client.command('project.getState', { meta: user, detail: 'full' })).project!;
+  const listened: LearnAction[] = [];
   const newFlow = (): Flow =>
     new Flow({
       command: (name, params) => client.command(name, params),
@@ -52,6 +54,9 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
       userData: join(scratch, 'user'),
       projects: join(scratch, 'projects'),
       pluginFolders: [join(scratch, 'plugins')],
+      listen: async (action) => {
+        listened.push(action);
+      },
       changed: (view) => views.push(view),
     });
 
@@ -464,6 +469,37 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     expect(allowed.shown).toBeLessThanOrEqual(allowed.settings);
     const listed = await client.command('plugin.list', { meta: user });
     expect(listed.plugins.map((one) => one.aiMayUse)).toEqual([true]);
+    // Listening to a plugin is asked for by its row, and only for one a scan has found
+    const gainId = listed.plugins[0]!.id;
+    await flow.act({ do: 'listen', row: 1 });
+    await flow.act({ do: 'listen', row: 7 });
+    expect(listened).toEqual([]);
+    await flow.act({ do: 'listen-all' });
+    await flow.act({ do: 'listen', row: 0 });
+    expect(listened).toEqual([{ do: 'start', plugins: [gainId] }, { do: 'start', plugins: [gainId] }]);
+    // The one who listens says where it stands, and the row says it on
+    await flow.learning({ running: true, items: [{ plugin: gainId, name: 'GK Test Gain', state: 'listening', done: 1, of: 6, parameter: 'Drive', problem: null }] });
+    expect(screen('settings')).toMatchObject({ listens: true, plugins: [{ learned: null, listening: { state: 'listening', done: 1, of: 6, setting: 'Drive', problem: null } }, { listening: null }] });
+    // While it runs nothing more is started, but it can be stopped
+    await flow.act({ do: 'listen', row: 0 });
+    await flow.act({ do: 'listen-all' });
+    await flow.act({ do: 'listen-stop' });
+    expect(listened.slice(2)).toEqual([{ do: 'stop' }]);
+    // What was learned is kept by the engine, and read from it when the listening has ended
+    const firstSetting = (await client.command('plugin.getProfile', { meta: user, plugin: gainId })).profile.parameters[0]!.id;
+    const learned = { method: 'listening-1', at: '2026-12-31T15:00:00Z', atDefaults: 'Level: \u22126.0 dB at "its defaults".', heard: ['level' as const], left: 0, parameters: [{ id: firstSetting, heard: ['level' as const], does: 'Level: +6.0 dB at "1.0".', places: [{ text: '1.0', levelDb: 6, toneDb: 0, dynamicsDb: 0 }] }] };
+    await client.command('plugin.setProfile', { meta: user, plugin: gainId, learned });
+    await flow.learning({ running: false, items: [{ plugin: gainId, name: 'GK Test Gain', state: 'done', done: 6, of: 6, parameter: '', problem: null }] });
+    expect(screen('settings')).toMatchObject({ listens: false, plugins: [{ learned: { heard: ['level'], settings: 1, at: '2026-12-31T15:00:00Z', stale: false }, listening: null }, { learned: null }] });
+    // Listened to as it is now, there is nothing left for "all" to ask for
+    await flow.act({ do: 'listen-all' });
+    expect(listened).toHaveLength(3);
+    // One that failed says why, until it is asked for again
+    await flow.learning({ running: false, items: [{ plugin: gainId, name: 'GK Test Gain', state: 'failed', done: 0, of: 0, parameter: '', problem: 'The plugin stopped the engine it was listened to in. Nothing was learned of it.' }] });
+    expect(screen('settings').plugins[0]!.listening).toEqual({ state: 'failed', done: 0, of: 0, setting: '', problem: 'The plugin stopped the engine it was listened to in. Nothing was learned of it.' });
+    await client.command('plugin.setProfile', { meta: user, plugin: gainId, learned: null });
+    await flow.learning({ running: false, items: [] });
+    expect(screen('settings').plugins[0]!.listening).toBeNull();
     // A file that is blocked has no such switch, and a row that is not there has nothing
     await flow.act({ do: 'ai-may-use', row: 1, on: true });
     await flow.act({ do: 'ai-may-use', row: 7, on: true });
@@ -511,7 +547,7 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
       expect(elsewhere.view.screen.at).toBe('project');
       await elsewhere.act({ do: 'settings' });
       const there = elsewhere.view.screen as At<'settings'>;
-      expect(there.plugins).toEqual([{ name: 'GK Test Gain', maker: gain.maker, state: 'missing', reason: null, aiMayUse: false, settings: 0, shown: null }]);
+      expect(there.plugins).toEqual([{ name: 'GK Test Gain', maker: gain.maker, state: 'missing', reason: null, aiMayUse: false, settings: 0, shown: null, learned: null, listening: null }]);
       // Nothing of it can be switched or scanned again
       await elsewhere.act({ do: 'ai-may-use', row: 0, on: true });
       await elsewhere.act({ do: 'scan-again', row: 0 });

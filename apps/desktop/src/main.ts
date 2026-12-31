@@ -11,6 +11,7 @@ import type { AgentView } from './agent-view.ts';
 import { EngineSupervisor, type EngineState } from './engine-supervisor.ts';
 import { findEngine, noEngineMessage, pageFile, preloadFile } from './where.ts';
 import { Flow } from './flow.ts';
+import { PluginLearner } from './plugin-learner.ts';
 import type { FlowView } from './flow-view.ts';
 
 // A key in the environment would take priority over the user's own Claude login and cost them money (SPEC section 9).
@@ -62,6 +63,7 @@ const flow = supervisor
       projects: process.env.GK_PROJECTS_DIR || join(app.getPath('documents'), 'Groovekeeper'),
       // The system's usual VST3 folders, unless the one who started the app named others (as its tests do)
       pluginFolders: process.env.GK_PLUGIN_FOLDERS ? process.env.GK_PLUGIN_FOLDERS.split(delimiter).filter((place) => place !== '') : null,
+      listen: (action) => learner?.act(action) ?? Promise.resolve(),
       changed: (view) => send('gk:flow', view),
     })
   : null;
@@ -75,6 +77,18 @@ const agent: AgentHost | null = supervisor
       version: app.getVersion(),
       secrets: { available: () => safeStorage.isEncryptionAvailable(), encrypt: (text) => safeStorage.encryptString(text), decrypt: (data) => safeStorage.decryptString(data) },
       scripted: () => (globalThis as { gkAgentScript?: (stage: Stage, run: number) => FakeScript }).gkAgentScript ?? null,
+    })
+  : null;
+
+// Learning the user's plugins by listening to them: in engines of its own, beside the one the app plays with
+const learner: PluginLearner | null = supervisor && program
+  ? new PluginLearner({
+      program,
+      settings: join(app.getPath('userData'), 'engine'),
+      folder: join(app.getPath('userData'), 'learning'),
+      keeper: { command: (name, params) => supervisor.command(name, params) },
+      // The settings page shows it, as part of what the flow shows
+      changed: (view) => void flow?.learning(view).catch(() => {}),
     })
   : null;
 
@@ -295,6 +309,8 @@ app.on('before-quit', (event) => {
   quitting = true;
   event.preventDefault();
   void (agent?.shutdown() ?? Promise.resolve())
+    .catch(() => {})
+    .then(() => learner?.shutdown())
     .catch(() => {})
     .then(() => supervisor?.shutdown())
     .catch(() => {})

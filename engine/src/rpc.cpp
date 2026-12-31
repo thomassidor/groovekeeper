@@ -1258,6 +1258,14 @@ json Rpc::engineCommand (const std::string& command, const json& params)
                 refuse ("NOT_FOUND", "The plugin has no parameter " + unknown + ". plugin.getProfile gives the ones it has.", { { "at", "/matters/" + unknown } });
             }
 
+            if (params.contains ("learned") && ! host.keepPluginLearned (plugin, params["learned"], unknown, problem))
+            {
+                if (unknown.empty())
+                    unknownPlugin();
+
+                refuse ("NOT_FOUND", "What was learned names a parameter " + unknown + ", which the plugin does not have. plugin.getProfile gives the ones it has.", { { "at", "/learned/parameters" } });
+            }
+
             if (! problem.empty())
                 refuse ("IO", "It holds for now, but could not be written down, so it is forgotten when the engine ends: " + problem);
         }

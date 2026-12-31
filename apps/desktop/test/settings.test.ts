@@ -89,6 +89,32 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await until('the third scan', () => scan().textContent(), (words) => words === 'Looked at 1 file \u00b7 found 1 plugin \u00b7 1 left alone, blocked before.', 90000);
   }, 240000);
 
+  test('the plugin is listened to from its row: the row says how far it is, and then what was found', async () => {
+    const { page } = running;
+    const cell = () => page.locator('[data-gk="listening"]');
+    await expect(cell().getAttribute('data-state')).resolves.toBe('none');
+    // The AI may not use it, so there is nothing for "all" to listen to; its own button does it
+    await expect(button('Listen to the ones the AI may use').isDisabled()).resolves.toBe(true);
+    await expect(page.locator('[data-gk="to-listen"]').textContent()).resolves.toBe('Nothing is waiting to be listened to.');
+    await button('Listen to GK Test Gain').click();
+    await until('the listening to begin', () => cell().getAttribute('data-state'), (state) => state === 'listening', 30000);
+    await expect(button('Stop listening').count()).resolves.toBe(1);
+    await until('a setting to be named', () => cell().textContent(), (words) => /^(Gain|Drive|Cutoff|Width|Mode|Invert) \u00b7 \d of 6$/.test(words ?? ''), 60000);
+    await until('the listening to end', () => cell().getAttribute('data-state'), (state) => state === 'learned', 120000);
+    const today = new Date();
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    await expect(cell().textContent()).resolves.toBe(`Changes level6 settings \u00b7 ${today.getUTCDate()} ${months[today.getUTCMonth()]} ${today.getUTCFullYear()}`);
+    // Its engine is ended and what it left is cleared away, and then nothing is said to be listening any more
+    await until('the listening to be over', () => button('Stop listening').count(), (count) => count === 0, 30000);
+
+    // It is with the plugin in the engine, where the AI is told of it
+    const id = (await done(page, 'plugin.list')).plugins[0]!.id;
+    const { profile } = await done(page, 'plugin.getProfile', { plugin: id });
+    expect(profile.learned).toMatchObject({ method: 'listening-1', stale: false, heard: ['level'], left: 1 });
+    expect(profile.learned!.parameters.find((one) => one.does.startsWith('Level: 0.0 dB at "0.0 dB"'))).toBeDefined();
+    expect(running.pageErrors).toEqual([]);
+  }, 240000);
+
   test('closed, it is the page it came from; the menu opens it too', async () => {
     const { page, app } = running;
     await button('Close').click();
@@ -166,12 +192,14 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
           problem: null,
         },
         plugins: [
-          { name: 'Vintage Plate', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: true, settings: 31, shown: 9 },
-          { name: 'Tilt', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: false, settings: 12, shown: null },
-          { name: 'Tape Deck 2', maker: '', state: 'blocked', reason: 'Its scan stopped without a result (exit code 70).', aiMayUse: false, settings: 0, shown: null },
-          { name: 'Wide Boy', maker: 'Northfield Audio', state: 'missing', reason: null, aiMayUse: false, settings: 0, shown: null },
+          { name: 'Vintage Plate', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: true, settings: 31, shown: 9, learned: { heard: ['tone', 'tail', 'width'], settings: 9, at: '2026-12-30T19:04:00Z', stale: false }, listening: null },
+          { name: 'Glue Bus', maker: 'Northfield Audio', state: 'ready', reason: null, aiMayUse: true, settings: 14, shown: 7, learned: { heard: ['level', 'dynamics'], settings: 7, at: '2026-11-02T10:30:00Z', stale: true }, listening: null },
+          { name: 'Tilt', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: false, settings: 12, shown: null, learned: null, listening: null },
+          { name: 'Tape Deck 2', maker: '', state: 'blocked', reason: 'Its scan stopped without a result (exit code 70).', aiMayUse: false, settings: 0, shown: null, learned: null, listening: null },
+          { name: 'Wide Boy', maker: 'Northfield Audio', state: 'missing', reason: null, aiMayUse: false, settings: 0, shown: null, learned: null, listening: null },
         ],
-        scan: { state: 'done', looked: 3, found: 2, blocked: 1, skipped: 0, message: null },
+        listens: false,
+        scan: { state: 'done', looked: 4, found: 3, blocked: 1, skipped: 0, message: null },
         places: null,
       },
       recent: [],
@@ -190,9 +218,44 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await expect(page.locator('select[data-gk="audio-rate"] option').allTextContents()).resolves.toEqual(['44.1 kHz', '48 kHz', '96 kHz']);
     await expect(page.locator('[data-gk="set-audio"]').textContent()).resolves.toContain('5.3 ms');
     await expect(button('Play a test tone').count()).resolves.toBe(1);
-    await expect(rows().locator('.c-tag').allTextContents()).resolves.toEqual(['Ready', 'Ready', 'Blocked', 'Not installed']);
-    await expect(scan().textContent()).resolves.toBe('Looked at 3 files \u00b7 found 2 plugins \u00b7 1 blocked.');
+    await expect(rows().locator('.c-tag').allTextContents()).resolves.toEqual(['Ready', 'Ready', 'Changed since', 'Ready', 'Blocked', 'Not installed']);
+    await expect(scan().textContent()).resolves.toBe('Looked at 4 files \u00b7 found 3 plugins \u00b7 1 blocked.');
+    // What listening found is said in a few words, with how much of the plugin it was and when
+    const listening = (): Promise<string[]> => page.locator('[data-gk="listening"]').evaluateAll((all) => all.map((one) => `${one.getAttribute('data-state')}: ${one.textContent}`));
+    await expect(listening()).resolves.toEqual([
+      'learned: Changes tone, tail and width9 settings \u00b7 30 Dec 2026',
+      'stale: Changes level and dynamics7 settings \u00b7 2 Nov 2026Changed sinceListen again',
+      'none: Listen',
+    ]);
+    await expect(page.locator('[data-gk="to-listen"]').textContent()).resolves.toBe('1 of them has not been listened to as it is now.');
     await looksAsKept(page, 'settings', '[data-gk="page"]');
+
+    // While plugins are listened to: how far the one is, that the next one waits, and one that did not go through
+    const during: FlowView = {
+      ...view,
+      screen: {
+        ...(view.screen as Extract<FlowView['screen'], { at: 'settings' }>),
+        listens: true,
+        plugins: [
+          { name: 'Vintage Plate', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: true, settings: 31, shown: 9, learned: null, listening: { state: 'listening', done: 3, of: 9, setting: 'Decay', problem: null } },
+          { name: 'Glue Bus', maker: 'Northfield Audio', state: 'ready', reason: null, aiMayUse: true, settings: 14, shown: 7, learned: { heard: ['level', 'dynamics'], settings: 7, at: '2026-11-02T10:30:00Z', stale: true }, listening: { state: 'waiting', done: 0, of: 0, setting: '', problem: null } },
+          { name: 'Hum Lifter', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: true, settings: 5, shown: 5, learned: null, listening: { state: 'failed', done: 0, of: 0, setting: '', problem: 'The plugin stopped the engine it was listened to in. Nothing was learned of it.' } },
+          { name: 'Tilt', maker: 'Greyfield', state: 'ready', reason: null, aiMayUse: false, settings: 12, shown: null, learned: null, listening: null },
+        ],
+      },
+    };
+    await app.evaluate(({ BrowserWindow }, shownView) => BrowserWindow.getAllWindows()[0]!.webContents.send('gk:flow', shownView), during);
+    await until('the listening to be shown', listening, (now) => now.length === 4);
+    await expect(listening()).resolves.toEqual([
+      'listening: Decay \u00b7 4 of 9',
+      'waiting: Waiting its turn',
+      'failed: Not learnedThe plugin stopped the engine it was listened to in. Nothing was learned of it.Listen again',
+      'none: Listen',
+    ]);
+    await expect(button('Stop listening').count()).resolves.toBe(1);
+    await looksAsKept(page, 'settings-listening', '[data-gk="page"]');
+    await app.evaluate(({ BrowserWindow }, shownView) => BrowserWindow.getAllWindows()[0]!.webContents.send('gk:flow', shownView), view);
+    await until('the settings at rest again', listening, (now) => now.length === 3);
 
     // The main process is on its welcome page: what is pressed on a page it did not show is not taken
     await page.locator('select[data-gk="audio-rate"]').selectOption('96000');

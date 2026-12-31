@@ -112,6 +112,27 @@ export function settingsOf(plugin: { settings: number; shown: number | null }): 
   return plugin.shown === null ? count(plugin.settings, 'setting') : `${plugin.shown} of ${count(plugin.settings, 'setting')}`;
 }
 
+/** What listening to a plugin found, in a few words: "Changes level and tone". */
+export function heardLine(heard: readonly string[]): string {
+  if (!heard.length) return 'Nothing heard from one setting alone';
+  return `Changes ${heard.length === 1 ? heard[0] : `${heard.slice(0, -1).join(', ')} and ${heard.at(-1)}`}`;
+}
+
+/** How much of a plugin was listened to, and on which day: "6 settings · 31 Dec 2026". */
+export function listenedLine(learned: { settings: number; at: string }): string {
+  const day = new Date(learned.at);
+  const when = Number.isNaN(day.getTime()) ? '' : ` \u00b7 ${day.getUTCDate()} ${MONTHS[day.getUTCMonth()]} ${day.getUTCFullYear()}`;
+  return `${count(learned.settings, 'setting')}${when}`;
+}
+
+/** Where listening to a plugin stands: "Drive · 2 of 6". */
+export function listeningLine(listening: { state: 'waiting' | 'listening' | 'failed' | 'stopped'; done: number; of: number; setting: string; problem: string | null }): string {
+  if (listening.state === 'waiting') return 'Waiting its turn';
+  if (listening.state === 'stopped') return 'Stopped before it was through';
+  if (listening.state === 'failed') return listening.problem ?? 'It did not go through.';
+  return listening.setting ? `${listening.setting} \u00b7 ${Math.min(listening.done + 1, listening.of)} of ${listening.of}` : 'Getting ready';
+}
+
 /** A sample rate in words: 44100 is "44.1 kHz". */
 export function rateWords(hz: number): string {
   return `${Number((hz / 1000).toFixed(2))} kHz`;

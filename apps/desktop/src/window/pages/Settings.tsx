@@ -2,11 +2,11 @@
 // third-party plugins there are and which of them the AI may use. Drawn as "settings" in docs/identity.html, which also
 // has Claude and the MCP server: those come with what they set, and are not shown as if they were there.
 import { useState } from 'react';
-import { Button, Field, KeyValue, Note, Page, Space, Switch, Table, Tabs, Tag, type TableRow } from '../../../../../packages/design/src/index.ts';
+import { Button, Field, KeyValue, Note, Page, Progress, Space, Switch, Table, Tabs, Tag, type TableRow } from '../../../../../packages/design/src/index.ts';
 import type { PluginRow, Screen } from '../../flow-view.ts';
 import { theStore, useStore } from '../use-store.ts';
 import { Pick } from './Pick.tsx';
-import { bufferTime, keyLine, outsideLine, rateWords, scanLine, settingsOf } from './words.ts';
+import { bufferTime, heardLine, keyLine, listenedLine, listeningLine, outsideLine, rateWords, scanLine, settingsOf } from './words.ts';
 
 const SECTIONS = ['Audio', 'Plugins'] as const;
 
@@ -31,6 +31,47 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
   const running = screen.scan.state === 'running';
   const blocked = screen.plugins.filter((one) => one.state === 'blocked').length;
 
+  // What listening to a plugin found, or where listening to it stands, with the button that starts it
+  const listened = (plugin: PluginRow, index: number) => {
+    const listen = (words: string) => (
+      <Button small icon="ear" disabled={screen.listens} title={`Listen to ${plugin.name}`} onPress={() => act({ do: 'listen', row: index })}>
+        {words}
+      </Button>
+    );
+    const now = plugin.listening;
+    if (now?.state === 'listening' || now?.state === 'waiting') {
+      return (
+        <span className="w-two" data-gk="listening" data-state={now.state}>
+          {now.state === 'listening' && <Progress done={now.done} total={Math.max(now.of, 1)} />}
+          <span className="mut small">{listeningLine(now)}</span>
+        </span>
+      );
+    }
+    if (now) {
+      return (
+        <span className="pg-stack" data-gk="listening" data-state={now.state}>
+          {now.state === 'failed' && <Tag kind="danger">Not learned</Tag>}
+          <span className="mut small">{listeningLine(now)}</span>
+          {listen('Listen again')}
+        </span>
+      );
+    }
+    if (!plugin.learned) return <span data-gk="listening" data-state="none">{listen('Listen')}</span>;
+    return (
+      <span className="pg-stack" data-gk="listening" data-state={plugin.learned.stale ? 'stale' : 'learned'}>
+        <span>{heardLine(plugin.learned.heard)}</span>
+        <span className="mut small">{listenedLine(plugin.learned)}</span>
+        {plugin.learned.stale && (
+          <>
+            <Tag kind="warn">Changed since</Tag>
+            {listen('Listen again')}
+          </>
+        )}
+      </span>
+    );
+  };
+  const toListen = screen.plugins.filter((one) => one.state === 'ready' && one.aiMayUse && (!one.learned || one.learned.stale)).length;
+
   const row = (plugin: PluginRow, index: number): TableRow => {
     if (plugin.state === 'blocked') {
       return {
@@ -40,20 +81,22 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
           <Button small icon="refresh-cw" disabled={running} onPress={() => act({ do: 'scan-again', row: index })}>
             Try it again
           </Button>,
+          '',
         ],
       };
     }
     if (plugin.state === 'missing') {
-      return { state: 'off', cells: [two(plugin.name, plugin.maker), <Tag kind="warn">Not installed</Tag>, <span className="mut small">Its settings are kept</span>] };
+      return { state: 'off', cells: [two(plugin.name, plugin.maker), <Tag kind="warn">Not installed</Tag>, <span className="mut small">Its settings are kept</span>, ''] };
     }
     return {
       cells: [
         two(plugin.name, plugin.maker),
         <Tag kind="ok">Ready</Tag>,
-        <>
+        listened(plugin, index),
+        <span className="pg-stack">
           <Switch on={plugin.aiMayUse} title={`The AI may use ${plugin.name}`} onChange={(to) => act({ do: 'ai-may-use', row: index, on: to })} />
           <span className="mut small">{settingsOf(plugin)}</span>
-        </>,
+        </span>,
       ],
     };
   };
@@ -126,7 +169,7 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
         <div className="w-set" data-gk="set-plugins">
           <h2 className="w-h2">Plugins</h2>
           {screen.plugins.length ? (
-            <Table head={['VST3 effect', 'State', 'The AI may use it']} columns="minmax(0,1fr) 170px minmax(0,1.15fr)" rows={screen.plugins.map(row)} />
+            <Table head={['VST3 effect', 'State', 'What it does', 'The AI may use it']} columns="minmax(0,1fr) 128px minmax(0,1.5fr) 132px" rows={screen.plugins.map(row)} />
           ) : (
             <p className="mut">{'No VST3 effects are known yet. A scan finds the ones on this computer.'}</p>
           )}
@@ -144,7 +187,26 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
               {scanLine(screen.scan, screen.places)}
             </span>
           </div>
+          {screen.plugins.some((one) => one.state === 'ready') && (
+            <div className="w-row">
+              {screen.listens ? (
+                <Button icon="square" onPress={() => act({ do: 'listen-stop' })}>
+                  Stop listening
+                </Button>
+              ) : (
+                <Button icon="ear" disabled={!toListen} onPress={() => act({ do: 'listen-all' })}>
+                  Listen to the ones the AI may use
+                </Button>
+              )}
+              <span className="mut small" data-gk="to-listen">
+                {screen.listens ? 'Listening. Nothing is heard, and your song is not touched.' : toListen ? `${toListen} of them ${toListen === 1 ? 'has' : 'have'} not been listened to as ${toListen === 1 ? 'it is' : 'they are'} now.` : 'Nothing is waiting to be listened to.'}
+              </span>
+            </div>
+          )}
           <Note icon="info">{'The AI only uses a plugin that is switched on here. The effects that come with Groovekeeper are always there.'}</Note>
+          <Note icon="ear">
+            {'A plugin says little about what its settings do. Listening finds out: test sounds go through it while one setting at a time is moved, and what changes is measured. The AI is told what was found. It happens beside the app, without a sound card, and nothing leaves this computer.'}
+          </Note>
         </div>
         <div className="w-set" data-gk="set-runs-on">
           <h2 className="w-h2">What the AI runs on</h2>
