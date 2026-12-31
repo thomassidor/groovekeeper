@@ -1,13 +1,13 @@
 // Learning a plugin by listening: the test sound goes through an effect while one of its parameters is moved, and
 // what is heard is put into words. The bundled effects stand in for plugins whose behaviour is known, since they go
 // through the same listening; then the test plugin is learned as a third-party plugin is, from its scan to the text.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { EngineClient, startEngine, type RunningEngine } from '../../protocol/src/index.ts';
 import { engineProgram, testPluginFolder } from '../../protocol/test/find-engine.ts';
-import { describe as describePlaces, hear, heardAt, jobDone, learnPlugin, makeBench, newRunId, pluginText, quietBelowLoudDb, Session, sweep, toKeep, whereOf, type Bench, type Heard, type Heardness, type Place } from '../src/index.ts';
+import { describe as describePlaces, hear, heardAt, jobDone, learnPlugin, makeBench, newRunId, pluginText, quietBelowLoudDb, runStage, Session, sweep, toKeep, whereOf, type Bench, type Heard, type Heardness, type Place } from '../src/index.ts';
 import { call, user } from './song.ts';
 
 describe.skipIf(!engineProgram)('learning an effect by listening', () => {
@@ -290,6 +290,29 @@ describe.skipIf(!engineProgram || !testPluginFolder)('learning a third-party plu
     expect(two.isError).toBe(true);
     expect(two.text).toContain('Setting "GK Test Gain", a plugin of the user\'s, is an edit of its own');
     expect(await asText({ plugin_id: device.id })).toContain('now "19.2 dB".');
+
+    // In a run, a picture that went to the model is kept beside the run's file, and the call names it: the runs
+    // folder shows all that was sent
+    const runsFolder = join(folder, 'runs-looked');
+    const run = await runStage({
+      engine: client,
+      stage: 'mix',
+      backend: 'fake',
+      script: ({ results }) => (results.length === 0 ? { text: 'Looking at the plugin first.', calls: [{ name: 'look_at_plugin', input: { plugin_id: device.id } }] } : null),
+      runsFolder,
+    });
+    expect(run.file).toBeTruthy();
+    const kept = JSON.parse(readFileSync(run.file!, 'utf8')) as { calls: Array<{ tool: string; isError: boolean; picture?: { width: number; height: number; file?: string } }> };
+    const lookedIn = kept.calls.find((one) => one.tool === 'look_at_plugin')!;
+    expect(lookedIn.isError).toBe(false);
+    expect(lookedIn.picture!.file).toBe(`${basename(run.file!, '.json')} picture 1.png`);
+    const onDisk = readFileSync(join(runsFolder, lookedIn.picture!.file!));
+    expect([...onDisk.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    expect([onDisk.readUInt32BE(16), onDisk.readUInt32BE(20)]).toEqual([lookedIn.picture!.width, lookedIn.picture!.height]);
+    expect(readdirSync(runsFolder).filter((name) => name.endsWith('.png'))).toHaveLength(1);
+    // The run's own file holds no picture: it stays something to read
+    expect(readFileSync(run.file!, 'utf8')).not.toContain(onDisk.toString('base64').slice(0, 200));
+    await client.command('plugin.openWindow', { meta: user, pluginId: device.id, open: false });
 
     // Forgotten again with null
     expect((await client.command('plugin.setProfile', { meta: user, plugin: found.id, learned: null })).profile.learned).toBeUndefined();
