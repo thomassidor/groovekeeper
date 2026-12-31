@@ -513,6 +513,75 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     await client.command('plugin.setProfile', { meta: user, plugin: gainId, learned: null });
     await flow.learning({ running: false, items: [] });
     expect(screen('settings').plugins[0]!.listening).toBeNull();
+    // The plugin's own page, opened from its row: every setting the AI is shown, with from where to where it goes
+    await flow.act({ do: 'plugin-open', row: 1 });
+    await flow.act({ do: 'plugin-open', row: 7 });
+    expect(flow.view.screen.at).toBe('settings');
+    await flow.act({ do: 'plugin-open', row: 0 });
+    const page = () => screen('plugin').plugin;
+    const whole = (await client.command('plugin.getProfile', { meta: user, plugin: gainId })).profile;
+    const mattered = whole.parameters.filter((one) => one.matters);
+    expect(page()).toMatchObject({ row: 0, name: 'GK Test Gain', aiMayUse: true, aiMayLook: false, learned: null, listening: null, listens: false, words: '' });
+    expect(page().settings.map((one) => one.id)).toEqual(mattered.map((one) => one.id));
+    expect(page().more).toBe(whole.parameters.length - mattered.length);
+    const drive = page().settings.find((one) => one.name === 'Drive')!;
+    expect(drive).toMatchObject({ from: '0.0 dB', to: '24.0 dB', heard: null, listened: false, words: '', matters: true });
+    // Switched off, a setting stays on the page, and the AI is shown one fewer
+    await flow.act({ do: 'plugin-matters', setting: drive.id, on: false });
+    expect(page().settings.find((one) => one.id === drive.id)!.matters).toBe(false);
+    expect(page().settings).toHaveLength(mattered.length);
+    const profileNow = async () => (await client.command('plugin.getProfile', { meta: user, plugin: gainId })).profile;
+    expect((await profileNow()).parameters.find((one) => one.id === drive.id)!.matters).toBe(false);
+    await flow.act({ do: 'plugin-matters', setting: 'p999', on: false });
+    await flow.act({ do: 'plugin-matters', setting: drive.id, on: true });
+    expect((await profileNow()).parameters.find((one) => one.id === drive.id)!.matters).toBe(true);
+    // The rest of its settings, when they are asked for
+    await flow.act({ do: 'plugin-more' });
+    expect(page().settings.map((one) => one.id)).toEqual(whole.parameters.map((one) => one.id));
+    expect(page().more).toBe(0);
+    // The user's words, on the plugin and on a setting: kept by the engine as they are typed, and not lost when the
+    // page is left right behind them. Nothing waits for them here: they are in the order they came.
+    void flow.act({ do: 'plugin-words', setting: null, words: '  A made-up gain.  ' });
+    void flow.act({ do: 'plugin-words', setting: drive.id, words: 'Not past 6 dB' });
+    void flow.act({ do: 'plugin-words', setting: drive.id, words: 'Not past 12 dB' });
+    void flow.act({ do: 'plugin-words', setting: 'p999', words: 'No such setting' });
+    await flow.act({ do: 'plugin-close' });
+    expect(flow.view.screen.at).toBe('settings');
+    expect(flow.view.problem).toBeNull();
+    expect((await profileNow()).words).toBe('A made-up gain.');
+    expect((await profileNow()).parameters.find((one) => one.id === drive.id)!.words).toBe('Not past 12 dB');
+    // Words for a page that is not open are not taken
+    await flow.act({ do: 'plugin-words', setting: null, words: 'Not here' });
+    expect((await profileNow()).words).toBe('A made-up gain.');
+    // Opened again, they are there. What listening finds is read into the open page, and the words stay.
+    await flow.act({ do: 'plugin-open', row: 0 });
+    expect(page().words).toBe('A made-up gain.');
+    expect(page().settings.find((one) => one.id === drive.id)!.words).toBe('Not past 12 dB');
+    await flow.act({ do: 'listen', row: 0 });
+    expect(listened.at(-1)).toEqual({ do: 'start', plugins: [gainId] });
+    await flow.learning({ running: true, items: [{ plugin: gainId, name: 'GK Test Gain', state: 'listening', done: 2, of: 6, parameter: 'Drive', problem: null }] });
+    expect(page()).toMatchObject({ listens: true, listening: { state: 'listening', done: 2, of: 6, setting: 'Drive' } });
+    await client.command('plugin.setProfile', { meta: user, plugin: gainId, learned: { ...learned, parameters: [{ id: drive.id, heard: ['level' as const], does: 'Level: +6.0 dB at "24.0 dB".', places: [] }, { id: firstSetting === drive.id ? whole.parameters[1]!.id : firstSetting, heard: [], does: 'Nothing was heard to change with the other parameters at their defaults. It may need another one switched on.', places: [] }] } });
+    await flow.learning({ running: false, items: [{ plugin: gainId, name: 'GK Test Gain', state: 'done', done: 6, of: 6, parameter: '', problem: null }] });
+    expect(page()).toMatchObject({ listens: false, listening: null, learned: { heard: ['level'], settings: 2 }, words: 'A made-up gain.' });
+    expect(page().settings.find((one) => one.id === drive.id)).toMatchObject({ heard: 'Level: +6.0 dB at "24.0 dB".', listened: true, words: 'Not past 12 dB' });
+    expect(page().settings.filter((one) => one.listened && one.heard === null)).toHaveLength(1);
+    expect(page().settings.filter((one) => !one.listened).length).toBe(page().settings.length - 2);
+    // The two switches of its row are on the page too
+    await flow.act({ do: 'ai-may-look', row: 0, on: true });
+    expect(page().aiMayLook).toBe(true);
+    await flow.act({ do: 'ai-may-use', row: 0, on: false });
+    expect(page()).toMatchObject({ aiMayUse: false, aiMayLook: false });
+    await flow.act({ do: 'ai-may-use', row: 0, on: true });
+    // Emptied words are taken away
+    await flow.act({ do: 'plugin-words', setting: null, words: '' });
+    await flow.act({ do: 'plugin-words', setting: drive.id, words: ' ' });
+    expect((await profileNow()).words).toBeUndefined();
+    expect((await profileNow()).parameters.find((one) => one.id === drive.id)!.words).toBeUndefined();
+    await client.command('plugin.setProfile', { meta: user, plugin: gainId, learned: null });
+    await flow.act({ do: 'plugin-close' });
+    expect(screen('settings').plugins[0]).toMatchObject({ aiMayUse: true, aiMayLook: false, learned: null });
+
     // A file that is blocked has no such switch, and a row that is not there has nothing
     await flow.act({ do: 'ai-may-use', row: 1, on: true });
     await flow.act({ do: 'ai-may-use', row: 7, on: true });

@@ -194,6 +194,17 @@ ol {
   grid-template-columns: calc(var(--gk-space-8) * 4 + var(--gk-space-3)) minmax(0, 0.72fr) minmax(0, 1.5fr);
 }
 
+/* Around a field, to hear when it is left: as wide as the field would be without it */
+.pg .pg-words {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.pg .pg-words > .c-in {
+  flex: 1;
+}
+
 .pg .pg-stack {
   display: flex;
   flex-direction: column;

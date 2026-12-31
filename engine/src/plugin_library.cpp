@@ -54,7 +54,8 @@ PluginLibrary::PluginLibrary (fs::path file) : path (std::move (file))
 
         for (const auto& [id, entry] : read.at ("choices").items())
             choices[id] = { entry.at ("aiMayUse").get<bool>(), entry.at ("matters").get<std::map<std::string, bool>>(),
-                            entry.value ("learned", json()), entry.value ("learnedStamp", std::string()), entry.value ("aiMayLook", false) };
+                            entry.value ("learned", json()), entry.value ("learnedStamp", std::string()), entry.value ("aiMayLook", false),
+                            entry.value ("words", std::string()), entry.value ("parameterWords", std::map<std::string, std::string>()) };
     }
     catch (const json::exception&)
     {
@@ -96,6 +97,36 @@ bool PluginLibrary::letLook (const std::string& id, bool mayLook)
     return true;
 }
 
+bool PluginLibrary::say (const std::string& id, const std::optional<std::string>& whole, const std::map<std::string, std::string>& ofParameters, std::string& unknown)
+{
+    const auto* plugin = find (id);
+
+    if (plugin == nullptr)
+        return false;
+
+    for (const auto& [parameterId, words] : ofParameters)
+        if (std::none_of (plugin->parameters.begin(), plugin->parameters.end(), [&] (const json& parameter) { return parameter.value ("id", std::string()) == parameterId; }))
+        {
+            unknown = parameterId;
+            return false;
+        }
+
+    auto& choice = choices[id];
+
+    if (whole)
+        choice.words = *whole;
+
+    for (const auto& [parameterId, words] : ofParameters)
+    {
+        if (words.empty())
+            choice.parameterWords.erase (parameterId);
+        else
+            choice.parameterWords[parameterId] = words;
+    }
+
+    return true;
+}
+
 std::optional<json> PluginLibrary::profile (const std::string& id) const
 {
     const auto* plugin = find (id);
@@ -108,11 +139,21 @@ std::optional<json> PluginLibrary::profile (const std::string& id) const
 
     if (chosen != choices.end())
         for (auto& parameter : parameters)
-            if (const auto said = chosen->second.matters.find (parameter.value ("id", std::string())); said != chosen->second.matters.end())
+        {
+            const auto parameterId = parameter.value ("id", std::string());
+
+            if (const auto said = chosen->second.matters.find (parameterId); said != chosen->second.matters.end())
                 parameter["matters"] = said->second;
+
+            if (const auto words = chosen->second.parameterWords.find (parameterId); words != chosen->second.parameterWords.end())
+                parameter["words"] = words->second;
+        }
 
     json profile = { { "plugin", plugin->id }, { "name", plugin->name }, { "maker", plugin->maker }, { "aiMayUse", chosen != choices.end() && chosen->second.aiMayUse },
                      { "aiMayLook", chosen != choices.end() && chosen->second.aiMayLook }, { "parameters", std::move (parameters) } };
+
+    if (chosen != choices.end() && ! chosen->second.words.empty())
+        profile["words"] = chosen->second.words;
 
     if (chosen != choices.end() && chosen->second.learned.is_object())
     {
@@ -325,6 +366,12 @@ bool PluginLibrary::save (std::string& problem) const
 
         if (choice.aiMayLook)
             all["choices"][id]["aiMayLook"] = true;
+
+        if (! choice.words.empty())
+            all["choices"][id]["words"] = choice.words;
+
+        if (! choice.parameterWords.empty())
+            all["choices"][id]["parameterWords"] = choice.parameterWords;
 
         if (choice.learned.is_object())
         {

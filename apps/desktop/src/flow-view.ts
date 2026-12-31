@@ -76,21 +76,25 @@ export interface LearnedView {
   stale: boolean;
 }
 
-/** One setting of a plugin, on the plugin's own page. Drawn, not built: see window/pages/Plugin.tsx. */
+/** One setting of a plugin, on the plugin's own page. */
 export interface PluginSetting {
+  /** What the plugin's profile calls it: tells the settings apart, also two of one name. */
+  id: string;
   name: string;
   /** From where to where it goes, in the plugin's own words. */
   from: string;
   to: string;
   /** What listening found of it, in words. null: nothing was heard from it alone, or it was not listened to. */
   heard: string | null;
+  /** It was listened to. */
+  listened: boolean;
   /** The user's own words on it, which the AI is told beside what was heard. */
   words: string;
   /** The AI is shown it and may set it. */
   matters: boolean;
 }
 
-/** A plugin's own page. Drawn, not built. */
+/** A plugin's own page, opened from its row in the settings. */
 export interface PluginPage {
   /** Its row in the settings' list. */
   row: number;
@@ -99,6 +103,10 @@ export interface PluginPage {
   aiMayUse: boolean;
   aiMayLook: boolean;
   learned: LearnedView | null;
+  /** Where listening to it stands, if it is asked for or did not go through. */
+  listening: ListeningView | null;
+  /** Plugins are being listened to: no other listening is started meanwhile. */
+  listens: boolean;
   /** The user's own words on the plugin as a whole. */
   words: string;
   /** The settings that are shown: the ones the AI may set, and with "more" asked for, the rest. */
@@ -234,11 +242,13 @@ export type FlowAction =
   | { do: 'scan-again'; row: number }
   | { do: 'ai-may-use'; row: number; on: boolean }
   | { do: 'ai-may-look'; row: number; on: boolean }
-  // Of a plugin's own page, which is drawn and not built: the flow does nothing with these yet
+  // A plugin's own page: opened from its row in the settings. `setting` is one of the settings the page shows, by
+  // its id; null is the plugin as a whole.
+  | { do: 'plugin-open'; row: number }
   | { do: 'plugin-close' }
   | { do: 'plugin-more' }
-  | { do: 'plugin-words'; setting: number | null; words: string }
-  | { do: 'plugin-matters'; setting: number; on: boolean }
+  | { do: 'plugin-words'; setting: string | null; words: string }
+  | { do: 'plugin-matters'; setting: string; on: boolean }
   | { do: 'listen'; row: number }
   | { do: 'listen-all' }
   | { do: 'listen-stop' }

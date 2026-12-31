@@ -3806,6 +3806,15 @@ bool Host::letPluginBeLookedAt (const std::string& plugin, bool mayLook, std::st
     return true;
 }
 
+bool Host::keepPluginWords (const std::string& plugin, const std::optional<std::string>& whole, const std::map<std::string, std::string>& ofParameters, std::string& unknown, std::string& problem)
+{
+    if (! impl->library.say (plugin, whole, ofParameters, unknown))
+        return false;
+
+    impl->library.save (problem);
+    return true;
+}
+
 bool Host::keepPluginLearned (const std::string& plugin, const nlohmann::json& learned, std::string& unknown, std::string& problem)
 {
     if (! impl->library.learn (plugin, learned, unknown))

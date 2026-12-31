@@ -123,6 +123,68 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     expect(running.pageErrors).toEqual([]);
   }, 240000);
 
+  test('the plugin\'s own page: what was heard of each setting, a setting switched off, and words that are kept when the page is left right after typing', async () => {
+    const { page } = running;
+    const id = (await done(page, 'plugin.list')).plugins[0]!.id;
+    const profile = async () => (await done(page, 'plugin.getProfile', { plugin: id })).profile;
+    const open = async (): Promise<void> => {
+      await button('What the settings of GK Test Gain do').click();
+      await shown('plugin');
+    };
+    const settings = () => page.locator('[data-at="plugin"] .c-table-row');
+    const words = (of: string) => page.getByRole('textbox', { name: `Your words on ${of}`, exact: true });
+    await open();
+    // Its own six, in the plugin's order. The bypass every VST3 has is not one the AI is shown.
+    await expect(settings().locator('b').allTextContents()).resolves.toEqual(['Gain', 'Drive', 'Cutoff', 'Width', 'Mode', 'Invert']);
+    await expect(page.locator('[data-gk="more"]').textContent()).resolves.toBe('1 more setting is switched off: the AI is not shown it.');
+    await expect(settings().nth(1).textContent()).resolves.toContain('0.0 dB to 24.0 dB');
+    await expect(settings().nth(1).textContent()).resolves.toContain('Level: 0.0 dB at "0.0 dB"');
+    await expect(settings().nth(5).textContent()).resolves.toContain('Nothing heard from it alone');
+    await expect(page.locator('[data-at="plugin"] [data-gk="listening"]').textContent()).resolves.toContain('Changes level');
+
+    // Typed, and the page left at once: the words are with the plugin in the engine
+    await words('the plugin').fill('A made-up gain, for the tests.');
+    await words('Drive').fill('Not past 12 dB');
+    await button('Settings').click();
+    await shown('settings');
+    expect((await profile()).words).toBe('A made-up gain, for the tests.');
+    expect((await profile()).parameters.find((one) => one.name === 'Drive')!.words).toBe('Not past 12 dB');
+    await open();
+    await expect(words('the plugin').inputValue()).resolves.toBe('A made-up gain, for the tests.');
+    await expect(words('Drive').inputValue()).resolves.toBe('Not past 12 dB');
+    // Typed and left alone: kept a moment after the last key
+    await words('Gain').fill('The level');
+    await until('the words to be kept', async () => (await profile()).parameters.find((one) => one.name === 'Gain')!.words, (kept) => kept === 'The level');
+
+    // A setting is switched off: it stays on the page, and the AI is not shown it
+    const drive = page.getByRole('switch', { name: 'The AI is shown Drive and may set it' });
+    await drive.click();
+    await until('the switch to be off', () => drive.getAttribute('aria-checked'), (now) => now === 'false');
+    expect((await profile()).parameters.find((one) => one.name === 'Drive')!.matters).toBe(false);
+    await expect(settings().count()).resolves.toBe(6);
+    // With the rest shown, the words stay with their settings
+    await button('Show 1 more').click();
+    await until('the rest to be shown', () => settings().count(), (count) => count === 7);
+    await expect(words('Drive').inputValue()).resolves.toBe('Not past 12 dB');
+    await expect(words('Gain').inputValue()).resolves.toBe('The level');
+    await expect(words('Bypass').inputValue()).resolves.toBe('');
+    await expect(button('Show 1 more').count()).resolves.toBe(0);
+
+    // As it was: the switch on again, and emptied words are taken away
+    await drive.click();
+    await until('the switch to be on', () => drive.getAttribute('aria-checked'), (now) => now === 'true');
+    await words('Gain').fill('');
+    await words('Drive').fill('');
+    await words('the plugin').fill('');
+    await button('Close').click();
+    await shown('settings');
+    const after = await profile();
+    expect(after.words).toBeUndefined();
+    expect(after.parameters.filter((one) => one.words !== undefined)).toEqual([]);
+    expect(after.parameters.find((one) => one.name === 'Drive')!.matters).toBe(true);
+    expect(running.pageErrors).toEqual([]);
+  }, 120000);
+
   test('closed, it is the page it came from; the menu opens it too', async () => {
     const { page, app } = running;
     await button('Close').click();
@@ -287,17 +349,19 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
           aiMayUse: true,
           aiMayLook: true,
           learned: { heard: ['tone', 'tail', 'width'], settings: 9, at: '2026-12-30T10:00:00Z', stale: false },
+          listening: null,
+          listens: false,
           words: 'A plate reverb. For voices and the snare, not for the bass.',
           settings: [
-            { name: 'Decay', from: '0.2 s', to: '12.0 s', heard: 'Tail: 0.3 s at "0.2 s", 4.1 s at "4.0 s", 11.6 s at "12.0 s".', words: 'Under 3 s on a voice', matters: true },
-            { name: 'Pre-delay', from: '0 ms', to: '250 ms', heard: null, words: 'Sets the reverb back in time. 20 to 40 ms keeps a voice clear', matters: true },
-            { name: 'Damping', from: '1.0 kHz', to: '16.0 kHz', heard: 'Tone: \u22129.4 dB at 8 kHz at "1.0 kHz", \u22123.1 dB at 8 kHz at "4.0 kHz".', words: '', matters: true },
-            { name: 'Low cut', from: '20 Hz', to: '1.0 kHz', heard: 'Tone: \u22127.8 dB at 125 Hz at "500 Hz", \u221212.2 dB at 250 Hz at "1.0 kHz".', words: '', matters: true },
-            { name: 'Width', from: '0 %', to: '100 %', heard: 'Width: the sides alike at "0 %", far apart at "100 %".', words: '', matters: true },
-            { name: 'Mix', from: '0 %', to: '100 %', heard: 'Tail: none at "0 %", 2.4 s at "100 %". Level: \u22124.2 dB at "100 %".', words: 'On a send it stays at 100 %', matters: true },
-            { name: 'Drive', from: '0.0 dB', to: '18.0 dB', heard: 'Level: +6.9 dB at "18.0 dB". Overtones: none at "0.0 dB", clear at "18.0 dB".', words: '', matters: true },
-            { name: 'Modulation', from: '0 %', to: '100 %', heard: null, words: '', matters: true },
-            { name: 'Freeze', from: 'Off', to: 'On', heard: 'Tail: goes on to the end of the sound at "On".', words: 'Never', matters: false },
+            { id: 'p1', name: 'Decay', from: '0.2 s', to: '12.0 s', heard: 'Tail: 0.3 s at "0.2 s", 4.1 s at "4.0 s", 11.6 s at "12.0 s".', listened: true, words: 'Under 3 s on a voice', matters: true },
+            { id: 'p2', name: 'Pre-delay', from: '0 ms', to: '250 ms', heard: null, listened: true, words: 'Sets the reverb back in time. 20 to 40 ms keeps a voice clear', matters: true },
+            { id: 'p3', name: 'Damping', from: '1.0 kHz', to: '16.0 kHz', heard: 'Tone: \u22129.4 dB at 8 kHz at "1.0 kHz", \u22123.1 dB at 8 kHz at "4.0 kHz".', listened: true, words: '', matters: true },
+            { id: 'p4', name: 'Low cut', from: '20 Hz', to: '1.0 kHz', heard: 'Tone: \u22127.8 dB at 125 Hz at "500 Hz", \u221212.2 dB at 250 Hz at "1.0 kHz".', listened: true, words: '', matters: true },
+            { id: 'p5', name: 'Width', from: '0 %', to: '100 %', heard: 'Width: the sides alike at "0 %", far apart at "100 %".', listened: true, words: '', matters: true },
+            { id: 'p6', name: 'Mix', from: '0 %', to: '100 %', heard: 'Tail: none at "0 %", 2.4 s at "100 %". Level: \u22124.2 dB at "100 %".', listened: true, words: 'On a send it stays at 100 %', matters: true },
+            { id: 'p7', name: 'Drive', from: '0.0 dB', to: '18.0 dB', heard: 'Level: +6.9 dB at "18.0 dB". Overtones: none at "0.0 dB", clear at "18.0 dB".', listened: true, words: '', matters: true },
+            { id: 'p8', name: 'Modulation', from: '0 %', to: '100 %', heard: null, listened: true, words: '', matters: true },
+            { id: 'p9', name: 'Freeze', from: 'Off', to: 'On', heard: 'Tail: goes on to the end of the sound at "On".', listened: true, words: 'Never', matters: false },
           ],
           more: 22,
         },

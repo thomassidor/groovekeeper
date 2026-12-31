@@ -139,6 +139,10 @@ export class Flow {
   /** The rows of the settings' list of plugins, each with what the engine calls it. */
   private plugins: KnownPlugin[] = [];
   private listens = false;
+  /** The plugin whose own page is open: what the engine calls it, its profile as last read, and which of its settings the page shows. */
+  private pluginOpen: { id: string; profile: PluginProfile; shown: Set<string> } | null = null;
+  /** The user's words on a plugin, as they are being kept: one after the other, and before anything else is taken. */
+  private wording: Promise<void> = Promise.resolve();
   /** Kept beside the page: a scan goes on when the settings are closed. */
   private scan: ScanView & { jobId: string | null } = { state: 'idle', looked: 0, found: 0, blocked: 0, skipped: 0, message: null, jobId: null };
   /** The sound outputs, as the engine last gave them. */
@@ -166,9 +170,13 @@ export class Flow {
     if (asked.do === 'dismiss') return this.show({ problem: null });
     if (asked.do === 'export-cancel') return this.cancelExport();
     if (asked.do === 'scan-stop') return this.stopScan();
+    // Typed words are kept whatever else is going on, in the order they came: the press that leaves the page comes
+    // right behind the last of them
+    if (asked.do === 'plugin-words') return this.keepWords(asked);
     if (this.busy) return;
     this.busy = true;
     try {
+      await this.wording;
       await this.take(asked);
     } catch (error) {
       this.show({ problem: words(error) });
@@ -387,22 +395,52 @@ export class Flow {
       }
       case 'ai-may-use': {
         const row = this.plugins[asked.row];
-        if (at !== 'settings' || row?.state !== 'ready' || !row.id || typeof asked.on !== 'boolean') return;
+        if ((at !== 'settings' && at !== 'plugin') || row?.state !== 'ready' || !row.id || typeof asked.on !== 'boolean') return;
         // A plugin the AI may not use is not one it may see either: that word goes with this one when it is taken back
         const { profile } = await this.deps.command('plugin.setProfile', { meta: user, plugin: row.id, aiMayUse: asked.on, ...(asked.on ? {} : { aiMayLook: false }) });
-        Object.assign(row, { aiMayUse: profile.aiMayUse, aiMayLook: profile.aiMayLook, shown: profile.aiMayUse ? profile.parameters.filter((one) => one.matters).length : null });
-        return this.show({ screen: this.settingsScreen() });
+        this.read(row, profile);
+        return this.show({ screen: this.pluginsScreen() });
       }
       case 'ai-may-look': {
         const row = this.plugins[asked.row];
-        if (at !== 'settings' || row?.state !== 'ready' || !row.id || !row.aiMayUse || typeof asked.on !== 'boolean') return;
+        if ((at !== 'settings' && at !== 'plugin') || row?.state !== 'ready' || !row.id || !row.aiMayUse || typeof asked.on !== 'boolean') return;
         const { profile } = await this.deps.command('plugin.setProfile', { meta: user, plugin: row.id, aiMayLook: asked.on });
-        row.aiMayLook = profile.aiMayLook;
-        return this.show({ screen: this.settingsScreen() });
+        this.read(row, profile);
+        return this.show({ screen: this.pluginsScreen() });
+      }
+      case 'plugin-open': {
+        const row = this.plugins[asked.row];
+        if (at !== 'settings' || row?.state !== 'ready' || !row.id) return;
+        const { profile } = await this.deps.command('plugin.getProfile', { meta: user, plugin: row.id });
+        // The settings the AI is shown. The rest are there when they are asked for.
+        this.pluginOpen = { id: row.id, profile, shown: new Set(profile.parameters.filter((one) => one.matters).map((one) => one.id)) };
+        this.read(row, profile);
+        return this.show({ screen: this.pluginScreen(), problem: null });
+      }
+      case 'plugin-close': {
+        if (at !== 'plugin') return;
+        this.pluginOpen = null;
+        // A scan may have ended meanwhile
+        this.plugins = await this.readPlugins();
+        return this.show({ screen: this.settingsScreen(), problem: null });
+      }
+      case 'plugin-more': {
+        if (at !== 'plugin' || !this.pluginOpen) return;
+        for (const parameter of this.pluginOpen.profile.parameters) this.pluginOpen.shown.add(parameter.id);
+        return this.show({ screen: this.pluginScreen() });
+      }
+      case 'plugin-matters': {
+        const open = this.pluginOpen;
+        const row = this.plugins.find((one) => one.id === open?.id);
+        const parameter = open?.profile.parameters.find((one) => one.id === asked.setting && open.shown.has(one.id));
+        if (at !== 'plugin' || !open || !row || !parameter || typeof asked.on !== 'boolean') return;
+        const { profile } = await this.deps.command('plugin.setProfile', { meta: user, plugin: open.id, matters: { [parameter.id]: asked.on } });
+        this.read(row, profile);
+        return this.show({ screen: this.pluginScreen() });
       }
       case 'listen':
       case 'listen-all': {
-        if (at !== 'settings' || this.listens || !this.deps.listen) return;
+        if ((at !== 'settings' && !(at === 'plugin' && asked.do === 'listen')) || this.listens || !this.deps.listen) return;
         // One that was asked for; or every one the AI may use that has not been listened to as it is now
         const rows = asked.do === 'listen' ? [this.plugins[asked.row]] : this.plugins.filter((row) => row.aiMayUse && (!row.learned || row.learned.stale));
         const ids = rows.filter((row) => row?.state === 'ready').map((row) => row!.id).filter((id): id is string => !!id);
@@ -428,13 +466,36 @@ export class Flow {
         row.listening = null;
       } else if (item.state === 'done') {
         // Read once, when it has just ended
-        if (row.listening && row.id) row.learned = learnedOf((await this.deps.command('plugin.getProfile', { meta: user, plugin: row.id })).profile);
+        if (row.listening && row.id) this.read(row, (await this.deps.command('plugin.getProfile', { meta: user, plugin: row.id })).profile);
         row.listening = null;
       } else {
         row.listening = { state: item.state, done: item.done, of: item.of, setting: item.parameter, problem: item.problem };
       }
     }
-    if (this.screen.at === 'settings') this.show({ screen: this.settingsScreen() });
+    if (this.screen.at === 'settings' || this.screen.at === 'plugin') this.show({ screen: this.pluginsScreen() });
+  }
+
+  /** What the engine says of a plugin now, taken into its row and, if its own page is open, into that. */
+  private read(row: KnownPlugin, profile: PluginProfile): void {
+    Object.assign(row, { aiMayUse: profile.aiMayUse, aiMayLook: profile.aiMayLook, shown: profile.aiMayUse ? profile.parameters.filter((one) => one.matters).length : null, learned: learnedOf(profile) });
+    if (this.pluginOpen?.id === row.id) this.pluginOpen.profile = profile;
+  }
+
+  /** The user's words on the open plugin or on one of its settings: kept with it by the engine. */
+  private keepWords(asked: Extract<FlowAction, { do: 'plugin-words' }>): Promise<void> {
+    const open = this.pluginOpen;
+    if (this.screen.at !== 'plugin' || !open || typeof asked.words !== 'string') return Promise.resolve();
+    const parameter = asked.setting === null ? null : open.profile.parameters.find((one) => one.id === asked.setting && open.shown.has(one.id));
+    if (parameter === undefined) return Promise.resolve();
+    const said = parameter ? { parameters: { [parameter.id]: asked.words.trim().slice(0, 300) } } : { plugin: asked.words.trim().slice(0, 600) };
+    this.wording = this.wording
+      .then(async () => {
+        const { profile } = await this.deps.command('plugin.setProfile', { meta: user, plugin: open.id, words: said });
+        // What the page shows is what was typed: it is not shown again for this
+        if (this.pluginOpen?.id === open.id) this.pluginOpen.profile = profile;
+      })
+      .catch((error: unknown) => this.show({ problem: words(error) }));
+    return this.wording;
   }
 
   //============================================================================
@@ -655,6 +716,41 @@ export class Flow {
 
   //============================================================================
   // Settings: the plugins
+
+  /** A plugin's own page: its settings with what was heard of each and the user's words on them. */
+  private pluginScreen(): Screen {
+    const open = this.pluginOpen!;
+    const at = this.plugins.findIndex((one) => one.id === open.id);
+    const row = this.plugins[at]!;
+    const heard = new Map((open.profile.learned?.parameters ?? []).map((one) => [one.id, one]));
+    const settings = open.profile.parameters
+      .filter((one) => open.shown.has(one.id))
+      .map((one) => {
+        const found = heard.get(one.id);
+        return { id: one.id, name: one.name, from: one.texts[0]?.text ?? '', to: one.texts.at(-1)?.text ?? '', heard: found?.heard.length ? found.does : null, listened: !!found, words: one.words ?? '', matters: one.matters };
+      });
+    return {
+      at: 'plugin',
+      plugin: {
+        row: at,
+        name: row.name,
+        maker: row.maker,
+        aiMayUse: row.aiMayUse,
+        aiMayLook: row.aiMayLook,
+        learned: row.learned,
+        listening: row.listening,
+        listens: this.listens,
+        words: open.profile.words ?? '',
+        settings,
+        more: open.profile.parameters.length - settings.length,
+      },
+    };
+  }
+
+  /** The settings, or the page of the one plugin that is open from them. */
+  private pluginsScreen(): Screen {
+    return this.screen.at === 'plugin' && this.pluginOpen && this.plugins.some((one) => one.id === this.pluginOpen!.id) ? this.pluginScreen() : this.settingsScreen();
+  }
 
   private settingsScreen(): Screen {
     const { jobId: _jobId, ...scan } = this.scan;

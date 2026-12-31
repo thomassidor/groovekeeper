@@ -133,6 +133,28 @@ TEST_CASE ("the plugin library: what was found, what is blocked, and what a file
             CHECK ((*library.profile (id))["aiMayLook"] == true);
             CHECK (library.aiMayUse (id));
             CHECK_FALSE (library.letLook ("vst3_0000000000000000", true));
+
+            // The user's own words, on the plugin and on a parameter of it. Without any, the profile has none.
+            CHECK_FALSE ((*library.profile (id)).contains ("words"));
+            CHECK_FALSE ((*library.profile (id))["parameters"][0].contains ("words"));
+            REQUIRE (library.say (id, std::string ("A tape machine. For the drums."), { { "p1", "Not past 12 dB" } }, unknown));
+            CHECK ((*library.profile (id))["words"] == "A tape machine. For the drums.");
+            CHECK ((*library.profile (id))["parameters"][0]["words"] == "Not past 12 dB");
+            CHECK_FALSE ((*library.profile (id))["parameters"][1].contains ("words"));
+            // One thing at a time, and the rest stays
+            REQUIRE (library.say (id, {}, { { "p2", "Leave it on" } }, unknown));
+            CHECK ((*library.profile (id))["words"] == "A tape machine. For the drums.");
+            CHECK ((*library.profile (id))["parameters"][0]["words"] == "Not past 12 dB");
+            CHECK ((*library.profile (id))["parameters"][1]["words"] == "Leave it on");
+            // Empty words take earlier ones away
+            REQUIRE (library.say (id, {}, { { "p2", "" } }, unknown));
+            CHECK_FALSE ((*library.profile (id))["parameters"][1].contains ("words"));
+            // A parameter it does not have: nothing is changed, and it is named
+            unknown.clear();
+            CHECK_FALSE (library.say (id, std::string ("Other words"), { { "p9", "No such" } }, unknown));
+            CHECK (unknown == "p9");
+            CHECK ((*library.profile (id))["words"] == "A tape machine. For the drums.");
+            CHECK_FALSE (library.say ("vst3_0000000000000000", std::string ("Words"), {}, unknown));
             CHECK_FALSE (sharedSchemas().checkResult ("plugin.getProfile", { { "profile", *library.profile (id) } }).has_value());
             REQUIRE (library.save (problem));
         }
@@ -142,7 +164,10 @@ TEST_CASE ("the plugin library: what was found, what is blocked, and what a file
         CHECK (again.aiMayUse (id));
         CHECK (again.aiMayLook (id));
         CHECK ((*again.profile (id))["parameters"][1]["matters"] == true);
+        CHECK ((*again.profile (id))["words"] == "A tape machine. For the drums.");
+        CHECK ((*again.profile (id))["parameters"][0]["words"] == "Not past 12 dB");
         again.found (tape, "2", { made ("Tape", tape) });
+        CHECK ((*again.profile (id))["parameters"][0]["words"] == "Not past 12 dB");
         CHECK (again.aiMayUse (id));
         CHECK (again.aiMayLook (id));
         CHECK ((*again.profile (id))["parameters"][1]["matters"] == true);

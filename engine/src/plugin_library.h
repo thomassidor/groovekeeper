@@ -54,6 +54,10 @@ public:
     bool aiMayLook (const std::string& id) const;
     /// The user's say on that. false if the plugin is not known.
     bool letLook (const std::string& id, bool mayLook);
+    /// The user's own words: on the plugin as a whole (`whole`, if given) and on its parameters, by parameter id.
+    /// Empty words take earlier ones away. Nothing is changed and false comes back if the plugin is not known, or
+    /// with the id in `unknown` if it has no such parameter. They stay when the plugin is scanned or listened to again.
+    bool say (const std::string& id, const std::optional<std::string>& whole, const std::map<std::string, std::string>& ofParameters, std::string& unknown);
     /// What the user says of a plugin. `matters`: by parameter id. Nothing is changed and false comes back if the
     /// plugin is not known, or with the id in `unknown` if it has no such parameter. What is said stays when the
     /// plugin is scanned again.
@@ -89,6 +93,8 @@ private:
         nlohmann::json learned;       // null: not listened to
         std::string learnedStamp;     // the stamp of the plugin's file when it was
         bool aiMayLook = false;       // pictures of its window may be given to an agent
+        std::string words;            // the user's own, on the plugin as a whole
+        std::map<std::string, std::string> parameterWords;   // and on its parameters, by parameter id
     };
 
     const Found* find (const std::string& id) const;

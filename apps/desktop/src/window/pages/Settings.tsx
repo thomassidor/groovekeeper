@@ -94,7 +94,10 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
         <Tag kind="ok">Ready</Tag>,
         listened(plugin, index),
         <span className="pg-stack">
-          <Switch on={plugin.aiMayUse} title={`The AI may use ${plugin.name}`} onChange={(to) => act({ do: 'ai-may-use', row: index, on: to })} />
+          <span className="w-row">
+            <Switch on={plugin.aiMayUse} title={`The AI may use ${plugin.name}`} onChange={(to) => act({ do: 'ai-may-use', row: index, on: to })} />
+            <Button small icon="chevron-right" title={`What the settings of ${plugin.name} do`} onPress={() => act({ do: 'plugin-open', row: index })} />
+          </span>
           <span className="mut small">{settingsOf(plugin)}</span>
           {plugin.aiMayUse && (
             <Switch on={plugin.aiMayLook} title={`The AI may see the window of ${plugin.name}. Pictures of it leave this computer with the AI.`} onChange={(to) => act({ do: 'ai-may-look', row: index, on: to })}>

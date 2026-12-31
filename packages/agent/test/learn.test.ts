@@ -314,8 +314,32 @@ describe.skipIf(!engineProgram || !testPluginFolder)('learning a third-party plu
     expect(readFileSync(run.file!, 'utf8')).not.toContain(onDisk.toString('base64').slice(0, 200));
     await client.command('plugin.openWindow', { meta: user, pluginId: device.id, open: false });
 
-    // Forgotten again with null
+    // The user's own words, on the plugin and on a parameter of it. Only the user's to say. The AI is told them
+    // beside what was heard, and that they count where the two differ.
+    const driveOf = profile.parameters.find((parameter) => parameter.name === 'Drive')!;
+    expect(await asText({ plugin: found.id })).not.toContain('The user says');
+    const agent = { source: 'agent' as const, runId: 'run_0123456789ab', reason: 'Saying what the plugin is for.' };
+    const notTheirs = await client.command('plugin.setProfile', { meta: agent, plugin: found.id, words: { plugin: 'Use me everywhere' } }).catch((error: Error) => error.message);
+    expect(notTheirs).toContain('Only the user says');
+    const worded = await client.command('plugin.setProfile', { meta: user, plugin: found.id, words: { plugin: 'A made-up gain. For the tests, "not" for songs.', parameters: { [driveOf.id]: 'Not past 12 dB' } } });
+    expect(worded.profile.words).toBe('A made-up gain. For the tests, "not" for songs.');
+    expect(worded.profile.parameters.find((parameter) => parameter.id === driveOf.id)!.words).toBe('Not past 12 dB');
+    const told = await asText({ plugin_id: device.id });
+    expect(told).toContain('The user says of it: "A made-up gain. For the tests, \\"not\\" for songs."');
+    expect(told).toContain('Where it differs from what was heard, go by the user.');
+    expect(told).toMatch(/"Drive": from "0\.0 dB" to "24\.0 dB", now "[^"]+"\. Heard: Level: .+ The user says: "Not past 12 dB"/);
+    expect(await asText({ plugin: found.id })).toContain('The user says: "Not past 12 dB"');
+    const noSuch = await client.command('plugin.setProfile', { meta: user, plugin: found.id, words: { parameters: { p999: 'No such' } } }).catch((error: Error) => error.message);
+    expect(noSuch).toContain('The plugin has no parameter p999');
+
+    // Forgotten again with null. The user's words stay: they are not what listening found.
     expect((await client.command('plugin.setProfile', { meta: user, plugin: found.id, learned: null })).profile.learned).toBeUndefined();
     expect(await asText({ plugin: found.id })).toContain('It has not been listened to');
+    expect(await asText({ plugin: found.id })).toContain('The user says: "Not past 12 dB"');
+    // Empty words take them away
+    const bare = await client.command('plugin.setProfile', { meta: user, plugin: found.id, words: { plugin: '', parameters: { [driveOf.id]: '' } } });
+    expect(bare.profile.words).toBeUndefined();
+    expect(bare.profile.parameters.find((parameter) => parameter.id === driveOf.id)!.words).toBeUndefined();
+    expect(await asText({ plugin: found.id })).not.toContain('The user says');
   }, 180000);
 });

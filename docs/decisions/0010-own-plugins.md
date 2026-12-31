@@ -72,17 +72,18 @@ The owner's idea: the AI opens a plugin, changes a setting and looks at a pictur
 
 Not built of it: a pass that looks at every setting of a plugin by itself and keeps what it found with the plugin, as listening does. Today the AI looks when it wants to, in a run. Such a pass costs turns of a model for every plugin, and what it should keep is best decided after a real model has looked at a real plugin.
 
-## A plugin's own page: drawn, not built
+## A plugin's own page
 
-SPEC asks for a new screen to be drawn and approved before it is built. This one is drawn: `apps/desktop/screenshots/win32/plugin.png`, made from the real components with made-up content. The app never shows it, and what is pressed or typed on it goes nowhere. **It waits for the owner's word.** What it proposes, mine:
+SPEC asks for a new screen to be drawn and approved before it is built. It was drawn (`apps/desktop/screenshots/win32/plugin.png`, from the real components with made-up content), **the owner saw it on 2026-12-31 and said to build it as drawn**, and it is built. The picture is still made from made-up content: the real page with the test plugin shows the day it was listened to, which is another one every day.
 
-- It opens from a plugin's row in the settings, which would get one small button for it.
-- A row for each setting the AI may set: its name, from where to where it goes, what listening heard of it, a field for the owner's own words on it, and the switch that says the AI is shown it and may set it. The settings that are switched off are behind "Show more".
+- It opens from a plugin's row in the settings, by a small button beside the switch. That button is new on an approved screen; it was named to the owner with the drawing.
+- A row for each setting the AI may set: its name, from where to where it goes, what listening heard of it, a field for the owner's own words on it, and the switch that says the AI is shown it and may set it. The settings that are switched off are behind "Show more". A setting that is switched off on the page stays on it until the page is closed.
 - At the side: what the plugin was heard to do and when, "Listen again", the two switches from the settings' list, and the owner's words on the plugin as a whole.
-- The owner's words are told to the AI beside what was heard, and where they differ, the owner's count. Listening again keeps them.
+- **The owner's words are kept with the plugin by the engine** and told to the AI beside what was heard, with the sentence that where the two differ, the owner's count. They are only the user's to say: an agent cannot set them. Scanning again and listening again keep them. Empty words take earlier ones away.
 - What was heard is not itself changed by hand: a correction is the owner's words beside it. That keeps what was measured apart from what was said.
+- Typed words are kept a moment after the last key and when the field is left. The press that leaves the page comes right behind the last of them, so the app keeps words in the order they came and before it does anything else.
 
-Building it needs one more change to the command layer: the owner's words, kept with the plugin.
+**A change to the command layer, mine and the owner's to change:** `plugin.setProfile` takes `words` (on the plugin, up to 600 characters, and on its parameters by id, up to 300 each), and a profile gives them back as `words` on the profile and on a parameter. Nothing that was there has changed its meaning.
 
 ## Not done
 
@@ -91,6 +92,6 @@ Building it needs one more change to the command layer: the owner's words, kept 
 - **On Linux only what is on the screen can be taken**: a window that reaches past the screen's edge is refused, saying so. A desktop that draws its windows without X11 gives none.
 
 - **A real run** where the AI uses one of the owner's plugins. It needs the owner's scan of their own plugin folders, a plugin switched on, and their word for a run on their Claude sign-in.
-- The owner cannot yet read the full text of what was learned in the app, or correct it, or say which parameters matter. The settings say it in a few words only. The page for it is drawn and waits for the owner (above).
+- No real model has been told an owner's words, and nobody but the tests has typed any.
 - No test has listened to a real plugin of somebody else's. The test plugin has six parameters, of which two are heard.
 - macOS is not tested.

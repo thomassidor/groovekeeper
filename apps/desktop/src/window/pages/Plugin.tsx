@@ -1,29 +1,67 @@
-// One plugin of the user's, opened from the settings: what listening found of each of its settings, the user's own
-// words on them, and which of them the AI is shown and may set.
-//
-// DRAWN, NOT BUILT. This page is a proposal for the owner to look at (SPEC: a new screen is drawn and approved before
-// it is built). The app never shows it: only a test does, with made-up content, to take its picture. What is pressed
-// or typed here goes nowhere yet.
-import { Button, Field, Input, Lab, Note, Page, Space, Switch, Table, Tag, type TableRow } from '../../../../../packages/design/src/index.ts';
+// One plugin of the user's, opened from its row in the settings: what listening found of each of its settings, the
+// user's own words on them, and which of them the AI is shown and may set. The words are told to the AI beside what
+// was heard.
+import { useEffect, useRef, useState } from 'react';
+import { Button, Field, Input, Lab, Note, Page, Progress, Space, Switch, Table, Tag, type TableRow } from '../../../../../packages/design/src/index.ts';
 import type { PluginSetting, Screen } from '../../flow-view.ts';
 import { theStore } from '../use-store.ts';
-import { heardLine, listenedLine } from './words.ts';
+import { heardLine, listenedLine, listeningLine } from './words.ts';
+
+/** How long after the last key typed words are kept. Leaving the field keeps them at once. */
+const KEEP_AFTER_MS = 600;
+
+/**
+ * A field for the user's own words. What is typed is the page's own until it is kept: a moment after the last key,
+ * and when the field is left. The main process is not asked to show every key back.
+ */
+function Words({ value, placeholder, label, area, most, onKeep }: { value: string; placeholder: string; label?: string; area?: boolean; most: number; onKeep: (words: string) => void }) {
+  const [typed, setTyped] = useState(value);
+  const kept = useRef(value);
+  const later = useRef<number | null>(null);
+  const keep = (words: string): void => {
+    if (later.current !== null) window.clearTimeout(later.current);
+    later.current = null;
+    if (words === kept.current) return;
+    kept.current = words;
+    onKeep(words);
+  };
+  useEffect(
+    () => () => {
+      if (later.current !== null) window.clearTimeout(later.current);
+    },
+    [],
+  );
+  const change = (words: string): void => {
+    const now = words.slice(0, most);
+    setTyped(now);
+    if (later.current !== null) window.clearTimeout(later.current);
+    later.current = window.setTimeout(() => keep(now), KEEP_AFTER_MS);
+  };
+  return (
+    <span className="pg-words" onBlur={() => keep(typed)}>
+      <Input kind={area ? 'area' : undefined} value={typed} placeholder={placeholder} label={label} onChange={change} />
+    </span>
+  );
+}
 
 export function Plugin({ screen }: { screen: Extract<Screen, { at: 'plugin' }> }) {
   const act = theStore().act;
   const plugin = screen.plugin;
   const back = (): void => void act({ do: 'plugin-close' });
+  const now = plugin.listening;
+  const going = now?.state === 'listening' || now?.state === 'waiting';
 
-  const row = (setting: PluginSetting, index: number): TableRow => ({
+  const row = (setting: PluginSetting): TableRow => ({
     state: setting.matters ? undefined : 'off',
     cells: [
       <span className="w-two">
         <b>{setting.name}</b>
         <span className="mut small">{`${setting.from} to ${setting.to}`}</span>
       </span>,
-      <span className={setting.heard ? 'small pg-whole' : 'mut small pg-whole'}>{setting.heard ?? (plugin.learned ? 'Nothing heard from it alone' : 'Not listened to')}</span>,
-      <Input value={setting.words} placeholder="Your words on it" label={`Your words on ${setting.name}`} onChange={(words) => act({ do: 'plugin-words', setting: index, words })} />,
-      <Switch on={setting.matters} title={`The AI is shown ${setting.name} and may set it`} onChange={(on) => act({ do: 'plugin-matters', setting: index, on })} />,
+      <span className={setting.heard ? 'small pg-whole' : 'mut small pg-whole'}>{setting.heard ?? (setting.listened ? 'Nothing heard from it alone' : 'Not listened to')}</span>,
+      // Its key is the setting: with more of them shown, a row is another setting's
+      <Words key={setting.id} value={setting.words} placeholder="Your words on it" label={`Your words on ${setting.name}`} most={300} onKeep={(words) => act({ do: 'plugin-words', setting: setting.id, words })} />,
+      <Switch on={setting.matters} title={`The AI is shown ${setting.name} and may set it`} onChange={(on) => act({ do: 'plugin-matters', setting: setting.id, on })} />,
     ],
   });
 
@@ -56,24 +94,40 @@ export function Plugin({ screen }: { screen: Extract<Screen, { at: 'plugin' }> }
             <Button icon="plus" onPress={() => act({ do: 'plugin-more' })}>
               {`Show ${plugin.more} more`}
             </Button>
-            <span className="mut small">{`${plugin.more} more ${plugin.more === 1 ? 'setting is' : 'settings are'} switched off: the AI is not shown them.`}</span>
+            <span className="mut small" data-gk="more">{plugin.more === 1 ? '1 more setting is switched off: the AI is not shown it.' : `${plugin.more} more settings are switched off: the AI is not shown them.`}</span>
           </div>
         )}
       </section>
       <aside className="w-side">
-        <div className="pg-stack">
+        <div className="pg-stack" data-gk="listening" data-state={going ? now.state : now ? now.state : !plugin.learned ? 'none' : plugin.learned.stale ? 'stale' : 'learned'}>
           <Tag kind="ok">Ready</Tag>
-          {plugin.learned ? (
+          {going ? (
             <>
-              <span>{heardLine(plugin.learned.heard)}</span>
-              <span className="mut small">{`Listened to: ${listenedLine(plugin.learned)}`}</span>
+              {now.state === 'listening' && <Progress done={now.done} total={Math.max(now.of, 1)} />}
+              <span className="mut small">{listeningLine(now)}</span>
             </>
           ) : (
-            <span className="mut small">Not listened to yet</span>
+            <>
+              {plugin.learned ? (
+                <>
+                  <span>{heardLine(plugin.learned.heard)}</span>
+                  <span className="mut small">{`Listened to: ${listenedLine(plugin.learned)}`}</span>
+                  {plugin.learned.stale && <Tag kind="warn">Changed since</Tag>}
+                </>
+              ) : (
+                <span className="mut small">Not listened to yet</span>
+              )}
+              {now && (
+                <>
+                  {now.state === 'failed' && <Tag kind="danger">Not learned</Tag>}
+                  <span className="mut small">{listeningLine(now)}</span>
+                </>
+              )}
+              <Button small icon="ear" disabled={plugin.listens} title={`Listen to ${plugin.name}`} onPress={() => act({ do: 'listen', row: plugin.row })}>
+                {plugin.learned || now ? 'Listen again' : 'Listen'}
+              </Button>
+            </>
           )}
-          <Button small icon="ear" onPress={() => act({ do: 'listen', row: plugin.row })}>
-            {plugin.learned ? 'Listen again' : 'Listen'}
-          </Button>
         </div>
         <div className="pg-stack">
           <Switch on={plugin.aiMayUse} title={`The AI may use ${plugin.name}`} onChange={(on) => act({ do: 'ai-may-use', row: plugin.row, on })}>
@@ -86,7 +140,7 @@ export function Plugin({ screen }: { screen: Extract<Screen, { at: 'plugin' }> }
           )}
         </div>
         <Field label="Your words on the plugin">
-          <Input kind="area" value={plugin.words} placeholder="What it is, and what you use it for" onChange={(words) => act({ do: 'plugin-words', setting: null, words })} />
+          <Words area value={plugin.words} placeholder="What it is, and what you use it for" label="Your words on the plugin" most={600} onKeep={(words) => act({ do: 'plugin-words', setting: null, words })} />
         </Field>
         <Space />
         <Note icon="info">{'The AI is told your words beside what was heard, and where they differ, yours count. Listening again keeps them.'}</Note>

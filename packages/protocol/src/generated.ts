@@ -228,6 +228,8 @@ export interface ProfileParameter {
   texts: Array<ParameterText>;
   /** true: one of the parameters an agent is shown and may set. The user says which; the engine makes a first guess. */
   matters: boolean;
+  /** The user's own words on this parameter, if there are any. An agent is told them beside what was heard, and where the two differ, the user's count. */
+  words?: string;
 }
 
 /** What the engine knows of a third-party plugin's parameters: their names, what the plugin shows for their values, and which of them matter. Made when the plugin is scanned, by loading it in a process of its own. */
@@ -239,6 +241,8 @@ export interface PluginProfile {
   aiMayUse: boolean;
   /** true: the user has said an agent may be given pictures of this plugin's window. A picture leaves the computer with the agent, and a plugin's window can show a name or an email address. */
   aiMayLook: boolean;
+  /** The user's own words on the plugin as a whole, if there are any: what it is and what it is for. */
+  words?: string;
   parameters: Array<ProfileParameter>;
   /** What listening to the plugin found, if it was listened to. */
   learned?: PluginLearned;
@@ -1389,7 +1393,7 @@ export interface Commands {
       profile: PluginProfile;
     };
   };
-  /** Says whether an agent may use a third-party plugin, whether it may be given pictures of its window, and which of its parameters matter, and keeps what listening to it found. Only the user can. Needs no project. */
+  /** Says whether an agent may use a third-party plugin, whether it may be given pictures of its window, and which of its parameters matter; keeps the user's own words on it and what listening to it found. Only the user can. Needs no project. */
   "plugin.setProfile": {
     params: {
       meta: Meta;
@@ -1399,6 +1403,13 @@ export interface Commands {
       aiMayLook?: boolean;
       /** By parameter id: true for one an agent is shown and may set. */
       matters?: Record<string, boolean>;
+      /** The user's own words, kept with the plugin and told to an agent. What is left out stays as it is; empty words take earlier ones away. */
+      words?: {
+        /** On the plugin as a whole. */
+        plugin?: string;
+        /** By parameter id. */
+        parameters?: Record<string, string>;
+      };
       /** What listening found, to be kept with the plugin; null to forget it. `stale` is not taken. */
       learned?: PluginLearned | null;
     };

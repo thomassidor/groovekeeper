@@ -371,6 +371,8 @@ public:
     bool choosePluginProfile (const std::string& plugin, std::optional<bool> aiMayUse, const std::map<std::string, bool>& matters, std::string& unknown, std::string& problem);
     /// The user's say on whether an agent may be given pictures of a plugin's window. As choosePluginProfile.
     bool letPluginBeLookedAt (const std::string& plugin, bool mayLook, std::string& problem);
+    /// The user's own words on a plugin and on its parameters, kept with it. As choosePluginProfile.
+    bool keepPluginWords (const std::string& plugin, const std::optional<std::string>& whole, const std::map<std::string, std::string>& ofParameters, std::string& unknown, std::string& problem);
     /// Keeps what listening to a plugin found, or forgets it with null. As choosePluginProfile.
     bool keepPluginLearned (const std::string& plugin, const nlohmann::json& learned, std::string& unknown, std::string& problem);
 

@@ -499,7 +499,8 @@ export async function learnAndKeep(engine: AgentEngine, keeper: AgentEngine, opt
 
 /**
  * What a model is told of a plugin of the user's that it may use: its parameters, what each shows from one end to
- * the other, and what listening found each to do. `shown`: what each stands at now, for a plugin that is on a track.
+ * the other, what listening found each to do, and the user's own words on the plugin and on its parameters. `shown`:
+ * what each stands at now, for a plugin that is on a track.
  */
 export function pluginText(profile: PluginProfile, shown?: Record<string, string>): string {
   const learned = profile.learned;
@@ -510,12 +511,15 @@ export function pluginText(profile: PluginProfile, shown?: Record<string, string
   } else {
     lines.push('It has not been listened to, so what its parameters do is known from their names only.');
   }
+  const said = profile.parameters.some((one) => one.matters && one.words);
+  if (profile.words) lines.push(`The user says of it: ${JSON.stringify(profile.words)}`);
+  if (profile.words || said) lines.push('What the user says is their own knowledge of the plugin and how they want it used. Where it differs from what was heard, go by the user.');
   const heard = new Map((learned?.parameters ?? []).map((parameter) => [parameter.id, parameter.does]));
   for (const parameter of profile.parameters.filter((one) => one.matters).slice(0, 80)) {
     const range = parameter.kind === 'number' ? `from "${parameter.texts[0]?.text ?? ''}" to "${parameter.texts.at(-1)?.text ?? ''}"` : `one of ${parameter.texts.map((one) => `"${one.text}"`).join(', ')}`;
     const now = shown && parameter.id in shown ? `, now "${shown[parameter.id]}"` : '';
     const does = heard.get(parameter.id);
-    lines.push(`  ${parameter.id} "${parameter.name}": ${range}${now}.${does ? ` Heard: ${does}` : ''}`);
+    lines.push(`  ${parameter.id} "${parameter.name}": ${range}${now}.${does ? ` Heard: ${does}` : ''}${parameter.words ? ` The user says: ${JSON.stringify(parameter.words)}` : ''}`);
   }
   if (learned && learned.left > 0) lines.push(`  ${learned.left} of its parameters were not listened to.`);
   return lines.join('\n');

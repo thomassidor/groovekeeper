@@ -1245,7 +1245,7 @@ json Rpc::engineCommand (const std::string& command, const json& params)
         {
             // What an agent may use is not an agent's to say
             if (params["meta"]["source"] != "user")
-                refuse ("UNSUPPORTED", "Only the user says which plugins an agent may use or be given pictures of, and which of their parameters matter.", { { "at", "/meta/source" } });
+                refuse ("UNSUPPORTED", "Only the user says which plugins an agent may use or be given pictures of, which of their parameters matter, and what is to be said of them.", { { "at", "/meta/source" } });
 
             std::string unknown, problem;
             const auto matters = params.value ("matters", json::object()).get<std::map<std::string, bool>>();
@@ -1260,6 +1260,20 @@ json Rpc::engineCommand (const std::string& command, const json& params)
 
             if (params.contains ("aiMayLook") && ! host.letPluginBeLookedAt (plugin, params["aiMayLook"].get<bool>(), problem))
                 unknownPlugin();
+
+            if (params.contains ("words"))
+            {
+                const auto& words = params["words"];
+                const auto ofParameters = words.value ("parameters", json::object()).get<std::map<std::string, std::string>>();
+
+                if (! host.keepPluginWords (plugin, words.contains ("plugin") ? std::optional<std::string> (words["plugin"].get<std::string>()) : std::nullopt, ofParameters, unknown, problem))
+                {
+                    if (unknown.empty())
+                        unknownPlugin();
+
+                    refuse ("NOT_FOUND", "The plugin has no parameter " + unknown + ". plugin.getProfile gives the ones it has.", { { "at", "/words/parameters/" + unknown } });
+                }
+            }
 
             if (params.contains ("learned") && ! host.keepPluginLearned (plugin, params["learned"], unknown, problem))
             {

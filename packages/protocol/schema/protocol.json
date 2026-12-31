@@ -749,6 +749,12 @@
         "matters": {
           "description": "true: one of the parameters an agent is shown and may set. The user says which; the engine makes a first guess.",
           "type": "boolean"
+        },
+        "words": {
+          "description": "The user's own words on this parameter, if there are any. An agent is told them beside what was heard, and where the two differ, the user's count.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
         }
       }
     },
@@ -781,6 +787,12 @@
         "aiMayLook": {
           "description": "true: the user has said an agent may be given pictures of this plugin's window. A picture leaves the computer with the agent, and a plugin's window can show a name or an email address.",
           "type": "boolean"
+        },
+        "words": {
+          "description": "The user's own words on the plugin as a whole, if there are any: what it is and what it is for.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
         },
         "parameters": {
           "type": "array",
@@ -5719,7 +5731,7 @@
       }
     },
     "plugin.setProfile": {
-      "summary": "Says whether an agent may use a third-party plugin, whether it may be given pictures of its window, and which of its parameters matter, and keeps what listening to it found. Only the user can. Needs no project.",
+      "summary": "Says whether an agent may use a third-party plugin, whether it may be given pictures of its window, and which of its parameters matter; keeps the user's own words on it and what listening to it found. Only the user can. Needs no project.",
       "changes": false,
       "params": {
         "type": "object",
@@ -5749,6 +5761,27 @@
               "type": "boolean"
             },
             "maxProperties": 4000
+          },
+          "words": {
+            "description": "The user's own words, kept with the plugin and told to an agent. What is left out stays as it is; empty words take earlier ones away.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "plugin": {
+                "description": "On the plugin as a whole.",
+                "type": "string",
+                "maxLength": 600
+              },
+              "parameters": {
+                "description": "By parameter id.",
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                "maxProperties": 4000
+              }
+            }
           },
           "learned": {
             "description": "What listening found, to be kept with the plugin; null to forget it. `stale` is not taken.",
