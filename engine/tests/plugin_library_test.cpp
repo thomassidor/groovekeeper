@@ -124,20 +124,33 @@ TEST_CASE ("the plugin library: what was found, what is blocked, and what a file
             CHECK (unknown == "p9");
             CHECK (library.aiMayUse (id));
             CHECK ((*library.profile (id))["parameters"][1]["matters"] == true);
+
+            // Pictures of its window are another word of the user's than its use
+            CHECK ((*library.profile (id))["aiMayLook"] == false);
+            CHECK_FALSE (library.aiMayLook (id));
+            REQUIRE (library.letLook (id, true));
+            CHECK (library.aiMayLook (id));
+            CHECK ((*library.profile (id))["aiMayLook"] == true);
+            CHECK (library.aiMayUse (id));
+            CHECK_FALSE (library.letLook ("vst3_0000000000000000", true));
+            CHECK_FALSE (sharedSchemas().checkResult ("plugin.getProfile", { { "profile", *library.profile (id) } }).has_value());
             REQUIRE (library.save (problem));
         }
 
         // Read again, and scanned again: what the user said is still there
         PluginLibrary again (file);
         CHECK (again.aiMayUse (id));
+        CHECK (again.aiMayLook (id));
         CHECK ((*again.profile (id))["parameters"][1]["matters"] == true);
         again.found (tape, "2", { made ("Tape", tape) });
         CHECK (again.aiMayUse (id));
+        CHECK (again.aiMayLook (id));
         CHECK ((*again.profile (id))["parameters"][1]["matters"] == true);
 
         // On the blocklist it is nobody's to use; found well again, the user's word holds
         again.block (tape, "3", "It did not answer within 2 seconds. Its scan was stopped.", "2026-12-29T10:00:00Z");
         CHECK_FALSE (again.aiMayUse (id));
+        CHECK_FALSE (again.aiMayLook (id));
         CHECK_FALSE (again.profile (id).has_value());
         again.found (tape, "4", { made ("Tape", tape) });
         CHECK (again.aiMayUse (id));

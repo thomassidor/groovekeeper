@@ -50,6 +50,10 @@ public:
     std::optional<nlohmann::json> profile (const std::string& id) const;
     /// true if the user has said an agent may use it.
     bool aiMayUse (const std::string& id) const;
+    /// true if the user has said an agent may be given pictures of its window.
+    bool aiMayLook (const std::string& id) const;
+    /// The user's say on that. false if the plugin is not known.
+    bool letLook (const std::string& id, bool mayLook);
     /// What the user says of a plugin. `matters`: by parameter id. Nothing is changed and false comes back if the
     /// plugin is not known, or with the id in `unknown` if it has no such parameter. What is said stays when the
     /// plugin is scanned again.
@@ -84,6 +88,7 @@ private:
         std::map<std::string, bool> matters;
         nlohmann::json learned;       // null: not listened to
         std::string learnedStamp;     // the stamp of the plugin's file when it was
+        bool aiMayLook = false;       // pictures of its window may be given to an agent
     };
 
     const Found* find (const std::string& id) const;

@@ -11,6 +11,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -402,6 +403,64 @@ TEST_CASE ("a third-party plugin on a track is heard, switched off it is not, an
         // Built anew while it is switched off, it is still off
         mix.run ("plugin.bypass", { { "pluginId", plugin }, { "bypass", true } });
         CHECK (worst (mix.render (gk::Show::afresh), mix.sound, 1.0) < 1.0e-6);
+    }
+
+    SECTION ("a picture of its window shows what the plugin has drawn, and another one after a value changed")
+    {
+        // A PNG file's size stands in its first chunk, the highest byte first
+        const auto sizeIn = [] (const std::vector<std::uint8_t>& png, std::size_t at)
+        {
+            return (static_cast<int> (png[at]) << 24) | (static_cast<int> (png[at + 1]) << 16) | (static_cast<int> (png[at + 2]) << 8) | static_cast<int> (png[at + 3]);
+        };
+
+        // No window, no picture
+        gk::PluginPicture none;
+        const auto closed = mix.host.picturePluginWindow (plugin, none);
+        CHECK_FALSE (closed.ok);
+        CHECK (closed.error == "The window of \"GK Test Gain\" is not open.");
+        CHECK (none.png.empty());
+
+        gk::PluginWindow window;
+        REQUIRE (mix.host.showPluginWindow (plugin, true, window).ok);
+        mix.host.pump (400);   // the plugin draws when the engine's thread comes round to it
+
+        gk::PluginPicture first;
+        const auto taken = mix.host.picturePluginWindow (plugin, first);
+        INFO (taken.error);
+        REQUIRE (taken.ok);
+        REQUIRE (first.png.size() > 200);
+        const std::vector<std::uint8_t> signature { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
+        CHECK (std::vector<std::uint8_t> (first.png.begin(), first.png.begin() + 8) == signature);
+        CHECK (sizeIn (first.png, 16) == first.width);
+        CHECK (sizeIn (first.png, 20) == first.height);
+        // What the plugin drew, without the window's title bar: no smaller than the window says it is across (a
+        // screen with finer pixels gives more), and never past the longest side
+        CHECK (first.width >= window.width - 2);
+        CHECK (first.height >= 40);
+        CHECK (first.width <= gk::Host::longestPictureSide);
+        CHECK (first.height <= gk::Host::longestPictureSide);
+
+        // For a person to look at what was taken: GK_KEEP_PICTURE names a file to write it to
+        if (const char* keep = std::getenv ("GK_KEEP_PICTURE"))
+            std::ofstream (keep, std::ios::binary).write (reinterpret_cast<const char*> (first.png.data()), static_cast<std::streamsize> (first.png.size()));
+
+        // Nothing changed: the same picture
+        gk::PluginPicture again;
+        REQUIRE (mix.host.picturePluginWindow (plugin, again).ok);
+        CHECK (again.png == first.png);
+
+        // A value changed: the plugin draws its control somewhere else, and the picture shows it
+        REQUIRE (mix.host.pokePlugin (plugin, 0, 0.9).ok);
+        mix.host.pump (400);
+        gk::PluginPicture after;
+        REQUIRE (mix.host.picturePluginWindow (plugin, after).ok);
+        CHECK (after.width == first.width);
+        CHECK (after.height == first.height);
+        CHECK (after.png != first.png);
+
+        // Closed again, there is none
+        REQUIRE (mix.host.showPluginWindow (plugin, false, window).ok);
+        CHECK_FALSE (mix.host.picturePluginWindow (plugin, none).ok);
     }
 
     SECTION ("what is changed in its window is written into the project folder and told, once")

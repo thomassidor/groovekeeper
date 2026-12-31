@@ -6,6 +6,7 @@
 
 #include "project_commands.h"
 #include "stretch.h"
+#include "window_picture.h"
 
 #include <nlohmann/json.hpp>
 #include <tracktion_engine/tracktion_engine.h>
@@ -3679,6 +3680,82 @@ Result Host::showPluginWindow (const std::string& pluginId, bool show, PluginWin
     return {};
 }
 
+Result Host::picturePluginWindow (const std::string& pluginId, PluginPicture& into)
+{
+    into = {};
+    const auto found = impl->live.outside.find (pluginId);
+
+    if (impl->edit == nullptr || found == impl->live.outside.end())
+        return Result::failed ("No third-party plugin with that id is in the song that is shown.");
+
+    auto& one = *found->second;
+
+    if (one.plugin == nullptr)
+        return Result::failed (one.why);
+
+    auto* window = dynamic_cast<EditorWindow*> (one.plugin->windowState->pluginWindow.get());
+
+    if (window == nullptr || window->holder == nullptr || ! window->isShowing() || window->getPeer() == nullptr)
+        return Result::failed ("The window of \"" + one.name + "\" is not open.");
+
+    // The plugin draws in a window of its own inside the engine's, where JUCE sees nothing: the system is asked
+    WindowPixels pixels;
+    std::string why;
+
+    if (! takeWindowPixels (window->getPeer()->getNativeHandle(), pixels, why))
+        return Result::failed ("No picture of the window of \"" + one.name + "\" could be taken. " + why);
+
+    juce::Image whole (juce::Image::RGB, pixels.width, pixels.height, false);
+    bool oneColour = true;
+
+    {
+        juce::Image::BitmapData data (whole, juce::Image::BitmapData::writeOnly);
+        const auto* from = pixels.bgrx.data();
+
+        for (int y = 0; y < pixels.height; ++y)
+            for (int x = 0; x < pixels.width; ++x, from += 4)
+            {
+                reinterpret_cast<juce::PixelRGB*> (data.getPixelPointer (x, y))->setARGB (255, from[2], from[1], from[0]);
+                oneColour = oneColour && from[0] == pixels.bgrx[0] && from[1] == pixels.bgrx[1] && from[2] == pixels.bgrx[2];
+            }
+    }
+
+    // Better no picture than one that would be read as a plugin showing nothing
+    if (oneColour)
+        return Result::failed ("The window of \"" + one.name + "\" gave a picture with nothing in it, one colour all over. Some plugins draw in a way that no picture can be taken of.");
+
+    // Only what the plugin drew, without the window's title bar. The system's pixels can be finer than the
+    // window's own measure (a screen set to 150 %).
+    const auto content = window->getLocalArea (window->holder.get(), window->holder->getLocalBounds()).toDouble();
+    const double acrossBy = pixels.width / static_cast<double> (juce::jmax (1, window->getWidth()));
+    const double downBy = pixels.height / static_cast<double> (juce::jmax (1, window->getHeight()));
+    auto part = juce::Rectangle<double> (content.getX() * acrossBy, content.getY() * downBy, content.getWidth() * acrossBy, content.getHeight() * downBy)
+                    .getSmallestIntegerContainer().getIntersection (whole.getBounds());
+
+    if (part.isEmpty())
+        part = whole.getBounds();
+
+    auto picture = whole.getClippedImage (part);
+
+    if (const int longest = juce::jmax (picture.getWidth(), picture.getHeight()); longest > longestPictureSide)
+    {
+        const double by = longestPictureSide / static_cast<double> (longest);
+        picture = picture.rescaled (juce::jmax (1, juce::roundToInt (picture.getWidth() * by)), juce::jmax (1, juce::roundToInt (picture.getHeight() * by)),
+                                    juce::Graphics::highResamplingQuality);
+    }
+
+    juce::MemoryOutputStream file;
+
+    if (! juce::PNGImageFormat().writeImageToStream (picture, file) || file.getDataSize() == 0)
+        return Result::failed ("The picture of the window of \"" + one.name + "\" could not be written.");
+
+    const auto* bytes = static_cast<const std::uint8_t*> (file.getData());
+    into.width = picture.getWidth();
+    into.height = picture.getHeight();
+    into.png.assign (bytes, bytes + file.getDataSize());
+    return {};
+}
+
 bool Host::pluginWindowShowing (const std::string& pluginId) const
 {
     const auto found = impl->live.outside.find (pluginId);
@@ -3717,6 +3794,15 @@ bool Host::choosePluginProfile (const std::string& plugin, std::optional<bool> a
         return false;
 
     impl->library.save (problem);   // a problem is told, and what was said holds for this run
+    return true;
+}
+
+bool Host::letPluginBeLookedAt (const std::string& plugin, bool mayLook, std::string& problem)
+{
+    if (! impl->library.letLook (plugin, mayLook))
+        return false;
+
+    impl->library.save (problem);
     return true;
 }
 

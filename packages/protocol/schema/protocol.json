@@ -761,6 +761,7 @@
         "name",
         "maker",
         "aiMayUse",
+        "aiMayLook",
         "parameters"
       ],
       "properties": {
@@ -775,6 +776,10 @@
         },
         "aiMayUse": {
           "description": "true: the user has said an agent may put this plugin on a track and set it.",
+          "type": "boolean"
+        },
+        "aiMayLook": {
+          "description": "true: the user has said an agent may be given pictures of this plugin's window. A picture leaves the computer with the agent, and a plugin's window can show a name or an email address.",
           "type": "boolean"
         },
         "parameters": {
@@ -1035,6 +1040,37 @@
         "height": {
           "type": "integer",
           "minimum": 0
+        }
+      }
+    },
+    "PluginPicture": {
+      "description": "What a third-party plugin has drawn in its window, without the window's title bar. No side is longer than 1568 pixels: a larger window is scaled down.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height",
+        "mediaType",
+        "data"
+      ],
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1568
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1568
+        },
+        "mediaType": {
+          "const": "image/png"
+        },
+        "data": {
+          "description": "The PNG file, in base64.",
+          "type": "string",
+          "maxLength": 16000000
         }
       }
     },
@@ -5683,7 +5719,7 @@
       }
     },
     "plugin.setProfile": {
-      "summary": "Says whether an agent may use a third-party plugin and which of its parameters matter, and keeps what listening to it found. Only the user can. Needs no project.",
+      "summary": "Says whether an agent may use a third-party plugin, whether it may be given pictures of its window, and which of its parameters matter, and keeps what listening to it found. Only the user can. Needs no project.",
       "changes": false,
       "params": {
         "type": "object",
@@ -5700,6 +5736,10 @@
             "$ref": "#/definitions/ScannedPluginId"
           },
           "aiMayUse": {
+            "type": "boolean"
+          },
+          "aiMayLook": {
+            "description": "true: an agent may be given pictures of the plugin's window, which leave the computer with it.",
             "type": "boolean"
           },
           "matters": {
@@ -6051,6 +6091,38 @@
         "properties": {
           "window": {
             "$ref": "#/definitions/PluginWindow"
+          }
+        }
+      }
+    },
+    "plugin.picture": {
+      "summary": "A picture of what a third-party plugin has drawn in its window, as it stands now. The window has to be open, and a plugin needs a moment to draw after its window opened or a value changed. An agent gets one only of a plugin the user has allowed pictures of. Refused when the system hands over nothing, or a picture with nothing in it.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "pluginId"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "pluginId": {
+            "$ref": "#/definitions/PluginId"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "picture"
+        ],
+        "properties": {
+          "picture": {
+            "$ref": "#/definitions/PluginPicture"
           }
         }
       }
