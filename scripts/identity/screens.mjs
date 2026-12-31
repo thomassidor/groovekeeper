@@ -36,7 +36,7 @@ export function task(state, title, note = '', extra = '') {
 
 export const note = (ic, html, { kind = '' } = {}) => `<div class="${cx('c-note', kind && `is-${kind}`)}">${icon(ic, 16)}<div>${html}</div></div>`;
 
-const PRIVACY = 'Audio never leaves this computer. Only the brief, names, the project\u2019s structure and measurements go to the model.';
+const PRIVACY = 'Audio never leaves this computer. Only the brief, names, the project\u2019s structure and measurements go to the model, and pictures of a plugin\u2019s window, if you allow them in Settings.';
 const privacy = () => note('lock', `<b>${PRIVACY.split('. ')[0]}.</b> ${PRIVACY.split('. ')[1]}`);
 
 function page({ bar = '', body, foot = '', cls = '' }) {

@@ -85,9 +85,12 @@ SPEC asks for a new screen to be drawn and approved before it is built. It was d
 
 **A change to the command layer, mine and the owner's to change:** `plugin.setProfile` takes `words` (on the plugin, up to 600 characters, and on its parameters by id, up to 300 each), and a profile gives them back as `words` on the profile and on a parameter. Nothing that was there has changed its meaning.
 
+## What the app says goes to the model
+
+The welcome page and the brief said "Only the brief, names, the project's structure and measurements go to the model". With "May see it" switched on for a plugin that was no longer all of it. The owner approved the change of words on those two approved screens on 2026-12-31, and both now end "… go to the model, and pictures of a plugin's window, if you allow them in Settings." The drawn screens in `docs/identity.html` say the same, and the kept pictures of the welcome page and the brief were made again.
+
 ## Not done
 
-- **The app's own words on what goes to the model do not mention pictures yet.** The welcome page and the brief say "Only the brief, names, the project's structure and measurements go to the model". With "May see it" switched on for a plugin, pictures of that plugin's window go too. The settings say so where the switch is. Changing the words on those two approved screens needs the owner's word, which is asked for.
 - **No model has looked at a picture**, and no picture has been taken of a real plugin of somebody else's. The test plugin draws six controls with JUCE. Whether a picture given in a tool's answer reaches Claude Code as a picture has not been tried.
 - **On Linux only what is on the screen can be taken**: a window that reaches past the screen's edge is refused, saying so. A desktop that draws its windows without X11 gives none.
 

@@ -159,7 +159,7 @@ export function Brief({ agent }: { agent: AgentView }) {
           </div>
         </Field>
         <Space />
-        <Note icon="lock">{'Audio never leaves this computer. Only the brief, names, the project\u2019s structure and measurements go to the model. The project\u2019s runs folder shows exactly what was sent.'}</Note>
+        <Note icon="lock">{'Audio never leaves this computer. Only the brief, names, the project\u2019s structure and measurements go to the model, and pictures of a plugin\u2019s window, if you allow them in Settings. The project\u2019s runs folder shows exactly what was sent.'}</Note>
       </aside>
     </Page>
   );

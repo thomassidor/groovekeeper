@@ -62,7 +62,7 @@ describe('a page is its drawing', () => {
           />
           <Space />
           <Note icon="lock">
-            <b>Audio never leaves this computer.</b> Only the brief, names, the project{'\u2019'}s structure and measurements go to the model.
+            <b>Audio never leaves this computer.</b> Only the brief, names, the project{'\u2019'}s structure and measurements go to the model, and pictures of a plugin{'\u2019'}s window, if you allow them in Settings.
           </Note>
         </section>
       </Page>,
