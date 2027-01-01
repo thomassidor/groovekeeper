@@ -27,7 +27,8 @@ function useLarge(): boolean {
 // More rows than a card is high stand in columns beside each other
 const rowsHigh = 6;
 function Rows({ rows }: { rows: Row[] }) {
-  const all = rows.map((row) => <KeyValue key={row.name} name={row.name} value={row.value} />);
+  // (By their place: two bands of an EQ at one frequency, or two settings of a plugin, can have one name)
+  const all = rows.map((row, index) => <KeyValue key={index} name={row.name} value={row.value} />);
   return rows.length > rowsHigh ? <div className="dv-rows">{all}</div> : <>{all}</>;
 }
 
@@ -73,7 +74,9 @@ function useOutsideRows(card: DeviceCard, revision: number): Row[] | null {
 function Device({ card, revision, wide }: { card: DeviceCard; revision: number; wide: boolean }) {
   const store = theStore();
   const outside = useOutsideRows(card, revision);
-  const about = { n: card.n, title: card.title, maker: card.maker ?? undefined, state: card.state ?? undefined };
+  // The device the AI is changing this moment has the brackets round it, as its track has in the timeline
+  const atWork = useStore((view) => !!view.agent?.working?.pluginIds.includes(card.pluginId));
+  const about = { n: card.n, title: card.title, maker: card.maker ?? undefined, state: card.state ?? (atWork ? ('now' as const) : undefined) };
 
   if (card.state === 'crashed') {
     return (
@@ -186,8 +189,9 @@ function Measured({ track, wide }: { track: Track; wide: boolean }) {
   const { after, before } = useMeasured(track);
   const measuring = useStore((view) => view.measuring);
   const master = track.kind === 'master';
-  const title = master ? 'Spectrum' : 'Before and after';
-  const note = master ? 'the whole mix' : 'this track alone';
+  // Which line is which stands beside the title, where there are two
+  const note = master ? 'the whole mix' : before && after ? 'dashed before \u00b7 solid after' : 'this track alone';
+  const title = 'Spectrum';
 
   if (!after) {
     return (
@@ -205,7 +209,7 @@ function Measured({ track, wide }: { track: Track; wide: boolean }) {
   return (
     <Card title={title} note={note} wide>
       <div data-gk="measured">
-        <SpectrumGraph width={wide ? 330 : 234} height={wide ? 150 : 104} levels={graphLevels(after.spectrum, top)} before={before ? graphLevels(before.spectrum, top) : undefined} label={label} />
+        <SpectrumGraph width={wide ? 330 : 234} height={wide ? 150 : 104} levels={graphLevels(after.spectrum, top)} before={before ? graphLevels(before.spectrum, top) : undefined} label={label} measured />
       </div>
     </Card>
   );
@@ -254,6 +258,10 @@ export function TrackDetail() {
 
   return (
     <Detail bodyRef={body} head={<DetailTitle name={track.name} kind={kindOf(track, project)} />}>
+      {/* The track's own levels and spectrum come first: they are there for every track, and stay in sight when the
+          devices are more than the panel is wide */}
+      <Levels track={track} project={project} wide={wide} />
+      <Measured track={track} wide={wide} />
       {cards.length === 0 ? (
         <Card title="Devices">
           <StateBlock kind="empty" title="No devices yet">
@@ -263,8 +271,6 @@ export function TrackDetail() {
       ) : (
         cards.map((card) => <Device key={card.pluginId} card={card} revision={project.revision} wide={wide} />)
       )}
-      <Levels track={track} project={project} wide={wide} />
-      <Measured track={track} wide={wide} />
     </Detail>
   );
 }

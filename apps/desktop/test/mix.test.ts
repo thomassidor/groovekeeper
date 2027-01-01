@@ -135,7 +135,7 @@ describe.skipIf(!engineProgram || !built)('the check of M4: a script of commands
     // The curve of the voice's EQ was another after each of its three steps
     expect(new Set(curves).size).toBe(3);
     // The picked track is the voice: its effects in order, and its levels
-    await expect(cardTitles()).resolves.toEqual(['EQ', 'Compressor', 'Levels', 'Before and after']);
+    await expect(cardTitles()).resolves.toEqual(['Levels', 'Spectrum', 'EQ', 'Compressor']);
     const shown = await rows();
     expect(shown).toEqual(expect.arrayContaining(['High-pass: 90 Hz, 12 dB/oct', `Cut at 3.1 kHz: ${minus}3.0 dB, Q 1.4`, 'High shelf at 9.0 kHz: 2.0 dB, Q 0.71', `Threshold: ${minus}18.0 dB`, 'Ratio: 3 : 1', `Volume: ${minus}5.0 to ${minus}3.0 dB`, `To Room: ${minus}14.0 dB`]));
     // The list of what was done has one item for each step, with the reason that was given, in order

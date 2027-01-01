@@ -72,12 +72,21 @@ export interface SpectrumGraphProps {
   /** A stretch of frequencies that belongs to a track, in the track's colour. `colour`: the name of a track colour, "01" to "12" or "neutral". */
   band?: { colour: string; fromHz: number; toHz: number };
   label: string;
+  /**
+   * For levels that were measured, as the app's are. Each band is drawn from its lower edge to its upper one, a
+   * sixth of an octave to either side of its middle: without this a step begins at the band's middle, as the
+   * drawings have it, which puts the whole line a sixth of an octave too high. And a band with next to nothing in
+   * it ends at the foot of the scale, and is not drawn through the words of the axis.
+   */
+  measured?: boolean;
 }
 
 /** A spectrum in bands of a third of an octave, as steps. */
-export function SpectrumGraph({ width, height, levels, before, now = false, band, label }: SpectrumGraphProps) {
-  const y = (db: number): number => oneDecimal(8 + ((-14 - db) / 34) * (height - 24));
-  const path = (values: readonly number[]): string => values.map((db, i) => (i ? `H${oneDecimal(xOf(spectrumHz[i]!, width))}V${y(db)}` : `M0 ${y(db)}`)).join('') + `H${width}`;
+export function SpectrumGraph({ width, height, levels, before, now = false, band, label, measured = false }: SpectrumGraphProps) {
+  const foot = measured ? height - 16 : Infinity;
+  const y = (db: number): number => oneDecimal(Math.min(foot, 8 + ((-14 - db) / 34) * (height - 24)));
+  const stepAt = measured ? 2 ** (-1 / 6) : 1;
+  const path = (values: readonly number[]): string => values.map((db, i) => (i ? `H${oneDecimal(xOf(spectrumHz[i]! * stepAt, width))}V${y(db)}` : `M0 ${y(db)}`)).join('') + `H${width}`;
   const from = band && oneDecimal(xOf(band.fromHz, width));
   const to = band && oneDecimal(xOf(band.toHz, width));
   return (

@@ -33,12 +33,37 @@ function lastDone(agent: AgentView): StageView | null {
   return agent.stages.findLast((one) => one.status === 'done') ?? null;
 }
 
+/** The stage that an approval of `stage` sets to work at once: the first later one that is not left out. null: it is the last. */
+export function nextStage(agent: AgentView, stage: StageView): StageView | null {
+  return agent.stages.slice(agent.stages.indexOf(stage) + 1).find((one) => one.status !== 'skipped' && one.status !== 'done') ?? null;
+}
+
+/** What the button that approves a stage says: what it sets going, where it sets something going. */
+export function approveWords(agent: AgentView, stage: StageView): string {
+  const next = nextStage(agent, stage);
+  return next ? `Approve, start ${next.name}` : `Approve ${stageNoun[stage.stage]}`;
+}
+
+/** A time that is counted up: "0:07", "12:40". */
+const clock = (ms: number): string => {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+};
+
+/** What the status line is told of the moment, which the AI's own state does not say. */
+export interface Moment {
+  /** The time now. With it, a run under way says how long the AI has been thinking, or an edit been going. */
+  nowMs?: number;
+  /** Stop was pressed, and the run has not ended yet. */
+  stopping?: boolean;
+}
+
 /**
  * One line: the stage, its turns, its tokens. On a plan there is no bill, so no money. On an API key there is one,
  * and the line says about what it comes to.
  * null: the AI has not been started on this project, and there is nothing to say of it.
  */
-export function statusLine(agent: AgentView): string | null {
+export function statusLine(agent: AgentView, moment: Moment = {}): string | null {
   // An AI from outside has begun a stage, and the app's own is not at work
   if (agent.outside.stage && !agent.running) return ['An AI from outside', agent.outside.stage].join(dot);
   if (!agent.open || !agent.started) return null;
@@ -48,8 +73,14 @@ export function statusLine(agent: AgentView): string | null {
     return ['Done', count(worked.reduce((sum, one) => sum + one.turns, 0), 'turn'), used({ tokens: worked.reduce((sum, one) => sum + one.tokens, 0), costUsd: worked.some((one) => one.costUsd !== null) ? worked.reduce((sum, one) => sum + (one.costUsd ?? 0), 0) : null })].join(dot);
   }
   switch (stage.status) {
-    case 'running':
-      return [stage.name, `turn ${Math.max(1, agent.turn)} of ${agent.limits.turns}`, used(stage)].join(dot);
+    case 'running': {
+      // An edit that is being made is seen through before the run stops
+      if (moment.stopping) return [stage.name, agent.working ? 'stops after this edit' : 'stopping', used(stage)].join(dot);
+      // How long the AI has been at what it is at: a long thought is told from a run that hangs by a time that moves
+      const since = moment.nowMs !== undefined && agent.since ? Date.parse(agent.since) : NaN;
+      const going = Number.isFinite(since) ? [`${agent.working ? 'editing' : 'thinking'} ${clock(moment.nowMs! - since)}`] : [];
+      return [stage.name, `turn ${Math.max(1, agent.turn)} of ${agent.limits.turns}`, used(stage), ...going].join(dot);
+    }
     case 'waiting':
       return [stage.name, `finished in ${count(stage.turns, 'turn')}`, used(stage)].join(dot);
     case 'question':
@@ -89,28 +120,32 @@ export function stagesFor(agent: AgentView | null): Stage[] {
   });
 }
 
-const number = (value: number | null): string => (value === null ? 'not measured' : value.toFixed(2).replace('-', minus));
+// One decimal, as every level and loudness in the window has. What is counted from 0 to 1 (how much one track
+// covers another, how alike left and right are) would say nothing in one: it keeps two. A count has none.
+const number = (value: number | null, goal: string): string =>
+  value === null ? 'not measured' : value.toFixed(/covered by|correlation/.test(goal) ? 2 : /^how many/.test(goal) ? 0 : 1).replace('-', minus);
 
 /** What an edit of the AI's measured: its goal, and the number before and after. */
 export function measuredLine(action: ActionView): string {
   const goal = action.goal.charAt(0).toUpperCase() + action.goal.slice(1);
-  return `${goal}: ${number(action.before)} before, ${number(action.after)} after${action.outcome === 'reverted' ? '. Worse, so it was taken back.' : ''}`;
+  return `${goal}: ${number(action.before, action.goal)} before, ${number(action.after, action.goal)} after${action.outcome === 'reverted' ? '. Worse, so it was taken back.' : ''}`;
 }
 
 /** What the input asks for, by where the work stands. null: there is nothing to write to. */
 export function inputAsks(agent: AgentView): string | null {
   const stage = currentStage(agent);
   if (!agent.open || !agent.started) return null;
+  // Short: the panel is narrow, and the buttons under it say what else can be done
   if (!stage) return 'Say what to change';
   switch (stage.status) {
     case 'running':
-      return 'Say something to the AI while it works';
+      return 'Say something to the AI';
     case 'waiting':
-      return `Say what to change, or approve the ${stageNoun[stage.stage]}`;
+      return 'Say what to change';
     case 'question':
       return 'Answer the question';
     case 'paused':
-      return 'Say what to do next, or resume';
+      return 'Say what to do next';
     default:
       return lastDone(agent) ? `Say what to change in the ${stageNoun[lastDone(agent)!.stage]}` : null;
   }

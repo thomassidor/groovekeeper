@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('gk', {
   // Resolves with { ok: true, value } or { ok: false, refusal: { message, reason, data } }
   command: (name, params) => ipcRenderer.invoke('gk:command', name, params ?? {}),
   engineState: () => ipcRenderer.invoke('gk:engine-state'),
+  restartEngine: () => ipcRenderer.invoke('gk:engine-restart'),
   onEngineState: listen('gk:engine'),
   onEvent: listen('gk:event'),
   onMeter: listen('gk:meter'),

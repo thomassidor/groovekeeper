@@ -22,7 +22,10 @@ export function Pick({ label, name, value, choices, placeholder = '', error, onP
   const words = choices.find(([one]) => one === value)?.[1] ?? '';
   return (
     <span className="cmp-pick">
-      <Input kind="select" value={words} placeholder={placeholder} error={error || undefined} shown={focused ? 'focus' : undefined} />
+      {/* The drawn field is for the eye: the list over it is the one a screen reader is told of */}
+      <span className="cmp-drawn" aria-hidden="true">
+        <Input kind="select" value={words} placeholder={placeholder} error={error || undefined} shown={focused ? 'focus' : undefined} />
+      </span>
       <select aria-label={label} data-gk={name} value={words ? value : ''} onChange={(event) => onPick(event.currentTarget.value)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}>
         {!words && (
           <option value="" disabled>

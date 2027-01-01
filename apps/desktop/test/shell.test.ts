@@ -172,7 +172,7 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
       const w = globalThis as unknown as Record<string, unknown>;
       return { require: typeof w.require, process: typeof w.process, gk: Object.keys(w.gk as object).sort() };
     });
-    expect(inPage).toEqual({ require: 'undefined', process: 'undefined', gk: ['act', 'agent', 'agentAct', 'command', 'dropped', 'engineState', 'flow', 'onAgent', 'onEngineState', 'onEvent', 'onFlow', 'onMeter'] });
+    expect(inPage).toEqual({ require: 'undefined', process: 'undefined', gk: ['act', 'agent', 'agentAct', 'command', 'dropped', 'engineState', 'flow', 'onAgent', 'onEngineState', 'onEvent', 'onFlow', 'onMeter', 'restartEngine'] });
   });
 
   test('API keys in the environment are gone before anything starts', async () => {
@@ -186,7 +186,7 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     expect(await text('key')).toBe('key not set');
     expect(await trackNames()).toEqual(['Bass', 'Drums', 'Master']);
     expect(await page.locator('.w-tl-rows .c-tr-kind').allTextContents()).toEqual(['bus', 'master']);
-    expect(await page.locator('[data-gk="timeline"]').getAttribute('aria-label')).toBe('The timeline of Night Drive: 3 tracks, 0 sections. Click to move playback.');
+    expect(await page.locator('[data-gk="timeline"]').getAttribute('aria-label')).toBe('The timeline of Night Drive: 3 tracks, 0 sections. Click to move playback. With the keys: left and right move it a bar, up and down pick a track, plus and minus zoom, 0 shows the whole song.');
     // The one clip's waveform has come from the engine
     await until('the outline of the clip\'s audio', () => page.locator('[data-gk="timeline"]').getAttribute('data-outlines'), (count) => count === '1');
     expect(await text('bar')).toBe('1.1');
@@ -248,7 +248,7 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     await done('track.setMute', { trackId: track.id, mute: true });
     // "As is" shows on its switch. A mute that is part of the mix is not the M button, which is for listening only
     await until('the switch to be on', () => header('Vocal').getByRole('switch').getAttribute('aria-checked'), (on) => on === 'true');
-    expect(await header('Vocal').getByRole('button', { name: 'Mute, for listening only' }).getAttribute('aria-pressed')).toBe('false');
+    expect(await header('Vocal').getByRole('button', { name: 'Mute Vocal, for listening only' }).getAttribute('aria-pressed')).toBe('false');
 
     await done('project.setTempo', { bpm: 122.5 });
     await done('project.setKey', { key: { tonic: 'G', mode: 'minor' } });

@@ -40,7 +40,10 @@ function Side({ letter, side, other, comparing, project, history }: { letter: 'A
   return (
     <Card title={letter} note={[side.checkpoint ? 'checkpoint' : 'as it is', heard ? 'playing' : ''].filter(Boolean).join(dot)} fixed>
       <span className="cmp-pick">
-        <Input kind="select" value={label} shown={focused ? 'focus' : undefined} />
+        {/* The drawn field is for the eye: the list over it is the one a screen reader is told of */}
+        <span className="cmp-drawn" aria-hidden="true">
+          <Input kind="select" value={label} shown={focused ? 'focus' : undefined} />
+        </span>
         <select aria-label={`Version ${letter}`} data-gk={`compare-${letter.toLowerCase()}`} value={value} onChange={(event) => pick(event.currentTarget.value)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}>
           <option value={now}>The project now</option>
           {checkpoints.map((checkpoint) => (
@@ -70,13 +73,25 @@ export function Compare({ comparing, project }: { comparing: Comparing; project:
       if (event.ctrlKey || event.metaKey || event.altKey || event.repeat) return;
       const typing = event.target instanceof HTMLElement && (event.target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName));
       const key = event.key.toLowerCase();
-      if (typing || (key !== 'a' && key !== 'b')) return;
+      // (A page that lies over the main window has the keys while it is there)
+      if (typing || theStore().get().briefing || (key !== 'a' && key !== 'b')) return;
       event.preventDefault();
       void theStore().command('transport.hear', { side: key });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [ready]);
+  // Escape closes the comparison, as its cross does, unless what has the focus took the key for itself
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (theStore().get().briefing || (event.target instanceof Element && event.target.closest('select, input, textarea'))) return;
+      event.preventDefault();
+      void theStore().command('transport.hear', { side: 'project' });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const match = matchWords(comparing, progress);
   const seqOf = (side: ComparedSide): number => side.checkpoint?.seq ?? history?.[0]?.seq ?? 0;

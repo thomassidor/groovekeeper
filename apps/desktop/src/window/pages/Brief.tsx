@@ -3,7 +3,7 @@
 //
 // It lies over the main window and is the window's own: the brief itself is the project's (project.setBrief),
 // the rest is told to the main process, which keeps it with the project's runs.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Choice, Field, Input, Lab, Note, Page, Space, Switch, Tag } from '../../../../../packages/design/src/index.ts';
 import type { AgentView } from '../../agent-view.ts';
 import { theStore, useStore } from '../use-store.ts';
@@ -12,8 +12,10 @@ import { Pick } from './Pick.tsx';
 const minus = (value: number): string => String(value).replace('-', '\u2212');
 const targetWords = (target: { name: string; lufs: number; ceilingDb: number }): string => `${target.name} \u00b7 ${minus(target.lufs)} LUFS, ${minus(target.ceilingDb)} dBTP`;
 
+// What the run will go on, and whether that is there to go on
 function ClaudeTag({ agent }: { agent: AgentView }) {
   if (agent.scripted) return <Tag>A scripted model</Tag>;
+  if (agent.runsOn.use === 'api') return agent.runsOn.hasKey ? <Tag kind="ok">{'API key \u00b7 kept'}</Tag> : <Tag kind="warn">{'API key \u00b7 none kept'}</Tag>;
   switch (agent.claude.state) {
     case 'ready':
       return <Tag kind="ok">{'Claude Code \u00b7 signed in'}</Tag>;
@@ -36,35 +38,68 @@ export function Brief({ agent }: { agent: AgentView }) {
   const [ceiling, setCeiling] = useState(String(agent.target.ceilingDb));
   const custom = agent.target.name === 'Custom';
 
-  // Whether Claude Code is there is looked up when this page opens: it is here that the user decides to use it
+  // Whether Claude Code is there is looked up when this page opens: it is here that the user decides to use it.
+  // Not when the run goes on an API key: Claude Code is not asked for then.
+  const onClaude = !agent.scripted && agent.runsOn.use === 'claude-code';
   useEffect(() => {
-    if (!agent.scripted && agent.claude.state === 'unknown') store.agentAct({ do: 'check-claude' });
-  }, [agent.scripted, agent.claude.state, store]);
+    if (onClaude && agent.claude.state === 'unknown') store.agentAct({ do: 'check-claude' });
+  }, [onClaude, agent.claude.state, store]);
 
-  const whole = (text: string): number | undefined => (/^\d{1,3}$/.test(text.trim()) ? Number(text) : undefined);
-  const real = (text: string): number | undefined => (/^[-\u2212]?\d+(\.\d+)?$/.test(text.trim()) ? Number(text.trim().replace('\u2212', '-')) : undefined);
-  // What was typed is kept as it is left: the brief in the project, the numbers with the runs
-  const keep = async (): Promise<void> => {
-    if (project && brief.trim() !== project.brief) await store.command('project.setBrief', { brief: brief.trim() });
-    store.agentAct({ do: 'configure', edits: whole(edits), turns: whole(turns), ...(custom ? { target: 'Custom', lufs: real(lufs), ceilingDb: real(ceiling) } : {}) });
+  // A number as it was typed, if it is one that can be kept (the main process takes the same ranges)
+  const whole = (text: string, least: number, most: number): number | undefined => (/^\d{1,3}$/.test(text.trim()) && Number(text) >= least && Number(text) <= most ? Number(text) : undefined);
+  const real = (text: string, least: number, most: number): number | undefined => {
+    const value = /^[-\u2212]?\d+(\.\d+)?$/.test(text.trim()) ? Number(text.trim().replace('\u2212', '-')) : NaN;
+    return value >= least && value <= most ? value : undefined;
   };
-  const close = (): void => void keep().then(() => store.brief(false));
-  const start = (): void =>
-    void keep().then(() => {
-      store.agentAct({ do: 'start' });
-      store.brief(false);
-    });
+  const typed = { edits: whole(edits, 1, 200), turns: whole(turns, 5, 400), lufs: real(lufs, -30, -5), ceilingDb: real(ceiling, -6, 0) };
+  const wrong = typed.edits === undefined || typed.turns === undefined || (custom && (typed.lufs === undefined || typed.ceilingDb === undefined));
+
+  // What was typed is kept as it is left: the brief in the project, the numbers with the runs. A number that is
+  // not one is not kept: its field says so. false: the engine did not take the brief, and says why.
+  const keep = async (): Promise<boolean> => {
+    if (project && brief.trim() !== project.brief && !(await store.command('project.setBrief', { brief: brief.trim() })).ok) return false;
+    store.agentAct({ do: 'configure', edits: typed.edits, turns: typed.turns, ...(custom ? { target: 'Custom', lufs: typed.lufs, ceilingDb: typed.ceilingDb } : {}) });
+    return true;
+  };
+  // One leaving at a time, and the page stays when the brief was not taken: what was typed is still there
+  const leaving = useRef(false);
+  const leave = (then?: () => void): void => {
+    if (leaving.current) return;
+    leaving.current = true;
+    void keep()
+      .then((kept) => {
+        if (!kept) return void (leaving.current = false);
+        then?.();
+        store.brief(false);
+      })
+      .catch(() => void (leaving.current = false));
+  };
+  const close = (): void => leave();
+  const start = (): void => leave(() => store.agentAct({ do: 'start' }));
+  // Taken away from outside (the menu opened another page): what was typed is kept all the same
+  const last = useRef(keep);
+  last.current = keep;
+  useEffect(
+    () => () => {
+      if (!leaving.current) void last.current().catch(() => undefined);
+    },
+    [],
+  );
   const pick = (name: string): void => {
-    if (name === 'Custom') store.agentAct({ do: 'configure', target: 'Custom', lufs: real(lufs) ?? agent.target.lufs, ceilingDb: real(ceiling) ?? agent.target.ceilingDb });
+    if (name === 'Custom') store.agentAct({ do: 'configure', target: 'Custom', lufs: typed.lufs ?? agent.target.lufs, ceilingDb: typed.ceilingDb ?? agent.target.ceilingDb });
     else store.agentAct({ do: 'configure', target: name });
   };
 
-  const notReady = !agent.scripted && (agent.claude.state === 'missing' || agent.claude.state === 'signed-out');
+  // What the run would go on is not there: Claude Code, or the API key that was chosen in its place
+  const noKey = !agent.scripted && agent.runsOn.use === 'api' && !agent.runsOn.hasKey;
+  const noClaude = onClaude && (agent.claude.state === 'missing' || agent.claude.state === 'signed-out');
+  const notReady = noClaude || noKey;
   const first = agent.stages.find((one) => one.status !== 'skipped');
   const tracks = project?.tracks.filter((track) => track.kind !== 'master') ?? [];
   return (
     <Page
       kind="side"
+      onClose={close}
       bar={
         <>
           <span className="w-title">{project?.name ?? ''}</span>
@@ -80,9 +115,11 @@ export function Brief({ agent }: { agent: AgentView }) {
             Back
           </Button>
           <Space />
-          <span className="mut small">{agent.scripted ? 'A scripted model answers: nothing is sent anywhere.' : 'Uses your Claude plan. Turns and tokens are shown as it works.'}</span>
+          <span className="mut small">
+            {agent.scripted ? 'A scripted model answers: nothing is sent anywhere.' : agent.runsOn.use === 'api' ? 'Uses your API key. Anthropic bills what is used.' : 'Uses your Claude plan. Turns and tokens are shown as it works.'}
+          </span>
           {!agent.started && first && (
-            <Button kind="primary" icon="play" disabled={notReady} onPress={start}>
+            <Button kind="primary" icon="play" disabled={notReady || wrong} title={wrong && !notReady ? 'A number on this page is not one that can be used' : undefined} onPress={start}>
               {`Start with ${first.name}`}
             </Button>
           )}
@@ -117,7 +154,7 @@ export function Brief({ agent }: { agent: AgentView }) {
             Everything is treated as material to choose from.
           </Choice>
         </div>
-        {notReady && (
+        {noClaude && (
           <Note icon="triangle-alert" kind="warn">
             {agent.claude.hint ?? ''}{' '}
             <Button icon="refresh-cw" onPress={() => store.agentAct({ do: 'check-claude' })}>
@@ -125,27 +162,35 @@ export function Brief({ agent }: { agent: AgentView }) {
             </Button>
           </Note>
         )}
+        {noKey && (
+          <Note icon="triangle-alert" kind="warn">
+            <span data-gk="no-key">An API key is chosen in Settings, and none is kept there. Enter one in Settings, or choose Claude Code there.</span>{' '}
+            <Button icon="settings" onPress={() => leave(() => store.act({ do: 'settings' }))}>
+              Settings
+            </Button>
+          </Note>
+        )}
       </section>
-      <aside className="w-side">
+      <aside className="w-side pg-scroll">
         <Field label="Master for">
           <Pick label="Master for" name="master-for" value={agent.target.name} choices={[...agent.targets.map((one): [string, string] => [one.name, targetWords(one)]), ['Custom', custom ? targetWords(agent.target) : 'Custom']]} onPick={pick} />
         </Field>
         {custom && (
           <div className="w-pair">
-            <Field label="Loudness">
-              <Input kind="num" value={lufs} unit="LUFS" label="Loudness" onChange={setLufs} />
+            <Field label="Loudness" error={typed.lufs === undefined ? 'From \u221230 to \u22125.' : undefined}>
+              <Input kind="num" value={lufs} unit="LUFS" label="Loudness" error={typed.lufs === undefined} onChange={setLufs} />
             </Field>
-            <Field label="Ceiling">
-              <Input kind="num" value={ceiling} unit="dBTP" label="Ceiling" onChange={setCeiling} />
+            <Field label="Ceiling" error={typed.ceilingDb === undefined ? 'From \u22126 to 0.' : undefined}>
+              <Input kind="num" value={ceiling} unit="dBTP" label="Ceiling" error={typed.ceilingDb === undefined} onChange={setCeiling} />
             </Field>
           </div>
         )}
         <div className="w-pair">
-          <Field label="Edits per stage">
-            <Input kind="num" value={edits} label="Edits per stage" onChange={setEdits} />
+          <Field label="Edits per stage" help="The stage pauses after this many edits." error={typed.edits === undefined ? 'A whole number, 1 to 200.' : undefined}>
+            <Input kind="num" value={edits} label="Edits per stage" error={typed.edits === undefined} onChange={setEdits} />
           </Field>
-          <Field label="Turns per stage">
-            <Input kind="num" value={turns} label="Turns per stage" onChange={setTurns} />
+          <Field label="Turns per stage" help="A turn is one answer from the AI." error={typed.turns === undefined ? 'A whole number, 5 to 400.' : undefined}>
+            <Input kind="num" value={turns} label="Turns per stage" error={typed.turns === undefined} onChange={setTurns} />
           </Field>
         </div>
         <Field label="Leave as is" help="The AI cannot change a track that is left as is.">

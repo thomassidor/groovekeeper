@@ -138,11 +138,13 @@ export interface SwitchProps {
   disabled?: boolean;
   shown?: Shown;
   title?: string;
+  /** What it is for, said when it is pointed at: for a switch without words that is not known by its look. */
+  hint?: string;
   onChange?: (on: boolean) => void;
 }
 
 /** For something that is on or off at once, with no "apply". */
-export function Switch({ children, on = false, disabled, shown, title, onChange }: SwitchProps) {
+export function Switch({ children, on = false, disabled, shown, title, hint, onChange }: SwitchProps) {
   return (
     <span
       className={cx('c-sw', on && 'is-on', disabled && 'is-disabled', shown && `is-${shown}`)}
@@ -150,6 +152,7 @@ export function Switch({ children, on = false, disabled, shown, title, onChange 
       aria-checked={on}
       aria-disabled={disabled ? 'true' : undefined}
       aria-label={title}
+      title={hint}
       {...pressable(disabled || !onChange ? undefined : () => onChange(!on))}
     >
       <i />
@@ -489,6 +492,12 @@ export interface TrackHeaderProps {
   /** With a meter, as on a large screen: its level from 0 to 1. */
   level?: number;
   withMeter?: boolean;
+  /**
+   * In the app, where the row is one of many and is worked: a name that is cut says itself in full when pointed
+   * at, solo, mute and the switch each say which track they are of and what they are for, and the master, which
+   * is everything and has no solo, shows its S as "not now".
+   */
+  hints?: boolean;
   onSolo?: () => void;
   onMute?: () => void;
   onLock?: (locked: boolean) => void;
@@ -496,11 +505,21 @@ export interface TrackHeaderProps {
 }
 
 /** A track's name on the left of its lane. Solo and mute are for listening only; "as is" locks it against the AI. */
-export function TrackHeader({ name, kind, colour, state, locked, solo, muted, selected, level, withMeter, onSolo, onMute, onLock, onSelect }: TrackHeaderProps) {
+export function TrackHeader({ name, kind, colour, state, locked, solo, muted, selected, level, withMeter, hints, onSolo, onMute, onLock, onSelect }: TrackHeaderProps) {
+  const noSolo = hints && kind === 'master';
+  // A press on one of the row's buttons or on its switch is never a press on the row, also when that one can't
+  // be pressed now: the master's S does not pick the master
+  const select = onSelect
+    ? (event: MouseEvent): void => {
+        if (!(event.target as Element).closest('.c-btn, .c-sw')) onSelect();
+      }
+    : undefined;
   return (
-    <div className={cx('c-tr', kind !== 'audio' && 'is-bus', state && `is-${state}`, locked && 'is-locked', selected && 'is-selected', muted && 'is-muted')} onClick={onSelect}>
+    <div className={cx('c-tr', kind !== 'audio' && 'is-bus', state && `is-${state}`, locked && 'is-locked', selected && 'is-selected', muted && 'is-muted')} onClick={select}>
       <i className={cx('c-tr-sw', kind !== 'audio' && 'is-hollow', `tk-${colour}`)} />
-      <span className="c-tr-name">{name}</span>
+      <span className="c-tr-name" title={hints ? name : undefined}>
+        {name}
+      </span>
       {kind !== 'audio' && <Lab className="c-tr-kind">{kind}</Lab>}
       {state && (
         <span className="c-tr-state" title={stateWords[state]}>
@@ -509,13 +528,17 @@ export function TrackHeader({ name, kind, colour, state, locked, solo, muted, se
       )}
       <span className="c-tr-sp" />
       {withMeter && <Meter value={level ?? 0.5} width={40} height={4} className="c-tr-meter" />}
-      <Button small on={!!solo} title="Solo, for listening only" onPress={onSolo}>
+      <Button small on={noSolo ? undefined : !!solo} disabled={noSolo} title={noSolo ? 'The master is everything: it has no solo' : hints ? `Solo ${name}, for listening only` : 'Solo, for listening only'} onPress={onSolo}>
         S
       </Button>
-      <Button small on={!!muted} title="Mute, for listening only" onPress={onMute}>
+      <Button small on={!!muted} title={hints ? `Mute ${name}, for listening only` : 'Mute, for listening only'} onPress={onMute}>
         M
       </Button>
-      {kind === 'master' ? <span className="c-tr-nolock" /> : <Switch on={!!locked} title={`Leave ${name} as is`} onChange={onLock} />}
+      {kind === 'master' ? (
+        <span className="c-tr-nolock" />
+      ) : (
+        <Switch on={!!locked} title={`Leave ${name} as is`} hint={hints ? `Leave ${name} as is: the AI does not change it` : undefined} onChange={onLock} />
+      )}
     </div>
   );
 }

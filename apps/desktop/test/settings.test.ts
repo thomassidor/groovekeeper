@@ -45,7 +45,7 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await button('Settings').click();
     await shown('settings');
     await expect(page.locator('.w-title').textContent()).resolves.toBe('Settings');
-    await expect(page.locator('.c-tab').allTextContents()).resolves.toEqual(['Audio', 'Plugins']);
+    await expect(page.locator('.c-tab').allTextContents()).resolves.toEqual(['Audio', 'Plugins', 'AI', 'From outside']);
     await expect(page.locator('[data-gk="set-audio"] .c-kv').textContent()).resolves.toContain('clock (no sound card)');
     await expect(page.locator('[data-gk="set-audio"] select').count()).resolves.toBe(0);
     await expect(page.locator('[data-gk="set-plugins"]').textContent()).resolves.toContain('No VST3 effects are known yet.');
@@ -149,7 +149,9 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await shown('settings');
     expect((await profile()).words).toBe('A made-up gain, for the tests.');
     expect((await profile()).parameters.find((one) => one.name === 'Drive')!.words).toBe('Not past 12 dB');
-    await open();
+    // The way in is also the line of words under the switch
+    await rows().first().locator('.c-link').click();
+    await shown('plugin');
     await expect(words('the plugin').inputValue()).resolves.toBe('A made-up gain, for the tests.');
     await expect(words('Drive').inputValue()).resolves.toBe('Not past 12 dB');
     // Typed and left alone: kept a moment after the last key
@@ -196,7 +198,8 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await menu(app, 'export');
     await menu(app, 'report');
     await shown('settings');
-    await button('Close').click();
+    // Escape closes the page, as the button does
+    await page.keyboard.press('Escape');
     await shown('welcome');
     expect(running.pageErrors).toEqual([]);
   }, 60000);
@@ -221,8 +224,11 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     const runsOn = () => page.locator('[data-gk="runs-on"]');
     const key = () => page.locator('[data-gk="key"]');
     await expect(runsOn().textContent()).resolves.toBe('Your Claude Code, on its own sign-in.');
-    const onKey = page.getByRole('switch', { name: 'Run the AI on an API key instead of Claude Code' });
-    await onKey.click();
+    // One of two, each with its name: what a press chooses is what it says
+    const choice = (name: string) => page.locator('[data-gk="runs-on-choice"] .c-seg-item', { hasText: name });
+    await expect(choice('Claude Code').getAttribute('aria-checked')).resolves.toBe('true');
+    await choice('API key').click();
+    await until('the choice to show it', () => choice('API key').getAttribute('aria-checked'), (now) => now === 'true');
     await until('the API key to be chosen', async () => (await runsOn().textContent()) ?? '', (now) => now === 'An API key of yours.');
     if ((await key().textContent()) === 'No key is kept.') {
       // (A made-up key, on a computer whose keychain the app can use)
@@ -236,7 +242,7 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     } else {
       await expect(key().textContent()).resolves.toBe('This computer offers the app no keychain, so a key cannot be kept here.');
     }
-    await onKey.click();
+    await choice('Claude Code').click();
     await until('Claude Code to be chosen again', async () => (await runsOn().textContent()) ?? '', (now) => now === 'Your Claude Code, on its own sign-in.');
     await button('Close').click();
     await shown('welcome');
@@ -299,6 +305,28 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     ]);
     await expect(page.locator('[data-gk="to-listen"]').textContent()).resolves.toBe('1 of them has not been listened to as it is now.');
     await looksAsKept(page, 'settings', '[data-gk="page"]');
+
+    // The page is longer than the window. Each tab brings its part into view, and the wheel scrolls the column.
+    const inView = (part: string): Promise<boolean> =>
+      page.locator(`[data-gk="${part}"] h2`).evaluate((head) => {
+        const box = head.getBoundingClientRect();
+        return box.top >= 0 && box.bottom <= (globalThis as unknown as { innerHeight: number }).innerHeight;
+      });
+    const tab = (name: string) => page.locator('.c-tab', { hasText: name });
+    await expect(inView('set-outside')).resolves.toBe(false);
+    await tab('From outside').click();
+    await until('the door for an AI from outside to be in view', () => inView('set-outside'), (seen) => seen);
+    await expect(tab('From outside').getAttribute('aria-selected')).resolves.toBe('true');
+    await tab('AI').click();
+    await until('what the AI runs on to be in view', () => inView('set-runs-on'), (seen) => seen);
+    await looksAsKept(page, 'settings-ai', '[data-gk="page"]');
+    await tab('Plugins').click();
+    await until('the plugins to be in view', () => inView('set-plugins'), (seen) => seen);
+    await page.locator('[data-gk="set-plugins"]').hover();
+    await page.mouse.wheel(0, 4000);
+    await until('the wheel to have scrolled the column', () => inView('set-outside'), (seen) => seen);
+    await tab('Plugins').click();
+    await until('the plugins to be in view again', () => inView('set-plugins'), (seen) => seen);
 
     // While plugins are listened to: how far the one is, that the next one waits, and one that did not go through
     const during: FlowView = {

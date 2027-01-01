@@ -1,14 +1,16 @@
-// The settings, as far as there is something to set today: which sound output the engine plays on, and which
-// third-party plugins there are and which of them the AI may use. Drawn as "settings" in docs/identity.html, which also
-// has Claude and the MCP server: those come with what they set, and are not shown as if they were there.
+// The settings: which sound output the engine plays on, which third-party plugins there are and which of them the AI
+// may use, what the AI runs on, and the door for an AI from outside. Drawn as "settings" in docs/identity.html.
+// Each of the four has a tab on the left, which brings its part into view: the two columns scroll by themselves.
 import { useState } from 'react';
-import { Button, Field, KeyValue, Note, Page, Progress, Space, Switch, Table, Tabs, Tag, type TableRow } from '../../../../../packages/design/src/index.ts';
+import { Button, Field, KeyValue, Link, Note, Page, Progress, Segments, Space, Switch, Table, Tabs, Tag, type TableRow } from '../../../../../packages/design/src/index.ts';
 import type { PluginRow, Screen } from '../../flow-view.ts';
 import { theStore, useStore } from '../use-store.ts';
 import { Pick } from './Pick.tsx';
 import { bufferTime, heardLine, keyLine, listenedLine, listeningLine, outsideLine, rateWords, scanLine, settingsOf } from './words.ts';
 
-const SECTIONS = ['Audio', 'Plugins'] as const;
+// The tabs, each with the part of the page it brings into view
+const SECTIONS = { Audio: 'set-audio', Plugins: 'set-plugins', AI: 'set-runs-on', 'From outside': 'set-outside' } as const;
+const RUNS_ON = { 'claude-code': 'Claude Code', api: 'API key' } as const;
 
 // `whole`: what is under the name is a sentence, and is shown whole on as many lines as it takes
 function two(name: string, under: string, whole = false) {
@@ -25,8 +27,9 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
   const engine = useStore((view) => view.engine);
   const outside = useStore((view) => view.agent)?.outside ?? { on: false, address: null, file: null, stage: null };
   const runsOn = useStore((view) => view.agent)?.runsOn ?? { use: 'claude-code' as const, hasKey: false, canKeep: false, held: null };
+  const claude = useStore((view) => view.agent?.claude.state);
   const [typedKey, setTypedKey] = useState('');
-  const [on, setOn] = useState<string>(SECTIONS[0]);
+  const [on, setOn] = useState<string>('Audio');
   const [instrumentsShown, setInstrumentsShown] = useState(false);
   const audio = screen.audio;
   const running = screen.scan.state === 'running';
@@ -108,7 +111,10 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
             <Switch on={plugin.aiMayUse} title={`The AI may use ${plugin.name}`} onChange={(to) => act({ do: 'ai-may-use', row: index, on: to })} />
             <Button small icon="chevron-right" title={`What the settings of ${plugin.name} do`} onPress={() => act({ do: 'plugin-open', row: index })} />
           </span>
-          <span className="mut small">{settingsOf(plugin)}</span>
+          {/* The way to the plugin's own page in words too: an arrow alone does not say where it goes */}
+          <span className="small">
+            <Link onPress={() => act({ do: 'plugin-open', row: index })}>{settingsOf(plugin)}</Link>
+          </span>
           {plugin.aiMayUse && (
             <Switch on={plugin.aiMayLook} title={`The AI may see the window of ${plugin.name}. Pictures of it leave this computer with the AI.`} onChange={(to) => act({ do: 'ai-may-look', row: index, on: to })}>
               May see it
@@ -121,12 +127,15 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
 
   const go = (name: string): void => {
     setOn(name);
-    document.querySelector(`[data-gk="set-${name.toLowerCase()}"]`)?.scrollIntoView({ block: 'nearest' });
+    document.querySelector(`[data-gk="${SECTIONS[name as keyof typeof SECTIONS]}"]`)?.scrollIntoView({ block: 'start' });
   };
+  // What the AI runs on is not there to run on: said on its tab, where it is seen without scrolling
+  const aiNote = runsOn.use === 'api' ? (runsOn.hasKey ? undefined : <Tag kind="warn">No key</Tag>) : claude === 'signed-out' ? <Tag kind="warn">Signed out</Tag> : claude === 'missing' ? <Tag kind="warn">Not found</Tag> : undefined;
 
   return (
     <Page
       kind="settings"
+      onClose={() => act({ do: 'settings-close' })}
       bar={
         <>
           <span className="w-title">Settings</span>
@@ -140,19 +149,22 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
           items={[
             { name: 'Audio', icon: 'volume-2', note: !audio.fixed && !audio.output ? <Tag kind="warn">No output</Tag> : undefined },
             { name: 'Plugins', icon: 'plug', note: blocked ? <Tag kind="warn">{`${blocked} blocked`}</Tag> : undefined },
+            { name: 'AI', icon: 'terminal', note: aiNote },
+            { name: 'From outside', icon: 'cpu', note: outside.on ? <Tag>On</Tag> : undefined },
           ]}
           on={on}
           onChange={go}
         />
       </nav>
-      <section className="w-col">
+      <section className="w-col pg-scroll">
         <div className="w-set" data-gk="set-audio">
           <h2 className="w-h2">Audio</h2>
           {audio.fixed ? (
             <KeyValue name="Output" value={engine?.device ?? 'None'} />
           ) : (
             <>
-              <div className="w-pair">
+              {/* A row each: the names of two outputs often differ only at their ends */}
+              <div className="w-stack">
                 <Field label="Driver">
                   <Pick label="Driver" name="audio-type" value={audio.type ?? ''} choices={audio.types.map((one) => [one, one])} placeholder="None" onPick={(type) => act({ do: 'audio-type', type })} />
                 </Field>
@@ -183,7 +195,7 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
           {!audio.fixed && <p className="mut small">{'The choice is kept for the next start. Export does not depend on it: a file is written at the project\u2019s own rate.'}</p>}
         </div>
       </section>
-      <section className="w-col">
+      <section className="w-col pg-scroll">
         <div className="w-set" data-gk="set-plugins">
           <h2 className="w-h2">Plugins</h2>
           {effects.length ? (
@@ -250,8 +262,8 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
         </div>
         <div className="w-set" data-gk="set-runs-on">
           <h2 className="w-h2">What the AI runs on</h2>
-          <div className="w-row">
-            <Switch on={runsOn.use === 'api'} title="Run the AI on an API key instead of Claude Code" onChange={(to) => theStore().agentAct({ do: 'runs-on', use: to ? 'api' : 'claude-code' })} />
+          <div className="w-row" data-gk="runs-on-choice">
+            <Segments items={Object.values(RUNS_ON)} on={RUNS_ON[runsOn.use]} onChange={(to) => theStore().agentAct({ do: 'runs-on', use: to === RUNS_ON.api ? 'api' : 'claude-code' })} />
             <span className="mut small" data-gk="runs-on">
               {runsOn.use === 'api' ? 'An API key of yours.' : 'Your Claude Code, on its own sign-in.'}
             </span>
@@ -275,7 +287,7 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
             {keyLine(runsOn)}
           </p>
           <Note icon="info">
-            {'This switch is the one place that decides it. On Claude Code a run goes on your Claude sign-in, and an API key set elsewhere on this computer is not used. On an API key, Anthropic bills what is used, apart from any Claude plan, and the AI\u2019s panel says about what each stage has cost. The key stays on this computer, is never shown again, and goes only to Anthropic with the calls.'}
+            {'This choice is the one place that decides it. On Claude Code a run goes on your Claude sign-in, and an API key set elsewhere on this computer is not used. On an API key, Anthropic bills what is used, apart from any Claude plan, and the AI\u2019s panel says about what each stage has cost. The key stays on this computer, is never shown again, and goes only to Anthropic with the calls.'}
           </Note>
         </div>
         <div className="w-set" data-gk="set-outside">

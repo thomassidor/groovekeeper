@@ -191,11 +191,11 @@ describe.skipIf(!engineProgram || !built)('open, import, import report and expor
     await pickNext(app, join(folder, 'Paper Kite Project'));
     await page.getByText('Open an Ableton project').click();
     await shown('set');
-    await expect(page.locator('.w-h1').textContent()).resolves.toBe('Importing Paper Kite');
+    await expect(page.locator('.w-h1').textContent()).resolves.toBe('Check Paper Kite');
     await expect(page.locator('[data-gk="tasks"] .c-task b').allTextContents()).resolves.toEqual(['Read the Set', '2 tracks are MIDI', '1 sample was not found', 'Copy the audio', 'Build the project']);
     await expect(page.locator('select[data-gk="set"] option').allTextContents()).resolves.toEqual(['Paper Kite.als', 'Paper Kite demo.als']);
     // With stems chosen and no folder yet, it does not go on
-    await expect(button('Continue').getAttribute('aria-disabled')).resolves.toBe('true');
+    await expect(button('Import').getAttribute('aria-disabled')).resolves.toBe('true');
 
     await pickNext(app, join(folder, 'Paper Kite stems'));
     await button('Browse').click();
@@ -203,7 +203,7 @@ describe.skipIf(!engineProgram || !built)('open, import, import report and expor
     await expect(page.locator('.c-tag.is-warn').allTextContents()).resolves.toEqual(['No file with this name']);
     await looksAsKept(page, 'set', '[data-gk="page"]', still);
 
-    await button('Continue').click();
+    await button('Import').click();
     await shown('report');
     await expect(page.locator('.w-headrow .mut').textContent()).resolves.toBe('Paper Kite \u00b7 Paper Kite.als \u00b7 Live 11.3 \u00b7 the original project was not changed');
     await expect(page.locator('.w-rep').nth(2).textContent()).resolves.toContain('Shaker');

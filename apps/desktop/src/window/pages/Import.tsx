@@ -127,23 +127,26 @@ export function OpenSet({ screen }: { screen: At<'set'> }) {
     <Page
       bar={
         <>
-          {flowSteps(0)}
+          {flowSteps(1)}
           <Space />
         </>
       }
       foot={
         <>
-          <Button onPress={() => act({ do: 'back' })}>Cancel import</Button>
+          <Button icon="arrow-left" onPress={() => act({ do: 'back' })}>
+            Back
+          </Button>
           <Space />
           {waits && <span className="mut small">Pick the folder of exported tracks, or continue without them</span>}
           <Button kind="primary" icon="arrow-right" disabled={waits} onPress={() => act({ do: 'import' })}>
-            Continue
+            Import
           </Button>
         </>
       }
     >
       <section className="w-col is-narrow">
-        <h1 className="w-h1">{`Importing ${screen.name}`}</h1>
+        {/* Nothing is copied yet: the Set was read, and this is what was found. "Import" begins it. */}
+        <h1 className="w-h1">{`Check ${screen.name}`}</h1>
         <p className="mut num small pg-path">{screen.file}</p>
         <Tasks tasks={screen.tasks} />
         <Space />
@@ -175,7 +178,7 @@ export function OpenSet({ screen }: { screen: At<'set'> }) {
               <div className="w-indent">
                 <Field label="Folder of exported tracks" help={screen.stemsNote || undefined}>
                   <div className="w-row">
-                    <Input value={screen.stemsFolder ?? ''} placeholder="No folder picked" icon="folder-open" kind="num" />
+                    <Input value={screen.stemsFolder ?? ''} placeholder="No folder picked" icon="folder-open" kind="num" label="Folder of exported tracks" />
                     <Button onPress={() => act({ do: 'pick-stems' })}>Browse</Button>
                   </div>
                 </Field>

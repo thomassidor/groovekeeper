@@ -1,6 +1,6 @@
 // The app's main process. It keeps the engine running and is the only one that talks to it: the window asks through
 // a narrow bridge (window/preload.cjs) and is told what the engine says. The page itself gets no Node and no files.
-import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, screen, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron';
 import { delimiter, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { FakeScript } from 'keeperkit/llm';
@@ -64,6 +64,7 @@ const flow = supervisor
       // The system's usual VST3 folders, unless the one who started the app named others (as its tests do)
       pluginFolders: process.env.GK_PLUGIN_FOLDERS ? process.env.GK_PLUGIN_FOLDERS.split(delimiter).filter((place) => place !== '') : null,
       listen: (action) => learner?.act(action) ?? Promise.resolve(),
+      showFile: (path) => shell.showItemInFolder(path),
       changed: (view) => send('gk:flow', view),
     })
   : null;
@@ -136,6 +137,15 @@ async function commandFromPage(name: unknown, params: unknown): Promise<unknown>
 ipcMain.handle('gk:engine-state', (event) => {
   if (!fromOurPage(event)) throw new Error('Not allowed.');
   return supervisor?.state ?? noEngine;
+});
+
+// The engine was given up on (it kept stopping, or could not be started again), and the user asks for it once more.
+// It opens the project that was open, as after any restart. With an engine there, or on its way, nothing is done.
+ipcMain.handle('gk:engine-restart', async (event) => {
+  if (!fromOurPage(event)) throw new Error('Not allowed.');
+  if (supervisor?.state.phase !== 'failed') return;
+  // The state says how it went, and the window shows it
+  await supervisor.start().catch(() => {});
 });
 
 ipcMain.handle('gk:command', async (event, name: unknown, params: unknown) => {
@@ -320,13 +330,18 @@ app.on('before-quit', (event) => {
 // Not "await app.whenReady()" out here: Electron holds the ready event back until this module has finished
 // loading, so waiting for it at the top level waits for ever (measured with Electron 45.8.2).
 void app.whenReady().then(async () => {
+  // A screen 768 pixels high has no room for a page of 800 under the taskbar, the window's title and its menu:
+  // the window starts as high as there is room for. It can be made as low as 660, which every page still holds
+  // at (what is too long for it scrolls); it is not made narrower than the design is drawn for.
+  const leastHeight = 660;
+  const roomHigh = screen.getPrimaryDisplay().workAreaSize.height - 60;
   window = new BrowserWindow({
-    // The page itself gets the smallest size the design is drawn for, whatever the system puts around it
+    // The page itself gets the size the design is drawn for, whatever the system puts around it
     useContentSize: true,
     width: 1280,
-    height: 800,
+    height: Math.max(leastHeight, Math.min(800, roomHigh)),
     minWidth: 1280,
-    minHeight: 800,
+    minHeight: leastHeight,
     title: 'Groovekeeper',
     backgroundColor: '#0E0F11', // the ground colour of the design, so the window is not white before the page is there
     webPreferences: {

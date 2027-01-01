@@ -133,7 +133,7 @@ describe('what an item says', () => {
 
   test('what is no longer there is not named, and has nothing to show', () => {
     expect(one('track.setVolume', { trackId: 'trk_zzzzzzzzzzzz', volumeDb: -3 })).toMatchObject({ what: `A track${dot}volume`, trackId: null });
-    expect(one('plugin.setParameters', { pluginId: 'plg_zzzzzzzzzzzz', parameters: { ratio: 2 } })).toMatchObject({ what: `A track${dot}effect`, said: null, trackId: null });
+    expect(one('plugin.setParameters', { pluginId: 'plg_zzzzzzzzzzzz', parameters: { ratio: 2 } })).toMatchObject({ what: `A track${dot}device`, said: null, trackId: null });
     expect(one('clip.delete', { clipId: 'clp_zzzzzzzzzzzz' }).what).toBe(`A track${dot}clip removed`);
   });
 

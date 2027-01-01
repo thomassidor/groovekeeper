@@ -20,6 +20,8 @@ export type FromPage<K extends keyof Commands> = Omit<Commands[K]['params'], 'me
 export interface Bridge {
   command<K extends keyof Commands>(name: K, params?: FromPage<K>): Promise<Answer<Commands[K]['result']>>;
   engineState(): Promise<EngineState>;
+  /** Starts the engine again, when it was given up on. Does nothing while there is one. */
+  restartEngine(): Promise<void>;
   onEngineState(listener: (state: EngineState) => void): void;
   onEvent(listener: (event: EngineEvent) => void): void;
   onMeter(listener: (meter: Meter) => void): void;

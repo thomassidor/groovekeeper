@@ -19,16 +19,24 @@ export interface Song {
 
 const leastBars = 32;
 
-// A curve is drawn over the row's height. A level in dB goes from 60 under to 6 over; a pan from left to right;
-// a parameter of an effect over the stretch of its own values, since the window does not know its unit.
+// A curve is drawn over the row's height. A level in dB over the stretch of its own values, and never less than
+// 6 dB to either side of their middle: a ride of 2 dB is seen as a ride, and is not drawn as large as a fade to
+// silence. A pan goes from left to right; a parameter of an effect over the stretch of its own values, since the
+// window does not know its unit.
 const dbFloor = -60;
 const dbTop = 6;
+const leastDbEitherSide = 6;
 
 function curveOf(lane: AutomationLane, lengthBeats: number): Array<{ beat: number; value: number }> {
   const values = lane.points.map((point) => point.value);
   let place: (value: number) => number;
   if (lane.target.kind === 'volume' || lane.target.kind === 'send') {
-    place = (value) => (Math.max(dbFloor, Math.min(dbTop, value)) - dbFloor) / (dbTop - dbFloor);
+    const within = (value: number): number => Math.max(dbFloor, Math.min(dbTop, value));
+    const least = Math.min(...values.map(within));
+    const most = Math.max(...values.map(within));
+    const middle = (least + most) / 2;
+    const eitherSide = Math.max(leastDbEitherSide, (most - least) / 2);
+    place = (value) => 0.5 + (within(value) - middle) / (2 * eitherSide);
   } else if (lane.target.kind === 'pan') {
     place = (value) => (Math.max(-1, Math.min(1, value)) + 1) / 2;
   } else {
@@ -58,11 +66,17 @@ export interface Outlines {
 }
 
 const gainOf = (db: number): number => (db <= -100 ? 0 : 10 ** (db / 20));
+// In how many steps a sum is looked through for its fullest place
+const coarseSteps = 256;
 
 /**
  * What flows into a bus, a return or the master, as one waveform: at each place the levels of its sources, each
  * with its track's volume (and a send's level), added as sounds that have nothing to do with each other add up,
  * by their power. It is an outline of the sum and not a measurement: effects, pans and automation are not in it.
+ *
+ * Many loud tracks add up to more than a row is high. Cut off at the top, the row would be one block from edge to
+ * edge, with nothing of the song's shape left. So a sum that goes over the top anywhere is drawn smaller as a
+ * whole, by as much as its fullest place needs.
  *
  * A column of it asks every source, so what was worked out is kept for as long as the columns are the same ones:
  * until the zoom changes or another outline has come.
@@ -74,12 +88,38 @@ function sumOf(sources: Array<{ clips: readonly TimelineClip[]; gain: number }>,
   const toBeat = Math.max(...all.map((clip) => clip.toBeat));
   let kept = new Map<number, number>();
   let keptFor = '';
+  const powerOf = (from: number, to: number): number => {
+    let power = 0;
+    for (const source of sources) {
+      let most = 0;
+      for (const clip of source.clips) if (clip.fromBeat < to && clip.toBeat > from) most = Math.max(most, clip.level(Math.max(from, clip.fromBeat), Math.min(to, clip.toBeat)));
+      power += (most * source.gain) ** 2;
+    }
+    return power;
+  };
+  // The fullest place of the whole sum, looked for in coarse steps (a step holds the most of all that is in it,
+  // so nothing finer is fuller). Only where the sources could come to more than the top at all; and anew when
+  // another outline has come.
+  const canGoOver = Math.sqrt(sources.reduce((sum, source) => sum + source.gain ** 2, 0)) > 1 + 1e-9;
+  let fullest = 1;
+  let fullestFor = -1;
+  const fullestPlace = (): number => {
+    if (!canGoOver) return 1;
+    if (fullestFor !== outlines.arrived) {
+      fullestFor = outlines.arrived;
+      fullest = 1;
+      const step = (toBeat - fromBeat) / coarseSteps;
+      for (let i = 0; i < coarseSteps && step > 0; i++) fullest = Math.max(fullest, Math.sqrt(powerOf(fromBeat + i * step, fromBeat + (i + 1) * step)));
+    }
+    return fullest;
+  };
   return {
     fromBeat,
     toBeat,
     level: (from, to) => {
       const wide = to - from;
-      const made = `${wide} ${outlines.arrived}`;
+      // (The width of a column differs in its last digits from one column to the next: it is not that which changed)
+      const made = `${wide.toPrecision(9)} ${outlines.arrived}`;
       if (made !== keptFor) {
         kept = new Map();
         keptFor = made;
@@ -87,13 +127,7 @@ function sumOf(sources: Array<{ clips: readonly TimelineClip[]; gain: number }>,
       const column = Math.round((from - fromBeat) / wide);
       const before = kept.get(column);
       if (before !== undefined) return before;
-      let power = 0;
-      for (const source of sources) {
-        let most = 0;
-        for (const clip of source.clips) if (clip.fromBeat < to && clip.toBeat > from) most = Math.max(most, clip.level(Math.max(from, clip.fromBeat), Math.min(to, clip.toBeat)));
-        power += (most * source.gain) ** 2;
-      }
-      const level = Math.min(1, Math.sqrt(power));
+      const level = Math.min(1, Math.sqrt(powerOf(from, to)) / fullestPlace());
       kept.set(column, level);
       return level;
     },

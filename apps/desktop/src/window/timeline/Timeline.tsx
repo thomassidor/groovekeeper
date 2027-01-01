@@ -72,6 +72,17 @@ export function Timeline({ children }: { children?: ReactNode }) {
     kept.current = { of: outlinesOf, store: new PeakStore((assetId) => store.ask('asset.getPeaks', { assetId }), () => setOutlines((n) => n + 1)) };
   }
   const peaks = kept.current.store;
+  // The store asks again for an outline that is not ready: when the timeline is taken away, it stops asking.
+  // (React, while developing and in the tests, takes every part away once and puts it back: the store is then
+  // made anew by drawing once more.)
+  const [, drawAgain] = useState(0);
+  useEffect(() => {
+    if (!kept.current) drawAgain((n) => n + 1);
+    return () => {
+      kept.current?.store.close();
+      kept.current = null;
+    };
+  }, []);
   const song = useMemo(() => (project ? songOf(project, peaks) : null), [project, peaks]);
 
   // ---- how far it is zoomed and scrolled
@@ -128,20 +139,23 @@ export function Timeline({ children }: { children?: ReactNode }) {
   };
 
   // The wheel: up and down through the tracks, sideways (or with Shift) through the song, with Ctrl in and out.
-  // Asked for by hand, since the page must be told not to scroll or zoom itself.
+  // Asked for by hand, since the page must be told not to scroll or zoom itself. Over the track names as over the
+  // lanes: the rows are the same ones.
   useEffect(() => {
     const element = lanes.current;
-    if (!element) return;
-    const onWheel = (event: WheelEvent): void => {
+    const panel = element?.closest('.w-tl') ?? element;
+    if (!element || !panel) return;
+    const onWheel = (event: Event): void => {
+      if (!(event instanceof WheelEvent)) return;
       event.preventDefault();
       leftAlone.current = performance.now();
       const step = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? now.current.frame.rowHeight : 1;
-      if (event.ctrlKey || event.metaKey) zoomBy(Math.exp(-event.deltaY * step * 0.0025), event.clientX - element.getBoundingClientRect().left);
+      if (event.ctrlKey || event.metaKey) zoomBy(Math.exp(-event.deltaY * step * 0.0025), Math.max(0, event.clientX - element.getBoundingClientRect().left));
       else if (event.shiftKey) scrollBy((event.deltaY + event.deltaX) * step, 0);
       else scrollBy(event.deltaX * step, event.deltaY * step);
     };
-    element.addEventListener('wheel', onWheel, { passive: false });
-    return () => element.removeEventListener('wheel', onWheel);
+    panel.addEventListener('wheel', onWheel, { passive: false });
+    return () => panel.removeEventListener('wheel', onWheel);
   }, []);
 
   // Where playback was last sent, until the engine says where it stands: a second key that comes before the answer
@@ -152,8 +166,13 @@ export function Timeline({ children }: { children?: ReactNode }) {
     sentTo.current = null;
   }, [answered]);
   const seek = (beats: number): void => {
-    sentTo.current = Math.max(0, beats);
-    void store.command('transport.seek', { at: { beats: sentTo.current } });
+    const to = Math.max(0, beats);
+    sentTo.current = to;
+    // Sent to where playback stands already, the engine's answer changes nothing, and nothing above would forget
+    // the place: it is forgotten when the answer is there, unless another key has sent it on meanwhile
+    void store.command('transport.seek', { at: { beats: to } }).then(() => {
+      if (sentTo.current === to) sentTo.current = null;
+    });
   };
 
   const onClick = (event: MouseEvent<HTMLCanvasElement>): void => {
@@ -169,12 +188,19 @@ export function Timeline({ children }: { children?: ReactNode }) {
     const at = tracks.findIndex((track) => track.id === selected);
     const next = at < 0 ? (step > 0 ? 0 : tracks.length - 1) : Math.max(0, Math.min(tracks.length - 1, at + step));
     store.select(tracks[next]!.id);
+  };
+  // The picked track is brought into the picture if it is outside it, however it was picked: by a key here, by
+  // "Show" in the list, or by following the AI
+  const pickedRow = selected ? (project?.tracks.findIndex((track) => track.id === selected) ?? -1) : -1;
+  useEffect(() => {
+    if (pickedRow < 0) return;
     const { frame: f, limits: l, scrollY: y } = now.current;
-    const top = next * f.rowHeight;
+    if (f.height <= 0 || f.rowHeight <= 0) return;
+    const top = pickedRow * f.rowHeight;
     const shown = f.height - f.rulerHeight;
     if (top < y) setLooking((before) => ({ ...before, scrollY: top }));
     else if (top + f.rowHeight > y + shown) setLooking((before) => ({ ...before, scrollY: Math.min(l.y, top + f.rowHeight - shown) }));
-  };
+  }, [pickedRow]);
 
   // With the timeline in focus: Left and Right move playback a bar, Home and End to the song's ends; Up and Down
   // pick the track above or below, Escape none; + and − zoom about the playhead, 0 shows the whole song
@@ -257,6 +283,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
   // Follow AI: the track it is at is the one that is picked, so that the detail panel shows what it changes
   const [follow, setFollow] = useState(true);
   const first = atWork[0];
+  const nowRow = first && tracks ? tracks.findIndex((track) => track.id === first) : -1;
   useEffect(() => {
     if (follow && first) store.select(first);
   }, [follow, first, store]);
@@ -273,6 +300,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
           muted={!!shown?.mute.includes(track.id)}
           selected={track.id === selected}
           state={atWork.includes(track.id) ? 'now' : undefined}
+          hints
           // The master is everything: there is nothing to hear it apart from
           onSolo={can && shown && track.kind !== 'master' ? () => listen('solo', track.id) : undefined}
           onMute={can && shown ? () => listen('mute', track.id) : undefined}
@@ -294,19 +322,31 @@ export function Timeline({ children }: { children?: ReactNode }) {
           sections: song.sections,
           playheadBeat,
           loop: transport?.loop ? { fromBeat: transport.loop.fromBeats, toBeat: transport.loop.toBeats } : null,
-          // The AI's own marks come with the AI
+          // The row the AI is changing this moment has the brackets round it. (Which bars it measures is not told.)
           measuring: null,
-          now: null,
+          now: nowRow >= 0 ? nowRow : null,
+          barNumbers: true,
         }
       : null;
 
+  // The two buttons zoom about the playhead where it is in the picture, and else about the middle
+  const playheadX = xOfBeat({ pxPerBeat, scrollX }, playheadBeat);
+  const zoomAt = playheadX >= 0 && playheadX <= size.width ? playheadX : size.width / 2;
+
   return (
-    <TrackArea followAi={aiRuns ? follow : null} onFollowAi={setFollow} headers={headers} scrollY={scrollY}>
+    <TrackArea
+      followAi={aiRuns ? follow : null}
+      onFollowAi={setFollow}
+      headers={headers}
+      scrollY={scrollY}
+      onZoom={(step) => zoomBy(step > 0 ? 1.25 : 0.8, zoomAt)}
+      zoomEnds={{ out: !song || pxPerBeat <= fit, in: !song || pxPerBeat >= Math.max(fit, mostPxPerBeat) }}
+    >
       <div ref={lanes} className="lanes">
         {scene && project ? (
           <TimelineCanvas
             scene={scene}
-            label={`The timeline of ${project.name}: ${count(project.tracks.length, 'track')}, ${count(project.sections.length, 'section')}. Click to move playback.`}
+            label={`The timeline of ${project.name}: ${count(project.tracks.length, 'track')}, ${count(project.sections.length, 'section')}. Click to move playback. With the keys: left and right move it a bar, up and down pick a track, plus and minus zoom, 0 shows the whole song.`}
             tabIndex={0}
             onClick={onClick}
             onKeyDown={onKeyDown}

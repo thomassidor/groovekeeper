@@ -137,7 +137,11 @@ ol {
   display: flex;
 }
 
-.cmp-pick > .c-in {
+.cmp-drawn {
+  display: contents;
+}
+
+.cmp-pick .c-in {
   flex: 1;
 }
 
@@ -157,9 +161,33 @@ ol {
   height: 100%;
 }
 
+/* A page that lies over the main window (the brief). The main window stays under it as it was, not seen and not
+   reached: what is not visible takes no click and no key. */
+.pg.pg-over {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+}
+
+.w-main.is-under {
+  visibility: hidden;
+}
+
 /* A column of a page that holds a list as long as what was found: it scrolls by itself, and the page stays put */
 .pg-scroll {
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--gk-color-line-outline) transparent;
+  /* Room for the outline of what has the focus, which a part that scrolls would cut off at its edge. Taken back
+     by the margin, so that everything stays where it was. */
+  padding: var(--gk-space-2);
+  margin: calc(-1 * var(--gk-space-2));
+}
+
+/* A page's side column, in a window too low for it: it keeps its own room on the left, where its line is */
+.w-side.pg-scroll {
+  padding: 0 var(--gk-space-2) 0 var(--gk-space-6);
+  margin: 0 calc(-1 * var(--gk-space-2)) 0 0;
 }
 
 /* A place on the disk is one long word: it breaks where it has to */
@@ -215,13 +243,51 @@ ol {
   white-space: normal;
 }
 
-/* Where the user writes to the AI, and the answers a question offers */
+/* Where the user writes to the AI, with its button beside it, and the answers a question offers */
 .ag-say {
   display: flex;
+  align-items: flex-end;
+  gap: var(--gk-space-3);
 }
 
 .ag-say > .c-in {
   flex: 1;
+}
+
+.ag-say > .c-btn.is-small {
+  height: var(--gk-size-control);
+  padding: 0 var(--gk-space-3);
+  color: var(--gk-color-text-primary);
+}
+
+.ag-say > .c-btn.is-small.is-disabled {
+  color: var(--gk-color-text-muted);
+}
+
+/* The buttons of the panel stand beside each other while their words fit, and under each other when they do not */
+.w-agent .ag-btns {
+  flex-wrap: wrap;
+}
+
+/* A long brief is read in its own few lines, and does not push the list and the buttons out of the window */
+.w-agent .ag-brief > p {
+  max-height: calc(4 * var(--gk-space-6));
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--gk-color-line-outline) transparent;
+}
+
+/* A question before something far-reaching: over the whole window, which is dimmed and not reached meanwhile */
+.w-ask {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+}
+
+.w-ask > .c-dialog {
+  position: relative;
 }
 
 .ag-options {
@@ -249,4 +315,60 @@ ol {
 .w-brief > .c-in {
   flex: 1;
   min-height: calc(4 * var(--gk-space-6));
+}
+
+/* A long name of a project is cut where the transport begins, and says itself in full when pointed at */
+.w-top .w-brand {
+  min-width: 0;
+}
+
+.w-top .w-proj {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* What is pressed in a track's row takes a press a little beside it too: small as they are drawn, a near miss
+   would pick the row instead. Each is 24 pixels either way to the pointer. */
+.c-tr .c-btn.is-small,
+.c-sw {
+  position: relative;
+}
+
+.c-tr .c-btn.is-small::before,
+.c-sw::before {
+  content: "";
+  position: absolute;
+}
+
+.c-tr .c-btn.is-small::before {
+  inset: calc(-1.5 * var(--gk-space-1));
+}
+
+/* A switch anywhere is as wide as its words; it is made higher only, and no more than the room its list leaves
+   above and below it: what reaches beyond a list that scrolls would make the list longer. */
+.c-sw::before {
+  inset: calc(-1 * var(--gk-space-2)) 0;
+}
+
+.c-tr .c-sw::before {
+  inset: calc(-2.5 * var(--gk-space-1)) calc(-1.5 * var(--gk-space-1));
+}
+
+/* The timeline's corner: "Follow AI", and beside it the two buttons that show more or less of the song */
+.w-tl-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gk-space-3);
+}
+
+.w-tl-zoom {
+  display: flex;
+  gap: var(--gk-space-2);
+}
+
+.w-tl-zoom .c-btn.is-small {
+  width: var(--gk-size-control-small);
+  padding: 0;
 }

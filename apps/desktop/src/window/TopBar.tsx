@@ -41,7 +41,10 @@ export function TopBar() {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== ' ' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       // The timeline takes the arrow keys, not Space: with the timeline in focus Space still plays
-      if (event.target instanceof Element && event.target.closest('input, textarea, [tabindex]:not(canvas)')) return;
+      // (nor a list of choices, which Space opens)
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, [tabindex]:not(canvas)')) return;
+      // A page that lies over the main window (the brief) has the keys while it is there
+      if (theStore().get().briefing) return;
       event.preventDefault();
       toggle.current();
     };
@@ -75,6 +78,10 @@ export function TopBar() {
       onPlay={can && length > 0 ? play : undefined}
       onStop={can ? stop : undefined}
       onLoop={can && (transport?.loop || stretch) ? loop : undefined}
+      // The meter moves with the level that is heard, not with the loudness that is measured
+      meterLabel="Level"
+      hints
+      onSettings={() => store.act({ do: 'settings' })}
     />
   );
 }

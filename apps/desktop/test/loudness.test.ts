@@ -121,7 +121,7 @@ describe.skipIf(!engineProgram)('loudness and spectrum in the window', () => {
     const before = await engineSays({ trackId: ids.lead, where: 'source' });
     expect(after.cached && before.cached).toBe(true);
 
-    await expect(card().locator('.c-card-title').textContent()).resolves.toBe('Before and after');
+    await expect(card().locator('.c-card-title').textContent()).resolves.toBe('Spectrum');
     await expect(rows()).resolves.toEqual([`Loudness: ${loudness(after.loudness.integratedLufs!)}`, `True peak: ${truePeak(after.peaks.trueDb!)}`]);
     await expect(card().locator('.c-graph').getAttribute('aria-label')).resolves.toBe(
       'The spectrum of Lead alone, before its devices and fader (dashed) and after them, in bands of a third of an octave.',

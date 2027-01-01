@@ -76,6 +76,7 @@ function made() {
       return new Promise((resolve) => held.push(() => resolve(answer)));
     },
     engineState: () => Promise.resolve(ready(100)),
+    restartEngine: () => Promise.resolve(),
     onEngineState: (listener) => void (onState = listener),
     onEvent: (listener) => void (onEvent = listener),
     onMeter: (listener) => void (onMeter = listener),
@@ -112,7 +113,7 @@ describe('the window\'s store', () => {
   test('it starts with what the engine has', async () => {
     const m = made();
     const store = follow(m.bridge);
-    expect(store.get()).toEqual({ engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null, agent: null, briefing: false, measured: { mix: null, track: null }, measuring: false });
+    expect(store.get()).toEqual({ engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null, agent: null, briefing: false, historyCut: false, measured: { mix: null, track: null }, measuring: false });
     await tick();
     expect(store.get().engine).toMatchObject({ phase: 'ready', pid: 100 });
     expect(store.get().project).toMatchObject({ name: 'Song', revision: 1 });
@@ -323,6 +324,34 @@ describe('the window\'s store', () => {
     expect(m.engine.kept).toEqual([2, 3]);
   });
 
+  test('a second press while steps are being taken back does nothing: no step too many is taken back', async () => {
+    const m = made();
+    m.engine.kept = [2, 3, 4, 5];
+    const store = follow(m.bridge);
+    await tick();
+
+    // Two presses on "Undo" of the newest step, the second before the first is through
+    const first = store.undoTo(5);
+    const second = store.undoTo(5);
+    await Promise.all([first, second]);
+    expect(m.engine.kept).toEqual([2, 3, 4]);
+    expect(m.engine.asked.filter((name) => name === 'history.undo')).toHaveLength(1);
+
+    // A redo pressed where the undo was, while an undo to an older step is on its way, does not run beside it
+    const back = store.undoTo(3);
+    const forward = store.redoTo(5);
+    await Promise.all([back, forward]);
+    expect(m.engine.kept).toEqual([2]);
+    expect(m.engine.asked.filter((name) => name === 'history.redo')).toHaveLength(0);
+
+    // Once it is through, the list is as the log is, and a press on a step that is taken back already takes back nothing
+    expect(store.get().history!.filter((entry) => entry.undone).map((entry) => entry.seq)).toEqual([5, 4, 3]);
+    await store.undoTo(3);
+    expect(m.engine.kept).toEqual([2]);
+    await store.redoTo(4);
+    expect(m.engine.kept).toEqual([2, 3, 4]);
+  });
+
   test('an undo that the engine refuses ends it, and is said', async () => {
     const m = made();
     m.engine.kept = [4, 5];
@@ -474,6 +503,38 @@ describe('the window\'s store', () => {
     expect(store.get().engine!.phase).toBe('ready');
   });
 
+  test('what goes wrong in the main process with a press is said, in its own words', async () => {
+    const m = made();
+    m.bridge.agentAct = () => Promise.reject(new Error("Error invoking remote method 'gk:agent-act': Error: There is no checkpoint to go back to."));
+    m.bridge.act = () => Promise.reject(new Error('The folder is gone.'));
+    const store = follow(m.bridge);
+    await tick();
+    store.agentAct({ do: 'back', stage: 'mix' });
+    await tick();
+    expect(store.get().refused).toBe('There is no checkpoint to go back to.');
+    store.dismiss();
+    store.act({ do: 'export' });
+    await tick();
+    expect(store.get().refused).toBe('The folder is gone.');
+  });
+
+  test('another project: the highest level and the clip mark of the one before are not shown for it', async () => {
+    const m = made();
+    const store = follow(m.bridge);
+    await tick();
+    m.event({ name: 'transport.changed', params: { transport: standing(true) } });
+    m.meter(1, [0.4, -3]);
+    m.event({ name: 'transport.changed', params: { transport: standing(false) } });
+    expect(store.get().peakDb).toBe(0.4);
+
+    m.engine.project = { id: 'prj_2', revision: 1, name: 'Other', tracks: [] } as unknown as Project;
+    m.event({ name: 'project.opened', params: { project: m.engine.project } } as unknown as EngineEvent);
+    await tick();
+    expect(store.get().project!.name).toBe('Other');
+    expect(store.get().peakDb).toBeNull();
+    expect(store.get().meter).toBeNull();
+  });
+
   // Which page is shown comes from the main process, asked for once and told from then on
   test('the page that is shown: what is told goes before an answer that it overtook, and a press is passed on', async () => {
     const page = (at: 'welcome' | 'project', problem: string | null = null): FlowView => ({ screen: { at }, recent: [], problem, roles: [], open: null });
@@ -489,6 +550,14 @@ describe('the window\'s store', () => {
     store.act({ do: 'export' });
     store.act({ do: 'role', row: 2, role: 'bass' });
     expect(first.acted).toEqual([{ do: 'export' }, { do: 'role', row: 2, role: 'bass' }]);
+
+    // The brief lies over the main window: on another page it is closed, and stays closed on the way back
+    store.brief(true);
+    expect(store.get().briefing).toBe(true);
+    first.flow(page('welcome'));
+    expect(store.get().briefing).toBe(false);
+    first.flow(page('project'));
+    expect(store.get().briefing).toBe(false);
 
     // News first, the answer to the first question after it: the answer is old
     const second = made();

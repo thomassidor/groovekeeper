@@ -155,4 +155,18 @@ describe('what the components add to the drawings: they can be worked, by mouse 
     // The master can't be left as is
     expect(renderToStaticMarkup(<TrackHeader name="Master" kind="master" colour="neutral" onSolo={() => undefined} onMute={() => undefined} onLock={() => undefined} />).match(/tabindex="0"/g)).toHaveLength(2);
   });
+
+  test('in the app a track says more when pointed at: its whole name, whose solo and mute these are, what the switch is for', () => {
+    const markup = renderToStaticMarkup(<TrackHeader hints name="Bass" kind="audio" colour="05" onSolo={() => undefined} onMute={() => undefined} onLock={() => undefined} />);
+    expect(markup).toContain('<span class="c-tr-name" title="Bass">');
+    expect(markup).toContain('aria-label="Solo Bass, for listening only"');
+    expect(markup).toContain('aria-label="Mute Bass, for listening only"');
+    expect(markup).toContain('aria-label="Leave Bass as is" title="Leave Bass as is: the AI does not change it"');
+    // The master is everything, and has no solo: its S is "not now", and says why
+    const master = renderToStaticMarkup(<TrackHeader hints name="Master" kind="master" colour="neutral" onSolo={() => undefined} onMute={() => undefined} />);
+    expect(master).toContain('aria-disabled="true" aria-label="The master is everything: it has no solo"');
+    expect(master.match(/tabindex="0"/g)).toHaveLength(1);
+    // Without it, a switch has a name for a screen reader and nothing to show
+    expect(renderToStaticMarkup(<Switch on title="Leave Bass as is" />)).not.toContain(' title=');
+  });
 });

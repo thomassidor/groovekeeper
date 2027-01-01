@@ -6,9 +6,9 @@
 // and the buttons for what can be done now: start, stop, approve, resume. What the engine has to say (a problem
 // with the sound device, a clip that cannot be heard) stands in the stream too.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Activity, Agent, Banner, Button, Input, Message, Say, Tooltip } from '../../../../../packages/design/src/index.ts';
+import { Activity, Agent, Banner, Button, Dialog, Input, Message, Say } from '../../../../../packages/design/src/index.ts';
 import type { AgentView, ChatView, StageView } from '../../agent-view.ts';
-import { currentStage, inputAsks, measuredLine, stageNoun, statusLine } from '../agent/words.ts';
+import { approveWords, currentStage, inputAsks, measuredLine, stageNoun, statusLine } from '../agent/words.ts';
 import type { EngineState } from '../bridge.ts';
 import { theStore, useStore } from '../use-store.ts';
 import { count } from '../words.ts';
@@ -21,6 +21,46 @@ const phases: Record<EngineState['phase'], string> = {
   failed: 'The engine is not running.',
   stopped: 'The engine is not running.',
 };
+
+// Going back to before a stage undoes a whole stage, and the ones after it: it is asked first.
+function AskBack({ stage, agent, onClose }: { stage: StageView; agent: AgentView; onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  // The keys go to the question while it is there: Cancel has the focus, and Escape is Cancel
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>('.c-dialog .c-btn')?.focus();
+  }, []);
+  const later = agent.stages.slice(agent.stages.indexOf(stage) + 1).some((one) => one.status !== 'todo' && one.status !== 'skipped');
+  const go = (): void => {
+    theStore().agentAct({ do: 'back', stage: stage.stage });
+    onClose();
+  };
+  return (
+    <div
+      className="w-ask"
+      data-gk="ask-back"
+      ref={box}
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape') return;
+        event.stopPropagation();
+        onClose();
+      }}
+    >
+      <div className="c-scrim" onClick={onClose} />
+      <Dialog
+        title={`Go back to before ${stage.name}?`}
+        buttons={
+          <>
+            <Button onPress={onClose}>Cancel</Button>
+            <Button kind="primary" onPress={go}>{`Go back to before ${stage.name}`}</Button>
+          </>
+        }
+      >
+        <p>{`The project goes back to how it was before ${stage.name}. ${stage.name}${later ? ' and the stages after it are' : ' is'} to do again.`}</p>
+        <p>The edits are not lost: going back is a step in the list, and can be undone.</p>
+      </Dialog>
+    </div>
+  );
+}
 
 function linksOf(item: Item): Array<{ label: string; onPress: () => void }> {
   const store = theStore();
@@ -45,7 +85,7 @@ function useFallen(): { pluginId: string; name: string; track: string } | null {
 }
 
 // What the AI said or asked, what the user wrote, and what the app notes, as it stands in the stream
-function Line({ line, agent, lastOfStage }: { line: ChatView; agent: AgentView; lastOfStage: boolean }) {
+function Line({ line, agent, lastOfStage, onBack }: { line: ChatView; agent: AgentView; lastOfStage: boolean; onBack: (stage: StageView) => void }) {
   const store = theStore();
   const stage = agent.stages.find((one) => one.stage === line.stage) ?? null;
   const paragraphs = line.words.split(/\n{2,}/).filter(Boolean);
@@ -62,7 +102,7 @@ function Line({ line, agent, lastOfStage }: { line: ChatView; agent: AgentView; 
               what={`${stage.name} \u00b7 ${count(stage.edits, 'edit')}`}
               reason={`${stage.kept} kept, ${stage.edits - stage.kept} taken back. Measured when it finished:`}
               measured={stage.checks.map((check) => check.words).join(' ') || undefined}
-              links={agent.running ? [] : [{ label: `Go back to before ${stage.name}`, onPress: () => store.agentAct({ do: 'back', stage: stage.stage }) }]}
+              links={agent.running ? [] : [{ label: `Go back to before ${stage.name}`, onPress: () => onBack(stage) }]}
             />
           </div>
         )}
@@ -124,71 +164,82 @@ function Line({ line, agent, lastOfStage }: { line: ChatView; agent: AgentView; 
 }
 
 // What can be done now, by where the work stands
-function buttonsFor(agent: AgentView | null, stage: StageView | null, compare: ReactNode): { buttons: ReactNode; tip?: ReactNode } {
+function buttonsFor(agent: AgentView | null, stage: StageView | null, compare: ReactNode, now: { hasBrief: boolean; stopping: boolean; onStop: () => void }): ReactNode {
   const store = theStore();
-  if (!agent?.open) return { buttons: compare };
+  if (!agent?.open) return compare;
   const act = store.agentAct;
   const name = stage ? stageNoun[stage.stage] : '';
   if (!stage) {
-    return {
-      buttons: (
-        <>
-          {compare}
-          <Button kind="primary" icon="download" onPress={() => store.act({ do: 'export' })}>
-            Export
-          </Button>
-        </>
-      ),
-    };
+    return (
+      <>
+        {compare}
+        <Button kind="primary" icon="download" onPress={() => store.act({ do: 'export' })}>
+          Export
+        </Button>
+      </>
+    );
   }
   switch (stage.status) {
     case 'running':
-      return {
-        buttons: (
-          <>
-            <Button kind="primary" icon="square" onPress={() => act({ do: 'stop' })}>
+      return (
+        <>
+          {/* Stopping lets the edit under way end: until the run has ended, the button says that it was pressed */}
+          {now.stopping ? (
+            <Button disabled icon="square">
+              Stopping
+            </Button>
+          ) : (
+            <Button kind="primary" icon="square" onPress={now.onStop}>
               Stop
             </Button>
-            <Button disabled>{`Approve ${name}`}</Button>
-          </>
-        ),
-      };
-    case 'waiting':
-      return {
-        buttons: (
-          <>
-            {compare}
-            <Button kind="primary" icon="check" onPress={() => act({ do: 'approve' })}>
-              {`Approve ${name}`}
-            </Button>
-          </>
-        ),
-      };
+          )}
+          <Button disabled title={`The ${name} has to finish before it can be approved`}>{`Approve ${name}`}</Button>
+        </>
+      );
+    case 'waiting': {
+      // Approving sets the next stage to work at once, and the button says so. The sign of "done" only where it is.
+      const words = approveWords(agent, stage);
+      return (
+        <>
+          {compare}
+          <Button kind="primary" icon={words.includes(',') ? undefined : 'check'} onPress={() => act({ do: 'approve' })}>
+            {words}
+          </Button>
+        </>
+      );
+    }
     case 'question':
-      return { buttons: compare };
+      return compare;
     case 'paused':
-      return {
-        buttons: (
-          <>
-            <Button disabled>{`Approve ${name}`}</Button>
-            <Button kind="primary" icon="play" onPress={() => act({ do: 'resume' })}>
-              {`Resume ${name}`}
-            </Button>
-          </>
-        ),
-        tip: <Tooltip>{`The ${name} has to finish before it can be approved`}</Tooltip>,
-      };
+      // Stopped part-way to listen: what was done so far can be compared with how it was
+      return (
+        <>
+          {compare}
+          <Button kind="primary" icon="play" onPress={() => act({ do: 'resume' })}>
+            {`Resume ${name}`}
+          </Button>
+        </>
+      );
     default:
-      return {
-        buttons: (
+      // Before the first start the brief comes first: its page says what a run is, and has the start on it
+      if (!agent.started && !now.hasBrief) {
+        return (
           <>
             {compare}
-            <Button kind="primary" icon="play" onPress={() => act({ do: 'start' })}>
-              {agent.started ? `Start ${name}` : `Start with ${stage.name}`}
+            <Button kind="primary" icon="pencil" onPress={() => store.brief(true)}>
+              Write the brief
             </Button>
           </>
-        ),
-      };
+        );
+      }
+      return (
+        <>
+          {compare}
+          <Button kind="primary" icon="play" onPress={() => act({ do: 'start' })}>
+            {agent.started ? `Start ${name}` : `Start with ${stage.name}`}
+          </Button>
+        </>
+      );
   }
 }
 
@@ -198,6 +249,7 @@ export function AgentPanel() {
   const engine = useStore((view) => view.engine);
   const project = useStore((view) => view.project);
   const history = useStore((view) => view.history);
+  const cut = useStore((view) => view.historyCut);
   const warnings = useStore((view) => view.transport?.warnings);
   const comparing = useStore((view) => !!view.transport?.comparing);
   const items = useMemo(() => (project && history ? activityItems(history, project) : []), [project, history]);
@@ -233,12 +285,53 @@ export function AgentPanel() {
   const stage = agent ? currentStage(agent) : null;
   const [words, setWords] = useState('');
   const asks = agent ? inputAsks(agent) : null;
-  const send = (event: KeyboardEvent): void => {
-    if (event.key !== 'Enter' || event.shiftKey || !words.trim()) return;
-    event.preventDefault();
+  // What was sent stays in the field until it stands in the list: words that were not taken (Claude Code is not
+  // signed in, there is no key) are still there to send again.
+  const sent = useRef<{ words: string; said: number; at: number } | null>(null);
+  const saidSoFar = agent?.chat.length ?? 0;
+  const send = (): void => {
+    if (!words.trim()) return;
+    // The same words a moment ago, and no answer yet: not twice
+    if (sent.current && sent.current.words === words && Date.now() - sent.current.at < 2000) return;
+    sent.current = { words, said: saidSoFar, at: Date.now() };
     store.agentAct({ do: 'say', words });
-    setWords('');
   };
+  useEffect(() => {
+    const last = sent.current;
+    if (!last || saidSoFar <= last.said) return;
+    sent.current = null;
+    setWords((now) => (now === last.words ? '' : now));
+  }, [saidSoFar]);
+  // Enter sends, Shift+Enter begins a new line
+  const sendByKey = (event: KeyboardEvent): void => {
+    if (event.key !== 'Enter' || event.shiftKey) return;
+    event.preventDefault();
+    send();
+  };
+
+  // Stop was pressed: said until the run has ended, which is after the edit that is being made
+  const running = agent?.running ?? null;
+  const [stopping, setStopping] = useState(false);
+  useEffect(() => {
+    if (!running) setStopping(false);
+  }, [running]);
+  const stop = (): void => {
+    setStopping(true);
+    store.agentAct({ do: 'stop' });
+  };
+  // While a run is under way, the time the AI has been thinking is counted up once a second
+  const since = running ? (agent?.since ?? null) : null;
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!since) return;
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [since]);
+
+  // The stage that "Go back to before" was pressed for, while it is being asked
+  const [backTo, setBackTo] = useState<StageView['stage'] | null>(null);
+  const askedBack = backTo && !running ? (agent?.stages.find((one) => one.stage === backTo) ?? null) : null;
 
   // "Keep it bypassed" puts the banner away for that plugin: it stays said on the plugin's card
   const fallen = useFallen();
@@ -300,79 +393,100 @@ export function AgentPanel() {
       Compare A/B
     </Button>
   );
-  const { buttons, tip } = buttonsFor(agent, stage, compareButton);
-  const line = agent && engine?.phase === 'ready' ? statusLine(agent) : null;
+  const buttons = buttonsFor(agent, stage, compareButton, { hasBrief: !!project?.brief, stopping, onStop: stop });
+  const line = agent && engine?.phase === 'ready' ? statusLine(agent, { nowMs: since ? nowMs : undefined, stopping }) : null;
 
   const said = [engine?.message && engine.phase !== 'restarting' ? { gk: 'engine-message', text: engine.message } : null, engine?.deviceProblem ? { gk: 'device-problem', text: engine.deviceProblem } : null, ...(warnings ?? []).map((text) => ({ gk: 'warning', text }))].filter(
     (one): one is { gk: string; text: string } => !!one,
   );
 
   return (
-    <Agent
-      streamRef={stream}
-      brief={
-        <>
-          {project?.brief ? <p data-gk="brief">{project.brief}</p> : <p className="mut small">{project ? 'No brief yet.' : 'No project is open.'}</p>}
-          {/* The brief is written and changed on a page of its own. Not while the AI works: it reads the brief as a run starts. */}
-          {agent?.open && !agent.running && (
-            <div className="ag-options">
-              <Button small onPress={() => store.brief(true)}>
-                {project?.brief ? 'Change brief' : 'Write the brief'}
+    <>
+      <Agent
+        streamRef={stream}
+        brief={
+          <>
+            {project?.brief ? <p data-gk="brief">{project.brief}</p> : <p className="mut small">{project ? 'No brief yet.' : 'No project is open.'}</p>}
+            {/* The brief is written and changed on a page of its own. Not while the AI works: it reads the brief as a
+                run starts. Before the first start and without a brief, the way to its page is the filled button below. */}
+            {agent?.open && !agent.running && (agent.started || !!project?.brief) && (
+              <div className="ag-options">
+                <Button small onPress={() => store.brief(true)}>
+                  {project?.brief ? 'Change brief' : 'Write the brief'}
+                </Button>
+              </div>
+            )}
+          </>
+        }
+        banner={banner}
+        status={
+          <span data-gk="engine" data-phase={engine?.phase ?? 'starting'} data-pid={engine?.pid ?? ''} data-restarts={engine?.restarts ?? 0}>
+            {/* The engine's state stands here until the AI has been set to work, and whenever the engine is not running */}
+            {line ? <span data-gk="agent-status">{line}</span> : phases[engine?.phase ?? 'starting']}
+          </span>
+        }
+        input={
+          asks !== null ? (
+            <div className="ag-say" data-gk="say" onKeyDown={sendByKey}>
+              <Input kind="area" value={words} placeholder={asks} label="Write to the AI" onChange={setWords} />
+              <Button small disabled={!words.trim()} title="Send to the AI (Enter). Shift+Enter begins a new line." onPress={send}>
+                Send
               </Button>
             </div>
-          )}
-        </>
-      }
-      banner={banner}
-      status={
-        <span data-gk="engine" data-phase={engine?.phase ?? 'starting'} data-pid={engine?.pid ?? ''} data-restarts={engine?.restarts ?? 0}>
-          {/* The engine's state stands here until the AI has been set to work, and whenever the engine is not running */}
-          {line ? <span data-gk="agent-status">{line}</span> : phases[engine?.phase ?? 'starting']}
-        </span>
-      }
-      input={
-        asks !== null ? (
-          <div className="ag-say" data-gk="say" onKeyDown={send}>
-            <Input value={words} placeholder={asks} label="Write to the AI" onChange={setWords} />
+          ) : undefined
+        }
+        buttons={buttons}
+      >
+        <div className="ag-fill" />
+        {/* The list holds the newest steps only: said where the older ones would begin */}
+        {cut && (
+          <p className="mut small" data-gk="history-cut">
+            Older steps are not listed.
+          </p>
+        )}
+        {entries.length === 0 && <p className="mut small">{project ? 'Nothing has been done to this project yet.' : ''}</p>}
+        {entries.map((entry) =>
+          entry.item ? (
+            <div key={`step-${entry.item.seq}`} className="ag-item" data-gk="step" data-seq={entry.item.seq} data-state={entry.item.state}>
+              <Activity
+                state={entry.item.state}
+                what={entry.item.what}
+                reason={entry.item.reason ?? undefined}
+                // An edit of the AI's says what it measured; any other step, what it set
+                measured={((entry.item.source === 'agent' || entry.item.source === 'mcp') && measured.get(entry.item.revision)) || entry.item.said || undefined}
+                time={entry.item.time}
+                links={linksOf(entry.item)}
+              />
+            </div>
+          ) : (
+            // By its place in what was said, which stays the same when a step is added to the list
+            <Line key={`said-${entry.order - items.length}`} line={entry.line!} agent={agent!} lastOfStage={!!entry.lastOfStage} onBack={(one) => setBackTo(one.stage)} />
+          ),
+        )}
+        {agent?.working && stage && (
+          <div className="ag-item" data-gk="working">
+            <Activity state="now" what={`${stage.name} \u00b7 edit ${stage.edits + 1}`} reason={agent.working.reason} measured={`Measuring ${agent.working.goal}.`} />
           </div>
-        ) : undefined
-      }
-      buttons={buttons}
-      tip={tip}
-    >
-      <div className="ag-fill" />
-      {entries.length === 0 && <p className="mut small">{project ? 'Nothing has been done to this project yet.' : ''}</p>}
-      {entries.map((entry) =>
-        entry.item ? (
-          <div key={`step-${entry.item.seq}`} className="ag-item" data-gk="step" data-seq={entry.item.seq} data-state={entry.item.state}>
-            <Activity
-              state={entry.item.state}
-              what={entry.item.what}
-              reason={entry.item.reason ?? undefined}
-              // An edit of the AI's says what it measured; any other step, what it set
-              measured={((entry.item.source === 'agent' || entry.item.source === 'mcp') && measured.get(entry.item.revision)) || entry.item.said || undefined}
-              time={entry.item.time}
-              links={linksOf(entry.item)}
-            />
-          </div>
-        ) : (
-          <Line key={`said-${entry.order}`} line={entry.line!} agent={agent!} lastOfStage={!!entry.lastOfStage} />
-        ),
-      )}
-      {agent?.working && stage && (
-        <div className="ag-item" data-gk="working">
-          <Activity state="now" what={`${stage.name} \u00b7 edit ${stage.edits + 1}`} reason={agent.working.reason} measured={`Measuring ${agent.working.goal}.`} />
-        </div>
-      )}
-      {said.length > 0 && (
-        <Say label="The engine">
-          {said.map((one) => (
-            <p key={one.gk + one.text} data-gk={one.gk}>
-              {one.text}
-            </p>
-          ))}
-        </Say>
-      )}
-    </Agent>
+        )}
+        {said.length > 0 && (
+          <Say label="The engine">
+            {said.map((one) => (
+              <p key={one.gk + one.text} data-gk={one.gk}>
+                {one.text}
+              </p>
+            ))}
+            {/* No sound output: where another is chosen */}
+            {engine?.deviceProblem && (
+              <div className="ag-options">
+                <Button small icon="settings" onPress={() => store.act({ do: 'settings' })}>
+                  Choose an output
+                </Button>
+              </div>
+            )}
+          </Say>
+        )}
+      </Agent>
+      {askedBack && agent && <AskBack stage={askedBack} agent={agent} onClose={() => setBackTo(null)} />}
+    </>
   );
 }

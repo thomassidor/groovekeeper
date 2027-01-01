@@ -44,6 +44,8 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
   };
   const projectNow = async (): Promise<Project> => (await client.command('project.getState', { meta: user, detail: 'full' })).project!;
   const listened: LearnAction[] = [];
+  // The files the flow asked to have shown in their folder
+  const shown: string[] = [];
   const newFlow = (): Flow =>
     new Flow({
       command: (name, params) => client.command(name, params),
@@ -57,6 +59,7 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
       listen: async (action) => {
         listened.push(action);
       },
+      showFile: (path) => void shown.push(path),
       changed: (view) => views.push(view),
     });
 
@@ -234,6 +237,9 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     const ready = screen('export');
     expect(ready).toMatchObject({ name: 'Tin Roof', folder: null, bitDepth: 24, sampleRate: 48000, state: 'ready', progress: 0, file: null });
     expect(ready.seconds).toBeCloseTo(4, 3);
+    // Nothing is written yet: there is no file to show
+    await flow.act({ do: 'export-show' });
+    expect(shown).toEqual([]);
 
     const run = async (): Promise<At<'export'>> => {
       await flow.act({ do: 'export-run' });
@@ -245,6 +251,9 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     expect(first.state).toBe('done');
     expect(first.file!.startsWith(join(scratch, 'projects', 'Tin Roof', 'exports'))).toBe(true);
     expect(statSync(first.file!).size).toBeGreaterThan(4 * 48000 * 2 * 3);
+    // "Show folder" shows the file that was written, and no other
+    await flow.act({ do: 'export-show' });
+    expect(shown).toEqual([first.file]);
 
     // 2. Into a folder that was picked, at 16 bit
     picks = [join(scratch, 'Out')];

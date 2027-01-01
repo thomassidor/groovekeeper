@@ -1,6 +1,6 @@
 // The export: the whole mix as one WAV file. Drawn as "export" in docs/identity.html, of which this is the part the
 // engine can do today: stems, FLAC and the measured master come later, and are not shown as if they were there.
-import { Button, Check, Field, Input, Lab, Note, Num, Page, Progress, Segments, Space, Table, Task } from '../../../../../packages/design/src/index.ts';
+import { Button, Check, Field, Input, Lab, Link, Note, Num, Page, Progress, Segments, Space, Table, Task } from '../../../../../packages/design/src/index.ts';
 import type { Screen } from '../../flow-view.ts';
 import { theStore } from '../use-store.ts';
 import { clock, wavSize } from './words.ts';
@@ -15,6 +15,8 @@ export function Export({ screen }: { screen: Extract<Screen, { at: 'export' }> }
   return (
     <Page
       kind="side"
+      // (Escape closes the page as its cross does: not while the file is being written)
+      onClose={running ? undefined : () => act({ do: 'export-cancel' })}
       bar={
         <>
           <span className="w-title">{screen.name}</span>
@@ -39,7 +41,10 @@ export function Export({ screen }: { screen: Extract<Screen, { at: 'export' }> }
         <div className="w-form">
           <Field label="What">
             <div className="w-row">
-              <Check on>Stereo master</Check>
+              {/* Always part of it, and shown as what cannot be switched: there is nothing else to export yet */}
+              <Check on disabled>
+                Stereo master
+              </Check>
               <span className="mut small">Stems come later.</span>
             </div>
           </Field>
@@ -51,7 +56,7 @@ export function Export({ screen }: { screen: Extract<Screen, { at: 'export' }> }
           </Field>
           <Field label="Folder">
             <div className="w-row">
-              <Input value={screen.folder ?? ''} placeholder={'The project\u2019s own folder of exports'} icon="folder-open" kind="num" />
+              <Input value={screen.folder ?? ''} placeholder={'The project\u2019s own folder of exports'} icon="folder-open" kind="num" label="Folder" />
               <Button disabled={running} onPress={() => act({ do: 'export-folder' })}>
                 Browse
               </Button>
@@ -70,7 +75,15 @@ export function Export({ screen }: { screen: Extract<Screen, { at: 'export' }> }
               <Progress done={Math.round(screen.progress * 20)} total={20} />
             </Task>
           )}
-          {screen.state === 'done' && <Task state="done" title="Written" note={screen.file ?? undefined} />}
+          {screen.state === 'done' && (
+            <Task state="done" title="Written" note={screen.file ?? undefined}>
+              {screen.file && (
+                <span data-gk="export-show">
+                  <Link onPress={() => act({ do: 'export-show' })}>Show folder</Link>
+                </span>
+              )}
+            </Task>
+          )}
           {screen.state === 'failed' && <Task state="failed" title="The export did not go through" note={screen.message ?? undefined} />}
           {screen.state !== 'failed' && screen.message && <Task state="problem" title="The engine says" note={screen.message} />}
         </div>

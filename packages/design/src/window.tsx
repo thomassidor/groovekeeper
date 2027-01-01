@@ -46,17 +46,23 @@ export interface TopBarProps {
   onPlay?: () => void;
   onStop?: () => void;
   onLoop?: () => void;
+  /** What the meter shows, where it is not loudness that moves it. */
+  meterLabel?: string;
+  /** In the app: the name, which is cut where it is long, says itself in full when pointed at. */
+  hints?: boolean;
+  /** With it, the bar ends in a button that opens the settings. */
+  onSettings?: () => void;
 }
 
 const notMeasured = '\u2013';
 
 /** The top of the window: the project, transport, where playback stands, how loud it is, and the four stages. */
-export function TopBar({ name, working, playing = false, looping = false, bar, time, length, tempo, musicalKey, level, target, clipped, loudness, peak, peakMeans, stages, onPlay, onStop, onLoop }: TopBarProps) {
+export function TopBar({ name, working, playing = false, looping = false, bar, time, length, tempo, musicalKey, level, target, clipped, loudness, peak, peakMeans, stages, onPlay, onStop, onLoop, meterLabel = 'Loudness', hints, onSettings }: TopBarProps) {
   return (
     <header className="w-top">
       <div className="w-brand">
         <Mark working={working} />
-        <span className="w-proj" data-gk="project-name">{name}</span>
+        <span className="w-proj" data-gk="project-name" title={hints ? name : undefined}>{name}</span>
       </div>
       <div className="w-transport" role="group" aria-label="Transport">
         <Button icon="play" on={playing} title="Play" disabled={!onPlay} onPress={onPlay} />
@@ -76,12 +82,13 @@ export function TopBar({ name, working, playing = false, looping = false, bar, t
         <Lab data-gk="key">{musicalKey}</Lab>
       </div>
       <div className="w-loud">
-        <Lab>Loudness</Lab>
+        <Lab>{meterLabel}</Lab>
         <Meter value={level} width={110} target={target} clipped={clipped} />
         <Num data-gk="loudness" title={loudness === null ? 'Not measured yet' : undefined}>{loudness ?? `${notMeasured} LUFS`}</Num>
         <Num className="mut" data-gk="peak" title={peak === null ? 'Not measured yet' : peakMeans}>{peak ?? `${notMeasured} dBTP`}</Num>
       </div>
       <Stages items={stages} />
+      {onSettings && <Button icon="settings" title="Settings" onPress={onSettings} />}
     </header>
   );
 }
@@ -96,17 +103,34 @@ export interface TrackAreaProps {
   scrollY?: number;
   /** The lanes: the timeline, and what is said over it. */
   children?: ReactNode;
+  /** With it, two small buttons beside "Follow AI" show more or less of the song: +1 is in, −1 is out. */
+  onZoom?: (step: 1 | -1) => void;
+  /** Which of the two cannot go further: "in", "out" or both. */
+  zoomEnds?: { in: boolean; out: boolean };
 }
 
 /** The timeline's panel: the track names with their switches on the left, the lanes on the right. */
-export function TrackArea({ followAi, onFollowAi, headers, scrollY = 0, children }: TrackAreaProps) {
+export function TrackArea({ followAi, onFollowAi, headers, scrollY = 0, children, onZoom, zoomEnds }: TrackAreaProps) {
+  const follow = (
+    <Switch on={followAi ?? false} disabled={followAi === null} onChange={onFollowAi}>
+      Follow AI
+    </Switch>
+  );
   return (
     <section className="w-tl" aria-label="Timeline">
       <div className="w-tl-head">
         <div className="w-tl-corner">
-          <Switch on={followAi ?? false} disabled={followAi === null} onChange={onFollowAi}>
-            Follow AI
-          </Switch>
+          {onZoom ? (
+            <div className="w-tl-tools">
+              {follow}
+              <span className="w-tl-zoom" role="group" aria-label="Zoom">
+                <Button small icon="minus" title={'Zoom out \u2212'} disabled={zoomEnds?.out} onPress={() => onZoom(-1)} />
+                <Button small icon="plus" title="Zoom in +" disabled={zoomEnds?.in} onPress={() => onZoom(1)} />
+              </span>
+            </div>
+          ) : (
+            follow
+          )}
           <span className="w-cols">
             <span>listen</span>
             <span>as is</span>

@@ -163,7 +163,8 @@ export function paintTimeline(brush: Brush, scene: TimelineScene, paint: Timelin
     brush.font = `${700} ${label}`;
     brush.letterSpacing = `${paint.labelTracking * paint.labelSize}px`;
     brush.fillStyle = paint.text;
-    brush.fillText(section.name.toUpperCase(), x + 7, 17);
+    // Scrolled and zoomed, the name stays in sight for as long as any of its box is
+    brush.fillText(section.name.toUpperCase(), (scene.barNumbers ? Math.max(x, 0) : x) + 7, 17);
     brush.restore();
   }
   brush.letterSpacing = '0px';
@@ -234,6 +235,20 @@ export function paintTimeline(brush: Brush, scene: TimelineScene, paint: Timelin
     if (x + 7 > width || x + 60 < 0) continue;
     if (measured && Math.abs(section.startBeat - measured.fromBeat) < 1e-6) continue;
     brush.fillText(String(section.bar), x + 7, ruler - 7);
+  }
+  // Between the starts of the sections, and where there are none: the number of the bar at a grid line, as far
+  // apart as the numbers need, and not where a section's own number stands
+  if (scene.barNumbers && scene.beatsPerBar > 0) {
+    const grid = gridBars(scene.pxPerBeat * scene.beatsPerBar) * scene.beatsPerBar;
+    let apart = grid;
+    while (apart * scene.pxPerBeat < 44) apart *= 2;
+    const taken = scene.sections.map((section) => xOfBeat(scene, section.startBeat));
+    for (let beat = Math.max(0, Math.floor(scene.scrollX / scene.pxPerBeat / apart) * apart); beat < scene.lengthBeats; beat += apart) {
+      const x = xOfBeat(scene, beat);
+      if (x + 7 > width) break;
+      if (x < -1 || taken.some((at) => Math.abs(at - x) < 40)) continue;
+      brush.fillText(String(Math.round(beat / scene.beatsPerBar) + 1), x + 7, ruler - 7);
+    }
   }
 
   brush.strokeStyle = paint.signal;

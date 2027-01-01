@@ -214,7 +214,7 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     expect(names.slice(0, 10)).toEqual(['Kick', 'Snare', 'Hat', 'Tom', 'Overheads L', 'Overheads R', 'Room', 'Clap', 'Drums', 'Bass DI']);
     expect(names.slice(-2)).toEqual(['Reverb', 'Master']);
     expect(clips).toBeGreaterThan(200);
-    expect(await canvas().getAttribute('aria-label')).toBe('The timeline of Harbour Lights: 32 tracks, 8 sections. Click to move playback.');
+    expect(await canvas().getAttribute('aria-label')).toBe('The timeline of Harbour Lights: 32 tracks, 8 sections. Click to move playback. With the keys: left and right move it a bar, up and down pick a track, plus and minus zoom, 0 shows the whole song.');
 
     // The whole song fits the lanes; the picture has their size, pixel for pixel
     const lanes = await box();
@@ -374,18 +374,37 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     await until('it to stop', async () => (await transport()).playing, (playing) => !playing);
     await until('the window to show it stopped', () => play.getAttribute('aria-pressed'), (pressed) => pressed !== 'true');
     await done('transport.seek', { at: { beats: 0 } });
+
+    // The two small buttons in the corner zoom as the keys do. With the whole song shown there is no further out.
+    const zoomIn = page.getByRole('button', { name: 'Zoom in +' });
+    const zoomOut = page.getByRole('button', { name: 'Zoom out \u2212' });
+    expect(await zoomOut.getAttribute('aria-disabled')).toBe('true');
+    await zoomIn.click();
+    await until('one step in, by the button', () => number('px-per-beat'), (zoom) => Math.abs(zoom - fit * 1.25) < 1e-3);
+    expect(await zoomOut.getAttribute('aria-disabled')).toBeNull();
+    await zoomOut.click();
+    await until('out again, by the button', () => number('px-per-beat'), (zoom) => Math.abs(zoom - fit) < 1e-3);
   });
 
   test('solo and mute are for listening only; "as is" is the project\'s', async () => {
-    const solo = header('Snare').getByRole('button', { name: 'Solo, for listening only' });
-    const mute = header('Hat').getByRole('button', { name: 'Mute, for listening only' });
+    const solo = header('Snare').getByRole('button', { name: 'Solo Snare, for listening only' });
+    const mute = header('Hat').getByRole('button', { name: 'Mute Hat, for listening only' });
     const { summary } = await done('project.getState');
+
+    // A press just beside the small button is still a press on it, not on the row: it takes 24 pixels either way
+    const drawn = (await solo.boundingBox())!;
+    expect(drawn.width).toBeLessThan(24);
+    await page.mouse.click(drawn.x - 2, drawn.y - 2);
+    await until('the snare soloed by a near miss', async () => (await transport()).listening, (listening) => listening.solo.join() === ids.Snare);
+    await page.mouse.click(drawn.x - 2, drawn.y - 2);
+    await until('and let go again', async () => (await transport()).listening, (listening) => listening.solo.length === 0);
+    expect(await header('Snare').evaluate((element) => element.classList.contains('is-selected'))).toBe(false);
 
     await solo.click();
     await until('the snare soloed', async () => (await transport()).listening, (listening) => listening.solo.join() === ids.Snare && listening.mute.length === 0);
     await until('the button down', () => solo.getAttribute('aria-pressed'), (pressed) => pressed === 'true');
     await mute.click();
-    await header('Kick').getByRole('button', { name: 'Solo, for listening only' }).click();
+    await header('Kick').getByRole('button', { name: 'Solo Kick, for listening only' }).click();
     await until('two soloed, one muted', async () => (await transport()).listening, (listening) => listening.solo.length === 2 && listening.mute.join() === ids.Hat);
     expect(await header('Hat').evaluate((element) => element.classList.contains('is-muted'))).toBe(true);
     // Nothing of it is in the project
@@ -393,7 +412,7 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
 
     // Three presses, one right after the other: the buttons show it at once, and the engine gets all three
     await solo.click();
-    await header('Kick').getByRole('button', { name: 'Solo, for listening only' }).click();
+    await header('Kick').getByRole('button', { name: 'Solo Kick, for listening only' }).click();
     await mute.click();
     expect(await solo.getAttribute('aria-pressed')).toBe('false');
     expect(await mute.getAttribute('aria-pressed')).toBe('false');
@@ -402,6 +421,8 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     // "As is": by click and by keyboard, and it is a change to the project
     const lock = header('Bass amp').getByRole('switch');
     expect(await lock.getAttribute('aria-label')).toBe('Leave Bass amp as is');
+    // What "as is" means is said when the switch is pointed at
+    expect(await lock.getAttribute('title')).toBe('Leave Bass amp as is: the AI does not change it');
     await lock.click();
     await until('the track left as is', async () => (await done('project.getState', { detail: 'full' })).project!.tracks.find((track) => track.id === ids['Bass amp'])!.locked, (locked) => locked);
     await until('the switch on', () => lock.getAttribute('aria-checked'), (on) => on === 'true');
@@ -412,12 +433,16 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     // its S is there as drawn, but can't be reached or pressed
     expect(await header('Guitar lead').getByRole('switch').getAttribute('aria-checked')).toBe('true');
     expect(await header('Master').getByRole('switch').count()).toBe(0);
-    const masterSolo = header('Master').getByRole('button', { name: 'Solo, for listening only' });
+    const masterSolo = header('Master').getByRole('button', { name: 'The master is everything: it has no solo' });
     expect(await masterSolo.getAttribute('tabindex')).toBeNull();
-    expect(await header('Master').getByRole('button', { name: 'Mute, for listening only' }).getAttribute('tabindex')).toBe('0');
-    await masterSolo.click();
+    expect(await header('Master').getByRole('button', { name: 'Mute Master, for listening only' }).getAttribute('tabindex')).toBe('0');
+    // (shown as "not now", and says why)
+    expect(await masterSolo.getAttribute('aria-disabled')).toBe('true');
+    await masterSolo.click({ force: true });
     await sleep(300);
     expect((await transport()).listening).toEqual({ solo: [], mute: [] });
+    // Nor did the press pick the master's row
+    expect(await header('Master').evaluate((element) => element.classList.contains('is-selected'))).toBe(false);
     expect(await page.locator('[data-gk="refused"]').count()).toBe(0);
   });
 
@@ -427,8 +452,8 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     await until('the track picked', () => picked('Bass DI'), (is) => is);
     await header('Piano').locator('.c-tr-name').click();
     await until('another picked instead', async () => [await picked('Bass DI'), await picked('Piano')], ([a, b]) => !a && !!b);
-    await header('Organ').getByRole('button', { name: 'Mute, for listening only' }).click();
-    await header('Organ').getByRole('button', { name: 'Mute, for listening only' }).click();
+    await header('Organ').getByRole('button', { name: 'Mute Organ, for listening only' }).click();
+    await header('Organ').getByRole('button', { name: 'Mute Organ, for listening only' }).click();
     expect(await picked('Organ')).toBe(false);
     await header('Piano').locator('.c-tr-name').click();
     await until('none picked', () => picked('Piano'), (is) => !is);

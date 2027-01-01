@@ -239,6 +239,8 @@ export type FlowAction =
   | { do: 'bit-depth'; bits: 16 | 24 | 32 }
   | { do: 'export-run' }
   | { do: 'export-cancel' }
+  /** Shows the file that was written, in its folder. */
+  | { do: 'export-show' }
   | { do: 'settings' }
   | { do: 'settings-close' }
   | { do: 'scan' }

@@ -1,6 +1,6 @@
 // The frame of a page that is not the main window: opening, checking what was found, the import report, export.
 // The same markup as the drawings in scripts/identity/screens.mjs; the styles are in components.css.
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Icon, Num } from './components.tsx';
 import { lockup } from './icons.ts';
 
@@ -21,12 +21,30 @@ export interface PageProps {
   bar?: ReactNode;
   children: ReactNode;
   foot?: ReactNode;
+  /** What the page's cross does. With it, Escape does the same. */
+  onClose?: () => void;
 }
 
 const kinds = { welcome: 'is-welcome', side: 'has-side', report: 'is-report', settings: 'is-settings' } as const;
 
 /** A whole page: the bar with the lockup, the body, and a foot with what goes on from here. */
-export function Page({ kind, bar, children, foot }: PageProps) {
+export function Page({ kind, bar, children, foot, onClose }: PageProps) {
+  // Escape closes the page, unless what has the focus took the key for itself. A list of choices that is open
+  // closes on Escape: that press is the list's.
+  const close = useRef(onClose);
+  close.current = onClose;
+  const closes = !!onClose;
+  useEffect(() => {
+    if (!closes) return;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.target instanceof Element && event.target.closest('select')) return;
+      event.preventDefault();
+      close.current?.();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [closes]);
   return (
     <div className={`w-page ${kind ? kinds[kind] : ''}`}>
       <header className="w-bar">

@@ -282,6 +282,43 @@ describe('a project as the timeline shows it', () => {
     expect(song([track('trk_bus', 'bus'), track('trk_m', 'master')]).rows.map((row) => row.clips.length)).toEqual([0, 0]);
   });
 
+  test('a sum of many loud tracks is not cut off into one block: it is drawn smaller as a whole, and keeps its shape', () => {
+    const track = (id: string, kind: string, more: object = {}): object => ({ id, kind, name: id, colour: null, locked: false, mute: false, volumeDb: 0, outputTrackId: null, sends: [], clips: [], automation: [], ...more });
+    // Eight tracks of drums near the top, of which four play in the first half only
+    const files: Record<string, Peaks> = { loud: new Peaks(new Uint8Array(1000).fill(230), 50) };
+    const drums = Array.from({ length: 8 }, (_, i) => track(`trk_${i}`, 'audio', { clips: [clip({ assetId: 'loud', startBeats: 0, offsetSeconds: 0, lengthSeconds: i < 4 ? 2 : 4 })] }));
+    const master = songOf(project({ tracks: [...drums, track('trk_m', 'master')] as never }), { of: (id) => files[id] ?? null, arrived: 1 }).rows[8]!.clips[0]!;
+    const early = master.level(1, 1.25);
+    const late = master.level(master.toBeat - 1.25, master.toBeat - 1);
+    // The fullest place stands at the top, and where half the tracks play the sum is lower by what half the power is
+    expect(early).toBeCloseTo(1, 2);
+    expect(late).toBeCloseTo(Math.SQRT1_2, 2);
+  });
+
+  test('the columns of a sum are kept although their width differs in its last digits from one to the next', () => {
+    let asked = 0;
+    const outlines = {
+      arrived: 1,
+      of: () => {
+        asked++;
+        return new Peaks(new Uint8Array(1000).fill(128), 50);
+      },
+    };
+    const tracks = [
+      { id: 'trk_a', kind: 'audio', name: 'a', colour: null, locked: false, mute: false, volumeDb: 0, outputTrackId: null, sends: [], clips: [clip({ startBeats: 0, offsetSeconds: 0 })], automation: [] },
+      { id: 'trk_m', kind: 'master', name: 'm', colour: null, locked: false, mute: false, volumeDb: 0, outputTrackId: null, sends: [], clips: [], automation: [] },
+    ];
+    const sum = songOf(project({ tracks: tracks as never }), outlines).rows[1]!.clips[0]!;
+    // Columns as a painter asks for them: each from where the last ended, a third of a tenth of a beat wide
+    const wide = 0.1 / 3;
+    const columns = Array.from({ length: 40 }, (_, i) => [i * wide, (i + 1) * wide] as const);
+    for (const [from, to] of columns) sum.level(from, to);
+    expect(asked).toBe(40);
+    // The same picture again: nothing is worked out anew
+    for (const [from, to] of columns) sum.level(from, to);
+    expect(asked).toBe(40);
+  });
+
   test('a sum is worked out once for each column, and anew when another outline has come', () => {
     let asked = 0;
     const outlines = {
@@ -307,7 +344,8 @@ describe('a project as the timeline shows it', () => {
 
   test('one curve to a row: the level before the pan, flat before its first point and after its last', () => {
     const [voice, sum, master] = songOf(project(), none).rows;
-    // −27 dB is half way between 60 under and 6 over; a value beyond the scale stays at its end
+    // A level over the stretch of its own values: what lies half way between them is half way up the row, and a
+    // value beyond the scale counts as the scale's end
     expect(voice!.automation).toEqual([
       { beat: 0, value: 0.5 },
       { beat: 6, value: 0.5 },
@@ -322,6 +360,17 @@ describe('a project as the timeline shows it', () => {
       { beat: 96, value: 1 },
     ]);
     expect(master!.automation).toBeNull();
+  });
+
+  test('a small ride of the level is seen as one: the row shows at least 6 dB to either side of the middle of what is set', () => {
+    const ride = { id: 'trk_a', kind: 'audio', name: 'Voice', colour: null, locked: false, mute: false, volumeDb: 0, outputTrackId: null, sends: [], clips: [], automation: [{ target: { kind: 'volume' }, points: [{ beat: 0, value: -8 }, { beat: 12, value: -6 }] }] };
+    const curve = songOf(project({ tracks: [ride] as never }), none).rows[0]!.automation!;
+    // 2 dB of the 12 that the row shows: a sixth of its height, about its middle
+    expect(curve[0]!.value).toBeCloseTo(0.5 - 1 / 12, 6);
+    expect(curve[1]!.value).toBeCloseTo(0.5 + 1 / 12, 6);
+    // One value all along stands in the middle
+    const flat = songOf(project({ tracks: [{ ...ride, automation: [{ target: { kind: 'send', toTrackId: 'trk_r' }, points: [{ beat: 0, value: -12 }] }] }] as never }), none).rows[0]!.automation!;
+    expect(flat.every((point) => point.value === 0.5)).toBe(true);
   });
 });
 

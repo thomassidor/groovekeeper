@@ -55,6 +55,11 @@ export interface TimelineScene {
   now: number | null;
   /** One row by itself, as the gallery shows a clip: no ruler, no line under the row. */
   bare?: boolean;
+  /**
+   * For a picture that is scrolled and zoomed, as the app's is: the ruler has the number of the bar at grid lines
+   * too, not only where a section starts, and a section's name stays in sight while any of its box is.
+   */
+  barNumbers?: boolean;
 }
 
 /** Where a beat is in the picture, from its left edge. */

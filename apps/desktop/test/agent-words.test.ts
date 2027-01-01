@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { AgentHost, findClaude } from '../src/agent-host.ts';
 import type { AgentView, StageView } from '../src/agent-view.ts';
-import { currentStage, inputAsks, measuredLine, stagesFor, statusLine } from '../src/window/agent/words.ts';
+import { approveWords, currentStage, inputAsks, measuredLine, stagesFor, statusLine } from '../src/window/agent/words.ts';
 
 const dot = ' \u00b7 ';
 const stage = (name: StageView['stage'], status: StageView['status'], more: Partial<StageView> = {}): StageView => ({
@@ -36,7 +36,33 @@ describe('where the AI\u2019s work stands, in words', () => {
     const done = view([stage('prepare', 'done', { turns: 9, tokens: 14300, costUsd: 0.2 }), stage('arrange', 'skipped'), stage('mix', 'done', { turns: 30, tokens: 41200 }), stage('master', 'done', { turns: 4, tokens: 500, costUsd: 0.05 })]);
     expect(statusLine(done)).toBe(`Done${dot}43 turns${dot}56,000 tokens${dot}about $0.25`);
     expect(notes(agent)).toEqual(['Prepare kept kept', 'Arrange kept kept as it was', 'Mix now edit 6 of 40', 'Master todo to come']);
-    expect(inputAsks(agent)).toBe('Say something to the AI while it works');
+    expect(inputAsks(agent)).toBe('Say something to the AI');
+  });
+
+  test('a stage at work says how long the AI has been thinking, or an edit going, and that it is stopping', () => {
+    const stages = [stage('prepare', 'done'), stage('arrange', 'skipped'), stage('mix', 'running', { edits: 5, tokens: 41200 }), stage('master', 'todo')];
+    const since = '2026-05-01T10:00:00.000Z';
+    const nowMs = Date.parse(since) + 72_400;
+    const thinking = view(stages, { turn: 3, since });
+    expect(statusLine(thinking, { nowMs })).toBe(`Mix${dot}turn 3 of 80${dot}41,200 tokens${dot}thinking 1:12`);
+    const editing = view(stages, { turn: 3, since, working: { reason: '', goal: '', trackIds: [], pluginIds: [], clipIds: [] } });
+    expect(statusLine(editing, { nowMs: Date.parse(since) + 5_000 })).toBe(`Mix${dot}turn 3 of 80${dot}41,200 tokens${dot}editing 0:05`);
+    // Without a time to count from, or a time now, nothing is said of it
+    expect(statusLine(view(stages, { turn: 3 }), { nowMs })).toBe(`Mix${dot}turn 3 of 80${dot}41,200 tokens`);
+    // Stop was pressed: the edit under way is seen through first
+    expect(statusLine(editing, { nowMs, stopping: true })).toBe(`Mix${dot}stops after this edit${dot}41,200 tokens`);
+    expect(statusLine(thinking, { nowMs, stopping: true })).toBe(`Mix${dot}stopping${dot}41,200 tokens`);
+  });
+
+  test('approving says what it sets going: the next stage that is not left out, and nothing after the last', () => {
+    const agent = view([stage('prepare', 'waiting'), stage('arrange', 'skipped'), stage('mix', 'todo'), stage('master', 'todo')]);
+    expect(approveWords(agent, agent.stages[0]!)).toBe('Approve, start Mix');
+    const withArrange = view([stage('prepare', 'waiting'), stage('arrange', 'todo'), stage('mix', 'todo'), stage('master', 'todo')]);
+    expect(approveWords(withArrange, withArrange.stages[0]!)).toBe('Approve, start Arrange');
+    const mix = view([stage('prepare', 'done'), stage('arrange', 'skipped'), stage('mix', 'waiting'), stage('master', 'todo')]);
+    expect(approveWords(mix, mix.stages[2]!)).toBe('Approve, start Master');
+    const last = view([stage('prepare', 'done'), stage('arrange', 'skipped'), stage('mix', 'done'), stage('master', 'waiting')]);
+    expect(approveWords(last, last.stages[3]!)).toBe('Approve master');
   });
 
   test('finished and waiting, a question, paused, the plan\u2019s limit, ready for the next, and done', () => {
@@ -44,7 +70,7 @@ describe('where the AI\u2019s work stands, in words', () => {
     const waiting = view([...before, stage('mix', 'waiting', { turns: 61, tokens: 118900 }), stage('master', 'todo')]);
     expect(statusLine(waiting)).toBe(`Mix${dot}finished in 61 turns${dot}118,900 tokens`);
     expect(notes(waiting)[2]).toBe('Mix waiting your turn');
-    expect(inputAsks(waiting)).toBe('Say what to change, or approve the mix');
+    expect(inputAsks(waiting)).toBe('Say what to change');
 
     const asked = view([...before, stage('mix', 'question', { tokens: 900 }), stage('master', 'todo')]);
     expect(statusLine(asked)).toBe(`Mix${dot}asks you something${dot}900 tokens`);
@@ -69,8 +95,9 @@ describe('where the AI\u2019s work stands, in words', () => {
 
   test('what an edit measured, and that it was taken back when it was worse', () => {
     expect(measuredLine({ step: 4, stage: 'mix', goal: 'how much "Voice" is covered by "Guitar"', before: 0.62, after: 0.41, outcome: 'kept' })).toBe('How much "Voice" is covered by "Guitar": 0.62 before, 0.41 after');
-    expect(measuredLine({ step: 5, stage: 'mix', goal: 'the true peak of the mix', before: -6.5, after: -3, outcome: 'reverted' })).toBe('The true peak of the mix: \u22126.50 before, \u22123.00 after. Worse, so it was taken back.');
-    expect(measuredLine({ step: 6, stage: 'mix', goal: 'the loudness of the mix', before: null, after: -14, outcome: 'kept' })).toBe('The loudness of the mix: not measured before, \u221214.00 after');
+    expect(measuredLine({ step: 5, stage: 'mix', goal: 'the true peak of the mix', before: -6.5, after: -3, outcome: 'reverted' })).toBe('The true peak of the mix: \u22126.5 before, \u22123.0 after. Worse, so it was taken back.');
+    expect(measuredLine({ step: 6, stage: 'mix', goal: 'the loudness of the mix', before: null, after: -14, outcome: 'kept' })).toBe('The loudness of the mix: not measured before, \u221214.0 after');
+    expect(measuredLine({ step: 7, stage: 'prepare', goal: 'how many problems are found (clipping, hum, DC offset, silence, polarity) of the mix', before: 3, after: 1, outcome: 'kept' })).toMatch(/: 3 before, 1 after$/);
   });
 });
 

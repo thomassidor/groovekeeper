@@ -241,6 +241,29 @@ describe('what the painter puts in the picture', () => {
     expect(asked.map((one) => one.what)).toEqual(['fillRect', 'stroke']);
   });
 
+  test('for the app, the ruler says where one is: a bar number at grid lines, and a section\'s name while any of it is in sight', () => {
+    const texts = (scene: TimelineScene): Array<{ text: string; x: number }> => painted(scene).asked.filter((one) => one.what === 'text').map((one) => ({ text: one.text!, x: one.args[0]! }));
+    // No sections: without it the ruler is empty, with it every few bars have their number, from bar 1 on
+    const bare: TimelineScene = { ...songScene(compact), sections: [], rows: [], playheadBeat: null, pxPerBeat: 8, lengthBeats: 128 };
+    expect(texts(bare)).toEqual([]);
+    const numbered = texts({ ...bare, barNumbers: true });
+    expect(numbered.slice(0, 3)).toEqual([{ text: '1', x: 7 }, { text: '3', x: 71 }, { text: '5', x: 135 }]);
+    // As far apart as the numbers need
+    for (let i = 1; i < numbered.length; i++) expect(numbered[i]!.x - numbered[i - 1]!.x).toBeGreaterThanOrEqual(44);
+
+    // Zoomed into the middle of a section: its name stays at the left edge, and no number stands on a section's own
+    const section = { name: 'Verse', bar: 5, startBeat: 16, lengthBeats: 64 };
+    const near: TimelineScene = { ...bare, sections: [section], pxPerBeat: 24, scrollX: 30 * 24, barNumbers: true };
+    const shown = texts(near);
+    expect(shown.find((one) => one.text === 'VERSE')).toEqual({ text: 'VERSE', x: 7 });
+    expect(shown.some((one) => one.text === '9' && one.x === 2 * 24 + 7)).toBe(true);
+    // As the drawings have it, the name is where the section starts: out of sight here
+    expect(texts({ ...near, barNumbers: false }).find((one) => one.text === 'VERSE')!.x).toBeLessThan(0);
+    // At the section's start, its own number and no second one
+    const atStart = texts({ ...near, scrollX: 16 * 24 - 10 });
+    expect(atStart.filter((one) => one.text === '5')).toHaveLength(1);
+  });
+
   test('the made-up song is the one the drawings have', () => {
     const scene = songScene(compact);
     expect(scene.rows).toHaveLength(tracks.length);

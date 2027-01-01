@@ -82,12 +82,15 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
 
   // What the panel shows, read from the page: its first line, and each card with its rows
   const head = (): Promise<string[]> => detail().locator('.dt-head > *').allTextContents();
+  // The cards of the devices alone, in their order: each has its place in the chain written on it
+  const shownDevices = () => detail().locator('.dt-body > .c-card:has(.c-card-n)');
   const cards = (): Promise<ShownCard[]> =>
     detail()
-      // The devices and the levels. What was measured has a test of its own (loudness.test.ts).
+      // The devices and the levels. What was measured has a test of its own (loudness.test.ts). In the panel the
+      // levels stand first, before the devices; here they come last, so that a device's number is its place.
       .locator('.dt-body > .c-card:not(:has([data-gk="measured"]))')
       .evaluateAll((all) =>
-        all.map((card) => ({
+        [...all.slice(1), all[0]!].map((card) => ({
           n: card.querySelector('.c-card-n')?.textContent ?? '',
           title: card.querySelector('.c-card-title')!.textContent ?? '',
           labs: [...card.querySelectorAll('.c-card-head .lab, .c-card-sub .lab, .c-card-sub .c-tag')].map((one) => one.textContent ?? ''),
@@ -224,6 +227,9 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     expect(shown[1]!.rows).toEqual([`Threshold: ${minus}16.0 dB`, 'Ratio: 2.5 : 1', 'Knee: 6.0 dB', 'Attack: 30 ms', 'Release: 120 ms', 'Make-up gain: 0.0 dB', 'Mix: 100 %', 'Sidechain: Kick']);
     expect(shown[2]!.rows).toEqual(['Frequency: 6.5 kHz', `Threshold: ${minus}30.0 dB`, 'Most it takes away: 8.0 dB']);
     expect(shown[3]!.rows).toEqual([`Volume: ${minus}6.5 dB`, 'Pan: centre', `To Reverb: ${minus}18.0 dB`]);
+    // As they stand in the panel: the levels and what was measured first, where they are seen without moving
+    // along the row, then the devices
+    await until('the cards in their order', () => detail().locator('.dt-body > .c-card .c-card-title').allTextContents(), (titles) => titles.join() === 'Levels,Spectrum,EQ,Compressor,De-esser');
 
     // The curve is drawn at the size of its drawing, through all its places, and stays inside its graph
     const graph = detail().locator('.c-graph');
@@ -265,7 +271,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     const box = (await row.boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.wheel(0, 2000);
-    // To the end: the last card, the levels, is all there
+    // To the end: the last card is all there
     await until('the end of the row', at, (left) => left === wide! - shown!);
     const levels = (await detail().locator('.dt-body > .c-card').last().boundingBox())!;
     expect(levels.x + levels.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
@@ -313,7 +319,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
 
   test('an EQ with one thing switched on is the drawn card: the curve, and the one value under it', async () => {
     await pick('Guitar');
-    const eq = detail().locator('.dt-body > .c-card').first();
+    const eq = shownDevices().first();
     expect(await eq.evaluate((card) => [...card.children].map((child) => child.className.baseVal ?? child.className))).toEqual(['c-card-head', 'c-graph', 'c-kv']);
     expect((await cards())[0]!.rows).toEqual([`Cut at 400 Hz: ${minus}2.5 dB, Q 1`]);
     expect((await cards()).at(-1)!.rows).toEqual(['Volume: 0.0 dB', 'Pan: 30 L']);
@@ -428,7 +434,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     expect(await head()).toEqual(['Tape', 'audio \u00b7 1 clip']);
     expect(fallen.words).toEqual(['It stopped the engine and is bypassed. Its settings are kept.']);
     expect(fallen.buttons).toEqual(['Try it again', 'Open its window (not now)']);
-    expect(await detail().locator('.dt-body > .c-card').first().evaluate((card) => card.classList.contains('is-crashed'))).toBe(true);
+    expect(await shownDevices().first().evaluate((card) => card.classList.contains('is-crashed'))).toBe(true);
     await looksAsKept(page, 'detail-stopped', '.w-detail');
 
     // The agent panel says it too, in the words of the design, and what the engine did about it stands in the list
@@ -467,7 +473,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     expect(shown.map((card) => `${card.n} ${card.title}`.trim())).toEqual(['1 EQ', '2 Saturation', '3 GK Test Gain', 'Levels']);
     expect(shown[2]).toMatchObject({ rows: [], words: ['Its settings are kept until it is installed.'], buttons: [] });
     expect(shown[2]!.labs[0]).toMatch(/^VST3 \u00b7 .+/);
-    expect(await detail().locator('.dt-body > .c-card').nth(2).evaluate((card) => card.classList.contains('is-missing'))).toBe(true);
+    expect(await shownDevices().nth(2).evaluate((card) => card.classList.contains('is-missing'))).toBe(true);
     // The bundled effects beside it are as ever
     expect(shown[1]!.rows).toEqual(['Drive: 9.0 dB', 'Output gain: 0.0 dB', 'Mix: 100 %']);
   }, 120000);

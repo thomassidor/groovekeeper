@@ -25,6 +25,8 @@ export interface FlowDeps {
   pluginFolders: string[] | null;
   /** Listening to plugins, where the app can: asked to start with plugin ids, or to stop. */
   listen?(action: LearnAction): Promise<void>;
+  /** Shows a file in its folder, with the system's own file manager. */
+  showFile?(path: string): void;
   /** Told whenever what the page shows has changed. */
   changed(view: FlowView): void;
 }
@@ -344,6 +346,10 @@ export class Flow {
       }
       case 'export-run':
         if (at === 'export' && this.exporting && this.exporting.state !== 'running') return this.runExport(this.exporting);
+        return;
+      case 'export-show':
+        // Only the file this export wrote: the page names no other place
+        if (at === 'export' && this.exporting?.state === 'done' && this.exporting.file) this.deps.showFile?.(this.exporting.file);
         return;
       case 'settings': {
         if (at !== 'welcome' && at !== 'project') return;

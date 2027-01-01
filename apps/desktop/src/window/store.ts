@@ -37,6 +37,8 @@ export interface View {
   agent: AgentView | null;
   /** The page of the brief is open over the main window. Only the window knows it. */
   briefing: boolean;
+  /** More steps were done than the window keeps to show: the oldest are not in `history`. */
+  historyCut: boolean;
 }
 
 /** How long the project has to stand unchanged before the window has it measured, and how long until a measurement that could not be made is asked for again. */
@@ -75,11 +77,13 @@ export interface Store {
   agentAct(action: AgentAction): void;
   /** Opens the page of the brief, or closes it. */
   brief(open: boolean): void;
+  /** Starts the engine again, after it was given up on. What comes of it is told as `engine`. */
+  restartEngine(): void;
 }
 
 /** Starts following the engine through the bridge. */
 export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
-  let view: View = { engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null, agent: null, briefing: false, measured: nothingMeasured, measuring: false };
+  let view: View = { engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null, agent: null, briefing: false, historyCut: false, measured: nothingMeasured, measuring: false };
   const listeners = new Set<() => void>();
   const eventListeners: Array<(event: EngineEvent) => void> = [];
 
@@ -116,18 +120,25 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
 
   // The log is read again after every change. Changes can come faster than answers: one question is out at a
   // time, and one more is asked when something changed while it was.
-  let historyAsked = false;
+  // Whoever has to know that the list is as the log is now waits for what this gives back.
+  let historyRead: Promise<void> | null = null;
   let historyWanted = false;
-  const readHistory = async (): Promise<void> => {
+  const readHistory = (): Promise<void> => {
     historyWanted = true;
-    if (historyAsked) return;
-    historyAsked = true;
-    while (historyWanted) {
-      historyWanted = false;
-      const answer = await bridge.command('history.list', { limit: historyKept, detail: true });
-      set({ history: answer.ok ? (answer.value.entries ?? null) : null });
-    }
-    historyAsked = false;
+    historyRead ??= (async () => {
+      try {
+        while (historyWanted) {
+          historyWanted = false;
+          const answer = await bridge.command('history.list', { limit: historyKept, detail: true });
+          const entries = answer.ok ? (answer.value.entries ?? null) : null;
+          // The steps are numbered from 1: a list that is full and does not reach the first has left older ones out
+          set({ history: entries, historyCut: !!entries && entries.length >= historyKept && (entries.at(-1)?.seq ?? 1) > 1 });
+        }
+      } finally {
+        historyRead = null;
+      }
+    })();
+    return historyRead;
   };
 
   // What the top bar and the detail panel show of loudness and spectrum is measured by the engine, a moment after
@@ -193,7 +204,9 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
         else givenUp.set(wantKey(want), project.revision);
       } else {
         const job = answer.value.job.stage === 'running' ? await jobEnded(answer.value.job.id) : answer.value.job;
-        if (job?.stage === 'done' && job.analysis) set({ measured: withMeasured(view.measured, want, job.revision, job.analysis) });
+        // Another project was opened while it was measured: what it found is not of the one that is shown
+        if ((view.project?.id ?? null) !== project.id) again = 0;
+        else if (job?.stage === 'done' && job.analysis) set({ measured: withMeasured(view.measured, want, job.revision, job.analysis) });
         else if (job?.stage === 'failed') givenUp.set(wantKey(want), project.revision);
         else again = pace.retryMs;
       }
@@ -207,6 +220,19 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
   const measureAgain = (changed: boolean): void => {
     if (changed) changedAt = Date.now();
     void measureNow();
+  };
+
+  // Another project than the one before: the levels, the clip mark and what was measured are the other one's, and
+  // are not shown for this one. (A measurement that is still on its way is of the other one too: its answer is
+  // held against the project it was asked for, in measureNow.)
+  let shownProject: string | null = null;
+  const ofAnother = (project: Project | null): Partial<View> => {
+    const id = project?.id ?? null;
+    if (id === shownProject) return {};
+    shownProject = id;
+    measuredProject = id;
+    givenUp.clear();
+    return { peakDb: null, meter: null, measured: nothingMeasured };
   };
 
   // A new engine is another process, with the project opened anew: everything is fetched from it. While the engine
@@ -223,11 +249,11 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
       mirror = await ProjectMirror.follow(source);
       // A picked track that is no longer there is no longer picked
       mirror.onChange((project) => {
-        set({ project, ...(view.selected && !project?.tracks.some((track) => track.id === view.selected) ? { selected: null } : {}) });
+        set({ project, ...(view.selected && !project?.tracks.some((track) => track.id === view.selected) ? { selected: null } : {}), ...ofAnother(project) });
         void readHistory();
         measureAgain(true);
       });
-      set({ project: mirror.project });
+      set({ project: mirror.project, ...ofAnother(mirror.project) });
     }
     measureAgain(true);
     await Promise.all([readTransport(), readHistory()]);
@@ -260,11 +286,17 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
   let flowTold = false;
   bridge.onFlow((flow) => {
     flowTold = true;
-    set({ flow });
+    // The brief lies over the main window only: on any other page it is closed, and is not there on the way back
+    set({ flow, ...(flow?.screen.at !== 'project' ? { briefing: false } : {}) });
   });
   void bridge.flow().then((flow) => {
     if (!flowTold) set({ flow });
   });
+
+  // Undo and redo go a step at a time, and one run of steps at a time
+  let stepping = false;
+  // Electron puts its own words before what the main process said: only the latter is for the user
+  const said = (error: unknown): void => set({ refused: (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (Error: )?/, '') });
 
   // The same for the AI's work
   let agentTold = false;
@@ -293,23 +325,43 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
       set({ selected: trackId });
       measureAgain(false);
     },
-    act: (action) => void bridge.act(action),
-    dropped: (files) => void bridge.dropped(files),
-    agentAct: (action) => void bridge.agentAct(action),
+    // What goes wrong in the main process on the way is said, as a refusal of the engine's is
+    act: (action) => void bridge.act(action).catch(said),
+    dropped: (files) => void bridge.dropped(files).catch(said),
+    agentAct: (action) => void bridge.agentAct(action).catch(said),
     brief: (open) => set({ briefing: open }),
+    restartEngine: () => void bridge.restartEngine().catch(said),
     async undoTo(seq) {
-      // No more steps than there are to take back: the log may have gone on while this was on its way
-      for (let left = historyKept; left > 0; left--) {
-        const answer = await bridge.command('history.undo');
-        set({ refused: answer.ok ? null : answer.refusal.message });
-        if (!answer.ok || answer.value.seq <= seq) return;
+      // One at a time, and the next only once the list shows what this one did: a second press on a list that is
+      // not yet up to date would take back a step too many
+      if (stepping) return;
+      stepping = true;
+      try {
+        // No more steps than there are to take back: the log may have gone on while this was on its way
+        for (let left = historyKept; left > 0; left--) {
+          // Already taken back, by a press before this one
+          if (view.history?.find((entry) => entry.seq === seq)?.undone) return;
+          const answer = await bridge.command('history.undo');
+          set({ refused: answer.ok ? null : answer.refusal.message });
+          if (!answer.ok || answer.value.seq <= seq) return;
+        }
+      } finally {
+        await readHistory().catch(() => undefined);
+        stepping = false;
       }
     },
     async redoTo(seq) {
-      for (let left = historyKept; left > 0; left--) {
-        const answer = await bridge.command('history.redo');
-        set({ refused: answer.ok ? null : answer.refusal.message });
-        if (!answer.ok || answer.value.seq >= seq) return;
+      if (stepping) return;
+      stepping = true;
+      try {
+        for (let left = historyKept; left > 0; left--) {
+          const answer = await bridge.command('history.redo');
+          set({ refused: answer.ok ? null : answer.refusal.message });
+          if (!answer.ok || answer.value.seq >= seq) return;
+        }
+      } finally {
+        await readHistory().catch(() => undefined);
+        stepping = false;
       }
     },
   };

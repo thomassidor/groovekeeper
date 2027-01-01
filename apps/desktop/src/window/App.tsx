@@ -23,7 +23,8 @@ import { TopBar } from './TopBar.tsx';
 import { theStore, useStore } from './use-store.ts';
 
 // Why the last thing asked for did not happen, in the engine's words. It goes away by itself.
-function Refused() {
+// `over`: on a page that lies over the main window, where it stands at the foot of the page.
+function Refused({ over = false }: { over?: boolean }) {
   const refused = useStore((view) => view.refused);
   useEffect(() => {
     if (!refused) return;
@@ -33,7 +34,7 @@ function Refused() {
 
   if (!refused) return null;
   return (
-    <div className="w-toast" data-gk="refused">
+    <div className={over ? 'pg-toast' : 'w-toast'} data-gk="refused">
       <Toast kind="warn" action="Close" onAction={() => theStore().dismiss()}>
         {refused}
       </Toast>
@@ -60,7 +61,10 @@ function Problem() {
           {problem}
         </Toast>
       ) : (
-        <Toast kind="warn">{problem}</Toast>
+        // The engine is not running and was not started again. What state things are in, and what can be done.
+        <Toast kind="warn" action="Start it again" onAction={() => theStore().restartEngine()}>
+          {`${problem} Your project is as it was at the last change.`}
+        </Toast>
       )}
     </div>
   );
@@ -111,13 +115,15 @@ function useDrop(takes: boolean): boolean {
   return over;
 }
 
-function Main() {
+// `under`: a page lies over it (the brief). It stays as it is, with what was zoomed, scrolled and typed, and is
+// neither seen nor reached until the page is closed.
+function Main({ under }: { under: boolean }) {
   const revision = useStore((view) => view.project?.revision);
   // For whoever looks at the window from outside (the tests): what is shown of loudness and spectrum is of the
   // project as it stands, or is still on its way
   const measuring = useStore((view) => view.measuring);
   return (
-    <div className="gk w-main" data-gk="frame" data-revision={revision ?? ''} data-measuring={measuring ? 'yes' : 'no'}>
+    <div className={under ? 'gk w-main is-under' : 'gk w-main'} aria-hidden={under || undefined} data-gk="frame" data-revision={revision ?? ''} data-measuring={measuring ? 'yes' : 'no'}>
       <TopBar />
       <Timeline>
         <Refused />
@@ -138,15 +144,21 @@ export function App() {
   // Not told yet which page: the ground alone, for the moment that takes
   if (!flow) return <div className="gk pg" data-gk="page" data-at="" />;
   const screen = flow.screen;
-  if (screen.at === 'project' && briefing && agent?.open) {
+  if (screen.at === 'project') {
+    const brief = briefing && agent?.open ? agent : null;
     return (
-      <div className={`gk pg has-side ${wide ? 'is-wide' : 'is-compact'}`} data-gk="page" data-at="brief">
-        <Brief agent={agent} />
-        <Problem />
-      </div>
+      <>
+        <Main under={!!brief} />
+        {brief && (
+          <div className={`gk pg pg-over has-side ${wide ? 'is-wide' : 'is-compact'}`} data-gk="page" data-at="brief">
+            <Brief agent={brief} />
+            <Refused over />
+            <Problem />
+          </div>
+        )}
+      </>
     );
   }
-  if (screen.at === 'project') return <Main />;
   return (
     <div className={`gk pg ${wide ? 'is-wide' : 'is-compact'}`} data-gk="page" data-at={screen.at}>
       {screen.at === 'welcome' && <Welcome flow={flow} over={over} />}

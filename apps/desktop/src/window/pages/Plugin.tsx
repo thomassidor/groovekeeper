@@ -25,14 +25,18 @@ function Words({ value, placeholder, label, area, most, onKeep }: { value: strin
     kept.current = words;
     onKeep(words);
   };
+  // Taken away while words wait to be kept (the menu opened another page): they are kept then, not dropped
+  const latest = useRef({ typed: value, keep });
+  latest.current.keep = keep;
   useEffect(
     () => () => {
-      if (later.current !== null) window.clearTimeout(later.current);
+      if (later.current !== null) latest.current.keep(latest.current.typed);
     },
     [],
   );
   const change = (words: string): void => {
     const now = words.slice(0, most);
+    latest.current.typed = now;
     setTyped(now);
     if (later.current !== null) window.clearTimeout(later.current);
     later.current = window.setTimeout(() => keep(now), KEEP_AFTER_MS);
@@ -67,6 +71,7 @@ export function Plugin({ screen }: { screen: Extract<Screen, { at: 'plugin' }> }
 
   return (
     <Page
+      onClose={back}
       kind="side"
       bar={
         <>

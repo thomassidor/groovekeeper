@@ -149,10 +149,46 @@ describe('what the top bar adds to its drawing', () => {
     expect(renderToStaticMarkup(<TopBar {...idle} level={1} clipped />)).toContain('m-clip');
     expect(renderToStaticMarkup(<TopBar {...idle} level={1} />)).not.toContain('m-clip');
   });
+
+  test('in the app: the name says itself in full, the meter is named for what moves it, and the bar ends in the way to the settings', () => {
+    const plain = renderToStaticMarkup(<TopBar {...idle} />);
+    expect(plain).not.toContain('aria-label="Settings"');
+    expect(plain).toContain('>Loudness<');
+    let opened = 0;
+    const markup = renderToStaticMarkup(<TopBar {...idle} name="Song idea 2026-11-03 v4" hints meterLabel="Level" onSettings={() => void opened++} />);
+    expect(markup).toContain('title="Song idea 2026-11-03 v4">Song idea 2026-11-03 v4<');
+    expect(markup).toContain('>Level<');
+    expect(markup).toContain('aria-label="Settings"');
+  });
+
+  test('the timeline\'s corner has two buttons for more and less of the song, when there is something for them to do', () => {
+    expect(renderToStaticMarkup(<TrackArea followAi headers={null} />)).not.toContain('Zoom');
+    const withZoom = renderToStaticMarkup(<TrackArea followAi headers={null} onZoom={nothing} zoomEnds={{ in: false, out: true }} />);
+    expect(withZoom).toContain('aria-label="Zoom in +"');
+    expect(withZoom).toContain(`aria-disabled="true" aria-label="Zoom out ${minus}"`);
+    // "Follow AI" is still there, beside them
+    expect(withZoom).toContain('Follow AI');
+  });
 });
 
 // The detail panel of each drawn scene, put together from the components as the app does it: a track that is
 // picked, and in the scene "ab" the comparison of two versions.
+describe('a spectrum that was measured', () => {
+  test('each band is drawn from its lower edge, and a band with nothing in it ends at the foot of the scale', () => {
+    const levels = spectrumDemo().before.map((db: number, i: number) => (i === 10 ? -120 : db));
+    const d = (markup: string): string => /class="g-after" d="([^"]*)"/.exec(markup)![1]!;
+    const drawn = d(renderToStaticMarkup(<SpectrumGraph width={234} height={104} levels={levels} label="Spectrum." />));
+    const measured = d(renderToStaticMarkup(<SpectrumGraph width={234} height={104} levels={levels} label="Spectrum." measured />));
+    const steps = (path: string): Array<[number, number]> => [...path.matchAll(/H([\d.]+)V([\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    // A sixth of an octave is half a band: every step begins half a band's width further left
+    const bandWide = steps(drawn)[1]![0] - steps(drawn)[0]![0];
+    expect(steps(drawn)[4]![0] - steps(measured)[4]![0]).toBeCloseTo(bandWide / 2, 0);
+    // The empty band: through the foot as drawn, at the foot when measured (12 px of axis, and 4 above it)
+    expect(steps(drawn)[9]![1]).toBeGreaterThan(104);
+    expect(steps(measured)[9]![1]).toBe(104 - 16);
+  });
+});
+
 describe('the detail panel is its drawing', () => {
   const G = (L: Layout) => (L.size === 'wide' ? { eqW: 330, spW: 310, h: 150 } : { eqW: 266, spW: 234, h: 104 });
   const cut = { now: 'EQ curve: a 3 dB cut at 3.1 kHz is being made; the dashed line is the curve before.', done: 'EQ curve: a 3 dB cut at 3.1 kHz; the dashed line is the curve before.' };

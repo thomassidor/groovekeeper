@@ -89,7 +89,7 @@ function targetWords(target: AutomationTarget | undefined, project: Project): st
     case 'parameter': {
       const plugin = found.plugin(target.pluginId)?.plugin;
       const parameter = plugin && effects.get(plugin.type)?.parameters.find((one) => one.id === target.parameterId);
-      return plugin ? `${nameOf(plugin)}${parameter ? `, ${parameter.name.toLowerCase()}` : ''}` : 'an effect';
+      return plugin ? `${nameOf(plugin)}${parameter ? `, ${parameter.name.toLowerCase()}` : ''}` : 'a device';
     }
     default:
       return 'a value';
@@ -164,7 +164,8 @@ function tell({ command, params }: Asked, project: Project): Told {
     case 'track.setSolo':
       return onTrack(track, 'solo', [{ name: params.solo ? 'Solo' : 'Solo off', value: '' }]);
     case 'track.setLocked':
-      return onTrack(track, 'lock', [{ name: params.locked ? 'Locked: the AI leaves it alone' : 'Unlocked', value: '' }]);
+      // "as is", as the timeline's column and the brief have it
+      return onTrack(track, 'as is', [{ name: params.locked ? 'Left as is: the AI does not change it' : 'No longer left as is', value: '' }]);
     case 'track.routeTo':
       return onTrack(track, 'output', [{ name: 'Into', value: params.outputTrackId === null ? 'the master' : (found.track(params.outputTrackId)?.name ?? 'a bus') }]);
     case 'track.setSend': {
@@ -203,15 +204,15 @@ function tell({ command, params }: Asked, project: Project): Told {
     }
     case 'plugin.remove': {
       const at = found.plugin(params.pluginId);
-      return onTrack(at?.track ?? null, at ? `${nameOf(at.plugin)} removed` : 'effect removed');
+      return onTrack(at?.track ?? null, at ? `${nameOf(at.plugin)} removed` : 'device removed');
     }
     case 'plugin.reorder': {
       const at = found.plugin(params.pluginId);
-      return onTrack(at?.track ?? null, at ? nameOf(at.plugin) : 'effect', [{ name: 'Now number', value: String((real(params.index) ?? 0) + 1) }]);
+      return onTrack(at?.track ?? null, at ? nameOf(at.plugin) : 'device', [{ name: 'Now number', value: String((real(params.index) ?? 0) + 1) }]);
     }
     case 'plugin.bypass': {
       const at = found.plugin(params.pluginId);
-      return onTrack(at?.track ?? null, at ? nameOf(at.plugin) : 'effect', [{ name: params.bypass ? 'Bypassed' : 'Switched on', value: '' }]);
+      return onTrack(at?.track ?? null, at ? nameOf(at.plugin) : 'device', [{ name: params.bypass ? 'Bypassed' : 'Switched on', value: '' }]);
     }
     case 'plugin.setParameters': {
       const at = found.plugin(params.pluginId);
@@ -232,7 +233,7 @@ function tell({ command, params }: Asked, project: Project): Told {
           write: (old) => (old === null || old === undefined ? null : valueText(parameter, old as ParameterValue, project)),
         });
       }
-      return onTrack(at?.track ?? null, at ? nameOf(at.plugin) : 'effect', set);
+      return onTrack(at?.track ?? null, at ? nameOf(at.plugin) : 'device', set);
     }
     case 'plugin.setState': {
       const at = found.plugin(params.pluginId);
