@@ -102,9 +102,14 @@ export function energySteps(values, L, ppb) {
   return { line, fill };
 }
 
+// A moment's mark: a diamond of 8 pixels, a pixel under the sections.
+export const markPath = (x, sec) => `M${x + 0.5} ${sec + 1.5}l4 4l-4 4l-4-4z`;
+
 // scene: { playhead, now: track id, measure: section key, loop: [from bar, to bar], autoNow: bool, label,
 //          energy: 'changing' (the AI is arranging: the line as it was is dashed, the new one in its colour) or
-//          'changed' (the same once it is done), read: section key (its loudness is read out in its box) }
+//          'changed' (the same once it is done), read: section key (its loudness is read out in its box),
+//          marks: [[bar, 'waiting' | 'now' | 'kept']] (the moments: waiting for the user's word, being tried
+//          again, kept) }
 export function timeline(size, scene) {
   const L = layout(size);
   const { ppb, x } = geometry(L);
@@ -121,6 +126,8 @@ export function timeline(size, scene) {
   const now = energySteps(energy(), L, ppb);
   if (scene.energy) under += `<path class="tl-energy-before" d="${energySteps(energy({ flat: true }), L, ppb).line}"/>`;
   under += `<path class="tl-energy-fill${scene.energy === 'changing' ? ' is-now' : ''}" d="${now.fill}"/><path class="tl-energy${scene.energy === 'changing' ? ' is-now' : ''}" d="${now.line}"/>`;
+  // The moments, at the top of the energy line's band: a small diamond at the bar each leads into
+  for (const [bar, kind] of scene.marks ?? []) over += `<path class="tl-mark is-${kind}" d="${markPath(Math.round(x(bar)), sec)}"/>`;
   if (measured) {
     const mx0 = x(measured.start);
     const mx1 = x(measured.start + measured.bars);
@@ -162,6 +169,10 @@ export const timelineCss = tk(`
 .tl-energy-fill{fill:$after;opacity:$o-energy}
 .tl-energy-fill.is-now{fill:$signal}
 .tl-energy-before{fill:none;stroke:$before;stroke-dasharray:3 3;stroke-linejoin:miter}
+.tl-mark{stroke-width:1}
+.tl-mark.is-waiting{fill:$sunken;stroke:$warn}
+.tl-mark.is-now{fill:$signal;stroke:$signal}
+.tl-mark.is-kept{fill:$text;stroke:$text}
 .tl-meas{font-family:$f-text;font-size:$s-label;font-weight:$w-bold;fill:$signal}
 .tl-line{stroke:$line;fill:none}
 .tl-faint{stroke:$faint;fill:none}

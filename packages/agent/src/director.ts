@@ -8,6 +8,8 @@ import type { FakeScript } from 'keeperkit/llm';
 import { goalMeasures, type AgentEngine } from './measure.ts';
 import { runStage, writeWhole, type Backend, type RunOutcome } from './run.ts';
 import type { Action, Check, EditCommand, ReportedProblem, Session } from './session.ts';
+import { EngineError } from '../../protocol/src/client.ts';
+import { moveNames, moves, standing, type Moment } from './moments.ts';
 import { editTools, flairFor, flairs, presets, stageNames, stages, usualLimits, type Arrangement, type EditTool, type Flair, type Limits, type MasterTarget, type Stage } from './stages.ts';
 
 /**
@@ -68,6 +70,10 @@ export interface Progress {
   arrangement: Arrangement;
   /** Arrange: how much may be added beyond putting the song in order. */
   flair: Flair;
+  /** Arrange: the moves at the changes of section, each proposed, kept or dropped. */
+  moments: Moment[];
+  /** The section at whose change another move is being tried, while Arrange runs for it. */
+  tryingAt: string | null;
   target: MasterTarget;
   limits: Limits;
   /** false until the user has started the work once. */
@@ -164,6 +170,28 @@ const isAction = (one: unknown): one is Action =>
   isText(one.at);
 const isCheck = (one: unknown): one is Check => isObject(one) && isText(one.what) && typeof one.ok === 'boolean' && typeof one.must === 'boolean' && isText(one.words);
 const isProblem = (one: unknown): one is ReportedProblem => isObject(one) && isText(one.what) && typeof one.fixed === 'boolean' && (one.todo === null || isText(one.todo));
+// A moment as the Arrange stage wrote it down, with the commands that put it in and take it out
+const isStep = (one: unknown): one is Moment['apply'][number] => isObject(one) && isText(one.command) && isObject(one.params);
+const isStepOrNone = (one: unknown): boolean => one === null || typeof one === 'number';
+const isMoment = (one: unknown): one is Moment =>
+  isObject(one) &&
+  isText(one.id) &&
+  isText(one.sectionId) &&
+  isText(one.sectionName) &&
+  typeof one.bar === 'number' &&
+  (moves as string[]).includes(one.move as string) &&
+  isText(one.words) &&
+  isText(one.why) &&
+  ['proposed', 'kept', 'dropped'].includes(one.state as string) &&
+  isStepOrNone(one.stepBefore) &&
+  isStepOrNone(one.stepAfter) &&
+  Array.isArray(one.apply) &&
+  one.apply.every(isStep) &&
+  Array.isArray(one.undo) &&
+  one.undo.every(isStep) &&
+  typeof one.revision === 'number' &&
+  isText(one.at);
+
 const isChatLine = (one: unknown): one is ChatLine =>
   isObject(one) &&
   ['user', 'agent', 'app'].includes(one.from as string) &&
@@ -220,8 +248,11 @@ function progressFrom(text: string, fresh: Progress): Progress | null {
   return {
     mode: kept.mode === 'finish' || kept.mode === 'staged' ? kept.mode : fresh.mode,
     arrangement,
-    // What was kept before there was such a pick: as the pick starts out. With the arrangement kept there is no Arrange stage to add anything
-    flair: arrangement === 'keep' ? 'none' : (flairs as unknown[]).includes(kept.flair) ? (kept.flair as Flair) : flairFor(arrangement),
+    // What was kept before there was such a pick: as the pick starts out
+    flair: (flairs as unknown[]).includes(kept.flair) ? (kept.flair as Flair) : flairFor(arrangement),
+    moments: listOf(kept.moments, isMoment),
+    // No run outlives the app: nothing is being tried when it opens
+    tryingAt: null,
     target,
     limits: { edits: atLeastOne(limits.edits, fresh.limits.edits), turns: atLeastOne(limits.turns, fresh.limits.turns), roundsPerGoal: atLeastOne(limits.roundsPerGoal, fresh.limits.roundsPerGoal) },
     started: kept.started === true,
@@ -256,6 +287,8 @@ export class Director {
       mode: 'staged',
       arrangement: skip.includes('arrange') ? 'keep' : 'new',
       flair: flairFor(skip.includes('arrange') ? 'keep' : 'new'),
+      moments: [],
+      tryingAt: null,
       target: presets.streaming,
       limits: usualLimits,
       started: false,
@@ -365,10 +398,10 @@ export class Director {
       // The flair pick starts anew with the arrangement's: a little, and none where the arrangement is kept
       if (set.arrangement !== this.state.arrangement) this.state.flair = flairFor(set.arrangement);
       this.state.arrangement = set.arrangement;
-      arrange.status = set.arrangement === 'keep' ? 'skipped' : 'todo';
     }
-    // Flair is Arrange's to add: with the arrangement kept there is no such stage, and it stays at none
-    if (set.flair && open && this.state.arrangement !== 'keep') this.state.flair = set.flair;
+    if (set.flair && open) this.state.flair = set.flair;
+    // With the arrangement kept, Arrange has the moments to add where there is flair, and nothing at all where there is none
+    if (open) arrange.status = this.state.arrangement === 'keep' && this.state.flair === 'none' ? 'skipped' : 'todo';
     if (set.target) this.state.target = set.target;
     if (set.limits) this.state.limits = { ...this.state.limits, ...set.limits };
     this.changed();
@@ -429,6 +462,73 @@ export class Director {
     this.go();
   }
 
+  /** What an outside client's Arrange stage added or took out: kept as the app's own AI's are. */
+  momentsAre(moments: Moment[]): void {
+    this.state.moments = moments;
+    this.changed();
+  }
+
+  /** true: "try another" can be asked for. Arrange waits for the user's word, and nothing runs. */
+  get momentsOpen(): boolean {
+    return !this.busy && this.stage('arrange').status === 'waiting' && this.current?.stage === 'arrange';
+  }
+
+  /**
+   * The user's word on a moment. keep: it stays. drop: it is taken out of the song. back: a dropped one is put in
+   * again. another: it is taken out, and Arrange is asked for another move at that change, with a word of the
+   * user's if they gave one. Nothing is done while a run is under way, but to keep one.
+   */
+  async moment(id: string, what: 'keep' | 'drop' | 'back' | 'another', word = ''): Promise<void> {
+    const moment = this.state.moments.find((one) => one.id === id);
+    if (!moment) return;
+    const engine = this.options.engine;
+    const say = (words: string): void => this.chat({ from: 'app', kind: 'note', words, stage: 'arrange' });
+    const send = async (commands: Moment['apply'], reason: string): Promise<boolean> => {
+      try {
+        await engine.command('batch.apply', { meta: { source: 'user', reason }, commands });
+        return true;
+      } catch (error) {
+        if (!(error instanceof EngineError)) throw error;
+        // What it was made of is no longer as it was: the song was changed since, by a later stage or by an undo
+        say(`${what === 'back' ? 'It could not be put in again' : 'It could not be taken out'}: ${error.message} The song is as it was a moment ago.`);
+        return false;
+      }
+    };
+    if (what === 'keep') {
+      if (moment.state !== 'proposed') return;
+      moment.state = 'kept';
+      this.changed();
+      return;
+    }
+    if (this.busy) return;
+    if (what === 'back') {
+      if (moment.state !== 'dropped') return;
+      const there = standing(this.state.moments).find((one) => one.sectionId === moment.sectionId);
+      if (there) {
+        say(`The change into "${moment.sectionName}" has another moment now. Drop that one first.`);
+        this.changed();
+        return;
+      }
+      if (await send(moment.apply, `Put in again: ${moment.words}`)) moment.state = 'kept';
+      this.changed();
+      return;
+    }
+    if (what === 'another' && !this.momentsOpen) return;
+    if (moment.state === 'dropped') return;
+    if (!(await send(moment.undo, `Dropped: ${moment.words}`))) {
+      this.changed();
+      return;
+    }
+    moment.state = 'dropped';
+    if (what === 'drop') {
+      this.changed();
+      return;
+    }
+    const wish = word.trim().slice(0, 200);
+    this.state.tryingAt = moment.sectionId;
+    this.say(`At the change into "${moment.sectionName}" (bar ${moment.bar}) I dropped your ${(moment.words.split(':')[0] ?? moveNames[moment.move]).toLowerCase()}. Try another move there, and change nothing else.${wish ? ` My word for it: ${wish}` : ''}`);
+  }
+
   /** Back to before a stage: the project as it was then, and that stage and the ones after it to do again. */
   async back(to: Stage): Promise<void> {
     if (this.busy) return;
@@ -440,6 +540,8 @@ export class Director {
     for (const one of this.state.stages.slice(at)) {
       if (one.status !== 'skipped') Object.assign(one, freshStage(one.stage));
     }
+    // The project is as it was before Arrange: what that stage added is gone with it
+    if (at <= stages.indexOf('arrange')) this.state.moments = [];
     this.toSay = [];
     this.chat({ from: 'app', kind: 'note', words: `Back to before ${stageNames[to]}. The project is as it was then.`, stage: to });
     this.changed();
@@ -468,6 +570,7 @@ export class Director {
         this.state.running = null;
         this.state.working = null;
         this.state.since = null;
+        this.state.tryingAt = null;
         this.changed();
       });
   }
@@ -523,6 +626,12 @@ export class Director {
         target: this.state.target,
         arrangement: this.state.arrangement === 'keep' ? 'new' : this.state.arrangement,
         flair: this.state.flair,
+        momentsOnly: this.state.arrangement === 'keep',
+        moments: this.state.moments,
+        onMoments: (moments) => {
+          this.state.moments = moments;
+          this.changed();
+        },
         earlier: stage.actions,
         fromUser,
         toldBefore,

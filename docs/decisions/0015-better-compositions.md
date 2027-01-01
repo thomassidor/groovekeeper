@@ -25,10 +25,25 @@ The owner added a move the same day, while the energy line was being built: **a 
 
 ## The flair pick, as built so far
 
-- **In the brief**: none, a little, plenty, under the arrangement's choice. It starts at a little when the AI makes or improves the arrangement. With the arrangement kept it stands at none and cannot be picked yet: what it would switch on there, the transitions, is not built.
+- **In the brief**: none, a little, plenty, under the arrangement's choice. It starts at a little when the AI makes or improves the arrangement. With the arrangement kept it starts at none; picked there, Arrange runs for the moments only.
 - **What it switches on today** is the part of "more in Arrange" that needs only rules: a section that comes back differs from the time before, and an intro, an ending or (with plenty) a breakdown is built from what is there. Doubling a take left and right is not in it yet: it needs a track for the second take and a measure of how tight two takes are.
 - **The model is told** what the pick means in the Arrange stage's instructions (`prompts/v3`), and the stage's check names each section that plays just what the one before it of its kind played: the same recordings at the same places, for as long. The check is said and not held against the stage.
 - **In numbers**, until the owner says otherwise: a little is one change to a section that comes back, plenty is one or two.
+
+## The moments, as built
+
+The owner's answers of 2027-01-01 to eight questions: a new engine command to reverse a clip, yes; a reverb or delay on the Flair tracks only, yes; sounds the app makes kept as a recipe (no opinion: mine); samples may be used more than once in a song; a little is at most three moments at the biggest changes, plenty one at every change; the order of the work; and the sketch of the card, the marks and the pick, "ok".
+
+- **The model says which move goes where; the app works out the commands.** `add_moment` takes a move, the section it leads into and the tracks. `packages/agent/src/moments.ts` builds the clips from the project as it stands, with the commands that take the move out again. So a moment is the same every time, and Keep, Drop and Bring back need no model.
+- **Six moves**: drop-out, throw (echo or reverb), tail, fill, stutter, lift. The reverse swell waits for the engine's reverse command, and the filter sweep for automation written by a move.
+- **The Flair tracks** are made when the first move needs one: "Flair dry", "Flair echo" (a delay, all effect) and "Flair space" (a reverb, all effect), each playing into a bus named "Flair". They are known by their names.
+- **What the Flair mute does not cover**: a drop-out, the cut under a stutter and a lift change the song's own clips. Dropping the moment puts them back, and Compare A/B gives the song with and without.
+- **A moment is not taken back by a measurement.** The step in loudness into its section is measured before and with it and shown on the card; whether it is right is for the ear.
+- **The limits are held in code**: one moment to a change of section; none, three, or one at each change by the pick. A track left as is is not cut: a drop-out plays around it and says so.
+- **Where they are kept**: in the run's progress file beside the stages, not in the project's format. Going back to before Arrange empties the list, with the project.
+- **Try another** drops the moment and runs Arrange again with the user's words, so it is there only while Arrange waits for the user's word.
+- **With the arrangement kept**, the stage gets instructions of its own (`prompts/v3/moments.md`), no tool that changes a clip or a section, and none of the checks an arrangement has to pass.
+- **In the window** the card stands in the list where the step that put the move in would, and the step is not listed a second time.
 
 ## What it costs
 
@@ -38,4 +53,4 @@ The owner added a move the same day, while the energy line was being built: **a 
 
 ## Mine, and the owner's to change
 
-The band's height and that the rows were not made lower for it; the scale; that the section's loudness stands in place of its bar number and not beside it; that "as it was" stays until the stage is approved, for every stage and not only Arrange. Of the flair pick: what a little and plenty mean in numbers, that the first of "more in Arrange" was built before the transitions, and that the pick cannot be set while the arrangement is kept until the transitions are there.
+The band's height and that the rows were not made lower for it; the scale; that the section's loudness stands in place of its bar number and not beside it; that "as it was" stays until the stage is approved, for every stage and not only Arrange. Of the flair pick: what a little and plenty mean in numbers, that the first of "more in Arrange" was built before the transitions, and, of the moments, everything under "The moments, as built" that is not the owner's answer: the six moves and their sizes, the three Flair tracks and their effects' settings, that a track left as is plays through a drop-out, that "Play it" starts two bars before, and that the AI's reason stands on the card after what the move does.

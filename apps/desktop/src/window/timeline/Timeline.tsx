@@ -230,6 +230,18 @@ export function Timeline({ children }: { children?: ReactNode }) {
   const mixWas = useStore((view) => view.measured.mixAt);
   const was = stage?.fromCheckpointId && mixWas?.checkpointId === stage.fromCheckpointId ? mixWas.analysis : null;
   const energy = useMemo(() => energyOf(mix, was, stage?.status === 'running'), [mix, was, stage?.status]);
+  // The moments, marked on it where each section begins: waiting for the user's word, being tried again, or kept
+  const moments = useStore((view) => view.agent?.moments);
+  const tryingAt = useStore((view) => view.agent?.tryingAt ?? null);
+  const sectionBars = useStore((view) => view.project?.sections);
+  const marks = useMemo(() => {
+    const per = song?.beatsPerBar ?? 4;
+    const beatOf = (sectionId: string, bar: number): number => ((sectionBars?.find((one) => one.id === sectionId)?.startBar ?? bar) - 1) * per;
+    const standing = (moments ?? []).filter((one) => one.state !== 'dropped').map((one) => ({ beat: beatOf(one.sectionId, one.bar), kind: one.state === 'kept' ? ('kept' as const) : ('waiting' as const) }));
+    // (while another is tried, the one it replaces is dropped and the new one is not there yet)
+    const trying = tryingAt && sectionBars?.some((one) => one.id === tryingAt) && !(moments ?? []).some((one) => one.state !== 'dropped' && one.sectionId === tryingAt) ? [{ beat: beatOf(tryingAt, 1), kind: 'now' as const }] : [];
+    return [...standing, ...trying];
+  }, [moments, tryingAt, sectionBars, song?.beatsPerBar]);
   // The section the pointer is over, in the ruler: its loudness is read out in its box
   const [over, setOver] = useState<number | null>(null);
   const onMove = (event: MouseEvent<HTMLCanvasElement>): void => {
@@ -453,7 +465,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
       ? {
           ...frame,
           energyHeight: size.energy,
-          energy: energy ? { ...energy, read } : null,
+          energy: energy ? { ...energy, read, marks } : null,
           rows: lined,
           scrollX,
           scrollY,
@@ -507,6 +519,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
             data-energy={energy ? energy.bars.filter((bar) => bar !== null).length : ''}
             data-energy-before={energy?.before ? 'yes' : ''}
             data-energy-read={read?.words ?? ''}
+            data-moments={marks.map((mark) => `${mark.beat / (song?.beatsPerBar ?? 4) + 1} ${mark.kind}`).join(', ')}
           />
         ) : (
           !project && (

@@ -254,9 +254,9 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await choice('Claude Code').click();
     await until('Claude Code to be chosen again', async () => (await runsOn().textContent()) ?? '', (now) => now === 'Claude Code, with your Claude sign-in.');
 
-    // The model and how hard it thinks: Opus and high until the user says otherwise, and kept for the runs to come
+    // The model and how hard it thinks: Fable and high until the user says otherwise, and kept for the runs to come
     const picked = (name: string): Promise<string> => page.locator(`select[data-gk="${name}"]`).inputValue();
-    await expect(picked('model')).resolves.toBe('opus');
+    await expect(picked('model')).resolves.toBe('fable');
     await expect(picked('effort')).resolves.toBe('high');
     await expect(page.locator('select[data-gk="model"] option').allTextContents()).resolves.toHaveLength(4);
     await page.locator('select[data-gk="model"]').selectOption('sonnet');
@@ -264,9 +264,9 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await until('the model to be chosen', () => picked('model'), (now) => now === 'sonnet');
     await until('the effort to be chosen', () => picked('effort'), (now) => now === 'medium');
     expect(JSON.parse(readFileSync(join(folder, 'user', 'agent.json'), 'utf8'))).toMatchObject({ model: 'sonnet', effort: 'medium' });
-    await page.locator('select[data-gk="model"]').selectOption('opus');
+    await page.locator('select[data-gk="model"]').selectOption('fable');
     await page.locator('select[data-gk="effort"]').selectOption('high');
-    await until('the model to be Opus again', () => picked('model'), (now) => now === 'opus');
+    await until('the model to be Fable again', () => picked('model'), (now) => now === 'fable');
     await tab('Plugins').click();
     await button('Close').click();
     await shown('welcome');

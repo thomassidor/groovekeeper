@@ -18,7 +18,7 @@ The panel on the right is the AI's. Open the brief:
 - **What you want**, in your own words.
 - **Staged** or **Just finish it**. Staged stops after every stage for your yes.
 - **The arrangement**: keep it, improve it, or build a new one. A project with nothing on the timeline starts out with a new one.
-- **Flair**: how much the AI adds in Arrange beyond putting the song in order. *None*: nothing. *A little*: a section that comes back differs from the time before in one thing, and an intro or ending is built where the song has none. *Plenty*: more of that, and a breakdown may be built. It starts at a little, and stays at none while the arrangement is kept.
+- **Flair**: how much the AI adds in Arrange beyond putting the song in order. *None*: nothing. *A little*: up to three moments where the song changes most, and a section that comes back differs from the time before in one thing. *Plenty*: a moment at each change of section where one helps, and more of the rest. It starts at a little. With the arrangement kept it starts at none; pick it there and Arrange adds the moments and nothing else.
 - **Master for**: streaming, loud, dynamic, or your own loudness and ceiling.
 - **Limits**: how many edits and turns a stage may use.
 - **Leave as is**: tracks the AI must not touch.
@@ -26,7 +26,7 @@ The panel on the right is the AI's. Open the brief:
 ## The stages
 
 1. **Prepare**: levels are brought in line, so that the mix has room.
-2. **Arrange**: sections, and which variant of each part plays in them. Left out when you keep the arrangement.
+2. **Arrange**: sections, and which variant of each part plays in them. Left out when you keep the arrangement, unless you picked flair: then it adds the moments only.
 3. **Mix**: balance, EQ, compression, space.
 4. **Master**: loudness and ceiling, on the master track only.
 
@@ -42,6 +42,25 @@ You can:
 - **Write a note at a place in the song**: right-click the place in the timeline (or press C where playback stands, or the "Note" button). The note is put in the field where you write to the AI, with its bar, time and track in front, and is sent from there.
 
 The AI never plays, exports, undoes history or unlocks a track. Those are yours.
+
+### Moments
+
+A moment is one small move where one section goes into the next, made from the song's own recordings:
+
+- **Drop-out**: everything stops for a beat or a bar, so that the next section lands harder.
+- **Throw**: the last bit of one track rings on in an echo or a reverb.
+- **Tail**: into a quieter section, the last beat or bar rings out in reverb, so that the loud one does not just stop.
+- **Fill**: a recording that is used nowhere plays for a bar or two.
+- **Stutter**: one track repeats a short slice.
+- **Lift**: a few tracks play a little louder through the section.
+
+Each moment has a card in the panel and a small mark on the energy line. On the card:
+
+- **Play it** plays from two bars before.
+- **Keep** and **Drop**. A dropped one can be brought back.
+- **Try another**, with a word such as "softer" if you like. There while Arrange waits for your word.
+
+What a moment adds is on tracks named "Flair", which play into one bus of that name: mute it to hear the song without them. A drop-out, the cut under a stutter and a lift change the song's own clips instead: drop the moment to hear the song without it, or use Compare A/B.
 
 ## Looking and listening
 
@@ -59,7 +78,7 @@ Settings, "What the AI runs on":
 - **Claude Code**, with your Claude sign-in. The app starts the `claude` you installed. It never sees your sign-in.
 - **Your API key**, billed by Anthropic for what is used. The key is saved encrypted by your computer's keychain and is not shown again.
 
-Below that, **Model** and **Effort**: which Claude model does the work, and how hard it thinks. Opus and "high" unless you choose otherwise. More effort is slower and uses more.
+Below that, **Model** and **Effort**: which Claude model does the work, and how hard it thinks. Fable and "high" unless you choose otherwise. More effort is slower and uses more.
 
 On Claude Code the app shows turns and tokens, and no money: a plan has no bill per run. On an API key it also says about what each stage has cost, worked out from Anthropic's list prices. Your bill from Anthropic is what counts.
 

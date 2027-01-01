@@ -1,6 +1,6 @@
 // The AI's work in words: the status line of the agent panel, the four stages of the top bar, and what an edit
 // measured. Nothing here touches the page, so that what is said can be tested without a window.
-import type { ActionView, AgentView, StageView } from '../../agent-view.ts';
+import type { ActionView, AgentView, MomentView, StageView } from '../../agent-view.ts';
 import { count } from '../words.ts';
 
 /** A stage as the top bar draws it (the design's `Stage`, said here so that these words need no page to be read). */
@@ -142,6 +142,23 @@ export function measuredLine(action: ActionView): string {
   const goal = action.goal.charAt(0).toUpperCase() + action.goal.slice(1);
   return `${goal}: ${number(action.before, action.goal)} before, ${number(action.after, action.goal)} after${action.outcome === 'reverted' ? '. Worse, so it was reverted.' : ''}`;
 }
+
+const lu = (step: number | null): string => (step === null ? 'not measured' : `${step > 0 ? '+' : step < 0 ? '\u2212' : ''}${Math.abs(step).toFixed(1)} LU`);
+
+/** Where a moment is: the section it leads into, and that section's bar. */
+export const momentWhere = (moment: Pick<MomentView, 'sectionName' | 'bar'>): string => `Into ${moment.sectionName} \u00b7 bar ${moment.bar}`;
+
+/** What a moment does, and why the AI chose it. */
+export const momentWords = (moment: Pick<MomentView, 'words' | 'why'>): string => `${moment.words} ${moment.why}`.trim();
+
+/** What a moment measured: the step in loudness into its section, before it and with it. null: it could not be measured. */
+export function momentMeasured(moment: Pick<MomentView, 'stepBefore' | 'stepAfter'>): string | null {
+  if (moment.stepBefore === null && moment.stepAfter === null) return null;
+  return `Step into the section: ${lu(moment.stepBefore)} before, ${lu(moment.stepAfter)} with it`;
+}
+
+/** What stands on the card while another move is tried in place of one: "Another move, in place of the drop-out." */
+export const momentTrying = (dropped: Pick<MomentView, 'words'> | null): string => (dropped ? `Another move, in place of the ${dropped.words.split(':')[0]!.toLowerCase()}.` : 'Another move.');
 
 /** What the input asks for, by where the work stands. null: there is nothing to write to. */
 export function inputAsks(agent: AgentView): string | null {

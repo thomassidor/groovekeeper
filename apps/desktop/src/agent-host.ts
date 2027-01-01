@@ -55,8 +55,8 @@ export class AgentHost {
 
   /** What the AI runs on: the user's Claude Code, or their API key. */
   private use: 'claude-code' | 'api' = 'claude-code';
-  /** Which model a run is given. Opus until the user chooses another. */
-  private model: ModelName = 'opus';
+  /** Which model a run is given. Fable until the user chooses another: the owner's word while the app is being built (2027-01-01). */
+  private model: ModelName = 'fable';
   /** How hard it thinks. High until the user chooses otherwise. */
   private effort: EffortName = 'high';
   private held: string | null = null;
@@ -184,6 +184,10 @@ export class AgentHost {
       arrangement: progress?.arrangement ?? 'keep',
       flair: progress?.flair ?? 'none',
       arrangementOpen: !!progress && progress.stages.filter((one) => one.stage !== 'prepare').every((one) => one.status === 'todo' || one.status === 'skipped'),
+      // Not the commands a moment is made of: the window has no use for them
+      moments: (progress?.moments ?? []).map(({ id, sectionId, sectionName, bar, words, why, state, stepBefore, stepAfter, revision, at }) => ({ id, sectionId, sectionName, bar, words, why, state, stepBefore, stepAfter, revision, at })),
+      momentsOpen: this.director?.momentsOpen ?? false,
+      tryingAt: progress?.tryingAt ?? null,
       target: progress?.target ?? presets.streaming,
       targets,
       limits: { edits: progress?.limits.edits ?? 40, turns: progress?.limits.turns ?? 80 },
@@ -256,6 +260,9 @@ export class AgentHost {
           limits: () => this.director?.progress.limits ?? {},
           arrangement: () => (this.director?.progress.arrangement === 'new' ? 'new' : 'improve'),
           flair: () => this.director?.progress.flair ?? 'none',
+          momentsOnly: () => this.director?.progress.arrangement === 'keep',
+          moments: () => this.director?.progress.moments ?? [],
+          onMoments: (moments) => this.director?.momentsAre(moments),
           onStage: (stage, state) => {
             this.outsideStage = state === 'begun' ? stageNames[stage] : null;
             this.outsideKey = stage;
@@ -334,7 +341,7 @@ export class AgentHost {
     // Anything that sets the AI to work needs Claude Code there and signed in. It is looked for when it is first
     // needed, and again each time it was not there: the user may have signed in meanwhile.
     // (Approving is never held up: the stage after it then says for itself that Claude Code is not ready.)
-    const starts = action.do === 'start' || action.do === 'resume' || action.do === 'say';
+    const starts = action.do === 'start' || action.do === 'resume' || action.do === 'say' || (action.do === 'moment' && action.what === 'another');
     if (starts && !this.scripted && !director.busy) {
       if (this.use === 'api') {
         // The user's own key: Claude Code is not asked for, and nothing begins without a key
@@ -362,6 +369,9 @@ export class AgentHost {
         return;
       case 'back':
         if (typeof action.stage === 'string' && Object.hasOwn(stageNames, action.stage)) await director.back(action.stage);
+        return;
+      case 'moment':
+        if (typeof action.id === 'string' && (action.what === 'keep' || action.what === 'drop' || action.what === 'back' || action.what === 'another')) await director.moment(action.id, action.what, typeof action.word === 'string' ? action.word : '');
         return;
       case 'configure': {
         const within = (value: unknown, least: number, most: number): number | null => (typeof value === 'number' && Number.isFinite(value) ? Math.round(Math.max(least, Math.min(most, value)) * 10) / 10 : null);

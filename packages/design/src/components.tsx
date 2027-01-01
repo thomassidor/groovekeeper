@@ -457,6 +457,97 @@ export function Activity({ state, what, reason, measured, time, links = [] }: Ac
   );
 }
 
+export interface MomentProps {
+  /** proposed: waiting for the user's word. asking: what another one should be like. trying: another is being made. */
+  state: 'proposed' | 'asking' | 'trying' | 'kept' | 'dropped';
+  /** Where it is: "Into Chorus 1 \u00b7 bar 25". */
+  where: string;
+  /** What it does, in a sentence. */
+  words: string;
+  /** What was measured, before and with it. */
+  measured?: string;
+  /** false: another move can't be asked for now, and there is no button for it. */
+  another?: boolean;
+  /** asking: the user's word for the next try, and what takes it. */
+  word?: string;
+  onWord?: (word: string) => void;
+  onPlay?: () => void;
+  onKeep?: () => void;
+  onDrop?: () => void;
+  /** "Try another" was pressed: the card asks for a word. */
+  onAnother?: () => void;
+  /** The word is given, or none: another move is made. */
+  onTry?: () => void;
+  /** Escape, while asked for a word. */
+  onCancel?: () => void;
+  onBack?: () => void;
+}
+
+const momentLooks: Record<MomentProps['state'], [Exclude<AiState, 'todo'>, string]> = { proposed: ['waiting', 'Moment'], asking: ['waiting', 'Moment'], trying: ['now', 'Trying another'], kept: ['kept', 'Kept'], dropped: ['reverted', 'Dropped'] };
+export const momentWord = 'A word, such as \u201csofter\u201d, or none';
+
+/** One small move at a change of section: what it does, what was measured, and the user's word on it. */
+export function Moment({ state, where, words, measured, another = true, word = '', onWord, onPlay, onKeep, onDrop, onAnother, onTry, onCancel, onBack }: MomentProps) {
+  const [look, stateWord] = momentLooks[state];
+  const byKey = (event: KeyboardEvent): void => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      onTry?.();
+    } else if (event.key === 'Escape') {
+      event.stopPropagation();
+      onCancel?.();
+    }
+  };
+  return (
+    <div className={`c-act is-${look} c-mom`}>
+      <div className="c-act-head">
+        <Sign state={look} />
+        <span className="c-act-state">{stateWord}</span>
+        <span className="c-act-what">{where}</span>
+      </div>
+      <p className="c-act-reason">{words}</p>
+      {measured && <p className="c-act-meas num">{measured}</p>}
+      {state === 'proposed' && (
+        <div className="c-mom-foot">
+          <Button small icon="play" onPress={onPlay}>
+            Play it
+          </Button>
+          <Button small onPress={onKeep}>
+            Keep
+          </Button>
+          <Button small onPress={onDrop}>
+            Drop
+          </Button>
+          {another && (
+            <Button small onPress={onAnother}>
+              Try another
+            </Button>
+          )}
+        </div>
+      )}
+      {state === 'asking' && (
+        <div className="c-mom-foot" onKeyDown={byKey}>
+          <Input value={word} placeholder={momentWord} label={onWord ? 'A word for the next try' : undefined} onChange={onWord} />
+          <Button small onPress={onTry}>
+            Try
+          </Button>
+        </div>
+      )}
+      {state === 'kept' && (
+        <div className="c-act-links">
+          <Link onPress={onPlay}>Play it</Link>
+          <Link onPress={onDrop}>Drop</Link>
+        </div>
+      )}
+      {state === 'dropped' && (
+        <div className="c-act-links">
+          <Link onPress={onBack}>Bring back</Link>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export interface Stage {
   name: string;
   state: AiState;

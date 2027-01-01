@@ -42,7 +42,7 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
   const act = theStore().act;
   const engine = useStore((view) => view.engine);
   const outside = useStore((view) => view.agent)?.outside ?? { on: false, address: null, file: null, stage: null };
-  const runsOn = useStore((view) => view.agent)?.runsOn ?? { use: 'claude-code' as const, model: 'opus' as const, effort: 'high' as const, hasKey: false, canKeep: false, held: null };
+  const runsOn = useStore((view) => view.agent)?.runsOn ?? { use: 'claude-code' as const, model: 'fable' as const, effort: 'high' as const, hasKey: false, canKeep: false, held: null };
   const aiBusy = useStore((view) => !!view.agent?.running);
   const claude = useStore((view) => view.agent?.claude.state);
   const [typedKey, setTypedKey] = useState('');

@@ -202,6 +202,24 @@ export function say(html, { label = 'Groovekeeper' } = {}) {
   return `<div class="c-say">${lab(label)}${html}</div>`;
 }
 
+// A moment: one small move at a change of section, which the user keeps or drops. The look of each state, and its word.
+export const MOMENTS = { proposed: ['waiting', 'Moment'], asking: ['waiting', 'Moment'], trying: ['now', 'Trying another'], kept: ['kept', 'Kept'], dropped: ['reverted', 'Dropped'] };
+export const momentWord = 'A word, such as \u201csofter\u201d, or none';
+export function moment(state, where, words, { measured = '', another = true } = {}) {
+  const [look, word] = MOMENTS[state];
+  const foot =
+    state === 'proposed'
+      ? `<div class="c-mom-foot">${button('Play it', { ic: 'play', small: true })}${button('Keep', { small: true })}${button('Drop', { small: true })}${another ? button('Try another', { small: true }) : ''}</div>`
+      : state === 'asking'
+        ? `<div class="c-mom-foot">${input('', { placeholder: momentWord })}${button('Try', { small: true })}</div>`
+        : state === 'kept'
+          ? `<div class="c-act-links">${link('Play it')}${link('Drop')}</div>`
+          : state === 'dropped'
+            ? `<div class="c-act-links">${link('Bring back')}</div>`
+            : '';
+  return `<div class="${cx('c-act', `is-${look}`, 'c-mom')}"><div class="c-act-head">${sign(look)}<span class="c-act-state">${word}</span><span class="c-act-what">${esc(where)}</span></div><p class="c-act-reason">${esc(words)}</p>${measured ? `<p class="c-act-meas num">${esc(measured)}</p>` : ''}${foot}</div>`;
+}
+
 export function activity(state, what, { reason = '', measured = '', time = '', links = [] } = {}) {
   return `<div class="${cx('c-act', `is-${state}`)}"><div class="c-act-head">${sign(state)}<span class="c-act-state">${STATES[state]}</span><span class="c-act-what">${esc(what)}</span>${time ? num(time, 'c-act-time') : ''}</div>${reason ? `<p class="c-act-reason">${esc(reason)}</p>` : ''}${measured ? `<p class="c-act-meas num">${esc(measured)}</p>` : ''}${links.length ? `<div class="c-act-links">${links.map(link).join('')}</div>` : ''}</div>`;
 }
@@ -388,6 +406,8 @@ ${signCss}
 .c-act-time{margin-left:auto;font-size:$s-label;color:$muted}
 .c-act-meas{font-size:$s-label;color:$muted}
 .c-act-links{display:flex;gap:14px}
+.c-mom-foot{display:flex;gap:6px;margin-top:4px}
+.c-mom-foot .c-in{flex:1;min-width:0}
 .c-act.is-now{border-color:$outline;background:$raised}
 .c-act.is-now .c-act-state{color:$signal}
 .c-act.is-reverted .c-act-reason,.c-act.is-reverted .c-act-state{color:$muted}

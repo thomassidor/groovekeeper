@@ -208,11 +208,11 @@ export const brief = () =>
       </div>
       <h2 class="w-h2">The arrangement in the Set</h2>
       <div class="w-trio" role="radiogroup">
-        ${choice('Keep it', 'Sections and variants stay as they are. Only Prepare, Mix and Master run.', { on: true })}
+        ${choice('Keep it', 'Sections and variants stay as they are.', { on: true })}
         ${choice('Improve it', 'The AI may change sections and swap variants.')}
         ${choice('Build a new one', 'The AI chooses from everything that was recorded.')}
       </div>
-      <div class="w-flair">${lab('Flair')}${seg(['None', 'A little', 'Plenty'], 'None', { state: 'disabled' })}<span class="c-help">Nothing is added while the arrangement is kept.</span></div>
+      <div class="w-flair">${lab('Flair')}${seg(['None', 'A little', 'Plenty'], 'None')}<span class="c-help">Nothing is added: only Prepare, Mix and Master run.</span></div>
     </section>
     <aside class="w-side">
       ${field('Master for', input(`Streaming \u00b7 ${M}14 LUFS, ${M}1 dBTP`, { kind: 'select' }))}

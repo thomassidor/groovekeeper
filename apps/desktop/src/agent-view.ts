@@ -50,6 +50,26 @@ export interface ChatView {
   options: string[];
 }
 
+/** One move at a change of section, which the user keeps or drops. */
+export interface MomentView {
+  id: string;
+  sectionId: string;
+  /** "Chorus 1", and the bar it begins at. */
+  sectionName: string;
+  bar: number;
+  /** What it does, in a sentence. */
+  words: string;
+  /** Why the AI chose it. */
+  why: string;
+  state: 'proposed' | 'kept' | 'dropped';
+  /** The step in loudness into the section, in LU, before the move and with it. */
+  stepBefore: number | null;
+  stepAfter: number | null;
+  /** The project's revision after the step that put it in. */
+  revision: number;
+  at: string;
+}
+
 export interface ClaudeView {
   /** unknown: not looked yet. ready: installed and signed in. signed-out, missing: what `hint` says to do next. */
   state: 'unknown' | 'checking' | 'ready' | 'signed-out' | 'missing';
@@ -75,6 +95,12 @@ export interface AgentView {
   flair: 'none' | 'little' | 'plenty';
   /** false: the Arrange stage or a later one has begun, and the choice stands. */
   arrangementOpen: boolean;
+  /** The moves at the changes of section, in the order they were made. */
+  moments: MomentView[];
+  /** true: another move can be asked for. Arrange waits for the user's word, and nothing runs. */
+  momentsOpen: boolean;
+  /** The section at whose change another move is being tried. */
+  tryingAt: string | null;
   target: TargetView;
   /** What a master can be made for. */
   targets: TargetView[];
@@ -112,6 +138,7 @@ export type AgentAction =
   | { do: 'resume' }
   | { do: 'say'; words: string }
   | { do: 'back'; stage: StageName }
+  | { do: 'moment'; id: string; what: 'keep' | 'drop' | 'back' | 'another'; word?: string }
   | { do: 'outside'; on: boolean }
   | { do: 'runs-on'; use: 'claude-code' | 'api' }
   | { do: 'model'; model: ModelName }

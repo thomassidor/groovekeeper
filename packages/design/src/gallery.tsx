@@ -5,6 +5,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import {
   Action,
   Activity,
+  Moment,
   Banner,
   Button,
   Card,
@@ -206,6 +207,18 @@ export const gallery: GalleryGroup[] = [
     })),
   },
   {
+    name: 'Moment',
+    why: 'One small move where the song changes, made from the song\u2019s own material. It says what it does and what was measured, and it is the user\u2019s to keep, drop or have tried again.',
+    top: true,
+    cells: [
+      { label: 'Proposed', style: 'width:312px', body: <Moment state="proposed" where={'Into Chorus 1 \u00b7 bar 25'} words={'Drop-out: everything stops for the last beat before \u201cChorus 1\u201d.'} measured="Step into the section: +2.1 LU before, +3.6 LU with it" /> },
+      { label: 'After \u201cTry another\u201d', style: 'width:312px', body: <Moment state="asking" where={'Into Chorus 1 \u00b7 bar 25'} words={'Drop-out: everything stops for the last beat before \u201cChorus 1\u201d.'} /> },
+      { label: 'While it tries', style: 'width:312px', body: <Moment state="trying" where={'Into Chorus 1 \u00b7 bar 25'} words="Another move, in place of the drop-out. Your word: softer." /> },
+      { label: 'Kept', style: 'width:312px', body: <Moment state="kept" where={'Into Chorus 2 \u00b7 bar 49'} words={'Echo throw: the last beat of \u201cLead vocal\u201d before \u201cChorus 2\u201d rings on into it.'} /> },
+      { label: 'Dropped', style: 'width:312px', body: <Moment state="dropped" where={'Into Bridge \u00b7 bar 57'} words={'Tail: the last bar of \u201cGuitars\u201d rings out in reverb over the start of \u201cBridge\u201d.'} /> },
+    ],
+  },
+  {
     name: 'Stage progress',
     why: 'Four stages, always all four, always in this order.',
     cells: [
@@ -298,7 +311,7 @@ export const gallery: GalleryGroup[] = [
   },
   {
     name: 'Energy line',
-    why: 'How loud the whole song is, bar by bar: a thin band under the sections, always there. It shows at a glance where the song sags and where it never lifts. While the AI changes the song, the line as it was stays, dashed.',
+    why: 'How loud the whole song is, bar by bar: a thin band under the sections, always there. It shows at a glance where the song sags and where it never lifts. While the AI changes the song, the line as it was stays, dashed. A small mark stands where a moment was added.',
     cells: [
       {
         label: 'The song as it is, with the playhead over it',
@@ -311,6 +324,15 @@ export const gallery: GalleryGroup[] = [
       {
         label: 'Done, and the pointer over Verse 2: its loudness in place of its bar',
         body: <TimelineCanvas label="The same once the AI is done, with the loudness of Verse 2 read out in its box." scene={songScene(compactLanes, { rulerOnly: true, playhead: 41, energy: 'changed', read: 'V2' })} />,
+      },
+      {
+        label: 'With its moments: bar 25 waits for Keep or Drop, bar 33 is being tried again, bars 49 and 65 are kept',
+        body: (
+          <TimelineCanvas
+            label="The same with the moments marked where the song changes: one waits for the user, one is being tried again, two are kept."
+            scene={songScene(compactLanes, { rulerOnly: true, playhead: 23, energy: 'changed', marks: [[25, 'waiting'], [33, 'now'], [49, 'kept'], [65, 'kept']] })}
+          />
+        ),
       },
     ].map((cell) => ({ ...cell, canvas: true })),
   },

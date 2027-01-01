@@ -11,11 +11,12 @@ import { Pick } from './Pick.tsx';
 
 const minus = (value: number): string => String(value).replace('-', '\u2212');
 
-// How much the AI may add in Arrange beyond putting the song in order: the pick, its name, and what it means
-const FLAIRS: ReadonlyArray<readonly [AgentView['flair'], string, string]> = [
-  ['none', 'None', 'Nothing is added. A section that comes back may be a copy.'],
-  ['little', 'A little', 'A section that comes back differs in one thing. An intro or ending is built where the song has none.'],
-  ['plenty', 'Plenty', 'Sections that come back differ more, and a breakdown may be built.'],
+// How much the AI may add in Arrange beyond putting the song in order: the pick, its name, what it means where the
+// AI makes the arrangement, and what it means where the arrangement is kept (the moments are then all Arrange does)
+const FLAIRS: ReadonlyArray<readonly [AgentView['flair'], string, string, string]> = [
+  ['none', 'None', 'Nothing is added. A section that comes back may be a copy.', 'Nothing is added: only Prepare, Mix and Master run.'],
+  ['little', 'A little', 'Up to three small moves where the song changes most. A section that comes back differs in one thing.', 'Arrange adds up to three small moves where the song changes most, and nothing else.'],
+  ['plenty', 'Plenty', 'A move at each change of section where one helps. Sections that come back differ more, and a breakdown may be built.', 'Arrange adds a move at each change of section where one helps, and nothing else.'],
 ];
 const targetWords = (target: { name: string; lufs: number; ceilingDb: number }): string => `${target.name} \u00b7 ${minus(target.lufs)} LUFS, ${minus(target.ceilingDb)} dBTP`;
 
@@ -152,7 +153,7 @@ export function Brief({ agent }: { agent: AgentView }) {
         <h2 className="w-h2">The arrangement</h2>
         <div className="w-trio" role="radiogroup" data-gk="arrangement">
           <Choice title="Keep it" on={agent.arrangement === 'keep'} disabled={!agent.arrangementOpen} onPress={() => store.agentAct({ do: 'configure', arrangement: 'keep' })}>
-            Sections and variants stay as they are. Only Prepare, Mix and Master run.
+            Sections and variants stay as they are.
           </Choice>
           <Choice title="Improve it" on={agent.arrangement === 'improve'} disabled={!agent.arrangementOpen} onPress={() => store.agentAct({ do: 'configure', arrangement: 'improve' })}>
             The AI may change sections and swap variants.
@@ -163,8 +164,8 @@ export function Brief({ agent }: { agent: AgentView }) {
         </div>
         <div className="w-flair" data-gk="flair" data-flair={agent.flair}>
           <Lab>Flair</Lab>
-          <Segments items={FLAIRS.map(([, name]) => name)} on={FLAIRS.find(([flair]) => flair === agent.flair)![1]} disabled={!agent.arrangementOpen || agent.arrangement === 'keep'} onChange={(name) => store.agentAct({ do: 'configure', flair: FLAIRS.find(([, one]) => one === name)![0] })} />
-          <span className="c-help">{agent.arrangement === 'keep' ? 'Nothing is added while the arrangement is kept.' : FLAIRS.find(([flair]) => flair === agent.flair)![2]}</span>
+          <Segments items={FLAIRS.map(([, name]) => name)} on={FLAIRS.find(([flair]) => flair === agent.flair)![1]} disabled={!agent.arrangementOpen} onChange={(name) => store.agentAct({ do: 'configure', flair: FLAIRS.find(([, one]) => one === name)![0] })} />
+          <span className="c-help">{FLAIRS.find(([flair]) => flair === agent.flair)![agent.arrangement === 'keep' ? 3 : 2]}</span>
         </div>
         {noClaude && (
           <Note icon="triangle-alert" kind="warn">

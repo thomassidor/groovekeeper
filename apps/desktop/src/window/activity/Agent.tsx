@@ -6,9 +6,9 @@
 // and the buttons for what can be done now: start, stop, approve, resume. What the engine has to say (a problem
 // with the sound device, a clip that cannot be heard) stands in the stream too.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Activity, Agent, Banner, Button, Dialog, Input, Message, Say } from '../../../../../packages/design/src/index.ts';
-import type { AgentView, ChatView, StageView } from '../../agent-view.ts';
-import { approveWords, currentStage, inputAsks, levelsShown, measuredLine, pointsOf, stageNoun, statusLine } from '../agent/words.ts';
+import { Activity, Agent, Banner, Button, Dialog, Input, Message, Moment, Say } from '../../../../../packages/design/src/index.ts';
+import type { AgentView, ChatView, MomentView, StageView } from '../../agent-view.ts';
+import { approveWords, currentStage, inputAsks, levelsShown, measuredLine, momentMeasured, momentTrying, momentWhere, momentWords, pointsOf, stageNoun, statusLine } from '../agent/words.ts';
 import type { EngineState } from '../bridge.ts';
 import { theStore, useStore } from '../use-store.ts';
 import { count } from '../words.ts';
@@ -62,6 +62,44 @@ function AskBack({ stage, agent, onClose }: { stage: StageView; agent: AgentView
   );
 }
 
+// One move at a change of section: what it does, what it measured, and the user's word on it. "Try another" asks
+// for a word first, which may be left empty.
+function MomentCard({ moment, another }: { moment: MomentView; another: boolean }) {
+  const store = theStore();
+  const [asking, setAsking] = useState(false);
+  const [word, setWord] = useState('');
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (asking) box.current?.querySelector('input')?.focus();
+  }, [asking]);
+  const act = (what: 'keep' | 'drop' | 'back' | 'another'): void => store.agentAct({ do: 'moment', id: moment.id, what, ...(what === 'another' ? { word } : {}) });
+  const state = moment.state === 'proposed' && asking && another ? 'asking' : moment.state;
+  return (
+    <div ref={box} className="ag-item" data-gk="moment" data-id={moment.id} data-state={state} data-bar={moment.bar}>
+      <Moment
+        state={state}
+        where={momentWhere(moment)}
+        words={momentWords(moment)}
+        measured={momentMeasured(moment) ?? undefined}
+        another={another}
+        word={word}
+        onWord={setWord}
+        // From two bars before, so that the change is heard as it comes
+        onPlay={() => void store.command('transport.play', { at: { bar: Math.max(1, moment.bar - 2) } })}
+        onKeep={() => act('keep')}
+        onDrop={() => act('drop')}
+        onAnother={() => setAsking(true)}
+        onTry={() => {
+          setAsking(false);
+          act('another');
+        }}
+        onCancel={() => setAsking(false)}
+        onBack={() => act('back')}
+      />
+    </div>
+  );
+}
+
 function linksOf(item: Item): Array<{ label: string; onPress: () => void }> {
   const store = theStore();
   const links: Array<{ label: string; onPress: () => void }> = [];
@@ -92,13 +130,15 @@ function Line({ line, agent, lastOfStage, onBack }: { line: ChatView; agent: Age
   if (line.kind === 'summary') {
     // Where the stage ended: how many edits, what the app measured of it, and the way back to before it
     const ended = lastOfStage && stage && (stage.status === 'waiting' || stage.status === 'done');
+    // Arrange also says how many moments stand in the song
+    const standing = stage?.stage === 'arrange' ? agent.moments.filter((one) => one.state !== 'dropped').length : 0;
     return (
       <>
         {ended && (
           <div className="ag-item" data-gk="stage-end" data-stage={stage.stage} data-status={stage.status}>
             <Activity
               state={stage.status === 'waiting' ? 'waiting' : 'kept'}
-              what={`${stage.name} \u00b7 ${count(stage.edits, 'edit')}`}
+              what={`${stage.name} \u00b7 ${count(stage.edits, 'edit')}${standing ? `, ${count(standing, 'moment')}` : ''}`}
               reason={`${stage.kept} kept, ${stage.edits - stage.kept} reverted. Measured when it finished:`}
               measured={levelsShown(stage.checks.map((check) => check.words).join(' ')) || undefined}
               links={agent.running ? [] : [{ label: `Back to before ${stage.name}`, onPress: () => onBack(stage) }]}
@@ -282,14 +322,20 @@ export function AgentPanel() {
   const measured = useMemo(() => new Map((agent?.actions ?? []).map((action) => [action.step, measuredLine(action)])), [agent?.actions]);
   // The steps of the log and what was said, as one list in the order it happened
   const chat = agent?.chat;
+  const moments = useMemo(() => agent?.moments ?? [], [agent?.moments]);
   const entries = useMemo(() => {
     const said = chat ?? [];
-    const all: Array<{ at: string; order: number; item?: Item; line?: ChatView; lastOfStage?: boolean }> = [
-      ...items.map((item, index) => ({ at: item.at, order: index, item })),
+    // A moment stands where the step that put it in would: the card says all that step would, and is the user's to answer
+    const made = new Set(moments.map((moment) => moment.revision));
+    const all: Array<{ at: string; order: number; item?: Item; line?: ChatView; moment?: MomentView; lastOfStage?: boolean }> = [
+      ...items.filter((item) => !made.has(item.revision)).map((item, index) => ({ at: item.at, order: index, item })),
+      ...moments.map((moment, index) => ({ at: moment.at, order: items.length + said.length + index, moment })),
       ...said.map((line, index) => ({ at: line.at, order: items.length + index, line, lastOfStage: !said.slice(index + 1).some((later) => later.stage === line.stage && later.kind === line.kind) })),
     ];
     return all.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.order - b.order);
-  }, [items, chat]);
+  }, [items, chat, moments]);
+  // The change at which another move is being tried, and what it is tried in place of
+  const trying = agent?.tryingAt && !moments.some((one) => one.state !== 'dropped' && one.sectionId === agent.tryingAt) ? (moments.findLast((one) => one.sectionId === agent.tryingAt) ?? null) : null;
 
   const stage = agent ? currentStage(agent) : null;
   const [words, setWords] = useState('');
@@ -471,7 +517,9 @@ export function AgentPanel() {
         )}
         {entries.length === 0 && <p className="mut small">{project ? 'No changes yet.' : ''}</p>}
         {entries.map((entry) =>
-          entry.item ? (
+          entry.moment ? (
+            <MomentCard key={`moment-${entry.moment.id}`} moment={entry.moment} another={!!agent?.momentsOpen} />
+          ) : entry.item ? (
             <div key={`step-${entry.item.seq}`} className="ag-item" data-gk="step" data-seq={entry.item.seq} data-state={entry.item.state}>
               <Activity
                 state={entry.item.state}
@@ -487,6 +535,11 @@ export function AgentPanel() {
             // By its place in what was said, which stays the same when a step is added to the list
             <Line key={`said-${entry.order - items.length}`} line={entry.line!} agent={agent!} lastOfStage={!!entry.lastOfStage} onBack={(one) => setBackTo(one.stage)} />
           ),
+        )}
+        {trying && (
+          <div className="ag-item" data-gk="moment" data-id="" data-state="trying" data-bar={trying.bar}>
+            <Moment state="trying" where={momentWhere(trying)} words={momentTrying(trying)} />
+          </div>
         )}
         {agent?.working && stage && (
           <div className="ag-item" data-gk="working">

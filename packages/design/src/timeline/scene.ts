@@ -46,6 +46,8 @@ export interface TimelineEnergy {
   changing?: boolean;
   /** A section whose loudness is read out in its box, in place of the number of its bar. */
   read?: { startBeat: number; words: string } | null;
+  /** The moments: a mark at the beat each leads into. waiting: for the user's word. now: being tried again. */
+  marks?: ReadonlyArray<{ beat: number; kind: 'waiting' | 'now' | 'kept' }>;
 }
 
 export interface TimelineScene {

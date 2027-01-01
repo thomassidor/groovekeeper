@@ -21,6 +21,8 @@ export interface SongShow {
   energy?: 'changing' | 'changed';
   /** The key of the section whose loudness is read out in its box. */
   read?: string;
+  /** The moments: the bar each leads into, and how it stands. */
+  marks?: Array<[number, 'waiting' | 'now' | 'kept']>;
   /** Only the ruler, as the gallery shows the energy line: no tracks. */
   rulerOnly?: boolean;
 }
@@ -58,6 +60,7 @@ export function songScene(size: { width: number; rulerHeight: number; energyHeig
       before: show.energy ? energy({ flat: true }) : null,
       changing: show.energy === 'changing',
       read: read ? { startBeat: (read.start - 1) * beatsPerBar, words: `\u2212${SONG.readLufs} LUFS` } : null,
+      marks: (show.marks ?? []).map(([bar, kind]) => ({ beat: (bar - 1) * beatsPerBar, kind })),
     },
     rowHeight: size.rowHeight,
     pxPerBeat: size.width / (SONG.bars * beatsPerBar),

@@ -26,6 +26,7 @@ import {
   type Waiting,
 } from './measure.ts';
 import { heardAt, pluginText } from './learn.ts';
+import { buildMove, changesOf, moveHelp, MoveError, momentsText, moves, mostMoments, newId, standing, stepWords, type Moment, type MoveSpec } from './moments.ts';
 import { analysisText, beatsPerBar, comparisonText, maskingText, partsText, projectText, trackText, unusedVariants, type MeasureDetail } from './say.ts';
 import {
   allowed,
@@ -121,6 +122,12 @@ export interface SessionOptions {
   target?: MasterTarget;
   /** Arrange: how much may be added beyond putting the song in order. none if left out. */
   flair?: Flair;
+  /** Arrange: true where the arrangement is kept, and only the moments are this stage's work. No clip or section is the model's to change. */
+  momentsOnly?: boolean;
+  /** Arrange: the moments that are there when the run begins, whatever their state. */
+  moments?: Moment[];
+  /** Called with all the moments whenever one is added or taken out. */
+  onMoments?(moments: Moment[]): void;
   /** What earlier runs of this stage did: they count towards the limits. */
   earlier?: Action[];
   onAction?(action: Action): void;
@@ -217,6 +224,8 @@ export class Session {
   readonly target: MasterTarget;
   /** Every edit of this stage that reached the project: the earlier runs' and this one's. */
   readonly actions: Action[];
+  /** Arrange: the moves at the changes of section, the earlier runs' and this one's. */
+  readonly moments: Moment[];
   readonly calls: Call[] = [];
   /** With keepPictures: each picture a tool answered with, and which of `calls` it belongs to. */
   readonly pictures: Array<{ call: number; mediaType: string; data: string }> = [];
@@ -242,6 +251,7 @@ export class Session {
     this.limits = { ...usualLimits, ...options.limits };
     this.target = options.target ?? presets.streaming;
     this.actions = [...(options.earlier ?? [])];
+    this.moments = [...(options.moments ?? [])];
     for (const action of this.actions) this.rounds.set(goalKey(action.goal), (this.rounds.get(goalKey(action.goal)) ?? 0) + 1);
   }
 
@@ -291,6 +301,29 @@ export class Session {
    */
   private get seenThrough(): Waiting {
     return { quietMs: () => (this.stopped ? quietAfterStopMs : usualQuietMs) };
+  }
+
+  /** The mix as it is, measured, for the steps at the changes of section. null where there is nothing to measure. */
+  private async mixOrNone(): Promise<Analysis | null> {
+    try {
+      return await measureMix(this.engine, this.meta, {}, null, this.seenThrough);
+    } catch (error) {
+      if (!(error instanceof MeasureError) || this.stopped) throw error;
+      return null;
+    }
+  }
+
+  /** Arrange with the arrangement kept: only the moments are the stage's work. */
+  private get momentsOnly(): boolean {
+    return this.stage === 'arrange' && this.options.momentsOnly === true && (this.options.flair ?? 'none') !== 'none';
+  }
+
+  private toldOfMoments(): void {
+    try {
+      this.options.onMoments?.(this.moments.map((moment) => ({ ...moment })));
+    } catch {
+      // As with onAction: the move is made, whoever was told of it
+    }
   }
 
   /** Resolves when no tool is at work. */
@@ -871,7 +904,8 @@ export class Session {
           : `True peak of the mix ${fixed(peak)} dBTP; it should be at or below ${mixHeadroomDb} dBTP.`,
       });
     }
-    if (this.stage === 'arrange') checks.push(...this.arrangeChecks(await this.project(), mix));
+    // Where the arrangement is kept, what it has to be is not this stage's to answer for
+    if (this.stage === 'arrange' && !this.momentsOnly) checks.push(...this.arrangeChecks(await this.project(), mix));
     if (this.stage !== 'prepare' && mix.channels === 2) {
       const worst = Math.min(...mix.stereo.monoLossByBand);
       const at = mix.bandsHz[mix.stereo.monoLossByBand.indexOf(worst)]!;
@@ -1063,6 +1097,80 @@ export class Session {
       },
     );
 
+    // The second half of Arrange: a move at a change of section, which the user keeps or drops afterwards
+    const flair = this.options.flair ?? 'none';
+    if (stage === 'arrange' && flair !== 'none') {
+      add('get_moments', 'The changes from one section to the next, each with the step in loudness there, the moment that is at it if there is one, and how many more moments the song may have.', object({}), async () => {
+        const project = await this.project();
+        return momentsText(project, await this.mixOrNone(), this.moments, flair);
+      });
+
+      add(
+        'add_moment',
+        [
+          'Makes one move at a change of section, from the song\'s own material. The app works out the clips and puts what it adds on the Flair tracks. It is measured, and stays for the user to keep or drop: it is not taken back by a measurement. One change takes one moment.',
+          'The moves, and what each reads:',
+          ...moves.map((move) => `- ${moveHelp[move]}`),
+        ].join('\n'),
+        object(
+          {
+            section_id: { type: 'string', description: 'The section the move leads into.' },
+            move: { enum: [...moves] },
+            why: { type: 'string', minLength: 8, maxLength: 160, description: 'One plain line for the person watching: why this move at this change.' },
+            length: { enum: ['beat', 'bar'] },
+            length_beats: { type: 'number', minimum: 0.5, maximum: 4 },
+            track_id: { type: 'string' },
+            track_ids: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'string' } },
+            keep_track_ids: { type: 'array', maxItems: 8, items: { type: 'string' } },
+            effect: { enum: ['echo', 'reverb'] },
+            variant_id: { type: 'string' },
+            bars: { enum: [1, 2] },
+            from_seconds: { type: 'number', minimum: 0 },
+            slice: { enum: ['1/8', '1/16'] },
+            gain_db: { type: 'number', minimum: 0.5, maximum: 3 },
+          },
+          ['section_id', 'move', 'why'],
+        ),
+        async (input: MoveSpec & { why: string }) => {
+          const project = await this.project();
+          const changes = changesOf(project, await this.mixOrNone());
+          const change = changes.find((one) => one.section.id === input.section_id);
+          const there = standing(this.moments);
+          const taken = there.find((one) => one.sectionId === input.section_id);
+          if (taken) refuse(`The change into "${taken.sectionName}" has a moment already (${taken.id}: ${taken.words}). One change takes one moment: take that one out with remove_moment first, or pick another change.`);
+          const most = mostMoments(flair, changes.length);
+          if (there.length >= most) refuse(`The song has its ${most} moment${most === 1 ? '' : 's'}: with flair at "${flair === 'little' ? 'a little' : 'plenty'}" no more may be added. Take one out with remove_moment if another change needs one more.`);
+          let built;
+          try {
+            built = buildMove(project, input);
+          } catch (error) {
+            if (!(error instanceof MoveError)) throw error;
+            return refuse(`${error.message} Nothing was changed.`);
+          }
+          const section = change!.section;
+          const done = await this.engine.command('batch.apply', { meta: { ...this.meta, reason: built.words }, commands: built.apply });
+          // Its own change: the model has seen the project up to here as far as it had before
+          if (this.seen !== null && this.seen === project.revision) this.seen = done.revision;
+          const after = changesOf(await this.project(), await this.mixOrNone()).find((one) => one.section.id === section.id)?.step ?? null;
+          const moment: Moment = { id: newId('mom'), sectionId: section.id, sectionName: section.name, bar: section.startBar, move: input.move, words: built.words, why: input.why, state: 'proposed', stepBefore: change!.step, stepAfter: after, apply: built.apply, undo: built.undo, revision: done.revision, at: new Date().toISOString() };
+          this.moments.push(moment);
+          this.toldOfMoments();
+          return `${moment.id} is in. ${built.words} The step into "${section.name}": ${stepWords(moment.stepBefore)} before, ${stepWords(after)} with it. The user will keep it or drop it.`;
+        },
+      );
+
+      add('remove_moment', 'Takes a moment of yours out of the song again, as if it had not been made. Not one the user has kept.', object({ moment_id: { type: 'string' } }, ['moment_id']), async (input: { moment_id: string }) => {
+        const moment = standing(this.moments).find((one) => one.id === input.moment_id) ?? refuse(`There is no moment ${input.moment_id} in the song. get_moments lists them.`);
+        if (moment.state === 'kept') refuse(`The user has kept ${moment.id}. It stays.`);
+        const project = await this.project();
+        const done = await this.engine.command('batch.apply', { meta: { ...this.meta, reason: `Taken out: ${moment.words}` }, commands: moment.undo });
+        if (this.seen !== null && this.seen === project.revision) this.seen = done.revision;
+        this.moments.splice(this.moments.indexOf(moment), 1);
+        this.toldOfMoments();
+        return `${moment.id} is out of the song.`;
+      });
+    }
+
     add('get_actions', 'What has been done in this stage so far: each edit with its reason, its goal and what was measured before and after, kept or taken back.', object({}), async () => {
       if (!this.actions.length) return 'No edit has been made in this stage yet.';
       return this.actions.map((action) => `${action.n}. ${action.outcome === 'kept' ? 'Kept' : 'Taken back'}: ${action.reason} Goal: ${action.goalWords}: ${fixed(action.before)} before, ${fixed(action.after)} after.`).join('\n');
@@ -1085,7 +1193,7 @@ export class Session {
 
     for (const tool of editTools) {
       const commands = allowed[stage][tool];
-      if (!commands?.length) continue;
+      if (!commands?.length || this.momentsOnly) continue;
       const shapes = shapeLines(shapesOf[tool]);
       add(
         tool,

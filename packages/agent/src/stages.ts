@@ -127,24 +127,37 @@ export const flairFor = (arrangement: Arrangement): Flair => (arrangement === 'k
 /** In how many things a section that comes back may differ from the time before. */
 export const repeatChanges: Record<Flair, number> = { none: 0, little: 1, plenty: 2 };
 
+/** The moments: what the model is told of them, in Arrange whole and where only they are its work. */
+const momentWords: Record<Flair, string> = {
+  none: '',
+  little:
+    'Moments: once the sections stand, call `get_moments`. At up to three changes of section, the ones where the song changes most, make one move with `add_moment`: into a louder section a drop_out, a fill, a stutter, a throw or a lift; into a quieter one a tail, so that the loud section does not just stop. A change that works as it is needs none. The user keeps or drops each moment afterwards.',
+  plenty:
+    'Moments: once the sections stand, call `get_moments`. At each change of section where a move helps, make one with `add_moment`: into a louder section a drop_out, a fill, a stutter, a throw or a lift; into a quieter one a tail, so that the loud section does not just stop. Not the same move twice in a row, and a change that works as it is needs none. The user keeps or drops each moment afterwards.',
+};
+
 const flairWords: Record<Flair, string> = {
   none: 'Flair: none. The user wants nothing added for its own sake. Keep to the goals above: a section that comes back may play just what it played before.',
   little: [
     'Flair: a little. The user wants the song to move, with a light hand. On top of the goals above:',
     '- A section that comes back differs from the time before in one thing, and only one: a part left out or held back so that it enters some bars in, or one variant swapped, or one part more. The check names each repeat that plays just what the time before played.',
     '- A way in and a way out: if the song begins or ends at its fullest, make its first or last 4 or 8 bars a section of their own with fewer parts, entering or leaving one after another. Use what is there. Do not make the song longer than its material carries.',
+    `- ${momentWords.little}`,
   ].join('\n'),
   plenty: [
     'Flair: plenty. The user wants the song to move and surprise. On top of the goals above:',
     '- A section that comes back differs from the time before in one or two things: a part left out or held back so that it enters some bars in, a variant swapped, a part more. The check names each repeat that plays just what the time before played.',
     '- A way in and a way out: if the song begins or ends at its fullest, make its first or last 4 or 8 bars a section of their own with fewer parts, entering or leaving one after another.',
     '- A breakdown: if the song has no quiet section before its last full one, build one of 4 or 8 bars there with one or two parts only.',
+    `- ${momentWords.plenty}`,
     'Use what is there. Do not make the song longer than its material carries.',
   ].join('\n'),
 };
 
 /** What a stage is for, with its numbers filled in. */
-export function stageInstructions(stage: Stage, limits: Limits, target: MasterTarget, arrangement: Arrangement = 'new', flair: Flair = 'none'): string {
+export function stageInstructions(stage: Stage, limits: Limits, target: MasterTarget, arrangement: Arrangement = 'new', flair: Flair = 'none', momentsOnly = false): string {
+  // The arrangement is kept and there is flair: Arrange adds the moments and touches nothing else
+  const only = stage === 'arrange' && momentsOnly && flair !== 'none';
   const values: Record<string, string> = {
     edits: String(limits.edits),
     rounds: String(limits.roundsPerGoal),
@@ -155,10 +168,10 @@ export function stageInstructions(stage: Stage, limits: Limits, target: MasterTa
     targetLufs: String(target.lufs),
     ceilingDb: String(target.ceilingDb),
     arrangement: arrangementWords[arrangement],
-    flair: flairWords[flair],
+    flair: only ? `Flair: ${flair === 'little' ? 'a little' : 'plenty'}. ${momentWords[flair]}` : flairWords[flair],
     stretchPercent: String(Math.round(stretchLimit * 100)),
     stretchLow: (1 - stretchLimit).toFixed(2),
     stretchHigh: (1 + stretchLimit).toFixed(2),
   };
-  return promptFile(stage).replace(/\{\{(\w+)\}\}/g, (whole, name: string) => values[name] ?? whole);
+  return promptFile(only ? 'moments' : stage).replace(/\{\{(\w+)\}\}/g, (whole, name: string) => values[name] ?? whole);
 }

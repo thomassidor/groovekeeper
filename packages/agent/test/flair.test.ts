@@ -28,6 +28,18 @@ describe('the flair pick', () => {
     expect(told('plenty')).toContain('Flair: plenty.');
     expect(told('plenty')).toContain('in one or two things');
     expect(told('plenty')).toContain('A breakdown: if the song has no quiet section before its last full one');
+    // The moments are part of it, and all of it where the arrangement is kept
+    expect(told('none')).not.toContain('add_moment');
+    expect(told('little')).toContain('- Moments: once the sections stand, call `get_moments`. At up to three changes of section');
+    expect(told('plenty')).toContain('- Moments: once the sections stand, call `get_moments`. At each change of section where a move helps');
+    const only = (flair: (typeof flairs)[number]): string => stageInstructions('arrange', usualLimits, presets.streaming, 'new', flair, true);
+    expect(only('little')).toMatch(/^Stage: Arrange, the moments only\. The user keeps the arrangement/);
+    expect(only('little')).toContain('Flair: a little. Moments: once the sections stand');
+    expect(only('plenty')).toContain('Flair: plenty. Moments: once the sections stand');
+    expect(only('little')).not.toContain('A way in and a way out');
+    expect(only('little')).not.toMatch(/\{\{|\}\}/);
+    // Without flair there are no moments to be the stage's only work
+    expect(only('none')).toBe(stageInstructions('arrange', usualLimits, presets.streaming, 'new', 'none'));
 
     // It stands after the goals and before what a goal of an edit is, and nothing is left unfilled in any stage
     for (const flair of flairs) {
@@ -43,9 +55,11 @@ describe('the flair pick', () => {
     expect([flairFor('keep'), flairFor('improve'), flairFor('new')]).toEqual(['none', 'little', 'little']);
     const director = new Director({ engine: {} as never, backend: 'fake' });
     expect(director.progress).toMatchObject({ arrangement: 'keep', flair: 'none' });
-    // With the arrangement kept there is no Arrange stage to add anything
+    expect(director.progress.stages.find((one) => one.stage === 'arrange')!.status).toBe('skipped');
+    // With the arrangement kept, flair is the moments alone: there is an Arrange stage for them
     director.configure({ flair: 'plenty' });
-    expect(director.progress.flair).toBe('none');
+    expect(director.progress.flair).toBe('plenty');
+    expect(director.progress.stages.find((one) => one.stage === 'arrange')!.status).toBe('todo');
 
     director.configure({ arrangement: 'improve' });
     expect(director.progress).toMatchObject({ arrangement: 'improve', flair: 'little' });
@@ -77,7 +91,10 @@ describe('the flair pick', () => {
     delete kept.flair;
     writeFileSync(file, JSON.stringify({ ...kept, arrangement: 'improve' }));
     expect(new Director({ engine: {} as never, backend: 'fake', runsFolder: runs }).progress).toMatchObject({ arrangement: 'improve', flair: 'little' });
-    writeFileSync(file, JSON.stringify({ ...kept, arrangement: 'keep', flair: 'plenty' }));
+    writeFileSync(file, JSON.stringify({ ...kept, arrangement: 'keep', flair: 'plenty', moments: [{ id: 'mom_1' }, 7] }));
+    expect(new Director({ engine: {} as never, backend: 'fake', runsFolder: runs }).progress).toMatchObject({ arrangement: 'keep', flair: 'plenty', moments: [] });
+    delete kept.flair;
+    writeFileSync(file, JSON.stringify({ ...kept, arrangement: 'keep' }));
     expect(new Director({ engine: {} as never, backend: 'fake', runsFolder: runs }).progress).toMatchObject({ arrangement: 'keep', flair: 'none' });
     writeFileSync(file, JSON.stringify({ ...kept, arrangement: 'new', flair: 'a lot' }));
     expect(new Director({ engine: {} as never, backend: 'fake', runsFolder: runs }).progress).toMatchObject({ arrangement: 'new', flair: 'little' });

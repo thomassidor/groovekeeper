@@ -15,6 +15,8 @@ export interface TimelinePaint {
   text: string;
   muted: string;
   signal: string;
+  /** What waits for the user's word. */
+  warn: string;
   playhead: string;
   automation: string;
   /** A line as it was before a change, and as it is after one. */
@@ -241,6 +243,21 @@ export function paintTimeline(brush: Brush, scene: TimelineScene, paint: Timelin
     brush.globalAlpha = 1;
     brush.strokeStyle = colour;
     energySteps(brush, scene, energy.bars, false);
+    // The moments, at the top of the band: a diamond at the bar each leads into
+    for (const mark of energy.marks ?? []) {
+      const x = Math.round(xOfBeat(scene, mark.beat)) + 0.5;
+      if (x < -5 || x > width + 5) continue;
+      brush.beginPath();
+      brush.moveTo(x, sec + 1.5);
+      brush.lineTo(x + 4, sec + 5.5);
+      brush.lineTo(x, sec + 9.5);
+      brush.lineTo(x - 4, sec + 5.5);
+      brush.closePath();
+      brush.fillStyle = mark.kind === 'waiting' ? paint.sunken : mark.kind === 'now' ? paint.signal : paint.text;
+      brush.strokeStyle = mark.kind === 'waiting' ? paint.warn : mark.kind === 'now' ? paint.signal : paint.text;
+      brush.fill();
+      brush.stroke();
+    }
     brush.restore();
     brush.strokeStyle = paint.line;
   }
@@ -425,6 +442,7 @@ export function paintFrom(element: Element): TimelinePaint {
     text: token('color-text-primary'),
     muted: token('color-text-muted'),
     signal: token('color-signal-default'),
+    warn: token('color-status-warn'),
     playhead: token('color-audio-playhead'),
     automation: token('color-audio-automation'),
     before: token('color-audio-before'),

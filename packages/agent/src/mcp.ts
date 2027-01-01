@@ -20,6 +20,7 @@ import type { Commands } from '../../protocol/src/generated.ts';
 import type { AgentEngine } from './measure.ts';
 import { commandLine } from './protocol-text.ts';
 import { newRunId } from './run.ts';
+import type { Moment } from './moments.ts';
 import { Session, type SessionOptions } from './session.ts';
 import { allowed, editTools, presets, stageInstructions, stageNames, stages, systemPrompt, usualLimits, type Arrangement, type EditTool, type Flair, type Limits, type MasterTarget, type Stage } from './stages.ts';
 
@@ -35,6 +36,11 @@ export interface McpServerOptions {
   limits?(): Partial<Limits>;
   arrangement?(): Arrangement;
   flair?(): Flair;
+  /** Arrange: true where the arrangement is kept and only the moments are the stage's work. */
+  momentsOnly?(): boolean;
+  /** Arrange: the moments there are when a stage begins, and who is told when one is added or taken out. */
+  moments?(): Moment[];
+  onMoments?: SessionOptions['onMoments'];
   onAction?: SessionOptions['onAction'];
   onWorking?: SessionOptions['onWorking'];
   /** A stage was begun or finished by the client: the window says so. */
@@ -57,7 +63,7 @@ export async function startMcpServer(options: McpServerOptions): Promise<McpServ
   const { engine } = options;
   const limits = (): Limits => ({ ...usualLimits, ...(options.limits?.() ?? {}) });
   const target = (): MasterTarget => options.target?.() ?? presets.streaming;
-  const instructions = (stage: Stage): string => stageInstructions(stage, limits(), target(), options.arrangement?.() ?? 'improve', options.flair?.() ?? 'none');
+  const instructions = (stage: Stage): string => stageInstructions(stage, limits(), target(), options.arrangement?.() ?? 'improve', options.flair?.() ?? 'none', options.momentsOnly?.() ?? false);
   let current: Session | null = null;
 
   // The tools of every stage, each once. An edit tool lists the commands of all stages: which of them the stage in
@@ -116,7 +122,7 @@ export async function startMcpServer(options: McpServerOptions): Promise<McpServ
         current?.stop();
         const runId = newRunId();
         await engine.command('history.checkpoint', { meta: { source: 'mcp', runId }, name: `Before ${stageNames[stage]}, from outside` });
-        current = new Session({ engine, stage, runId, source: 'mcp', limits: limits(), target: target(), flair: options.flair?.() ?? 'none', onAction: options.onAction, onWorking: options.onWorking });
+        current = new Session({ engine, stage, runId, source: 'mcp', limits: limits(), target: target(), flair: options.flair?.() ?? 'none', momentsOnly: options.momentsOnly?.() ?? false, moments: options.moments?.() ?? [], onMoments: options.onMoments, onAction: options.onAction, onWorking: options.onWorking });
         options.onStage?.(stage, 'begun');
         return `${systemPrompt()}\n\n${instructions(stage)}\n\nYou are a client from outside the app: there is no ask_user. Ask your own user what only they can decide.`;
       },

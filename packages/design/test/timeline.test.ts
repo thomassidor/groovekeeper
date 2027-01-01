@@ -15,6 +15,7 @@ const colours: TimelinePaint = {
   text: 'text',
   muted: 'muted',
   signal: 'signal',
+  warn: 'warn',
   playhead: 'playhead',
   automation: 'automation',
   before: 'before',
@@ -314,6 +315,17 @@ describe('what the painter puts in the picture', () => {
     const read = texts.find((one) => one.text === '\u221211.8 LUFS')!;
     expect(read).toMatchObject({ fill: 'text', font: '11px Data' });
     expect(read.args[1]).toBe(37);
+  });
+
+  test('the moments are marked on the energy line: hollow while one waits, in the AI\u2019s colour while it is tried again, filled once kept', () => {
+    const asked = painted(songScene(compact, { rulerOnly: true, energy: 'changed', marks: [[25, 'waiting'], [33, 'now'], [49, 'kept']] })).asked;
+    const marks = asked.filter((one) => one.what === 'fill' && ['sunken', 'signal', 'text'].includes(one.fill as string) && one.alpha === 1);
+    expect(marks.map((one) => one.fill)).toEqual(['sunken', 'signal', 'text']);
+    expect(asked.filter((one) => one.what === 'stroke' && one.stroke === 'warn')).toHaveLength(1);
+    // None without moments, and none that is scrolled out of sight
+    expect(painted(songScene(compact, { rulerOnly: true })).asked.filter((one) => one.stroke === 'warn')).toEqual([]);
+    const away = { ...songScene(compact, { rulerOnly: true, marks: [[25, 'waiting']] }), pxPerBeat: 10, scrollX: 2000 };
+    expect(painted(away).asked.filter((one) => one.stroke === 'warn')).toEqual([]);
   });
 
   test('the energy line where it is scrolled and zoomed, with a bar that is silent, and a picture without the band', () => {

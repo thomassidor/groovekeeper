@@ -109,8 +109,8 @@ const learner: PluginLearner | null = supervisor && program
   : null;
 
 const noAgent: AgentView = {
-  open: false, started: false, mode: 'staged', arrangement: 'keep', flair: 'none', arrangementOpen: false, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages: [], running: null, working: null,
-  since: null, turn: 0, chat: [], actions: [], claude: { state: 'unknown', who: null, hint: null }, scripted: false, runsOn: { use: 'claude-code', model: 'opus', effort: 'high', hasKey: false, canKeep: false, held: null }, outside: { on: false, address: null, file: null, stage: null },
+  open: false, started: false, mode: 'staged', arrangement: 'keep', flair: 'none', arrangementOpen: false, moments: [], momentsOpen: false, tryingAt: null, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages: [], running: null, working: null,
+  since: null, turn: 0, chat: [], actions: [], claude: { state: 'unknown', who: null, hint: null }, scripted: false, runsOn: { use: 'claude-code', model: 'fable', effort: 'high', hasKey: false, canKeep: false, held: null }, outside: { on: false, address: null, file: null, stage: null },
 };
 
 const noFlow: FlowView = { screen: { at: 'welcome' }, recent: [], problem: noEngine.message, roles: [], open: null };

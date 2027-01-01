@@ -111,6 +111,8 @@
 .c-act-time{margin-left:auto;font-size:var(--gk-font-size-label);color:var(--gk-color-text-muted)}
 .c-act-meas{font-size:var(--gk-font-size-label);color:var(--gk-color-text-muted)}
 .c-act-links{display:flex;gap:14px}
+.c-mom-foot{display:flex;gap:6px;margin-top:4px}
+.c-mom-foot .c-in{flex:1;min-width:0}
 .c-act.is-now{border-color:var(--gk-color-line-outline);background:var(--gk-color-ground-raised)}
 .c-act.is-now .c-act-state{color:var(--gk-color-signal-default)}
 .c-act.is-reverted .c-act-reason,.c-act.is-reverted .c-act-state{color:var(--gk-color-text-muted)}
@@ -224,6 +226,10 @@
 .tl-energy-fill{fill:var(--gk-color-audio-after);opacity:var(--gk-opacity-energy)}
 .tl-energy-fill.is-now{fill:var(--gk-color-signal-default)}
 .tl-energy-before{fill:none;stroke:var(--gk-color-audio-before);stroke-dasharray:3 3;stroke-linejoin:miter}
+.tl-mark{stroke-width:1}
+.tl-mark.is-waiting{fill:var(--gk-color-ground-sunken);stroke:var(--gk-color-status-warn)}
+.tl-mark.is-now{fill:var(--gk-color-signal-default);stroke:var(--gk-color-signal-default)}
+.tl-mark.is-kept{fill:var(--gk-color-text-primary);stroke:var(--gk-color-text-primary)}
 .tl-meas{font-family:var(--gk-font-family-text);font-size:var(--gk-font-size-label);font-weight:var(--gk-font-weight-bold);fill:var(--gk-color-signal-default)}
 .tl-line{stroke:var(--gk-color-line-divider);fill:none}
 .tl-faint{stroke:var(--gk-color-line-faint);fill:none}

@@ -13,7 +13,7 @@ const stage = (name: StageView['stage'], status: StageView['status'], more: Part
   stage: name, name: name[0]!.toUpperCase() + name.slice(1), status, edits: 0, kept: 0, turns: 0, tokens: 0, costUsd: null, pausedWhy: null, pausedMessage: null, fromCheckpointId: null, checks: [], ...more,
 });
 const view = (stages: StageView[], more: Partial<AgentView> = {}): AgentView => ({
-  open: true, started: true, mode: 'staged', arrangement: 'keep', flair: 'none', arrangementOpen: true, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages,
+  open: true, started: true, mode: 'staged', arrangement: 'keep', flair: 'none', arrangementOpen: true, moments: [], momentsOpen: false, tryingAt: null, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages,
   running: stages.find((one) => one.status === 'running')?.stage ?? null, working: null, since: null, turn: 0, chat: [], actions: [], claude: { state: 'ready', who: null, hint: null }, scripted: false, runsOn: { use: 'claude-code', model: 'opus', effort: 'high', hasKey: false, canKeep: false, held: null }, outside: { on: false, address: null, file: null, stage: null }, ...more,
 });
 const notes = (agent: AgentView | null): string[] => stagesFor(agent).map((one) => `${one.name} ${one.state} ${one.note}`);
@@ -154,6 +154,14 @@ describe('Claude Code that is not there', () => {
     expect(host.view.flair).toBe('plenty');
     await host.act({ do: 'configure', arrangement: 'keep' });
     expect(host.view.stages[1]).toMatchObject({ stage: 'arrange', status: 'skipped' });
+    // With the arrangement kept, flair is the moments alone: Arrange runs for them
+    expect(host.view).toMatchObject({ flair: 'none', moments: [], momentsOpen: false, tryingAt: null });
+    await host.act({ do: 'configure', flair: 'little' });
+    expect(host.view.stages[1]).toMatchObject({ stage: 'arrange', status: 'todo' });
+    await host.act({ do: 'moment', id: 'mom_000000000000', what: 'keep' });
+    await host.act({ do: 'moment', id: 'mom_000000000000', what: 'sideways' });
+    await host.act({ do: 'configure', flair: 'none' });
+    expect(host.view.stages[1]).toMatchObject({ stage: 'arrange', status: 'skipped' });
 
     // A project with variants and nothing on the timeline starts out with a new arrangement
     const empty = { project: { tracks: [{ clips: [] }], parts: [{ variants: [{}] }] } };
@@ -253,7 +261,7 @@ describe('Claude Code that is not there', () => {
       });
     const host = make();
     host.project(join(folder, 'Keyed song'));
-    expect(host.view.runsOn).toEqual({ use: 'claude-code', model: 'opus', effort: 'high', hasKey: false, canKeep: true, held: null });
+    expect(host.view.runsOn).toEqual({ use: 'claude-code', model: 'fable', effort: 'high', hasKey: false, canKeep: true, held: null });
 
     // The API key is chosen and none is kept: a start is held, and says why
     await host.act({ do: 'runs-on', use: 'api' });

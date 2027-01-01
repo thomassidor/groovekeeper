@@ -6,6 +6,7 @@ import { basename, join } from 'node:path';
 import { runToolLoop, type FakeScript, type LoopResult } from 'keeperkit/llm';
 import { measureMix, MeasureError, type AgentEngine } from './measure.ts';
 import { analysisText, partsText, projectText } from './say.ts';
+import type { Moment } from './moments.ts';
 import { Session, type Action, type Call, type Ended, type SessionOptions } from './session.ts';
 import { presets, promptVersion, stageInstructions, stageNames, systemPrompt, usualLimits, type Arrangement, type Flair, type Limits, type MasterTarget, type Stage } from './stages.ts';
 
@@ -37,6 +38,11 @@ export interface RunOptions {
   arrangement?: Arrangement;
   /** Arrange: how much may be added beyond putting the song in order. none if left out. */
   flair?: Flair;
+  /** Arrange: true where the arrangement is kept and only the moments are the stage's work. */
+  momentsOnly?: boolean;
+  /** Arrange: the moments there are, and who is told when one is added or taken out. */
+  moments?: Moment[];
+  onMoments?: SessionOptions['onMoments'];
   /** What earlier runs of this stage did, for a run that takes the stage up again. */
   earlier?: Action[];
   /** What the user has said that the stage has to take in: feedback, or the answer to a question. */
@@ -103,11 +109,11 @@ export function writeWhole(file: string, text: string): void {
 }
 
 /** What the model is given at the start of a run. */
-export async function runPrompt(options: Pick<RunOptions, 'engine' | 'stage' | 'earlier' | 'fromUser' | 'toldBefore' | 'asked' | 'arrangement' | 'flair'>, session: Session): Promise<string> {
+export async function runPrompt(options: Pick<RunOptions, 'engine' | 'stage' | 'earlier' | 'fromUser' | 'toldBefore' | 'asked' | 'arrangement' | 'flair' | 'momentsOnly'>, session: Session): Promise<string> {
   const project = (await options.engine.command('project.getState', { meta: session.meta, detail: 'full' })).project!;
   // The prompt shows the project whole: a change by someone else after this is one the model has not seen
   session.saw(project.revision);
-  const parts = [stageInstructions(options.stage, session.limits, session.target, options.arrangement ?? 'new', options.flair ?? 'none'), `The project as it stands:\n${projectText(project)}`];
+  const parts = [stageInstructions(options.stage, session.limits, session.target, options.arrangement ?? 'new', options.flair ?? 'none', options.momentsOnly === true), `The project as it stands:\n${projectText(project)}`];
   if (options.stage === 'arrange') parts.push(`The parts and their variants:\n${partsText(project)}`);
   try {
     parts.push(`The mix, measured now:\n${analysisText(await measureMix(options.engine, session.meta), 'The whole mix')}`);
@@ -177,6 +183,9 @@ export async function runStage(options: RunOptions): Promise<RunResult> {
     limits,
     target: options.target ?? presets.streaming,
     flair: options.flair,
+    momentsOnly: options.momentsOnly,
+    moments: options.moments,
+    onMoments: options.onMoments,
     earlier: options.earlier,
     onAction: options.onAction,
     onCall: (call) => {
@@ -227,7 +236,7 @@ export async function runStage(options: RunOptions): Promise<RunResult> {
           started: started.toISOString(),
           ended: over ? new Date().toISOString() : null,
           backend: options.backend,
-          model: options.backend === 'fake' ? null : (options.model ?? 'opus'),
+          model: options.backend === 'fake' ? null : (options.model ?? 'fable'),
           prompts: promptVersion,
           cliVersion: over?.loop.cliVersion ?? null,
           outcome: over?.outcome ?? null,
@@ -254,7 +263,7 @@ export async function runStage(options: RunOptions): Promise<RunResult> {
   try {
     loop = await runToolLoop({
       backend: options.backend,
-      ...(options.backend === 'fake' ? { script: options.script } : { model: options.model ?? 'opus', effort: options.effort ?? 'high' }),
+      ...(options.backend === 'fake' ? { script: options.script } : { model: options.model ?? 'fable', effort: options.effort ?? 'high' }),
       // The user's own login, never an API key that happens to be in the environment
       ...(options.backend === 'claude-code' ? { name: 'groovekeeper', ignoreApiKeys: true, timeoutSeconds: 3600, toolTimeoutSeconds: 600, ...(options.command ? { command: options.command } : {}) } : {}),
       ...(options.backend === 'api' && options.client ? { client: options.client } : {}),
