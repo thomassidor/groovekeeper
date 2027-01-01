@@ -144,6 +144,58 @@ describe.skipIf(!engineProgram)('the engine supervisor', () => {
     expect(states.map((state) => state.phase)).toContain('restarting');
   });
 
+  test('a project is let go of: a new engine without it, which is not an outage, and no project after a fall either', async () => {
+    const s = make();
+    await s.start();
+    await song(s);
+    const first = s.state.pid!;
+
+    await s.withoutProject();
+    expect(s.state).toMatchObject({ phase: 'ready', projectFolder: null, restarts: 0, lastOutageMs: null, message: null });
+    expect(s.state.pid).not.toBe(first);
+    expect(alive(first)).toBe(false);
+    expect(states.map((state) => state.phase)).not.toContain('restarting');
+    await expect(s.command('project.getState', { meta: user, detail: 'full' })).rejects.toThrow('No project is open');
+
+    // The engine that comes after a fall opens nothing
+    const second = s.state.pid!;
+    process.kill(second);
+    await until('the engine to be away', () => s.state.pid !== second);
+    await until('the engine to be ready again', () => s.state.phase === 'ready');
+    expect(s.state).toMatchObject({ projectFolder: null, restarts: 1, message: null });
+    await expect(s.command('project.getState', { meta: user, detail: 'full' })).rejects.toThrow('No project is open');
+
+    // Another project opens in it as in any engine
+    const { folder: next } = await song(s);
+    expect(s.state.projectFolder).toBe(next);
+  });
+
+  test('a project let go of while a new engine is opening it is not open in the engine that comes', async () => {
+    // Asked at the very moment the engine that came after a fall is told to open the project again
+    let asked: Promise<void> | null = null;
+    const s = make({
+      parts: {
+        connect: async (port, token) => {
+          const client = await EngineClient.connect(port, token);
+          const command = client.command.bind(client);
+          client.command = ((name: string, params: unknown) => {
+            if (name === 'project.open' && !asked) asked = s.withoutProject();
+            return command(name as never, params as never);
+          }) as typeof client.command;
+          return client;
+        },
+      },
+    });
+    await s.start();
+    await song(s);
+    process.kill(s.state.pid!);
+    await until('the project to be let go of', () => asked !== null);
+    await asked;
+    await until('the engine to be ready again', () => s.state.phase === 'ready');
+    expect(s.state.projectFolder).toBeNull();
+    await expect(s.command('project.getState', { meta: user, detail: 'full' })).rejects.toThrow('No project is open');
+  });
+
   test('a project that is gone when the engine comes back does not keep the engine away', async () => {
     const s = make();
     await s.start();

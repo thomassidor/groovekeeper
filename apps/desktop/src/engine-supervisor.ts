@@ -84,6 +84,35 @@ export class EngineSupervisor {
     return result;
   }
 
+  /**
+   * Lets go of the open project: after this the engine holds none, and none is opened after a restart.
+   *
+   * The engine has no command that closes a project. A new engine is what leaves nothing of the old project behind
+   * (its plugins, their windows, what was being made for it), so the engine is started anew, without one. That is
+   * asked for, and not counted as an outage. While no engine is ready the project is only forgotten: the engine
+   * that is on its way comes without it.
+   */
+  async withoutProject(): Promise<void> {
+    const old = this.current.phase === 'ready' ? this.engine : null;
+    this.fellOpening = 0;
+    this.fellIds = [];
+    this.set({ projectFolder: null, fell: [] });
+    if (!old) return;
+
+    this.generation++; // the old engine's end is not news
+    this.client?.close();
+    this.client = null;
+    this.engine = null;
+    this.set({ phase: 'starting', pid: null, message: null });
+    await old.stop();
+    if (this.stopping) return;
+    try {
+      await this.bringUp();
+    } catch (error) {
+      if (!this.stopping) this.set({ phase: 'failed', pid: null, message: `The engine could not be started again. ${reason(error)}` });
+    }
+  }
+
   /** For finding a fault: where the supervisor stands and what the engine has not answered yet. */
   diagnose(): { phase: string; restarts: number; unsentBytes: number | null; outstanding: Array<{ id: number; method: string; waitedMs: number }> } {
     return { phase: this.current.phase, restarts: this.current.restarts, unsentBytes: this.client?.unsentBytes() ?? null, outstanding: this.client?.outstanding() ?? [] };
@@ -150,6 +179,7 @@ export class EngineSupervisor {
     // it opens the project, before any sound is asked of it.
     const fellIds = this.fellIds;
     const fell: FellPlugin[] = [];
+    const folder = this.current.projectFolder;
     if (this.current.projectFolder && this.fellOpening >= MOST_FALLS_AT_OPENING) {
       // Opening it took the last engines away, one after the other. This one stays, without the project.
       notOpened = `The project could not be opened again. ${this.fellOpeningWhy}`;
@@ -194,6 +224,12 @@ export class EngineSupervisor {
     if (lost) {
       engine.process.kill();
       throw new Error('The connection to the engine was lost.');
+    }
+    // The project was let go of while this engine opened it: it is not the engine that was asked for
+    if (folder && this.current.projectFolder === null && !notOpened) {
+      client.close();
+      await engine.stop();
+      return this.bringUp();
     }
 
     this.engine = engine;

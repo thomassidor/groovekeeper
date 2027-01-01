@@ -52,6 +52,8 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
   // A test puts something here to be done just before a command goes to the engine: to press something at that
   // moment, to hold the command back, or to throw as a lost engine would
   let meddle: ((name: string) => void | Promise<void>) | null = null;
+  // How often the flow had the engine let go of its project
+  let letGo = 0;
   const newFlow = (): Flow =>
     new Flow({
       command: async (name, params) => {
@@ -72,6 +74,7 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
         listened.push(action);
       },
       showFile: (path) => void shown.push(path),
+      letGo: async () => void letGo++,
       changed: (view) => views.push(view),
     });
 
@@ -484,6 +487,7 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     meddle = null;
     const stopped = screen('working');
     expect(stopped.failed).toBe(`Made up: the engine did not answer. What was made so far is in ${join(scratch, 'projects', 'Tin Roof 3')}.`);
+    expect(letGo).toBe(0);
     expect(stopped.tasks.map((task) => task.state)).toEqual(['done', 'failed']);
     expect(existsSync(join(scratch, 'projects', 'Tin Roof 3', 'project.json'))).toBe(true);
     // The engine holds the project that was open, as it was, and the page says the same
@@ -504,6 +508,8 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     meddle = null;
     expect(screen('working').failed).toContain('Made up: the engine did not answer.');
     expect(flow.view.open).toBeNull();
+    // And the engine is told to let go of the half-made one
+    expect(letGo).toBe(1);
     await flow.act({ do: 'back' });
     screen('welcome');
     await flow.act({ do: 'back' });

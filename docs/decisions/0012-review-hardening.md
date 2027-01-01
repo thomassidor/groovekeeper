@@ -32,7 +32,7 @@
 
 - **One running copy.** A second start of the app opens nothing and brings the first window to the front. Two copies would each run an engine on the same settings and could open the same project.
 - **A batch is held to the rule on places.** The window does not choose places on the disk. A `batch.apply` from the window that carries a command naming one (`asset.import`, `project.open`, `project.create`, `render.export`, `plugin.scan` with folders) is refused before the engine sees it.
-- **After a failed or cancelled import** the engine is put back on the project that was open before. Where none was, the engine still holds the half-made one until the next project is opened: the engine has no command to close a project.
+- **After a failed or cancelled import** the engine is put back on the project that was open before. Where none was, or it can't be opened again, the app starts a new engine without a project (2027-01-01, later the same day). The engine has no command to close a project, and none was added: a new engine is what leaves nothing of the old project behind (its plugins, their windows, what was being made for it), and the command layer stays as it is. It is asked for, so it is not counted or shown as the engine having stopped. What the import made stays on the disk.
 - **A running import can be cancelled.** No further command is sent once Cancel is pressed. What was made up to then stays in its folder.
 - **A project that ends the engine twice in a row while it is opened again** is left closed, and the app says why, so that the app is not left without an engine.
 - **A Linux computer without a keyring** counts as one that cannot keep an API key. Electron would otherwise keep it with a fixed password, which protects nothing.

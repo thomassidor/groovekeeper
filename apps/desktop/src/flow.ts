@@ -27,6 +27,8 @@ export interface FlowDeps {
   listen?(action: LearnAction): Promise<void>;
   /** Shows a file in its folder, with the system's own file manager. */
   showFile?(path: string): void;
+  /** Has the engine let go of the project it holds: after it, none is open there. */
+  letGo?(): Promise<void>;
   /** Told whenever what the page shows has changed. */
   changed(view: FlowView): void;
 }
@@ -709,7 +711,8 @@ export class Flow {
    *
    * The engine went over to the new project when it made it, and is there still. The project that was open before
    * is opened in it again: "Back to" that project would else show its page over an engine that holds the half-made
-   * one. If it can't be opened (the engine may be gone), no project counts as open.
+   * one. If it can't be opened (the engine may be gone), no project counts as open. With none open, before or now,
+   * the engine lets go of the half-made one: nothing is shown of it, and nobody who asks the engine finds it.
    */
   private async failed(tasks: TaskView[], working: (failed: string | null) => Screen, error: unknown, folder: string): Promise<void> {
     const at = tasks.findIndex((task) => task.state === 'doing');
@@ -723,6 +726,7 @@ export class Flow {
         this.open = null;
       }
     }
+    if (made && !this.open) await this.deps.letGo?.().catch(() => {});
     this.show({ screen: working(`${words(error)}${made ? ` What was made so far is in ${folder}.` : ''}`) });
   }
 

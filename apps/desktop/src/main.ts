@@ -77,6 +77,7 @@ const flow = supervisor
       pluginFolders: process.env.GK_PLUGIN_FOLDERS ? process.env.GK_PLUGIN_FOLDERS.split(delimiter).filter((place) => place !== '') : null,
       listen: (action) => learner?.act(action) ?? Promise.resolve(),
       showFile: (path) => shell.showItemInFolder(path),
+      letGo: () => supervisor.withoutProject(),
       changed: (view) => send('gk:flow', view),
     })
   : null;
