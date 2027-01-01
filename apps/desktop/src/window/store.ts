@@ -124,9 +124,11 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
   let historyRead: Promise<void> | null = null;
   let historyWanted = false;
   // Undo and redo go a step at a time, and one run of steps at a time: the number of the run that is on its way.
-  // A press meanwhile does nothing. It ends with the first list that was asked for after the run's last step
-  // (`stepsDoneAt`, counted in `asked`), at the moment that list is shown: a press on what the list then shows is
-  // never one that does nothing.
+  // A press meanwhile does nothing, and the list stays as it was when the run began. The run ends with the first
+  // list that was asked for after its last step (`stepsDoneAt`, counted in `asked`), at the moment that list is
+  // shown. So the list changes and presses are taken again in one go: a press on what the list shows of a run is
+  // never one that does nothing. (A list asked for between the last step and its answer shows the same steps,
+  // and shown early it would be pressed on while the run still stands.)
   let stepping: number | null = null;
   let runs = 0;
   let asked = 0;
@@ -144,6 +146,7 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
             stepping = null;
             stepsDoneAt = null;
           }
+          if (stepping !== null) continue;
           // The steps are numbered from 1: a list that is full and does not reach the first has left older ones out
           set({ history: entries, historyCut: !!entries && entries.length >= historyKept && (entries.at(-1)?.seq ?? 1) > 1 });
         }

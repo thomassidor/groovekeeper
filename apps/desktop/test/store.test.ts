@@ -358,19 +358,50 @@ describe('the window\'s store', () => {
     const store = follow(m.bridge);
     await tick();
 
-    // Pressed at the very moment the list shows the step as taken back, and with a change from elsewhere that
-    // has the list read once more just then
+    // Pressed at the very moment the list shows the step as taken back. The engine tells of the change before it
+    // answers the undo, as it does: the list is asked for once before the run is over, and once after
+    const changed = (revision: number): void => m.event({ name: 'project.changed', params: { fromRevision: revision - 1, revision, patch: [{ op: 'replace', path: '/revision', value: revision }] } });
     let pressed: Promise<void> | null = null;
     store.subscribe(() => {
       if (pressed || !store.get().history?.find((entry) => entry.seq === 5)?.undone) return;
-      m.event({ event: 'project.changed', data: { revision: 9, seq: 9 } } as never);
       pressed = store.redoTo(5);
     });
-    await store.undoTo(5);
+    const back = store.undoTo(5);
+    changed(2);
+    await back;
     await pressed;
     await tick();
+    expect(pressed).not.toBeNull();
     expect(m.engine.asked.filter((name) => name === 'history.redo')).toHaveLength(1);
     expect(m.engine.kept).toEqual([2, 3, 4, 5]);
+    expect(store.get().history!.some((entry) => entry.undone)).toBe(false);
+  });
+
+  test('while steps are being taken back the list stays as it was, and then shows them all at once', async () => {
+    const m = made();
+    m.engine.kept = [2, 3, 4, 5];
+    const store = follow(m.bridge);
+    await tick();
+    const changed = (revision: number): void => m.event({ name: 'project.changed', params: { fromRevision: revision - 1, revision, patch: [{ op: 'replace', path: '/revision', value: revision }] } });
+
+    const seen: number[][] = [];
+    store.subscribe(() => {
+      const back = store.get().history!.filter((entry) => entry.undone).map((entry) => entry.seq);
+      if (JSON.stringify(back) !== JSON.stringify(seen.at(-1))) seen.push(back);
+    });
+    m.engine.holding = true;
+    const run = store.undoTo(3);
+    for (let revision = 2; revision <= 4; revision++) {
+      changed(revision);
+      await m.release();
+    }
+    m.engine.holding = false;
+    await m.release();
+    await run;
+    await tick();
+    expect(m.engine.kept).toEqual([2]);
+    // Never a part of the run: as before it, then all of it
+    expect(seen).toEqual([[], [5, 4, 3]]);
   });
 
   test('an undo that the engine refuses ends it, and is said', async () => {
