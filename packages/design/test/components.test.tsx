@@ -59,7 +59,7 @@ describe('the gallery of React components is the gallery of the drawings', () =>
         return [`${group.name} / ${cell.label}`];
       }),
     );
-    expect(canvases).toHaveLength(7);
+    expect(canvases).toHaveLength(10);
   });
 
   test('the page of them all is laid out as the drawn one', () => {

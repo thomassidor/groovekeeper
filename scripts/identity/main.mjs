@@ -85,7 +85,7 @@ export function trackArea(L, s) {
     .join('');
   return `<section class="w-tl" aria-label="Timeline">
     <div class="w-tl-head">
-      <div class="w-tl-corner">${toggle('Follow AI', { on: true })}<span class="w-cols"><span>listen</span><span>as is</span></span></div>
+      <div class="w-tl-corner">${toggle('Follow AI', { on: true })}<span class="w-cols"><span class="w-cols-what">loudness</span><span>listen</span><span>as is</span></span></div>
       <div class="w-tl-rows" role="group" aria-label="Tracks">${rows}</div>
     </div>
     <div class="w-tl-lanes">${timeline(L.size, s.timeline)}${s.toast ? `<div class="w-toast">${s.toast}</div>` : ''}</div>
@@ -336,7 +336,8 @@ export const mainCss = tk(`
 .w-tl-corner{position:relative;z-index:1;background:$panel;height:var(--ruler);display:flex;flex-direction:column;justify-content:space-between;padding:6px $sp3 3px 10px;border-bottom:$thin solid $line}
 .w-tl-corner .c-sw{font-family:$f-data;font-size:$s-label;letter-spacing:$t-label;text-transform:uppercase}
 .w-cols{display:flex;justify-content:flex-end;gap:5px;font-size:$s-label;line-height:1.2;color:$muted;white-space:nowrap}
-.w-cols span:first-child{width:40px;text-align:center}
+.w-cols span:nth-last-child(2){width:40px;text-align:center}
+.w-cols .w-cols-what{margin-right:auto}
 .w-cols span:last-child{width:26px;text-align:center}
 .w-tl-lanes{position:relative;min-width:0}
 .w-toast{position:absolute;left:$sp4;bottom:$sp4}

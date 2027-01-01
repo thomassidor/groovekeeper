@@ -7,7 +7,9 @@ export interface Layout {
   agentW: number;
   headW: number;
   detailH: number;
+  /** The sections and, under them, the energy line's band. */
   rulerH: number;
+  energyH: number;
   rowH: number;
 }
 

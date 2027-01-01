@@ -1,5 +1,5 @@
 /** The made-up song the drawings show. */
-export const SONG: { name: string; bars: number; bpm: number; key: string; length: string; rate: string };
+export const SONG: { name: string; bars: number; bpm: number; key: string; length: string; rate: string; readLufs: string };
 
 export interface SongSection {
   name: string;
@@ -28,5 +28,7 @@ export const sections: SongSection[];
 export const tracks: SongTrack[];
 /** How loud a track is at a bar (counted from 1, with a fraction), from 0 to 1. */
 export function levelAt(track: SongTrack, bar: number): number;
+/** How loud the whole song is in each bar, from 0 to 1. `flat`: as it was before it was arranged. */
+export function energy(options?: { flat?: boolean }): number[];
 /** How the lead vocal's level is ridden: a value from 0 to 1 at a bar. */
 export function rides(): Array<{ bar: number; value: number }>;

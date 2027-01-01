@@ -34,7 +34,7 @@ const SHORT = {
   'l-tight': 'font.line.tight', 'l-text': 'font.line.text', 't-label': 'font.tracking.label', 't-title': 'font.tracking.title',
   sp1: 'space.1', sp2: 'space.2', sp3: 'space.3', sp4: 'space.4', sp5: 'space.5', sp6: 'space.6', sp7: 'space.7', sp8: 'space.8',
   thin: 'border.thin', thick: 'border.thick', 'z-control': 'size.control', 'z-small': 'size.controlSmall', 'z-icon': 'size.icon', 'z-sign': 'size.sign', 'z-bracket': 'size.bracket', 'z-hit': 'size.hit',
-  'o-bus': 'opacity.busWave', 'o-measure': 'opacity.measure', 'o-band': 'opacity.band', 'o-live': 'opacity.live', 'o-scrim': 'opacity.scrim',
+  'o-bus': 'opacity.busWave', 'o-measure': 'opacity.measure', 'o-energy': 'opacity.energy', 'o-band': 'opacity.band', 'o-live': 'opacity.live', 'o-scrim': 'opacity.scrim',
   'd-fast': 'motion.duration.fast', 'd-base': 'motion.duration.base', 'd-slow': 'motion.duration.slow', 'd-pulse': 'motion.duration.pulse',
   ease: 'motion.easing.standard', 'ease-step': 'motion.easing.step',
 };

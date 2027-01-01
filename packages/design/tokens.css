@@ -66,6 +66,8 @@
 
   --gk-opacity-measure: 0.07;
 
+  --gk-opacity-energy: 0.14;
+
   --gk-opacity-band: 0.16;
 
   --gk-opacity-live: 0.34;
@@ -133,6 +135,7 @@
   --gk-layout-compact-track-header: 224px;
   --gk-layout-compact-detail-panel: 236px;
   --gk-layout-compact-ruler: 44px;
+  --gk-layout-compact-energy: 24px;
   --gk-layout-compact-row: 33px;
 
   --gk-layout-wide-top-bar: 56px;
@@ -140,6 +143,7 @@
   --gk-layout-wide-track-header: 264px;
   --gk-layout-wide-detail-panel: 300px;
   --gk-layout-wide-ruler: 48px;
+  --gk-layout-wide-energy: 24px;
   --gk-layout-wide-row: 48px;
 
   --gk-motion-duration-instant: 0ms;

@@ -77,7 +77,7 @@ const demoCurve: Array<[number, number]> = [
 ];
 // The lanes of the small window: what is left of its width beside the track names and the agent panel
 const small = tokens.layout.compact;
-const compactLanes = { width: small.window.value[0]! - small.agentPanel.value - small.trackHeader.value, rulerHeight: small.ruler.value, rowHeight: small.row.value };
+const compactLanes = { width: small.window.value[0]! - small.agentPanel.value - small.trackHeader.value, rulerHeight: small.ruler.value + small.energy.value, energyHeight: small.energy.value, rowHeight: small.row.value };
 const column = 'display:flex;flex-direction:column';
 const row33 = 'width:216px;--row:33px';
 
@@ -282,7 +282,7 @@ export const gallery: GalleryGroup[] = [
   },
   {
     name: 'Timeline',
-    why: 'Sections and bar numbers on top, one lane per track, a beat grid of dots. Clicking moves the playhead; nothing in it can be dragged.',
+    why: 'Sections and bar numbers on top, the energy line under them, one lane per track, a beat grid of dots. Clicking moves the playhead; nothing in it can be dragged.',
     cells: [
       {
         label: 'With the AI at work on one lane, the bars it is measuring, a loop, and the playhead',
@@ -295,6 +295,24 @@ export const gallery: GalleryGroup[] = [
         ),
       },
     ],
+  },
+  {
+    name: 'Energy line',
+    why: 'How loud the whole song is, bar by bar: a thin band under the sections, always there. It shows at a glance where the song sags and where it never lifts. While the AI changes the song, the line as it was stays, dashed.',
+    cells: [
+      {
+        label: 'The song as it is, with the playhead over it',
+        body: <TimelineCanvas label="The sections of a song with its loudness under them, bar by bar: low in the intro and the bridge, highest in the last chorus." scene={songScene(compactLanes, { rulerOnly: true, playhead: 41 })} />,
+      },
+      {
+        label: 'The AI is arranging: as it was, dashed, and as it is now',
+        body: <TimelineCanvas label="The same while the AI arranges: the line as it was is dashed and flatter, the new one is in the AI\u2019s colour." scene={songScene(compactLanes, { rulerOnly: true, playhead: 41, energy: 'changing' })} />,
+      },
+      {
+        label: 'Done, and the pointer over Verse 2: its loudness in place of its bar',
+        body: <TimelineCanvas label="The same once the AI is done, with the loudness of Verse 2 read out in its box." scene={songScene(compactLanes, { rulerOnly: true, playhead: 41, energy: 'changed', read: 'V2' })} />,
+      },
+    ].map((cell) => ({ ...cell, canvas: true })),
   },
   {
     name: 'Device card',

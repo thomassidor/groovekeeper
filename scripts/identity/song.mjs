@@ -1,6 +1,6 @@
 // The song every mock-up shows: "Harbour Lights", made up for this page. No
 // real recording or project was read to make it.
-export const SONG = { name: 'Harbour Lights', bars: 92, bpm: 104, key: 'A major', length: '3:32', rate: '48 kHz' };
+export const SONG = { name: 'Harbour Lights', bars: 92, bpm: 104, key: 'A major', length: '3:32', rate: '48 kHz', readLufs: '11.8' };
 
 export const sections = [
   { name: 'Intro', key: 'I', start: 1, bars: 8, energy: 0.5 },
@@ -88,3 +88,20 @@ export function rides() {
 const envelopes = Object.fromEntries(tracks.map((t, i) => [t.id, makeEnvelope(t, i)]));
 export const levelAt = (t, bar) =>
   t.children ? Math.min(1, t.children.reduce((sum, c) => sum + envelopes[c](bar), 0) / (t.children.length * 0.72)) : envelopes[t.id](bar);
+
+// How loud the whole song is in each bar, from 0 (the foot of the energy line's band) to 1: made up from the
+// sections' energy, with a little of its own from bar to bar, and fading with the outro. `flat`: the song as it
+// was before it was arranged, when the choruses did not yet lift and the bridge did not fall back.
+export function energy({ flat = false } = {}) {
+  const rand = rng(flat ? 7310 : 7301);
+  const out = [];
+  for (const s of sections) {
+    const e = flat ? 0.7 + (s.energy - 0.7) * 0.3 : s.energy;
+    for (let b = 0; b < s.bars; b += 1) {
+      let value = 0.14 + 0.82 * ((e - 0.5) / 0.5) + (rand() - 0.5) * 0.07;
+      if (s.key === 'O') value *= Math.max(0.12, Math.min(1, (s.bars - b) / 7));
+      out.push(Math.max(0.04, Math.min(1, value)));
+    }
+  }
+  return out;
+}

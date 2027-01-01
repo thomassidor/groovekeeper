@@ -3,12 +3,14 @@
 // between the mock-ups (the playhead, what the AI is working on) is drawn on top.
 import { tokens } from '../../packages/design/build.mjs';
 import { f, tk } from './kit.mjs';
-import { SONG, levelAt, rides, sections, tracks } from './song.mjs';
+import { SONG, energy, levelAt, rides, sections, tracks } from './song.mjs';
 
 export function layout(size) {
   const L = tokens.layout[size];
   const [W, H] = L.window;
-  return { size, W, H, top: L.topBar, agentW: L.agentPanel, headW: L.trackHeader, detailH: L.detailPanel, rulerH: L.ruler, rowH: L.row, laneW: W - L.agentPanel - L.trackHeader, tlH: L.ruler + L.row * tracks.length };
+  // The ruler is the sections with the energy line under them: the tracks begin below both
+  const rulerH = L.ruler + L.energy;
+  return { size, W, H, top: L.topBar, agentW: L.agentPanel, headW: L.trackHeader, detailH: L.detailPanel, rulerH, energyH: L.energy, rowH: L.row, laneW: W - L.agentPanel - L.trackHeader, tlH: rulerH + L.row * tracks.length };
 }
 
 const geometry = (L) => {
@@ -51,7 +53,8 @@ export function timelineDefs(size, { locked = ['lead'] } = {}) {
   const H = L.tlH;
   let lanes = '';
   let clips = '';
-  for (const s of sections) lanes += `<rect class="tl-secbox" x="${f(x(s.start) + 0.5)}" y="0.5" width="${f(s.bars * ppb)}" height="${L.rulerH - 1}"/><text class="tl-sec" x="${f(x(s.start) + 7)}" y="17">${s.name}</text>`;
+  const sec = L.rulerH - L.energyH;
+  for (const s of sections) lanes += `<rect class="tl-secbox" x="${f(x(s.start) + 0.5)}" y="0.5" width="${f(s.bars * ppb)}" height="${sec - 1}"/><text class="tl-sec" x="${f(x(s.start) + 7)}" y="17">${s.name}</text>`;
   lanes += `<path class="tl-line" d="M0 ${L.rulerH - 0.5}H${W}"/>`;
   tracks.forEach((t, row) => {
     const top = L.rulerH + row * L.rowH;
@@ -70,27 +73,65 @@ export function timelineDefs(size, { locked = ['lead'] } = {}) {
 
 const bracket = (bx, by, sx, sy, arm = 9) => `M${f(bx)} ${f(by + arm * sy)}V${f(by)}H${f(bx + arm * sx)}`;
 
-// scene: { playhead, now: track id, measure: section key, loop: [from bar, to bar], autoNow: bool, label }
+// The energy line: how loud each bar is, as steps across the band, with what is under it filled in faintly.
+// A bar with nothing in it (null) breaks the line.
+const energyPad = 3;
+export function energySteps(values, L, ppb) {
+  const foot = L.rulerH - energyPad;
+  const high = L.energyH - 2 * energyPad;
+  let line = '';
+  let fill = '';
+  let open = null;
+  values.forEach((value, i) => {
+    if (value === null) {
+      if (open !== null) fill += `V${L.rulerH - 1}H${open}Z`;
+      open = null;
+      return;
+    }
+    // On whole pixels, so that the steps are sharp
+    const x0 = Math.round(i * ppb) + 0.5;
+    const x1 = Math.round((i + 1) * ppb) + 0.5;
+    const y = Math.round(foot - value * high) + 0.5;
+    line += open === null ? `M${x0} ${y}` : `V${y}`;
+    fill += open === null ? `M${x0} ${y}` : `V${y}`;
+    line += `H${x1}`;
+    fill += `H${x1}`;
+    if (open === null) open = x0;
+  });
+  if (open !== null) fill += `V${L.rulerH - 1}H${open}Z`;
+  return { line, fill };
+}
+
+// scene: { playhead, now: track id, measure: section key, loop: [from bar, to bar], autoNow: bool, label,
+//          energy: 'changing' (the AI is arranging: the line as it was is dashed, the new one in its colour) or
+//          'changed' (the same once it is done), read: section key (its loudness is read out in its box) }
 export function timeline(size, scene) {
   const L = layout(size);
   const { ppb, x } = geometry(L);
   const W = L.laneW;
   const H = L.tlH;
+  const sec = L.rulerH - L.energyH;
   let under = '';
   let over = '';
   const measured = scene.measure ? sections.find((s) => s.key === scene.measure) : null;
-  for (const s of sections) if (s !== measured) over += `<text class="tl-bar" x="${f(x(s.start) + 7)}" y="${L.rulerH - 7}">${s.start}</text>`;
+  const read = scene.read ? sections.find((s) => s.key === scene.read) : null;
+  for (const s of sections) if (s !== measured && s !== read) over += `<text class="tl-bar" x="${f(x(s.start) + 7)}" y="${sec - 7}">${s.start}</text>`;
+  if (read && read !== measured) over += `<text class="tl-read" x="${f(x(read.start) + 7)}" y="${sec - 7}">\u2212${SONG.readLufs} LUFS</text>`;
+  // The energy line, under the sections
+  const now = energySteps(energy(), L, ppb);
+  if (scene.energy) under += `<path class="tl-energy-before" d="${energySteps(energy({ flat: true }), L, ppb).line}"/>`;
+  under += `<path class="tl-energy-fill${scene.energy === 'changing' ? ' is-now' : ''}" d="${now.fill}"/><path class="tl-energy${scene.energy === 'changing' ? ' is-now' : ''}" d="${now.line}"/>`;
   if (measured) {
     const mx0 = x(measured.start);
     const mx1 = x(measured.start + measured.bars);
     under += `<rect class="tl-measure" x="${mx0}" y="${L.rulerH}" width="${f(mx1 - mx0)}" height="${H - L.rulerH}"/>`;
-    over += `<path class="c-bracket" d="${bracket(mx0 + 1, L.rulerH - 13, 1, 1)}${bracket(mx1 - 1, L.rulerH - 13, -1, 1)}"/>`;
-    over += `<text class="tl-meas" x="${f((mx0 + mx1) / 2)}" y="${L.rulerH - 7}" text-anchor="middle">measuring</text>`;
+    over += `<path class="c-bracket" d="${bracket(mx0 + 1, sec - 13, 1, 1)}${bracket(mx1 - 1, sec - 13, -1, 1)}"/>`;
+    over += `<text class="tl-meas" x="${f((mx0 + mx1) / 2)}" y="${sec - 7}" text-anchor="middle">measuring</text>`;
   }
   if (scene.loop) {
     const [a, b] = scene.loop;
-    over += `<rect class="tl-loop" x="${x(a)}" y="${L.rulerH - 5}" width="${f(x(b + 1) - x(a))}" height="4"/>`;
-    over += `<path class="tl-loop-edge" d="M${x(a)} ${L.rulerH - 5}V${H}M${x(b + 1)} ${L.rulerH - 5}V${H}"/>`;
+    over += `<rect class="tl-loop" x="${x(a)}" y="${sec - 5}" width="${f(x(b + 1) - x(a))}" height="4"/>`;
+    over += `<path class="tl-loop-edge" d="M${x(a)} ${sec - 5}V${H}M${x(b + 1)} ${sec - 5}V${H}"/>`;
   }
   if (scene.now) {
     const row = tracks.findIndex((t) => t.id === scene.now);
@@ -102,7 +143,10 @@ export function timeline(size, scene) {
     over += `<path class="c-auto is-now" d="${automationPath(L, row)}"/>`;
   }
   const ph = x(scene.playhead ?? 1);
-  over += `<path class="tl-playhead" d="M${ph} ${L.rulerH}V${H}"/><path class="tl-playhead-flag" d="M${f(ph - 5)} ${L.rulerH}h10l-5 6.5z"/>`;
+  // The playhead runs over the energy line too
+  over += `<path class="tl-playhead" d="M${ph} ${sec}V${H}"/><path class="tl-playhead-flag" d="M${f(ph - 5)} ${sec}h10l-5 6.5z"/>`;
+  // Only the ruler, as the gallery shows the energy line: the picture ends where the tracks would begin
+  if (scene.rulerOnly) return `<svg class="c-timeline" width="${W}" height="${L.rulerH}" viewBox="0 0 ${W} ${L.rulerH}" role="img" aria-label="${scene.label}"><use href="#tl-lanes-${size}" width="${W}" height="${H}"/>${under}${over}</svg>`;
   return `<svg class="c-timeline" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${scene.label}"><use href="#tl-lanes-${size}" width="${W}" height="${H}"/>${under}<use href="#tl-clips-${size}" width="${W}" height="${H}"/>${over}</svg>`;
 }
 
@@ -112,6 +156,12 @@ export const timelineCss = tk(`
 .tl-secbox{fill:none;stroke:$line}
 .tl-sec{font-family:$f-data;font-size:$s-label;font-weight:$w-bold;letter-spacing:$t-label;text-transform:uppercase;fill:$text}
 .tl-bar{font-family:$f-data;font-size:$s-label;fill:$muted}
+.tl-read{font-family:$f-data;font-size:$s-label;fill:$text}
+.tl-energy{fill:none;stroke:$after;stroke-linejoin:miter}
+.tl-energy.is-now{stroke:$signal}
+.tl-energy-fill{fill:$after;opacity:$o-energy}
+.tl-energy-fill.is-now{fill:$signal}
+.tl-energy-before{fill:none;stroke:$before;stroke-dasharray:3 3;stroke-linejoin:miter}
 .tl-meas{font-family:$f-text;font-size:$s-label;font-weight:$w-bold;fill:$signal}
 .tl-line{stroke:$line;fill:none}
 .tl-faint{stroke:$faint;fill:none}

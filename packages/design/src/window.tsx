@@ -193,6 +193,8 @@ export function TrackArea({ followAi, onFollowAi, headers, scrollY = 0, children
         <div className="w-tl-corner">
           {follow}
           <span className="w-cols">
+            {/* What the line in the band beside it is: the energy line, under the sections */}
+            <span className="w-cols-what">loudness</span>
             <span>listen</span>
             <span>as is</span>
           </span>

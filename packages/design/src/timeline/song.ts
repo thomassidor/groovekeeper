@@ -1,6 +1,6 @@
 // The made-up song of the drawings (scripts/identity/song.mjs) as a scene for the painter: what the gallery shows,
 // and what the tests hold against the drawn timeline. Nothing of the app uses it.
-import { SONG, levelAt, rides, sections, tracks, type SongTrack } from '../../../../scripts/identity/song.mjs';
+import { SONG, energy, levelAt, rides, sections, tracks, type SongTrack } from '../../../../scripts/identity/song.mjs';
 import type { TimelineRow, TimelineScene } from './scene.ts';
 
 const beatsPerBar = 4;
@@ -17,6 +17,12 @@ export interface SongShow {
   autoNow?: boolean;
   /** The ids of the tracks that are left as is. */
   locked?: string[];
+  /** The energy line while the AI arranges (as it was is dashed, the new one in the AI's colour), or once it has. */
+  energy?: 'changing' | 'changed';
+  /** The key of the section whose loudness is read out in its box. */
+  read?: string;
+  /** Only the ruler, as the gallery shows the energy line: no tracks. */
+  rulerOnly?: boolean;
 }
 
 function rowOf(track: SongTrack, show: SongShow): TimelineRow {
@@ -38,13 +44,21 @@ function rowOf(track: SongTrack, show: SongShow): TimelineRow {
 }
 
 /** The whole song, as wide as the picture, as the main window's drawings have it. */
-export function songScene(size: { width: number; rulerHeight: number; rowHeight: number }, show: SongShow = {}): TimelineScene {
+export function songScene(size: { width: number; rulerHeight: number; energyHeight: number; rowHeight: number }, show: SongShow = {}): TimelineScene {
   const measured = sections.find((section) => section.key === show.measure);
+  const read = sections.find((section) => section.key === show.read);
   const now = tracks.findIndex((track) => track.id === show.now);
   return {
     width: size.width,
-    height: size.rulerHeight + size.rowHeight * tracks.length,
+    height: size.rulerHeight + (show.rulerOnly ? 0 : size.rowHeight * tracks.length),
     rulerHeight: size.rulerHeight,
+    energyHeight: size.energyHeight,
+    energy: {
+      bars: energy(),
+      before: show.energy ? energy({ flat: true }) : null,
+      changing: show.energy === 'changing',
+      read: read ? { startBeat: (read.start - 1) * beatsPerBar, words: `\u2212${SONG.readLufs} LUFS` } : null,
+    },
     rowHeight: size.rowHeight,
     pxPerBeat: size.width / (SONG.bars * beatsPerBar),
     scrollX: 0,
@@ -52,7 +66,7 @@ export function songScene(size: { width: number; rulerHeight: number; rowHeight:
     beatsPerBar,
     lengthBeats: SONG.bars * beatsPerBar,
     sections: sections.map((section) => ({ name: section.name, bar: section.start, startBeat: (section.start - 1) * beatsPerBar, lengthBeats: section.bars * beatsPerBar })),
-    rows: tracks.map((track) => rowOf(track, show)),
+    rows: show.rulerOnly ? [] : tracks.map((track) => rowOf(track, show)),
     playheadBeat: ((show.playhead ?? 1) - 1) * beatsPerBar,
     loop: show.loop ? { fromBeat: (show.loop[0] - 1) * beatsPerBar, toBeat: show.loop[1] * beatsPerBar } : null,
     measuring: measured ? { fromBeat: (measured.start - 1) * beatsPerBar, toBeat: (measured.start - 1 + measured.bars) * beatsPerBar } : null,

@@ -218,6 +218,12 @@
 .tl-secbox{fill:none;stroke:var(--gk-color-line-divider)}
 .tl-sec{font-family:var(--gk-font-family-data);font-size:var(--gk-font-size-label);font-weight:var(--gk-font-weight-bold);letter-spacing:var(--gk-font-tracking-label);text-transform:uppercase;fill:var(--gk-color-text-primary)}
 .tl-bar{font-family:var(--gk-font-family-data);font-size:var(--gk-font-size-label);fill:var(--gk-color-text-muted)}
+.tl-read{font-family:var(--gk-font-family-data);font-size:var(--gk-font-size-label);fill:var(--gk-color-text-primary)}
+.tl-energy{fill:none;stroke:var(--gk-color-audio-after);stroke-linejoin:miter}
+.tl-energy.is-now{stroke:var(--gk-color-signal-default)}
+.tl-energy-fill{fill:var(--gk-color-audio-after);opacity:var(--gk-opacity-energy)}
+.tl-energy-fill.is-now{fill:var(--gk-color-signal-default)}
+.tl-energy-before{fill:none;stroke:var(--gk-color-audio-before);stroke-dasharray:3 3;stroke-linejoin:miter}
 .tl-meas{font-family:var(--gk-font-family-text);font-size:var(--gk-font-size-label);font-weight:var(--gk-font-weight-bold);fill:var(--gk-color-signal-default)}
 .tl-line{stroke:var(--gk-color-line-divider);fill:none}
 .tl-faint{stroke:var(--gk-color-line-faint);fill:none}
@@ -263,7 +269,8 @@
 .w-tl-corner{position:relative;z-index:1;background:var(--gk-color-ground-panel);height:var(--ruler);display:flex;flex-direction:column;justify-content:space-between;padding:6px var(--gk-space-3) 3px 10px;border-bottom:var(--gk-border-thin) solid var(--gk-color-line-divider)}
 .w-tl-corner .c-sw{font-family:var(--gk-font-family-data);font-size:var(--gk-font-size-label);letter-spacing:var(--gk-font-tracking-label);text-transform:uppercase}
 .w-cols{display:flex;justify-content:flex-end;gap:5px;font-size:var(--gk-font-size-label);line-height:1.2;color:var(--gk-color-text-muted);white-space:nowrap}
-.w-cols span:first-child{width:40px;text-align:center}
+.w-cols span:nth-last-child(2){width:40px;text-align:center}
+.w-cols .w-cols-what{margin-right:auto}
 .w-cols span:last-child{width:26px;text-align:center}
 .w-tl-lanes{position:relative;min-width:0}
 .w-toast{position:absolute;left:var(--gk-space-4);bottom:var(--gk-space-4)}

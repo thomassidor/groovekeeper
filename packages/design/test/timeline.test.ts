@@ -5,7 +5,8 @@ import { SONG, tracks } from '../../../scripts/identity/song.mjs';
 import { beatAtX, gridBars, paintTimeline, rowAtY, scrollLimits, topOfRow, xOfBeat, zoomAbout, type Brush, type TimelinePaint, type TimelineScene } from '../src/index.ts';
 import { clipScene, songScene } from '../src/timeline/song.ts';
 
-const compact = { width: 712, rulerHeight: 44, rowHeight: 33 };
+// The sections are the ruler's top 44 pixels, the energy line its lower 24
+const compact = { width: 712, rulerHeight: 68, energyHeight: 24, rowHeight: 33 };
 
 const colours: TimelinePaint = {
   sunken: 'sunken',
@@ -16,10 +17,13 @@ const colours: TimelinePaint = {
   signal: 'signal',
   playhead: 'playhead',
   automation: 'automation',
+  before: 'before',
+  after: 'after',
   track: Object.fromEntries(['01', '02', '05', '06', '08', '10', '11', 'neutral'].map((name) => [name, `track-${name}`])),
   clip: Object.fromEntries(['01', '02', '05', '06', '08', '10', '11', 'neutral'].map((name) => [name, `clip-${name}`])),
   busWave: 0.8,
   measure: 0.07,
+  energyFill: 0.14,
   dataFamily: 'Data',
   textFamily: 'Text',
   labelSize: 11,
@@ -103,12 +107,13 @@ describe('places in the picture', () => {
   });
 
   test('a row and its place: the ruler stays, the rows scroll under it', () => {
-    expect(topOfRow(scene, 0)).toBe(4);
-    expect(topOfRow(scene, 2)).toBe(70);
+    expect(topOfRow(scene, 0)).toBe(28);
+    expect(topOfRow(scene, 2)).toBe(94);
     expect(rowAtY(scene, 10)).toBeNull(); // in the ruler
-    expect(rowAtY(scene, 44)).toBe(1); // 40 pixels are scrolled away: the first row and 7 pixels of the second
-    expect(rowAtY(scene, 44 + 33 * 13 - 40 + 5)).toBe(13);
-    expect(rowAtY(scene, 44 + 33 * 14 - 40 + 1)).toBeNull(); // under the last row
+    expect(rowAtY(scene, 60)).toBeNull(); // in the energy line's band, which is the ruler's foot
+    expect(rowAtY(scene, 68)).toBe(1); // 40 pixels are scrolled away: the first row and 7 pixels of the second
+    expect(rowAtY(scene, 68 + 33 * 13 - 40 + 5)).toBe(13);
+    expect(rowAtY(scene, 68 + 33 * 14 - 40 + 1)).toBeNull(); // under the last row
   });
 
   test('grid lines keep apart: every bar when zoomed in, every 4 at the design\'s sizes, fewer when zoomed out', () => {
@@ -121,7 +126,7 @@ describe('places in the picture', () => {
 
   test('scrolling ends where the song does', () => {
     expect(scrollLimits(songScene(compact))).toEqual({ x: 0, y: 0 });
-    const limits = scrollLimits({ ...scene, height: 44 + 33 * 4 });
+    const limits = scrollLimits({ ...scene, height: 68 + 33 * 4 });
     expect(limits.x).toBe(92 * 4 * 10 - 712);
     expect(limits.y).toBe(33 * 10);
   });
@@ -142,7 +147,7 @@ describe('what the painter puts in the picture', () => {
   test('the whole song: every section, every clip, the grid, and the brush left as it was found', () => {
     const { asked, saved } = painted(songScene(compact, { playhead: 27.3, now: 'gtrs', measure: 'C1', loop: [49, 56] }));
     expect(saved).toBe(0);
-    expect(asked[0]).toMatchObject({ what: 'fillRect', args: [0, 0, 712, 44 + 33 * 14], fill: 'sunken' });
+    expect(asked[0]).toMatchObject({ what: 'fillRect', args: [0, 0, 712, 68 + 33 * 14], fill: 'sunken' });
 
     // Eight sections: a box and a name each, in capitals; seven bar numbers, the measured section has words instead
     expect(asked.filter((one) => one.what === 'strokeRect' && one.stroke === 'line')).toHaveLength(8);
@@ -207,7 +212,7 @@ describe('what the painter puts in the picture', () => {
   test('only what is in view is painted: zoomed far in on a song of 32 tracks, a picture costs no more than zoomed out', () => {
     const one = songScene(compact);
     const rows = Array.from({ length: 32 }, (_, i) => one.rows[i % one.rows.length]!);
-    const whole = { ...one, rows, height: 44 + 33 * 14 };
+    const whole = { ...one, rows, height: 68 + 33 * 14 };
     const far = painted(whole);
     const near = painted({ ...whole, pxPerBeat: 120, scrollX: 20000, scrollY: 200 });
     // 14 rows and a bit are in view, each at most 356 columns wide, 4 points a column
@@ -215,8 +220,8 @@ describe('what the painter puts in the picture', () => {
     expect(near.points).toBeLessThan(16 * 358 * 4 + 2000);
     // And nothing of a row that is scrolled away
     const tops = near.asked.filter((one) => one.what === 'fillRect' && one.fill.startsWith('clip-')).map((one) => one.args[1]!);
-    expect(Math.min(...tops)).toBeGreaterThan(44 - 33);
-    expect(Math.max(...tops)).toBeLessThan(44 + 33 * 14 + 33);
+    expect(Math.min(...tops)).toBeGreaterThan(68 - 33);
+    expect(Math.max(...tops)).toBeLessThan(68 + 33 * 14 + 33);
   });
 
   test('scrolled, the same columns are the same columns: a waveform does not shimmer as it moves', () => {
@@ -240,9 +245,99 @@ describe('what the painter puts in the picture', () => {
   });
 
   test('a song with nothing in it is a ruler and an empty ground', () => {
-    const empty: TimelineScene = { ...songScene(compact), sections: [], rows: [], lengthBeats: 0, playheadBeat: null };
+    const empty: TimelineScene = { ...songScene(compact), energy: null, sections: [], rows: [], lengthBeats: 0, playheadBeat: null };
     const { asked } = painted(empty);
     expect(asked.map((one) => one.what)).toEqual(['fillRect', 'stroke']);
+  });
+
+  test('the energy line: a step for each bar under the sections, what is under it filled in faintly, and the playhead over it', () => {
+    const { asked } = painted(songScene(compact, { rulerOnly: true, playhead: 41 }));
+    // Only the ruler: the sections' 44 pixels and the band's 24
+    expect(asked[0]).toMatchObject({ what: 'fillRect', args: [0, 0, 712, 68], fill: 'sunken' });
+
+    const lines = asked.filter((one) => one.what === 'stroke' && one.stroke === 'after');
+    expect(lines).toHaveLength(1);
+    const line = lines[0]!;
+    expect(line).toMatchObject({ width: 1, alpha: 1, dash: [] });
+    // 92 bars: where the line begins, then for each bar its end, and for each but the first a step up or down to it
+    expect(line.args).toHaveLength(2 * (1 + 92 + 91));
+    for (let i = 0; i < line.args.length; i += 2) {
+      // Inside the band, and on the middle of a pixel either way: the steps are sharp
+      expect(line.args[i + 1]).toBeGreaterThan(44);
+      expect(line.args[i + 1]).toBeLessThan(68);
+      expect(line.args[i]! % 1).toBe(0.5);
+      expect(line.args[i + 1]! % 1).toBe(0.5);
+    }
+    // A step is level: the two ends of a bar are as high as each other
+    for (let i = 0; i + 3 < line.args.length; i += 4) expect(line.args[i + 1]).toBe(line.args[i + 3]);
+    // The last chorus is the loudest of the song, the intro the quietest of what is not the fade at the end
+    const heightAt = (bar: number): number => line.args[4 * (bar - 1) + 1]!;
+    expect(heightAt(70)).toBeLessThan(heightAt(28));
+    expect(heightAt(28)).toBeLessThan(heightAt(12));
+    expect(heightAt(12)).toBeLessThan(heightAt(3));
+
+    // Under it, the same shape closed along the band's foot, faint, in the line's colour
+    const fills = asked.filter((one) => one.what === 'fill' && one.fill === 'after');
+    expect(fills).toHaveLength(1);
+    expect(fills[0]!.alpha).toBe(0.14);
+    expect(fills[0]!.args.slice(0, line.args.length)).toEqual(line.args);
+    expect(fills[0]!.args.slice(line.args.length)).toEqual([line.args.at(-2), 67, line.args[0], 67]);
+    // Nothing dashed: there is no "as it was"
+    expect(asked.filter((one) => one.stroke === 'before')).toEqual([]);
+
+    // The playhead begins where the band does
+    const playhead = asked.find((one) => one.what === 'stroke' && one.stroke === 'playhead')!;
+    expect(playhead.args[1]).toBe(44);
+    expect(playhead.args[3]).toBe(68);
+    // And the numbers of the bars stand in the sections' part, over the band
+    for (const text of asked.filter((one) => one.what === 'text' && one.fill === 'muted')) expect(text.args[1]).toBe(37);
+  });
+
+  test('the energy line while the AI changes the song, and after: as it was is dashed, and a section says how loud it is', () => {
+    const changing = painted(songScene(compact, { rulerOnly: true, energy: 'changing' })).asked;
+    const was = changing.filter((one) => one.what === 'stroke' && one.stroke === 'before');
+    expect(was).toHaveLength(1);
+    expect(was[0]!.dash).toEqual([3, 3]);
+    // The line and what is under it are in the AI's colour, and not in the colour of what is finished
+    expect(changing.filter((one) => one.what === 'stroke' && one.stroke === 'signal' && one.width === 1 && one.dash.length === 0)).toHaveLength(1);
+    expect(changing.filter((one) => one.what === 'fill' && one.fill === 'signal' && one.alpha === 0.14)).toHaveLength(1);
+    expect(changing.filter((one) => one.stroke === 'after' || one.fill === 'after')).toEqual([]);
+    // What was dashed is painted first: the line as it is now lies over it
+    expect(changing.indexOf(was[0]!)).toBeLessThan(changing.findIndex((one) => one.what === 'stroke' && one.stroke === 'signal'));
+
+    const done = painted(songScene(compact, { rulerOnly: true, energy: 'changed', read: 'V2' })).asked;
+    expect(done.filter((one) => one.what === 'stroke' && one.stroke === 'before')).toHaveLength(1);
+    expect(done.filter((one) => one.what === 'stroke' && one.stroke === 'after')).toHaveLength(1);
+    // Verse 2 says how loud it is where the number of its bar was, in the text colour
+    const texts = done.filter((one) => one.what === 'text');
+    expect(texts.filter((one) => one.fill === 'muted').map((one) => one.text)).toEqual(['1', '9', '25', '49', '57', '65', '81']);
+    const read = texts.find((one) => one.text === '\u221211.8 LUFS')!;
+    expect(read).toMatchObject({ fill: 'text', font: '11px Data' });
+    expect(read.args[1]).toBe(37);
+  });
+
+  test('the energy line where it is scrolled and zoomed, with a bar that is silent, and a picture without the band', () => {
+    const base = songScene(compact, { rulerOnly: true });
+    // A bar 40 pixels wide, scrolled to the tenth: only the bars in sight are painted, and a silent one breaks the line in two
+    const bars = base.energy!.bars.map((bar, i) => (i === 15 ? null : bar));
+    const near = painted({ ...base, pxPerBeat: 10, scrollX: 400, energy: { bars } }).asked;
+    const line = near.find((one) => one.what === 'stroke' && one.stroke === 'after')!;
+    expect(line.args.length).toBeLessThan(2 * 2 * 24);
+    expect(Math.min(...line.args.filter((_, i) => i % 2 === 0))).toBeGreaterThan(-90);
+    // Bar 16 lies from 200 to 240 in the picture: nothing of the line is in it
+    const inGap = line.args.filter((x, i) => i % 2 === 0 && x > 201 && x < 240);
+    expect(inGap).toEqual([]);
+
+    // In the app's ruler, with a number at every few bars: the numbers keep clear of a loudness that is read out
+    const numbers = (scene: TimelineScene): string[] => painted(scene).asked.filter((one) => one.what === 'text' && one.fill === 'muted').map((one) => one.text!);
+    const zoomed = { ...base, pxPerBeat: 10, scrollX: 0, barNumbers: true };
+    // (the sections' own numbers first, then those at the grid between them)
+    expect(numbers(zoomed).slice(0, 5)).toEqual(['1', '9', '3', '5', '7']);
+    expect(numbers({ ...zoomed, energy: { bars, read: { startBeat: 0, words: '\u221211.8 LUFS' } } }).slice(0, 3)).toEqual(['9', '5', '7']);
+
+    const none = painted({ ...base, rulerHeight: 44, energyHeight: 0, height: 44 }).asked;
+    expect(none.filter((one) => one.stroke === 'after' || one.fill === 'after')).toEqual([]);
+    expect(none.find((one) => one.what === 'stroke' && one.stroke === 'playhead')!.args[1]).toBe(44);
   });
 
   test('for the app, the ruler says where one is: a bar number at grid lines, and a section\'s name while any of it is in sight', () => {

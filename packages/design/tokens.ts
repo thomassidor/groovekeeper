@@ -79,6 +79,7 @@ export const tokens = {
   opacity: {
     busWave: 0.8,
     measure: 0.07,
+    energy: 0.14,
     band: 0.16,
     live: 0.34,
     scrim: 0.72,
@@ -145,6 +146,7 @@ export const tokens = {
       trackHeader: 224,
       detailPanel: 236,
       ruler: 44,
+      energy: 24,
       row: 33,
     },
     wide: {
@@ -154,6 +156,7 @@ export const tokens = {
       trackHeader: 264,
       detailPanel: 300,
       ruler: 48,
+      energy: 24,
       row: 48,
     },
   },

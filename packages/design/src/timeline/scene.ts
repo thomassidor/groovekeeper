@@ -36,11 +36,30 @@ export interface TimelineSection {
   lengthBeats: number;
 }
 
+/** The energy line: how loud the whole song is, bar by bar. */
+export interface TimelineEnergy {
+  /** Each bar from the first, from 0 (the foot of the band) to 1. null: nothing sounds in it, and the line breaks. */
+  bars: ReadonlyArray<number | null>;
+  /** The same as it was before a change that is being made or looked at. Drawn dashed. */
+  before?: ReadonlyArray<number | null> | null;
+  /** The AI is changing the song: the line is in its colour. */
+  changing?: boolean;
+  /** A section whose loudness is read out in its box, in place of the number of its bar. */
+  read?: { startBeat: number; words: string } | null;
+}
+
 export interface TimelineScene {
-  /** The size of the picture, in CSS pixels. The ruler is its top `rulerHeight`; rows follow, `rowHeight` each. */
+  /**
+   * The size of the picture, in CSS pixels. The ruler is its top `rulerHeight`: the sections, and under them the
+   * energy line's band, `energyHeight` high. Rows follow, `rowHeight` each.
+   */
   width: number;
   height: number;
   rulerHeight: number;
+  /** How much of the ruler's foot is the energy line's band. Left out or 0: there is none. */
+  energyHeight?: number;
+  /** What the band shows. null or left out: nothing is measured yet, and the band is empty. */
+  energy?: TimelineEnergy | null;
   rowHeight: number;
   pxPerBeat: number;
   /** How far the picture is scrolled: to the right, in pixels, and down (the ruler stays). */
