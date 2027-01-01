@@ -56,7 +56,7 @@ export function Export({ screen }: { screen: Extract<Screen, { at: 'export' }> }
           </Field>
           <Field label="Folder">
             <div className="w-row">
-              <Input value={screen.folder ?? ''} placeholder={'The project\u2019s own folder of exports'} icon="folder-open" kind="num" label="Folder" />
+              <Input value={screen.folder ?? ''} placeholder={'The project\u2019s exports folder'} icon="folder-open" kind="num" label="Folder" />
               <Button disabled={running} onPress={() => act({ do: 'export-folder' })}>
                 Browse
               </Button>
@@ -84,13 +84,13 @@ export function Export({ screen }: { screen: Extract<Screen, { at: 'export' }> }
               )}
             </Task>
           )}
-          {screen.state === 'failed' && <Task state="failed" title="The export did not go through" note={screen.message ?? undefined} />}
-          {screen.state !== 'failed' && screen.message && <Task state="problem" title="The engine says" note={screen.message} />}
+          {screen.state === 'failed' && <Task state="failed" title="The export could not be written" note={screen.message ?? undefined} />}
+          {screen.state !== 'failed' && screen.message && <Task state="problem" title="Note" note={screen.message} />}
         </div>
       </section>
       <aside className="w-side">
         <h2 className="w-h2">What is in the file</h2>
-        <Note icon="info">The file starts at bar 1 and is as long as the song. A file of the same name that is there already is kept: the new one gets a number.</Note>
+        <Note icon="info">The file starts at bar 1 and is as long as the song. An existing file with the same name is never overwritten: the new one gets a number.</Note>
         <Note icon="headphones">Solo and mute are for listening. They are not part of the export.</Note>
       </aside>
     </Page>

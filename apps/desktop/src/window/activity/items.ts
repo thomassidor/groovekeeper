@@ -160,7 +160,7 @@ function tell({ command, params }: Asked, project: Project): Told {
     case 'track.setPan':
       return onTrack(track, 'pan', [{ field: '/pan', name: 'Pan', value: pan(real(params.pan) ?? 0), write: (old) => (real(old) === null ? null : pan(real(old)!)) }]);
     case 'track.setMute':
-      return onTrack(track, 'mute', [{ name: params.mute ? 'Muted' : 'Not muted', value: '' }]);
+      return onTrack(track, 'mute', [{ name: params.mute ? 'Muted' : 'Unmuted', value: '' }]);
     case 'track.setSolo':
       return onTrack(track, 'solo', [{ name: params.solo ? 'Solo' : 'Solo off', value: '' }]);
     case 'track.setLocked':
@@ -208,7 +208,7 @@ function tell({ command, params }: Asked, project: Project): Told {
     }
     case 'plugin.reorder': {
       const at = found.plugin(params.pluginId);
-      return onTrack(at?.track ?? null, at ? nameOf(at.plugin) : 'device', [{ name: 'Now number', value: String((real(params.index) ?? 0) + 1) }]);
+      return onTrack(at?.track ?? null, at ? nameOf(at.plugin) : 'device', [{ name: 'Moved to position', value: String((real(params.index) ?? 0) + 1) }]);
     }
     case 'plugin.bypass': {
       const at = found.plugin(params.pluginId);
@@ -241,10 +241,10 @@ function tell({ command, params }: Asked, project: Project): Told {
     }
     case 'automation.setPoints': {
       const points = Array.isArray(params.points) ? params.points.length : 0;
-      return onTrack(track, `${targetWords(params.target as AutomationTarget, project)} over time`, [{ name: count(points, 'point'), value: '' }]);
+      return onTrack(track, `${targetWords(params.target as AutomationTarget, project)} automation`, [{ name: count(points, 'point'), value: '' }]);
     }
     case 'automation.clear':
-      return onTrack(track, `${targetWords(params.target as AutomationTarget, project)} no longer moves`);
+      return onTrack(track, `${targetWords(params.target as AutomationTarget, project)} automation removed`);
     default: {
       // A command this list has no words for yet is named as it is
       const [family = '', verb = ''] = command.split('.');

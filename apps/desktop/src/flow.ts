@@ -218,7 +218,7 @@ export class Flow {
         await this.setFrom(dirname(one), one);
       } else {
         const audio = given.filter((path) => AUDIO_ENDINGS.includes(extname(path).slice(1).toLowerCase()) && !isFolder(path));
-        if (!audio.length) throw new Error('Nothing of what was dropped is a folder, a Live Set or an audio file.');
+        if (!audio.length) throw new Error('Nothing that was dropped is a folder, a Live Set or an audio file.');
         // The folder all of them are in
         let root = dirname(audio[0]!);
         while (!audio.every((path) => path.startsWith(root.endsWith(sep) ? root : root + sep))) {
@@ -290,7 +290,7 @@ export class Flow {
       case 'approve-folder': {
         const set = this.set;
         if (at !== 'set' || !set) return;
-        const folder = await this.deps.pickFolder('Pick a folder the missing samples are in');
+        const folder = await this.deps.pickFolder('Pick the folder with the missing samples');
         if (!folder) return;
         set.approved = [...set.approved, folder];
         set.summary = await readLiveSet(set.sets[set.chosen]!, { projectFolder: set.folder, approvedFolders: set.approved });
@@ -535,7 +535,7 @@ export class Flow {
 
   private filesFrom(root: string, files: string[]): void {
     const proposal = propose(files);
-    if (!proposal.parts.length) throw new Error(`No audio files were found in "${basename(root)}". WAV, AIFF, FLAC, Ogg Vorbis and MP3 are taken.`);
+    if (!proposal.parts.length) throw new Error(`No audio files were found in "${basename(root)}". WAV, AIFF, FLAC, Ogg Vorbis and MP3 can be used.`);
     this.files = { root, proposal, roles: proposal.parts.map((part) => part.role), bpm: 120, name: safeName(basename(root)) };
     this.show({ screen: this.filesScreen(this.files), problem: null });
   }
@@ -553,7 +553,7 @@ export class Flow {
     if (files.roles.includes('unknown')) throw new Error('Every part needs a role, or to be left out.');
     const parts = files.proposal.parts.map((part, i) => ({ ...part, role: files.roles[i]! }));
     const kept = parts.filter((part) => part.role !== LEFT_OUT);
-    if (!kept.length) throw new Error('Every part is left out, so there is nothing to bring in.');
+    if (!kept.length) throw new Error('Every part is left out, so there is nothing to import.');
     const proposal: Proposal = {
       ...files.proposal,
       parts: kept,
@@ -606,7 +606,7 @@ export class Flow {
     const live = summary.version.live;
     const count = summary.totals.tracks;
     const said = [plural(count.audio + count.midi, 'track'), count.group ? plural(count.group, 'group') : '', count.return ? plural(count.return, 'return') : '', summary.locators.length ? plural(summary.locators.length, 'locator') : ''];
-    return `${live ? `Live ${live.major}.${live.minor}` : 'Live, version not told'} \u00b7 ${said.filter(Boolean).join(', ')}`;
+    return `${live ? `Live ${live.major}.${live.minor}` : 'Live, version unknown'} \u00b7 ${said.filter(Boolean).join(', ')}`;
   }
 
   private setScreen(set: PendingSet): Screen {
@@ -623,7 +623,7 @@ export class Flow {
     const why = { missing: 'It is not in the project folder.', outside: 'It is outside the project folder, and was not looked for there.', 'no-path': 'The Set does not say where it is.' } as const;
 
     const tasks: TaskView[] = [{ state: 'done', title: 'Read the Set', note: this.readLine(summary) }];
-    for (const warning of summary.warnings.slice(0, 3)) tasks.push({ state: 'problem', title: 'The reader says', note: warning });
+    for (const warning of summary.warnings.slice(0, 3)) tasks.push({ state: 'problem', title: 'Note', note: warning });
     if (needs.length) tasks.push({ state: 'problem', title: needs.length === 1 ? '1 track is MIDI' : `${needs.length} tracks are MIDI`, note: `${needs.length === 1 ? 'It needs' : 'They need'} to become audio. Choose on the right.` });
     if (lost.length) tasks.push({ state: 'problem', title: lost.length === 1 ? '1 sample was not found' : `${lost.length} samples were not found`, note: lost.slice(0, 3).map((sample) => sample.name).join(', ') + (lost.length > 3 ? ` and ${lost.length - 3} more` : '') });
     tasks.push({ state: 'todo', title: 'Copy the audio', note: '' }, { state: 'todo', title: 'Build the project', note: '' });
@@ -723,7 +723,7 @@ export class Flow {
         this.open = null;
       }
     }
-    this.show({ screen: working(`${words(error)}${made ? ` What was made up to then is in ${folder}.` : ''}`) });
+    this.show({ screen: working(`${words(error)}${made ? ` What was made so far is in ${folder}.` : ''}`) });
   }
 
   //============================================================================
@@ -767,7 +767,7 @@ export class Flow {
         }
         if (now.stage === 'done' && now.result) Object.assign(exporting, { state: 'done', progress: 1, file: now.result.path, seconds: now.result.seconds, message: now.warnings.length ? now.warnings.join(' ') : null });
         else if (now.stage === 'cancelled') Object.assign(exporting, { state: 'ready', progress: 0, message: 'The export was cancelled. No file was written.' });
-        else Object.assign(exporting, { state: 'failed', progress: 0, message: now.error ?? 'The export did not go through.' });
+        else Object.assign(exporting, { state: 'failed', progress: 0, message: now.error ?? 'The export could not be written.' });
       } catch (error) {
         Object.assign(exporting, { state: 'failed', progress: 0, message: words(error) });
       }
@@ -902,7 +902,7 @@ export class Flow {
         }
         if (now.stage === 'done') Object.assign(scan, { state: 'done', message: now.warnings.length ? now.warnings.join(' ') : null });
         else if (now.stage === 'cancelled') Object.assign(scan, { state: 'stopped', message: null });
-        else Object.assign(scan, { state: 'failed', message: now.error ?? 'The scan did not go through.' });
+        else Object.assign(scan, { state: 'failed', message: now.error ?? 'The scan could not finish.' });
       } catch (error) {
         Object.assign(scan, { state: 'failed', message: words(error) });
       }

@@ -209,8 +209,8 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
   });
 
   test('with no track picked it says so', async () => {
-    expect(await detail().locator('.c-state b').textContent()).toBe('No track is picked');
-    expect(await detail().locator('.c-state p').textContent()).toBe('Click the name of a track to see its devices and its levels.');
+    expect(await detail().locator('.c-state b').textContent()).toBe('No track selected');
+    expect(await detail().locator('.c-state p').textContent()).toBe('Click a track\u2019s name to see its devices and levels.');
     expect(await detail().getAttribute('aria-label')).toBe('Detail');
     expect(await detail().locator('.c-card').count()).toBe(0);
   });
@@ -299,7 +299,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
       expect((await head())[1], track.name).toBe(kindOf(track, song));
       if (track.plugins.length === 0) {
         expect(shown.map((card) => card.title), track.name).toEqual(['Devices', 'Levels']);
-        expect(shown[0]!.words, track.name).toEqual(['No devices yet', 'The mix stage adds EQ, compression and space where they are needed.']);
+        expect(shown[0]!.words, track.name).toEqual(['No devices yet', 'The Mix stage adds EQ, compression and space where needed.']);
         continue;
       }
       for (const [i, card] of wanted.entries()) {
@@ -418,7 +418,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     expect((await done(page, 'plugin.openWindow', { pluginId: ids.guitarPlugin!, open: false })).window.open).toBe(false);
   });
 
-  test('a plugin that stops the engine: its card says so, and "Try it again" switches it on', async () => {
+  test('a plugin that stops the engine: its card says so, and "Try again" switches it on', async () => {
     await pick('Tape');
     // Switched off by hand, it is bypassed and nothing more
     expect((await cards())[0]).toMatchObject({ title: 'GK Test Gain', labs: [expect.stringMatching(/^VST3/), 'Bypassed'], buttons: [] });
@@ -433,7 +433,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     const fallen = await until('the card of the fallen plugin', async () => (await cards())[0]!, (card) => card.labs.includes('Stopped working'));
     expect(await head()).toEqual(['Tape', 'audio \u00b7 1 clip']);
     expect(fallen.words).toEqual(['It stopped the engine and is bypassed. Its settings are kept.']);
-    expect(fallen.buttons).toEqual(['Try it again', 'Open its window (not now)']);
+    expect(fallen.buttons).toEqual(['Try again', 'Open its window (not now)']);
     expect(await shownDevices().first().evaluate((card) => card.classList.contains('is-crashed'))).toBe(true);
     await looksAsKept(page, 'detail-stopped', '.w-detail');
 
@@ -441,7 +441,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     const banner = page.locator('.w-agent > .c-banner');
     await expect(banner.locator('b').textContent()).resolves.toBe('A plugin stopped working');
     await expect(banner.locator('div > span').first().textContent()).resolves.toBe('GK Test Gain on Tape. The engine restarted and your project is as it was. The plugin is bypassed, so Tape sounds different until it is back.');
-    await expect(banner.locator('.c-btn').allTextContents()).resolves.toEqual(['Try it again', 'Keep it bypassed']);
+    await expect(banner.locator('.c-btn').allTextContents()).resolves.toEqual(['Try again', 'Keep it bypassed']);
     const last = page.locator('[data-gk="step"]').last();
     await expect(last.locator('.c-act-what').textContent()).resolves.toBe('You \u00b7 Tape \u00b7 GK Test Gain');
     await expect(last.locator('.c-act-meas').textContent()).resolves.toBe('Bypassed');
@@ -451,7 +451,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     await until('the banner to go', () => banner.count(), (count) => count === 0);
     expect((await cards())[0]!.labs).toContain('Stopped working');
 
-    await detail().locator('.c-btn', { hasText: 'Try it again' }).click();
+    await detail().locator('.c-btn', { hasText: 'Try again' }).click();
     const again = await until('the plugin switched on again', async () => (await cards())[0]!, (card) => !card.labs.includes('Stopped working') && card.buttons.join() === 'Open its window');
     expect(again.title).toBe('GK Test Gain');
     expect(trackOf(await state(), 'Tape').plugins[0]!.bypass).toBe(false);

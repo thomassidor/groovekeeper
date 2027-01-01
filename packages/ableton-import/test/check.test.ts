@@ -114,7 +114,7 @@ describe.skipIf(!engineProgram)('a made-up Set, imported and rendered, against w
     return main(args, (text) => (out += text), (text) => (err += text));
   };
 
-  // The Set: 100 BPM for the first eight beats, 120 BPM after them. A beat is 0.6 seconds, then 0.5.
+  // The Set: 100 bpm for the first eight beats, 120 bpm after them. A beat is 0.6 seconds, then 0.5.
   //
   // "Plain" is not warped. It begins at beat 2, which is 1.2 s, a quarter of a second into its file. The file's
   // bursts at 0.3 s and 1.3 s are heard at 1.25 s and 2.25 s.
@@ -156,7 +156,7 @@ describe.skipIf(!engineProgram)('a made-up Set, imported and rendered, against w
 
   test('the import command makes the project, prints the report and renders', () => {
     expect(err).toBe('');
-    expect(out).toContain(`Project made in ${join(scratch, 'Imported')}\n\nCarried over (5)\n  tempo: 100 to 120 BPM, in 4/4\n  track Plain: An audio track, with 1 clip\n`);
+    expect(out).toContain(`Project made in ${join(scratch, 'Imported')}\n\nCarried over (5)\n  tempo: 100 to 120 bpm, in 4/4\n  track Plain: An audio track, with 1 clip\n`);
     expect(out).toContain('  track Looped: An audio track, with 1 clip of Live\'s as 3 clips\n');
     expect(out).toContain('  track Keys: A MIDI track: it has to be audio first.');
     expect(out).toMatch(/Rendered 16\.80 seconds to .*ours\.wav\n$/);

@@ -92,7 +92,7 @@ describe.skipIf(!engineProgram || !built)('open, import, import report and expor
     await shown('welcome');
     await until('the engine', () => running.page.evaluate(() => (globalThis as unknown as { gk: { engineState(): Promise<{ phase: string }> } }).gk.engineState()), (state) => state.phase === 'ready', 30000);
     await expect(running.page.locator('.w-h1').textContent()).resolves.toBe('Start a song');
-    await expect(running.page.locator('[data-gk="recent"]').textContent()).resolves.toContain('The projects you have had open are listed here.');
+    await expect(running.page.locator('[data-gk="recent"]').textContent()).resolves.toContain('Projects you open will be listed here.');
     await expect(frame().count()).resolves.toBe(0);
     await looksAsKept(running.page, 'welcome', '[data-gk="page"]');
 
@@ -275,9 +275,9 @@ describe.skipIf(!engineProgram || !built)('open, import, import report and expor
     await expect(asked()).resolves.toHaveLength(1);
 
     // Ended: the page says why it stopped and where what was made is, and the way on is back
-    await tell({ tasks: [{ state: 'failed', title: 'Copying the audio', note: '3 of 9 files', done: 3, of: 9 }, { state: 'todo', title: 'Making parts and tracks', note: '' }], failed: 'The import was cancelled. What was made up to then is in D:\\Music\\Groovekeeper\\Tin Roof.' });
+    await tell({ tasks: [{ state: 'failed', title: 'Copying the audio', note: '3 of 9 files', done: 3, of: 9 }, { state: 'todo', title: 'Making parts and tracks', note: '' }], failed: 'The import was cancelled. What was made so far is in D:\\Music\\Groovekeeper\\Tin Roof.' });
     await page.locator('[data-gk="failed"]').waitFor();
-    await expect(page.locator('[data-gk="failed"]').textContent()).resolves.toBe('The import was cancelled. What was made up to then is in D:\\Music\\Groovekeeper\\Tin Roof.');
+    await expect(page.locator('[data-gk="failed"]').textContent()).resolves.toBe('The import was cancelled. What was made so far is in D:\\Music\\Groovekeeper\\Tin Roof.');
     await expect(button('Stopping').count()).resolves.toBe(0);
     await expect(button('Cancel').count()).resolves.toBe(0);
     await button('Back').click();

@@ -143,7 +143,7 @@ export const scenes = {
       head: selectedHead('Lead vocal', 'audio \u00b7 4 takes, take 2 chosen'),
       cards: [
         card({ title: 'Clip gain', fixed: true, body: [kv('Gain', `${M}3.2 dB`, { was: '0.0' }), kv('Highest peak', `${M}11.6 dB`), kv('Fades', '14 added')].join('') + `<p>Set in Prepare.</p>` }),
-        card({ title: 'Devices', body: stateBlock('empty', 'No devices yet', 'The mix stage adds EQ, compression and space where they are needed.') }),
+        card({ title: 'Devices', body: stateBlock('empty', 'No devices yet', 'The Mix stage adds EQ, compression and space where needed.') }),
         levels(L, 0, 'no signal'),
         card({ title: 'Spectrum', note: 'whole song', wide: true, body: spectrumGraph(G(L).spW, G(L).h, { mode: 'done', both: false, band: '' }) }),
       ],
@@ -210,7 +210,7 @@ export const scenes = {
         say(`<p>Two things a measurement cannot settle:</p><ul><li><span>The snare reverb in the bridge</span>${link('Play')}</li><li><span>Whether the vocal is far enough forward in verse 2</span>${link('Play')}</li></ul>`, { label: 'Needs your ear' }),
       ],
       status: `Mix \u00b7 finished in 61 turns \u00b7 118,900 tokens`,
-      placeholder: 'Say what to change, or approve the mix',
+      placeholder: 'Say what to change',
       buttons: [button('Compare A/B', { ic: 'headphones' }), button('Approve mix', { kind: 'primary', ic: 'check' })],
     },
   }),
@@ -225,9 +225,9 @@ export const scenes = {
         label: 'Compare',
         head: `<span class="dt-title">Compare</span>${seg(['A', 'B'], 'B')}${tag(`Matched loudness \u00b7 B played 3.7 dB quieter`, { ic: 'gauge' })}<span class="dt-sp"></span>${button('Close', { small: true, ic: 'x' })}`,
         cards: [
-          card({ title: 'A', note: 'checkpoint', fixed: true, body: input('Before mix \u00b7 14:02', { kind: 'select' }) + kv('Integrated', `${M}19.8 LUFS`) + kv('Range', '9.1 LU') + kv('True peak', `${M}7.1 dBTP`) }),
-          card({ title: 'B', note: 'checkpoint \u00b7 playing', fixed: true, state: '', body: input('Mix \u00b7 now', { kind: 'select' }) + kv('Integrated', `${M}16.1 LUFS`) + kv('Range', '6.4 LU') + kv('True peak', `${M}3.2 dBTP`) }),
-          card({ title: 'What changed', body: [kv('Tracks changed', '6 of 14'), kv('Edits kept', '19'), kv('Vocal overlap', '0.41', { was: '0.62' }), kv('Low end range', '4.1 LU', { was: '7.2' })].join('') + `<p>Press A or B, or the A and B keys, while it plays. There is no gap.</p>` }),
+          card({ title: 'A', note: 'checkpoint', fixed: true, body: input('Before mix \u00b7 14:02', { kind: 'select' }) + kv('Loudness', `${M}19.8 LUFS`) + kv('Range', '9.1 LU') + kv('True peak', `${M}7.1 dBTP`) }),
+          card({ title: 'B', note: 'checkpoint \u00b7 playing', fixed: true, state: '', body: input('Mix \u00b7 now', { kind: 'select' }) + kv('Loudness', `${M}16.1 LUFS`) + kv('Range', '6.4 LU') + kv('True peak', `${M}3.2 dBTP`) }),
+          card({ title: 'What changed', body: [kv('Tracks changed', '6 of 14'), kv('Edits kept', '19'), kv('Vocal overlap', '0.41', { was: '0.62' }), kv('Low end range', '4.1 LU', { was: '7.2' })].join('') + `<p>Switch with the A and B buttons or keys while it plays. There is no gap.</p>` }),
           card({ title: 'Spectrum', note: 'A dashed \u00b7 B solid \u00b7 master', wide: true, body: spectrumGraph(G(L).spW, G(L).h, { mode: 'done', band: '', seed: 12 }) }),
         ],
       },
@@ -247,13 +247,13 @@ export const scenes = {
       head: selectedHead('Guitars', 'bus \u00b7 Guitar L, Guitar R', `<span class="dt-state is-failed">${sign('failed')}A plugin stopped working</span>`),
       cards: [
         card({ n: 1, title: 'EQ', note: 'band 4 of 8', fixed: true, body: eqGraph(G(L).eqW, G(L).h, { mode: 'plain', cut: false }) + kv('Cut at 3.1 kHz', 'not made') }),
-        card({ n: 2, title: 'Tape Deck 2', maker: 'VST3 \u00b7 Northfield Audio', state: 'crashed', body: `<p>Bypassed since 14:31. Its settings are kept.</p><div class="c-card-btns">${button('Try it again', { small: true, ic: 'refresh-cw' })}${button('Open its window', { small: true, state: 'disabled' })}</div>` }),
+        card({ n: 2, title: 'Tape Deck 2', maker: 'VST3 \u00b7 Northfield Audio', state: 'crashed', body: `<p>Bypassed since 14:31. Its settings are kept.</p><div class="c-card-btns">${button('Try again', { small: true, ic: 'refresh-cw' })}${button('Open its window', { small: true, state: 'disabled' })}</div>` }),
         busComp().replace('>2<', '>3<'),
         levels(L, 0, 'no signal'),
       ],
     },
     agent: {
-      banner: banner('A plugin stopped working', 'Tape Deck 2 on Guitars. The engine restarted and your project is as it was. The plugin is bypassed, so the guitars sound different until it is back.', [button('Try it again', { ic: 'refresh-cw' }), button('Keep it bypassed')], { kind: 'danger' }),
+      banner: banner('A plugin stopped working', 'Tape Deck 2 on Guitars. The engine restarted and your project is as it was. The plugin is bypassed, so the guitars sound different until it is back.', [button('Try again', { ic: 'refresh-cw' }), button('Keep it bypassed')], { kind: 'danger' }),
       older: [acts.gain, acts.align],
       stream: [
         acts.bass,
@@ -282,7 +282,7 @@ export const scenes = {
       ],
     },
     agent: {
-      banner: banner('Your Claude plan has reached its limit', 'The mix is paused after edit 17 of 40. Everything up to the last finished edit is kept. The plan says the limit resets at 16:00.', [button('Try again now', { ic: 'refresh-cw' })], { kind: 'warn' }),
+      banner: banner('Your Claude plan has reached its limit', 'The mix is paused after edit 17 of 40. Everything up to the last finished edit is kept. The plan says the limit resets at 16:00.', [button('Resume now', { ic: 'refresh-cw' })], { kind: 'warn' }),
       older: [acts.bass, acts.vox],
       stream: [acts.gtrsDone, acts.drums, activity('paused', 'Mix \u00b7 edit 18', { reason: 'Not started. When you resume, the AI gets the project as it is now and the list of what was done.', time: '14:58' })],
       status: `Mix \u00b7 paused \u00b7 turn 52 of 80 \u00b7 96,400 tokens`,

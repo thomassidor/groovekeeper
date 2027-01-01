@@ -269,7 +269,7 @@ export class Director {
         for (const one of this.state.stages) {
           if (one.status === 'running') {
             one.status = 'paused';
-            one.paused = { why: 'stopped', message: `${stageNames[one.stage]} was under way when the app was closed. Resume to go on from where it was.` };
+            one.paused = { why: 'stopped', message: `${stageNames[one.stage]} was running when the app closed. Resume to continue.` };
           }
         }
       } else {
@@ -433,7 +433,7 @@ export class Director {
     this.loop = this.runOn()
       .catch((error: unknown) => {
         const stage = this.state.running ? this.stage(this.state.running) : this.current;
-        const message = `Something went wrong inside the app: ${error instanceof Error ? error.message : String(error)}. Nothing is lost. Resume to go on.`;
+        const message = `Something went wrong inside the app: ${error instanceof Error ? error.message : String(error)}. Nothing is lost. Resume to continue.`;
         if (stage) {
           stage.status = 'paused';
           stage.paused = { why: 'failed', message };

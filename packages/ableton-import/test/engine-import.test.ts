@@ -41,7 +41,7 @@ describe.skipIf(!engineProgram)('a made-up Live Set into a project, with the rea
         }),
         track({
           id: 42, name: 'Warped',
-          // The file's own count: 120 BPM, then 80, then 120 again
+          // The file's own count: 120 bpm, then 80, then 120 again
           arrangement: [audioClip({ name: 'two', start: 12, end: 18, warped: true, markerList: [{ seconds: 0, beats: 0 }, { seconds: 1, beats: 2 }, { seconds: 2.5, beats: 4 }, { seconds: 4, beats: 7 }], loop: { start: 1, end: 7 }, frames: 192000, sample: sample('warped') })],
         }),
         track({ id: 43, name: 'Broken', arrangement: [audioClip({ name: 'three', start: 0, end: 4, loop: { start: 0, end: 2 }, sample: sample('broken') })] }),
@@ -110,12 +110,12 @@ describe.skipIf(!engineProgram)('a made-up Live Set into a project, with the rea
     expect(leftOut.filter((line) => line.startsWith('track '))).toEqual([
       'track Keys: A MIDI track: it has to be audio first. Freeze and Flatten it in Live, or export it from Live and import the Set again with the exported files ("Set plus stems").',
     ]);
-    expect(leftOut.find((line) => line.startsWith('file broken.wav'))).toMatch(/^file broken\.wav: It can't be read: .*can't be read as audio.* 1 clip on "Broken" is left out\.$/);
+    expect(leftOut.find((line) => line.startsWith('file broken.wav'))).toMatch(/^file broken\.wav: It could not be read: .*can't be read as audio.* 1 clip on "Broken" is left out\.$/);
     expect(leftOut).toContain('file not there.wav: Missing: it is not where the Set says. 1 clip on "Gone" is left out.');
-    expect(leftOut.find((line) => line.startsWith('clip Fast › five'))).toMatch(/^clip Fast › five: The engine did not take it: .*Between a quarter and four times is possible\.$/);
+    expect(leftOut.find((line) => line.startsWith('clip Fast › five'))).toMatch(/^clip Fast › five: It could not be imported: .*Between a quarter and four times is possible\.$/);
 
     expect(result.report.carriedOver.map((entry) => `${entry.kind} ${entry.name}: ${entry.note}`)).toEqual([
-      'tempo : 100 to 120 BPM, in 4/4',
+      'tempo : 100 to 120 bpm, in 4/4',
       'track Drums: A group in Live: a bus here',
       'track Clicks: An audio track, with 1 clip and 1 variant',
       'track Warped: An audio track, with 1 clip',
@@ -126,7 +126,7 @@ describe.skipIf(!engineProgram)('a made-up Live Set into a project, with the rea
       'sends Clicks: 1 send to return tracks',
       'section Intro: Bars 1 to 4',
       'section Drop: Bars 5 to 6',
-      'master : The main track\'s volume: -6.021 dB',
+      'master : The main track\'s volume: \u22126.0 dB',
     ]);
   });
 
@@ -140,7 +140,7 @@ describe.skipIf(!engineProgram)('a made-up Live Set into a project, with the rea
     }
     expect(now.stage).toBe('done');
     expect(now.warnings).toEqual([]);
-    // Beat 18: eight beats at 100 BPM and ten at 120
+    // Beat 18: eight beats at 100 bpm and ten at 120
     expect(now.result!.seconds).toBeCloseTo(4.8 + 5, 2);
   });
 

@@ -129,7 +129,7 @@ describe.skipIf(!engineProgram)('the Arrange stage', () => {
     // Each step was measured against nothing: an empty timeline, then a section in which nothing sounded yet
     expect(progress.stages[1]!.actions.map((action) => [action.outcome, action.before, action.after !== null])).toEqual([['kept', null, true], ['kept', null, true], ['kept', null, true], ['kept', null, true]]);
     expect(progress.stages.map((one) => `${one.stage} ${one.status}`)).toEqual(['prepare done', 'arrange done', 'mix done', 'master done']);
-    expect(progress.stages[0]!.checks.map((check) => check.words)).toEqual(['Nothing is on the timeline yet. Levels are looked at once the arrangement is built.']);
+    expect(progress.stages[0]!.checks.map((check) => check.words)).toEqual(['Nothing is on the timeline yet. Levels are checked once the arrangement is built.']);
     expect(progress.stages[1]!.checks.filter((check) => check.must).every((check) => check.ok)).toBe(true);
     expect(progress.stages[3]!.checks.filter((check) => check.must).every((check) => check.ok)).toBe(true);
     const after = await project();

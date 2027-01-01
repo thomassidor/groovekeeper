@@ -73,7 +73,7 @@ export class EngineSupervisor {
    */
   async command<K extends keyof Commands>(name: K, params: Commands[K]['params']): Promise<Commands[K]['result']> {
     if (this.current.phase !== 'ready' || !this.client) {
-      throw new Error(this.current.phase === 'restarting' ? 'The engine is starting again. Try in a moment.' : 'The engine is not running.');
+      throw new Error(this.current.phase === 'restarting' ? 'The engine is starting again. Try again in a moment.' : 'The engine is not running.');
     }
     const result = await this.client.command(name, params);
     // Which project is open is remembered here, to open it again should the engine go away
@@ -274,7 +274,7 @@ export class EngineSupervisor {
 function fellMessage(fell: FellPlugin[]): string {
   const named = fell.map((one) => `"${one.name}" on "${one.track}"`);
   const list = named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named.at(-1)}` : named[0];
-  return `The engine stopped while it was running ${list}. It was started again, and ${fell.length > 1 ? 'those plugins are' : 'that plugin is'} switched off.`;
+  return `The engine stopped while it was running ${list}. It was started again, and ${fell.length > 1 ? 'those plugins are' : 'that plugin is'} bypassed.`;
 }
 
 function reason(error: unknown): string {

@@ -208,7 +208,7 @@ describe.skipIf(!engineProgram)('the stages, one after another', () => {
     await director.settled();
     let now = director.progress;
     expect(statuses(now)).toBe('prepare done, arrange skipped, mix paused, master todo');
-    expect(now.stages[2]!.paused).toEqual({ why: 'stopped', message: 'Stopped. Mix is not finished: 1 edit so far. Everything that was changed is in the activity list and can be undone. Resume to go on from here.' });
+    expect(now.stages[2]!.paused).toEqual({ why: 'stopped', message: 'Stopped. Mix is not finished: 1 edit so far. Every change is in the activity list and can be undone. Resume to continue.' });
     expect(now.stages[2]!.actions.map((action) => [action.reason, action.outcome])).toEqual([['The guitar comes down so that the voice is heard.', 'kept']]);
     expect(now.working).toBeNull();
     expect((await track(song.bass)).volumeDb).toBe(-14); // as Prepare left it

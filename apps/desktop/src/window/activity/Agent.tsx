@@ -8,7 +8,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Activity, Agent, Banner, Button, Dialog, Input, Message, Say } from '../../../../../packages/design/src/index.ts';
 import type { AgentView, ChatView, StageView } from '../../agent-view.ts';
-import { approveWords, currentStage, inputAsks, measuredLine, stageNoun, statusLine } from '../agent/words.ts';
+import { approveWords, currentStage, inputAsks, levelsShown, measuredLine, stageNoun, statusLine } from '../agent/words.ts';
 import type { EngineState } from '../bridge.ts';
 import { theStore, useStore } from '../use-store.ts';
 import { count } from '../words.ts';
@@ -17,7 +17,7 @@ import { activityItems, type Item } from './items.ts';
 const phases: Record<EngineState['phase'], string> = {
   starting: 'The engine is starting.',
   ready: 'The engine is running.',
-  restarting: 'The engine stopped. It is being started again. Your project is as it was at the last change.',
+  restarting: 'The engine stopped and is starting again. Your project is as it was at the last change.',
   failed: 'The engine is not running.',
   stopped: 'The engine is not running.',
 };
@@ -55,7 +55,7 @@ function AskBack({ stage, agent, onClose }: { stage: StageView; agent: AgentView
           </>
         }
       >
-        <p>{`The project goes back to how it was before ${stage.name}. ${stage.name}${later ? ' and the stages after it are' : ' is'} to do again.`}</p>
+        <p>{`The project goes back to how it was before ${stage.name}. ${stage.name}${later ? ' and the stages after it' : ''} will have to run again.`}</p>
         <p>The edits are not lost: going back is a step in the list, and can be undone.</p>
       </Dialog>
     </div>
@@ -100,9 +100,9 @@ function Line({ line, agent, lastOfStage, onBack }: { line: ChatView; agent: Age
             <Activity
               state={stage.status === 'waiting' ? 'waiting' : 'kept'}
               what={`${stage.name} \u00b7 ${count(stage.edits, 'edit')}`}
-              reason={`${stage.kept} kept, ${stage.edits - stage.kept} taken back. Measured when it finished:`}
-              measured={stage.checks.map((check) => check.words).join(' ') || undefined}
-              links={agent.running ? [] : [{ label: `Go back to before ${stage.name}`, onPress: () => onBack(stage) }]}
+              reason={`${stage.kept} kept, ${stage.edits - stage.kept} reverted. Measured when it finished:`}
+              measured={levelsShown(stage.checks.map((check) => check.words).join(' ')) || undefined}
+              links={agent.running ? [] : [{ label: `Back to before ${stage.name}`, onPress: () => onBack(stage) }]}
             />
           </div>
         )}
@@ -115,7 +115,7 @@ function Line({ line, agent, lastOfStage, onBack }: { line: ChatView; agent: Age
           {line.problems.length > 0 && (
             <ul data-gk="problems">
               {line.problems.map((problem, index) => (
-                <li key={index}>{`${problem.what} ${problem.fixed ? 'Put right.' : (problem.todo ?? 'Not put right.')}`}</li>
+                <li key={index}>{`${problem.what} ${problem.fixed ? 'Fixed.' : (problem.todo ?? 'Not fixed.')}`}</li>
               ))}
             </ul>
           )}
@@ -227,7 +227,7 @@ function buttonsFor(agent: AgentView | null, stage: StageView | null, compare: R
           <>
             {compare}
             <Button kind="primary" icon="pencil" onPress={() => store.brief(true)}>
-              Write the brief
+              Write brief
             </Button>
           </>
         );
@@ -337,7 +337,9 @@ export function AgentPanel() {
   const fallen = useFallen();
   const [left, setLeft] = useState<string[]>([]);
   let banner: ReactNode = null;
-  if (fallen && !left.includes(fallen.pluginId)) {
+  // While this banner is up, the engine's own message tells the same story and is not shown under it
+  const fallSaid = !!fallen && !left.includes(fallen.pluginId);
+  if (fallSaid && fallen) {
     banner = (
       <Banner
         kind="danger"
@@ -345,7 +347,7 @@ export function AgentPanel() {
         buttons={
           <>
             <Button icon="refresh-cw" onPress={() => void store.command('plugin.bypass', { pluginId: fallen.pluginId, bypass: false })}>
-              Try it again
+              Try again
             </Button>
             <Button onPress={() => setLeft((before) => [...before, fallen.pluginId])}>Keep it bypassed</Button>
           </>
@@ -358,7 +360,7 @@ export function AgentPanel() {
 
   if (!banner && agent && stage?.status === 'paused' && stage.pausedWhy === 'usage_limit') {
     banner = (
-      <Banner title="Your Claude plan has reached its limit" buttons={<Button onPress={() => store.agentAct({ do: 'resume' })}>Try again now</Button>}>
+      <Banner title="Your Claude plan has reached its limit" buttons={<Button onPress={() => store.agentAct({ do: 'resume' })}>Resume now</Button>}>
         {stage.pausedMessage ?? ''}
       </Banner>
     );
@@ -396,7 +398,7 @@ export function AgentPanel() {
   const buttons = buttonsFor(agent, stage, compareButton, { hasBrief: !!project?.brief, stopping, onStop: stop });
   const line = agent && engine?.phase === 'ready' ? statusLine(agent, { nowMs: since ? nowMs : undefined, stopping }) : null;
 
-  const said = [engine?.message && engine.phase !== 'restarting' ? { gk: 'engine-message', text: engine.message } : null, engine?.deviceProblem ? { gk: 'device-problem', text: engine.deviceProblem } : null, ...(warnings ?? []).map((text) => ({ gk: 'warning', text }))].filter(
+  const said = [engine?.message && engine.phase !== 'restarting' && !(fallSaid && engine.phase === 'ready') ? { gk: 'engine-message', text: engine.message } : null, engine?.deviceProblem ? { gk: 'device-problem', text: engine.deviceProblem } : null, ...(warnings ?? []).map((text) => ({ gk: 'warning', text }))].filter(
     (one): one is { gk: string; text: string } => !!one,
   );
 
@@ -412,7 +414,7 @@ export function AgentPanel() {
             {agent?.open && !agent.running && (agent.started || !!project?.brief) && (
               <div className="ag-options">
                 <Button small onPress={() => store.brief(true)}>
-                  {project?.brief ? 'Change brief' : 'Write the brief'}
+                  {project?.brief ? 'Change brief' : 'Write brief'}
                 </Button>
               </div>
             )}
@@ -444,7 +446,7 @@ export function AgentPanel() {
             Older steps are not listed.
           </p>
         )}
-        {entries.length === 0 && <p className="mut small">{project ? 'Nothing has been done to this project yet.' : ''}</p>}
+        {entries.length === 0 && <p className="mut small">{project ? 'No changes yet.' : ''}</p>}
         {entries.map((entry) =>
           entry.item ? (
             <div key={`step-${entry.item.seq}`} className="ag-item" data-gk="step" data-seq={entry.item.seq} data-state={entry.item.state}>

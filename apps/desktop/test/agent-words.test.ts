@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { AgentHost, findClaude } from '../src/agent-host.ts';
 import type { AgentView, StageView } from '../src/agent-view.ts';
-import { approveWords, currentStage, inputAsks, measuredLine, stagesFor, statusLine } from '../src/window/agent/words.ts';
+import { approveWords, currentStage, inputAsks, levelsShown, measuredLine, stagesFor, statusLine } from '../src/window/agent/words.ts';
 
 const dot = ' \u00b7 ';
 const stage = (name: StageView['stage'], status: StageView['status'], more: Partial<StageView> = {}): StageView => ({
@@ -93,9 +93,16 @@ describe('where the AI\u2019s work stands, in words', () => {
     expect(inputAsks(all)).toBe('Say what to change');
   });
 
+  test('the checks of a stage are shown with one decimal and a real minus sign for every level, and nothing else is touched', () => {
+    expect(levelsShown('True peak of the mix -12.00 dBTP; it should be at or below -3 dBTP.')).toBe('True peak of the mix \u221212.0 dBTP; it should be at or below \u22123.0 dBTP.');
+    expect(levelsShown('Integrated loudness -14.23 LUFS; the target is -14 LUFS, within 0.5.')).toBe('Integrated loudness \u221214.2 LUFS; the target is \u221214.0 LUFS, within 0.5.');
+    expect(levelsShown('Summed to mono, the most that is lost in any band is -0.04 dB, around 250 Hz.')).toBe('Summed to mono, the most that is lost in any band is 0.0 dB, around 250 Hz.');
+    expect(levelsShown('3 sections hold bars 1 to 24, without a gap. \u22126.5 dB between 2-4 kHz.')).toBe('3 sections hold bars 1 to 24, without a gap. \u22126.5 dB between 2-4 kHz.');
+  });
+
   test('what an edit measured, and that it was taken back when it was worse', () => {
     expect(measuredLine({ step: 4, stage: 'mix', goal: 'how much "Voice" is covered by "Guitar"', before: 0.62, after: 0.41, outcome: 'kept' })).toBe('How much "Voice" is covered by "Guitar": 0.62 before, 0.41 after');
-    expect(measuredLine({ step: 5, stage: 'mix', goal: 'the true peak of the mix', before: -6.5, after: -3, outcome: 'reverted' })).toBe('The true peak of the mix: \u22126.5 before, \u22123.0 after. Worse, so it was taken back.');
+    expect(measuredLine({ step: 5, stage: 'mix', goal: 'the true peak of the mix', before: -6.5, after: -3, outcome: 'reverted' })).toBe('The true peak of the mix: \u22126.5 before, \u22123.0 after. Worse, so it was reverted.');
     expect(measuredLine({ step: 6, stage: 'mix', goal: 'the loudness of the mix', before: null, after: -14, outcome: 'kept' })).toBe('The loudness of the mix: not measured before, \u221214.0 after');
     expect(measuredLine({ step: 7, stage: 'prepare', goal: 'how many problems are found (clipping, hum, DC offset, silence, polarity) of the mix', before: 3, after: 1, outcome: 'kept' })).toMatch(/: 3 before, 1 after$/);
   });
@@ -125,7 +132,7 @@ describe('Claude Code that is not there', () => {
 
     await host.act({ do: 'start' });
     expect(host.view.claude.state).toBe('missing');
-    expect(host.view.claude.hint).toMatch(/^Claude Code was not found\. /);
+    expect(host.view.claude.hint).toBe('Install Claude Code (claude.com/claude-code), then check again.');
     expect(host.view).toMatchObject({ started: false, running: null });
     // The engine was asked what the project holds, and nothing else: no run began
     expect(asked).toEqual(['project.getState']);
@@ -247,7 +254,7 @@ describe('Claude Code that is not there', () => {
     await host.act({ do: 'runs-on', use: 'something else' });
     await host.act({ do: 'start' });
     expect(host.view.runsOn).toMatchObject({ use: 'api', hasKey: false });
-    expect(host.view.runsOn.held).toContain('none is kept');
+    expect(host.view.runsOn.held).toContain('none is saved');
     expect(host.view.started).toBe(false);
     expect(host.view.claude.state).toBe('unknown');
 

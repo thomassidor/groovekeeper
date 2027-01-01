@@ -15,7 +15,7 @@ const targetWords = (target: { name: string; lufs: number; ceilingDb: number }):
 // What the run will go on, and whether that is there to go on
 function ClaudeTag({ agent }: { agent: AgentView }) {
   if (agent.scripted) return <Tag>A scripted model</Tag>;
-  if (agent.runsOn.use === 'api') return agent.runsOn.hasKey ? <Tag kind="ok">{'API key \u00b7 kept'}</Tag> : <Tag kind="warn">{'API key \u00b7 none kept'}</Tag>;
+  if (agent.runsOn.use === 'api') return agent.runsOn.hasKey ? <Tag kind="ok">{'API key \u00b7 saved'}</Tag> : <Tag kind="warn">{'API key \u00b7 none saved'}</Tag>;
   switch (agent.claude.state) {
     case 'ready':
       return <Tag kind="ok">{'Claude Code \u00b7 signed in'}</Tag>;
@@ -24,7 +24,7 @@ function ClaudeTag({ agent }: { agent: AgentView }) {
     case 'missing':
       return <Tag kind="warn">{'Claude Code \u00b7 not found'}</Tag>;
     default:
-      return <Tag>{'Claude Code \u00b7 looking'}</Tag>;
+      return <Tag>{'Claude Code \u00b7 checking'}</Tag>;
   }
 }
 
@@ -119,7 +119,7 @@ export function Brief({ agent }: { agent: AgentView }) {
             {agent.scripted ? 'A scripted model answers: nothing is sent anywhere.' : agent.runsOn.use === 'api' ? 'Uses your API key. Anthropic bills what is used.' : 'Uses your Claude plan. Turns and tokens are shown as it works.'}
           </span>
           {!agent.started && first && (
-            <Button kind="primary" icon="play" disabled={notReady || wrong} title={wrong && !notReady ? 'A number on this page is not one that can be used' : undefined} onPress={start}>
+            <Button kind="primary" icon="play" disabled={notReady || wrong} title={wrong && !notReady ? 'A number on this page cannot be used' : undefined} onPress={start}>
               {`Start with ${first.name}`}
             </Button>
           )}
@@ -128,7 +128,7 @@ export function Brief({ agent }: { agent: AgentView }) {
     >
       <section className="w-col">
         <h1 className="w-h1">What should it become?</h1>
-        <Field label="Brief" help="A sentence is enough. You can say more at any stage, in words.">
+        <Field label="Brief" help="A sentence is enough. You can say more at any stage.">
           <div className="w-brief" data-gk="brief-text">
             <Input kind="area" value={brief} placeholder="Warm indie rock, about 3:30, vocals up front." label="Brief" onChange={(text) => setBrief(text.slice(0, 4000))} />
           </div>
@@ -145,17 +145,19 @@ export function Brief({ agent }: { agent: AgentView }) {
         <h2 className="w-h2">The arrangement</h2>
         <div className="w-trio" role="radiogroup" data-gk="arrangement">
           <Choice title="Keep it" on={agent.arrangement === 'keep'} disabled={!agent.arrangementOpen} onPress={() => store.agentAct({ do: 'configure', arrangement: 'keep' })}>
-            No sections are moved and no variants are swapped. Only prepare, mix and master.
+            Sections and variants stay as they are. Only Prepare, Mix and Master run.
           </Choice>
           <Choice title="Improve it" on={agent.arrangement === 'improve'} disabled={!agent.arrangementOpen} onPress={() => store.agentAct({ do: 'configure', arrangement: 'improve' })}>
             The AI may change sections and swap variants.
           </Choice>
           <Choice title="Build a new one" on={agent.arrangement === 'new'} disabled={!agent.arrangementOpen} onPress={() => store.agentAct({ do: 'configure', arrangement: 'new' })}>
-            Everything is treated as material to choose from.
+            The AI chooses from everything that was recorded.
           </Choice>
         </div>
         {noClaude && (
           <Note icon="triangle-alert" kind="warn">
+            {/* The note has no title to say what is wrong, as the banner in the AI's panel has */}
+            {agent.claude.state === 'missing' ? 'Claude Code was not found. ' : ''}
             {agent.claude.hint ?? ''}{' '}
             <Button icon="refresh-cw" onPress={() => store.agentAct({ do: 'check-claude' })}>
               Check again
@@ -164,7 +166,7 @@ export function Brief({ agent }: { agent: AgentView }) {
         )}
         {noKey && (
           <Note icon="triangle-alert" kind="warn">
-            <span data-gk="no-key">An API key is chosen in Settings, and none is kept there. Enter one in Settings, or choose Claude Code there.</span>{' '}
+            <span data-gk="no-key">The AI is set to run on an API key, but none is saved. Add one in Settings, or switch to Claude Code.</span>{' '}
             <Button icon="settings" onPress={() => leave(() => store.act({ do: 'settings' }))}>
               Settings
             </Button>
@@ -193,14 +195,13 @@ export function Brief({ agent }: { agent: AgentView }) {
             <Input kind="num" value={turns} label="Turns per stage" error={typed.turns === undefined} onChange={setTurns} />
           </Field>
         </div>
-        <Field label="Leave as is" help="The AI cannot change a track that is left as is.">
+        <Field label="Leave as is" help="The AI cannot change these tracks. You can switch any track later, in the timeline.">
           <div className="w-locks" data-gk="locks">
             {tracks.map((track) => (
               <Switch key={track.id} on={track.locked} onChange={(locked) => void store.command('track.setLocked', { trackId: track.id, locked })}>
                 {track.name}
               </Switch>
             ))}
-            <span className="mut small">Any track can be switched later, in the timeline.</span>
           </div>
         </Field>
         <Space />

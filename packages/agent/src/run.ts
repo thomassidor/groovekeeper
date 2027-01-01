@@ -135,8 +135,8 @@ function ending(loop: LoopResult, session: Session, stage: Stage, limits: Limits
   const done = `${session.actions.length} edit${session.actions.length === 1 ? '' : 's'} so far`;
   if (session.ended?.how === 'finished') return { outcome: 'finished', message: session.ended.summary };
   if (session.ended?.how === 'question') return { outcome: 'question', message: session.ended.question };
-  if (stopped || loop.outcome === 'stopped') return { outcome: 'stopped', message: `Stopped. ${name} is not finished: ${done}. Everything that was changed is in the activity list and can be undone. Resume to go on from here.` };
-  if (loop.outcome === 'max_turns') return { outcome: 'limit', message: `${name} used all of its ${limits.turns} turns without finishing: ${done}. Resume to give it more.` };
+  if (stopped || loop.outcome === 'stopped') return { outcome: 'stopped', message: `Stopped. ${name} is not finished: ${done}. Every change is in the activity list and can be undone. Resume to continue.` };
+  if (loop.outcome === 'max_turns') return { outcome: 'limit', message: `${name} used all ${limits.turns} turns without finishing: ${done}. Resume to give it more.` };
   if (loop.outcome === 'error' && loop.errorCode === 'usage_limit') {
     return { outcome: 'usage_limit', message: `Your Claude plan's limit was reached. ${name} is paused: ${done}, and nothing is lost. Resume when the limit has reset.` };
   }
@@ -150,11 +150,11 @@ function ending(loop: LoopResult, session: Session, stage: Stage, limits: Limits
   }
   if (loop.outcome === 'error' && loop.errorCode === 'not_installed') return { outcome: 'not_ready', message: 'Claude Code was not found on this computer. Install it, then start again.' };
   if (loop.outcome === 'error' && loop.errorCode === 'not_signed_in') return { outcome: 'not_ready', message: 'Claude Code is not signed in. Run "claude" in a terminal and sign in there, then start again.' };
-  if (loop.outcome === 'error' && loop.errorCode === 'timeout') return { outcome: 'failed', message: `${name} took too long and was ended: ${done}. Resume to go on from here.` };
-  if (loop.outcome === 'refused') return { outcome: 'failed', message: `The model declined to go on. ${name} is paused: ${done}. Resume, or say in other words what you want.` };
-  if (loop.outcome === 'cut_off') return { outcome: 'failed', message: `The model's answer was cut off. ${name} is paused: ${done}. Resume to go on from here.` };
-  if (loop.outcome === 'done') return { outcome: 'failed', message: `The model stopped without finishing ${name}: ${done}. Resume to go on from here.` };
-  return { outcome: 'failed', message: `${name} could not go on: ${loop.error ?? 'the run failed'}. ${done}; nothing is lost. Resume to go on from here.` };
+  if (loop.outcome === 'error' && loop.errorCode === 'timeout') return { outcome: 'failed', message: `${name} took too long and was stopped: ${done}. Resume to continue.` };
+  if (loop.outcome === 'refused') return { outcome: 'failed', message: `The AI declined to go on. ${name} is paused: ${done}. Resume, or say in other words what you want.` };
+  if (loop.outcome === 'cut_off') return { outcome: 'failed', message: `The AI's answer was cut off. ${name} is paused: ${done}. Resume to continue.` };
+  if (loop.outcome === 'done') return { outcome: 'failed', message: `The AI stopped without finishing ${name}: ${done}. Resume to continue.` };
+  return { outcome: 'failed', message: `${name} could not go on: ${loop.error ?? 'the reason is not known'}. ${done}; nothing is lost. Resume to continue.` };
 }
 
 /** Runs one stage until it ends, one way or another. Never throws for what a run can end on. */

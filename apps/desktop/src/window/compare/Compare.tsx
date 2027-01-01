@@ -53,7 +53,7 @@ function Side({ letter, side, other, comparing, project, history }: { letter: 'A
           ))}
         </select>
       </span>
-      <KeyValue name="Integrated" value={side.loudnessLufs !== null ? `${number(side.loudnessLufs)} LUFS` : comparing.ready ? 'silent' : 'not measured yet'} />
+      <KeyValue name="Loudness" value={side.loudnessLufs !== null ? `${number(side.loudnessLufs)} LUFS` : comparing.ready ? 'silent' : 'not measured yet'} />
       {comparing.ready && comparing.matched && <KeyValue name="Played" value={turnedDown(side.gainDb) ? `${number(-side.gainDb)} dB quieter` : 'as it is'} />}
     </Card>
   );
@@ -124,7 +124,7 @@ export function Compare({ comparing, project }: { comparing: Comparing; project:
         {between && <KeyValue name="Steps between" value={String(between.steps)} />}
         {between && <KeyValue name="Tracks changed" value={`${between.tracks} of ${project.tracks.length}`} />}
         <KeyValue name="Measured over" value={over} />
-        <p>Press A or B, or the A and B keys, while it plays. There is no gap.</p>
+        <p>Switch with the A and B buttons or keys while it plays. There is no gap.</p>
       </Card>
     </Detail>
   );

@@ -16,7 +16,7 @@ type At<K extends Screen['at']> = Extract<Screen, { at: K }>;
 // The steps as they are drawn. The brief and the run come with the AI.
 const flowSteps = (on: number): ReactNode => <Steps items={['Open', 'Check', 'Brief', 'Run']} on={on} />;
 const LEFT_OUT = 'left out';
-const READ_ONLY = 'The original project is only read. Everything Groovekeeper needs is copied into a new project folder.';
+const READ_ONLY = 'The original project is only read. The audio is copied into a new project folder.';
 
 function Tasks({ tasks }: { tasks: TaskView[] }) {
   return (
@@ -100,15 +100,15 @@ export function CheckFiles({ screen, flow }: { screen: At<'files'>; flow: FlowVi
         <Field label="Project">
           <b>{screen.name}</b>
         </Field>
-        <Field label="Tempo" help="Audio files do not say their tempo. Set it if you know it: bars are counted from it." error={tempoWrong ? 'A tempo is from 20 to 400 bpm.' : undefined}>
+        <Field label="Tempo" help="Audio files do not say their tempo. Set it if you know it: bars are counted from it." error={tempoWrong ? 'Enter a tempo from 20 to 400 bpm.' : undefined}>
           <Input kind="num" value={tempo} unit="bpm" label="Tempo" error={tempoWrong || undefined} onChange={typedTempo} />
         </Field>
         <Field label="From">
           <span className="mut num small pg-path">{screen.folder}</span>
         </Field>
         {screen.skipped > 0 && (
-          <Field label="Not taken">
-            <span className="mut small">{`${screen.skipped === 1 ? '1 file that is' : `${screen.skipped} files that are`} no audio. The import report lists ${screen.skipped === 1 ? 'it' : 'them'}.`}</span>
+          <Field label="Not audio">
+            <span className="mut small">{`${screen.skipped === 1 ? '1 file' : `${screen.skipped} files`}. The import report lists ${screen.skipped === 1 ? 'it' : 'them'}.`}</span>
           </Field>
         )}
         <Space />
@@ -190,8 +190,8 @@ export function OpenSet({ screen }: { screen: At<'set'> }) {
           </>
         ) : (
           <>
-            <h2 className="w-h2">Nothing needs choosing</h2>
-            <p className="mut">Every track of the Set is audio.</p>
+            <h2 className="w-h2">Nothing to choose</h2>
+            <p className="mut">Every track in the Set is audio.</p>
           </>
         )}
         {screen.notFoundCount > 0 && (
@@ -208,8 +208,8 @@ export function OpenSet({ screen }: { screen: At<'set'> }) {
             ))}
             {screen.notFoundCount > screen.notFound.length && <p className="mut small">{`And ${screen.notFoundCount - screen.notFound.length} more.`}</p>}
             <div className="w-row">
-              <Button onPress={() => act({ do: 'approve-folder' })}>Point to a folder</Button>
-              <span className="mut small">What stays missing is left out, and the import report says so.</span>
+              <Button onPress={() => act({ do: 'approve-folder' })}>Pick a folder</Button>
+              <span className="mut small">Samples still missing are left out and listed in the import report.</span>
             </div>
           </>
         )}
@@ -284,7 +284,7 @@ export function Report({ screen }: { screen: At<'report'> }) {
       }
       foot={
         <>
-          <span className="mut small">Kept with the project. File, Import report shows it again.</span>
+          <span className="mut small">{'Saved with the project. See it again under File > Import report.'}</span>
           <Space />
           <Button kind="primary" icon="arrow-right" onPress={() => act({ do: screen.fresh ? 'continue' : 'back' })}>
             {screen.fresh ? 'Open the project' : 'Back to the project'}

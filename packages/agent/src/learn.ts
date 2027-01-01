@@ -304,7 +304,7 @@ export function describe(reference: Heard, places: Place[]): { heard: Heardness[
   }
   if (sounding.some((place) => (place.tailBelowHitDb === null) !== (referenceTail === null) || (place.tailBelowHitDb !== null && referenceTail !== null && Math.abs(place.tailBelowHitDb - referenceTail) >= 6))) {
     heard.push('tail');
-    lines.push(`The sound goes on after it has ended: ${each((place) => (place.tailBelowHitDb === null ? 'nothing' : `${signed(place.tailBelowHitDb)} against the hit, in the two seconds after it`))}.`);
+    lines.push(`Tail after the sound ends: ${each((place) => (place.tailBelowHitDb === null ? 'nothing' : `${signed(place.tailBelowHitDb)} against the hit, in the two seconds after it`))}.`);
   }
   if (reference.correlation !== null && sounding.some((place) => place.correlation !== null && Math.abs(place.correlation - reference.correlation!) >= 0.1)) {
     heard.push('width');

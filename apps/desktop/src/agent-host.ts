@@ -22,7 +22,7 @@ export interface AgentHostDeps {
   makeClient?(apiKey: string): unknown | Promise<unknown>;
 }
 
-const noKey = 'An API key is chosen in Settings, and none is kept there. Enter one in Settings, or choose Claude Code.';
+const noKey = 'The AI is set to run on an API key, but none is saved. Add one in Settings, or switch to Claude Code.';
 
 const targets: TargetView[] = [presets.streaming, presets.loud, presets.dynamic];
 
@@ -257,7 +257,7 @@ export class AgentHost {
     this.tell();
     this.command = findClaude();
     if (!this.command) {
-      this.claude = { state: 'missing', who: null, hint: `Claude Code was not found. ${CLIS['claude-code'].install}` };
+      this.claude = { state: 'missing', who: null, hint: 'Install Claude Code (claude.com/claude-code), then check again.' };
       this.tell();
       return;
     }

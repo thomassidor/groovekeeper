@@ -13,7 +13,7 @@ export const MOST_LINES = 60;
 const NAMES: Record<string, [one: string, many: string]> = {
   track: ['Track', 'tracks'], clip: ['Clip', 'clips'], variant: ['Variant', 'variants'], section: ['Section', 'sections'], part: ['Part', 'parts'],
   file: ['File', 'files'], plugin: ['Plugin', 'plugins'], sends: ['Sends', 'tracks with sends'], tempo: ['Tempo', 'tempo changes'], master: ['Master', 'masters'],
-  devices: ['Devices', 'tracks with devices of Live'], automation: ['Automation', 'tracks with automation'], sets: ['Sets', 'sets'], more: ['More', 'more'],
+  devices: ['Devices', 'tracks with Live devices'], automation: ['Automation', 'tracks with automation'], sets: ['Sets', 'sets'], more: ['More', 'more'],
 };
 const one = (kind: string): string => NAMES[kind]?.[0] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
 const many = (kind: string): string => NAMES[kind]?.[1] ?? `${kind}s`;
@@ -49,7 +49,7 @@ export function reportLines(report: ImportReport): { kept: Line[]; changed: Line
       kept.push({ text: `${items.length} ${many(kind)}`, ...(names.length ? { more: listed(names) } : {}) });
     }
   }
-  return { kept, changed: capped(report.changed.map(single), 'things that were changed'), out: capped(report.leftOut.map(single), 'things that were left out') };
+  return { kept, changed: capped(report.changed.map(single), 'changes'), out: capped(report.leftOut.map(single), 'left out') };
 }
 
 /** Minutes and seconds, as "3:32". */
@@ -81,15 +81,15 @@ export const roleWord = (role: string): string => role.charAt(0).toUpperCase() +
 
 const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
-/** What is said of the API key: whether one is kept, never the key. */
+/** What is said of the API key: whether one is saved, never the key. */
 export function keyLine(runsOn: { hasKey: boolean; canKeep: boolean }): string {
-  if (!runsOn.canKeep) return 'This computer offers the app no keychain, so a key cannot be kept here.';
-  return runsOn.hasKey ? 'A key is kept, encrypted by this computer\u2019s keychain.' : 'No key is kept.';
+  if (!runsOn.canKeep) return 'This computer has no keychain the app can use, so a key cannot be saved here.';
+  return runsOn.hasKey ? 'A key is saved, encrypted by this computer\u2019s keychain.' : 'No key is saved.';
 }
 
 /** What is said beside the switch that lets an AI from outside in. */
 export function outsideLine(outside: { on: boolean; address: string | null; file: string | null; stage: string | null }): string {
-  if (!outside.on) return 'Off. Nothing listens.';
+  if (!outside.on) return 'Off. Nothing can connect.';
   const work = outside.stage ? ` At work now: ${outside.stage}.` : '';
   return `On, at ${outside.address}. The address and its token are in ${outside.file}.${work}`;
 }
@@ -97,14 +97,14 @@ export function outsideLine(outside: { on: boolean; address: string | null; file
 /** What is said beside the button that scans for plugins. `places`: how many are searched; null for the system's own. */
 export function scanLine(scan: { state: 'idle' | 'running' | 'done' | 'stopped' | 'failed'; looked: number; found: number; blocked: number; skipped: number; message: string | null }, places: number | null): string {
   const where = places === null ? 'The system\u2019s VST3 folders are searched.' : `${count(places, 'place is', 'places are')} searched, as GK_PLUGIN_FOLDERS says.`;
-  const counted = [`looked at ${count(scan.looked, 'file')}`, `found ${count(scan.found, 'plugin')}`, ...(scan.blocked ? [`${scan.blocked} blocked`] : []), ...(scan.skipped ? [`${scan.skipped} left alone, blocked before`] : [])].join(' \u00b7 ');
+  const counted = [`looked at ${count(scan.looked, 'file')}`, `found ${count(scan.found, 'plugin')}`, ...(scan.blocked ? [`${scan.blocked} blocked`] : []), ...(scan.skipped ? [`${scan.skipped} skipped, blocked before`] : [])].join(' \u00b7 ');
   const said = scan.message ? ` ${scan.message}` : '';
   const first = counted.charAt(0).toUpperCase() + counted.slice(1);
   if (scan.state === 'running') return `Scanning: ${counted} so far.`;
   if (scan.state === 'done') return `${first}.${said}`;
-  if (scan.state === 'stopped') return `Stopped. ${first}, and that is kept.`;
-  if (scan.state === 'failed') return `The scan did not go through.${said}`;
-  return `${where} A plugin is tested in its own process first.`;
+  if (scan.state === 'stopped') return `Stopped. ${first}. What was found is saved.`;
+  if (scan.state === 'failed') return `The scan could not finish.${said}`;
+  return `${where} Each plugin is tested separately first.`;
 }
 
 /** How many settings a plugin has, and how many of them the AI is shown. */
@@ -114,7 +114,7 @@ export function settingsOf(plugin: { settings: number; shown: number | null }): 
 
 /** What listening to a plugin found, in a few words: "Changes level and tone". */
 export function heardLine(heard: readonly string[]): string {
-  if (!heard.length) return 'Nothing heard from one setting alone';
+  if (!heard.length) return 'No single setting changed the sound';
   return `Changes ${heard.length === 1 ? heard[0] : `${heard.slice(0, -1).join(', ')} and ${heard.at(-1)}`}`;
 }
 
@@ -128,8 +128,8 @@ export function listenedLine(learned: { settings: number; at: string }): string 
 /** Where listening to a plugin stands: "Drive · 2 of 6". */
 export function listeningLine(listening: { state: 'waiting' | 'listening' | 'failed' | 'stopped'; done: number; of: number; setting: string; problem: string | null }): string {
   if (listening.state === 'waiting') return 'Waiting its turn';
-  if (listening.state === 'stopped') return 'Stopped before it was through';
-  if (listening.state === 'failed') return listening.problem ?? 'It did not go through.';
+  if (listening.state === 'stopped') return 'Stopped before it finished';
+  if (listening.state === 'failed') return listening.problem ?? 'It could not be listened to.';
   return listening.setting ? `${listening.setting} \u00b7 ${Math.min(listening.done + 1, listening.of)} of ${listening.of}` : 'Getting ready';
 }
 

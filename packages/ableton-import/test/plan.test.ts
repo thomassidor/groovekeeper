@@ -114,7 +114,7 @@ describe('a made-up Set with a group, returns, a MIDI track and locators', () =>
       ['section.create', { name: 'Verse', startBar: 5, lengthBars: 4, id: 'sec_000000000002' }],
       ['section.create', { name: 'Outro', startBar: 9, lengthBars: 1, id: 'sec_000000000003' }],
     ]);
-    expect(notes(made.leftOut, 'locator')).toEqual(['Verse again: Another locator is in bar 5 already: a section begins there once.']);
+    expect(notes(made.leftOut, 'locator')).toEqual(['Verse again: Another locator is already in bar 5: only one section can begin there.']);
     expect(notes(made.changed, 'sections')).toHaveLength(1);
   });
 
@@ -124,24 +124,24 @@ describe('a made-up Set with a group, returns, a MIDI track and locators', () =>
       'Empty: An audio track with no audio on it.',
     ]);
     expect(notes(made.leftOut, 'devices')).toEqual([
-      'Kick: A device of Live\'s own (Eq8). It only runs inside Live: the track plays without it.',
-      'Reverb: A device of Live\'s own (Reverb). It only runs inside Live: the track plays without it.',
+      'Kick: A Live device (Eq8). It only runs inside Live: the track plays without it.',
+      'Reverb: A Live device (Reverb). It only runs inside Live: the track plays without it.',
     ]);
     expect(made.leftOut.filter((entry) => entry.kind === 'plugin').map((entry) => entry.name)).toEqual(['Made-up Tape (VST3)']);
     expect(notes(made.leftOut, 'automation')).toEqual([
-      'Kick: 1 setting of this track is automated in Live, its volume among them. Automation is not carried over yet: each setting stays where the Set has it.',
+      'Kick: 1 setting of this track is automated in Live, including its volume. Automation is not carried over yet, so each setting keeps its value from the Set.',
       // The made-up main track automates one thing that is neither the tempo nor the time signature
       'Master: 1 setting of the main track is automated in Live. Automation is not carried over yet.',
     ]);
     expect(notes(made.changed, 'track')).toHaveLength(1);
-    expect(notes(made.changed, 'track')[0]).toContain('Reverb: This return track is muted here.');
-    expect(notes(made.changed, 'warp')).toEqual([': 1 warped clip is stretched by another method than Live\'s. It keeps its timing and will sound slightly different.']);
+    expect(notes(made.changed, 'track')[0]).toContain('Reverb: Muted here.');
+    expect(notes(made.changed, 'warp')).toEqual([': 1 warped clip is stretched by a different method from Live\'s. It keeps its timing but will sound slightly different.']);
   });
 
   it('gives a report that counts what came with each track, and lists what the engine did not take', () => {
     const all = importReport(made);
     expect(all.carriedOver.map((entry) => `${entry.kind} ${entry.name}: ${entry.note}`)).toEqual([
-      'tempo : 120 BPM, in 4/4',
+      'tempo : 120 bpm, in 4/4',
       'track Drums: A group in Live: a bus here',
       'track Kick: An audio track, with 1 clip and 1 variant',
       'track Bass: An audio track, with 1 clip',
@@ -151,17 +151,17 @@ describe('a made-up Set with a group, returns, a MIDI track and locators', () =>
       'section Intro: Bars 1 to 4',
       'section Verse: Bars 5 to 8',
       'section Outro: Bar 9',
-      'master : The main track\'s volume: -2 dB',
+      'master : The main track\'s volume: \u22122.0 dB',
     ]);
     expect(all.changed).toEqual(made.changed);
 
     const clip = made.steps.find((step) => step.kind === 'clip' && step.item.name.startsWith('Bass'))!;
     const without = importReport(made, [{ step: clip, why: 'The audio would play 5 times as long as recorded.' }]);
     expect(without.carriedOver.find((entry) => entry.name === 'Bass')!.note).toBe('An audio track');
-    expect(without.leftOut.at(-1)).toEqual({ kind: 'clip', name: 'Bass › line', note: 'The engine did not take it: The audio would play 5 times as long as recorded.' });
+    expect(without.leftOut.at(-1)).toEqual({ kind: 'clip', name: 'Bass › line', note: 'It could not be imported: The audio would play 5 times as long as recorded.' });
 
     const text = formatImportReport(all);
-    expect(text).toContain('Carried over (11)\n  tempo: 120 BPM, in 4/4\n  track Drums: A group in Live: a bus here\n');
+    expect(text).toContain('Carried over (11)\n  tempo: 120 bpm, in 4/4\n  track Drums: A group in Live: a bus here\n');
     expect(text).toContain('Left out (');
   });
 });
@@ -186,14 +186,14 @@ describe('clips', () => {
       ['clip.add', { trackId: 'trk_000000000001', assetId: 'ast_000000000001', at: { beats: 0 }, offsetSeconds: 1, lengthSeconds: 2, id: 'clp_000000000001' }],
       ['clip.setStretch', { clipId: 'clp_000000000001', stretch: { timeRatio: 2, pitchSemitones: -12 } }],
     ]);
-    expect(notes(made.changed, 'clip')[0]).toContain('Not warped and transposed in Live');
+    expect(notes(made.changed, 'clip')[0]).toContain('Transposed without warp in Live');
   });
 
   it('a clip that reaches beyond its file is as long as the file allows, and begins where the file does', async () => {
     // Two beats before the file begins, and on past its two seconds
     const made = await one({ start: 4, end: 12, warped: true, markerList: [{ seconds: 0, beats: 0 }, { seconds: 4, beats: 8 }], loop: { start: -2, end: 6 }, frames: 96000 });
     expect(commands(made, 'clip')[0]).toEqual(['clip.add', { trackId: 'trk_000000000001', assetId: 'ast_000000000001', at: { beats: 6 }, offsetSeconds: 0, lengthSeconds: 2, id: 'clp_000000000001' }]);
-    expect(notes(made.changed, 'clip')).toEqual(['Loop › c: In Live it reaches beyond its file, where there is nothing to play: here it is as long as the file allows.']);
+    expect(notes(made.changed, 'clip')).toEqual(['Loop › c: In Live it reaches beyond its file. Here it is as long as the file allows.']);
   });
 
   it('the length the engine found for a file is the one that counts, and a file it refused is left out', async () => {
@@ -203,7 +203,7 @@ describe('clips', () => {
     const made = plan(summary, { files: new Map([[first.files[0]!.path, { id: 'ast_fromengine00', lengthSeconds: 1.5 }], [first.files[1]!.path, { refused: 'It is not audio.' }]]) });
     expect(made.files).toEqual([{ path: first.files[0]!.path, id: 'ast_fromengine00' }]);
     expect(commands(made, 'clip')).toEqual([['clip.add', { trackId: 'trk_000000000001', assetId: 'ast_fromengine00', at: { beats: 0 }, offsetSeconds: 0, lengthSeconds: 1.5, id: 'clp_000000000001' }]]);
-    expect(notes(made.leftOut, 'file')).toEqual(['pad.wav: It can\'t be read: It is not audio. 1 clip on "Loop" is left out.']);
+    expect(notes(made.leftOut, 'file')).toEqual(['pad.wav: It could not be read: It is not audio. 1 clip on "Loop" is left out.']);
   });
 
   it('fades are carried over as seconds, and together are no longer than the clip', async () => {
@@ -232,7 +232,7 @@ describe('clips', () => {
     expect(notes(made.leftOut, 'clip')).toEqual(['Loop › off: Switched off in Live.']);
     expect(notes(made.leftOut, 'file')).toEqual([
       'not there.wav: Missing: it is not where the Set says. 2 clips on "Loop" are left out.',
-      'far away.wav: Outside the Set\'s project folder, so it was not looked for. Use "Collect All and Save" in Live, or allow its folder. 1 clip on "Loop" is left out.',
+      'far away.wav: Outside the Set\'s project folder, so it was not looked for. Use "Collect All and Save" in Live, or pick its folder when you import. 1 clip on "Loop" is left out.',
     ]);
   });
 });
@@ -354,10 +354,10 @@ describe('Set plus stems', () => {
     ]);
     expect(notes(made.leftOut, 'file')).toEqual([
       'Song Drums.wav: The exported file of the group "Drums" is not used: the tracks in the group are here themselves.',
-      'Song Vocals.wav: An exported file that fits no track of the Set by its name. It is not used.',
+      'Song Vocals.wav: No track in the Set has this name, so the file is not used.',
     ]);
     expect(notes(made.leftOut, 'track')).toEqual([]);
-    expect(notes(made.leftOut, 'devices')[0]).toBe('Kick: A device of Live\'s own (Compressor2). It only runs inside Live: its sound is in the exported file.');
+    expect(notes(made.leftOut, 'devices')[0]).toBe('Kick: A Live device (Compressor2). It only runs inside Live: its sound is in the exported file.');
     expect(notes(made.changed, 'stems')).toHaveLength(1);
     expect(importReport(made).carriedOver.find((entry) => entry.name === 'Keys')!.note).toBe('A MIDI track in Live: audio here, from its exported file, with 1 clip');
   });

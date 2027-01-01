@@ -29,7 +29,7 @@ The panel on the right is the AI's. Open the brief:
 3. **Mix**: balance, EQ, compression, space.
 4. **Master**: loudness and ceiling, on the master track only.
 
-Every edit has a reason you can read, and a goal that is measured before and after. An edit that made its goal worse is taken back. After a stage the panel says what was reached, what could not be, and what needs your ear.
+Every edit has a reason you can read, and a goal that is measured before and after. An edit that made its goal worse is reverted. After a stage the panel says what was reached, what could not be, and what needs your ear.
 
 You can:
 
@@ -45,8 +45,8 @@ The AI never plays, exports, undoes history or unlocks a track. Those are yours.
 
 Settings, "What the AI runs on":
 
-- **Your Claude Code**, on its own sign-in. The app starts the `claude` you installed. It never sees your sign-in.
-- **An API key of yours**, billed by Anthropic for what is used. The key is kept encrypted by your computer's keychain and is not shown again.
+- **Claude Code**, with your Claude sign-in. The app starts the `claude` you installed. It never sees your sign-in.
+- **Your API key**, billed by Anthropic for what is used. The key is saved encrypted by your computer's keychain and is not shown again.
 
 On Claude Code the app shows turns and tokens, and no money: a plan has no bill per run. On an API key it also says about what each stage has cost, worked out from Anthropic's list prices. Your bill from Anthropic is what counts.
 
@@ -54,16 +54,16 @@ Your audio never leaves the computer. What is sent to the model is text: measure
 
 ## Your own plugins
 
-Settings, "Plugins": a scan finds your VST3 effects, each tested in a process of its own first. The AI uses one only after you switch it on there. The effects that come with Groovekeeper are always there.
+Settings, "Plugins": a scan finds your VST3 effects, each tested separately first. The AI uses one only after you switch it on there. Groovekeeper's own devices are always available.
 
 Instruments are found too, and listed apart under "Show them". The AI works on recorded sound, so it is offered effects only. What counts as an instrument is what the plugin says of itself.
 
 A plugin says little about what its settings do, so the app can find out for the AI in two ways:
 
-- **Listening.** "Listen" plays test sounds through the plugin while one setting at a time is moved, and measures what changes: level, tone, how much loud sound is held back, and so on. The list then says what the plugin was heard to do, and the AI is told. It happens beside the app, without a sound card: nothing is heard, your song is not touched, and nothing leaves the computer. If the plugin's file changes later, the list says "Changed since" and offers to listen again.
+- **Listening.** "Listen" plays test sounds through the plugin while one setting at a time is moved, and measures what changes: level, tone, how much loud sound is held back, and so on. The list then says what the plugin was heard to do, and the AI is told. It runs in the background and plays no sound: your song is not touched, and nothing leaves the computer. If the plugin's file changes later, the list says "Changed since then" and offers to listen again.
 - **Looking.** "May see it", under a plugin's switch, lets the AI open that plugin's window while it works and get pictures of it, to find out which control is which setting. A picture goes to the AI and so leaves the computer, and a plugin's window can show your name or email address. It is off until you switch it on, for each plugin by itself. The window opens on your screen and stays open, so you see what the AI looks at.
 
-The small arrow beside a plugin's switch opens **the plugin's own page**. It has a row for each setting the AI is shown: from where to where it goes, what was heard of it, and a field for your own words on it ("Not past 12 dB", "Never on a voice"). The AI is told your words beside what was heard, and where they differ, yours count. The switch at the end of a row says whether the AI is shown that setting and may set it; "Show more" brings the ones that are switched off. At the side you can say what the plugin is and what you use it for. What you type is kept as you type it, and listening again keeps it.
+The small arrow beside a plugin's switch opens **the plugin's own page**. It has a row for each setting the AI is shown: from where to where it goes, what was heard of it, and a field for your own notes on it ("Not past 12 dB", "Never on a voice"). The AI gets your notes along with what was heard. Where they differ, yours count. The switch at the end of a row says whether the AI is shown that setting and may set it; "Show more" brings the ones that are switched off. At the side you can say what the plugin is and what you use it for. What you type is saved as you type it, and listening again keeps it.
 
 A project that uses your plugins only opens fully on a computer that has the same plugins. Where one is missing, the rest still plays, and the plugin's settings are kept.
 

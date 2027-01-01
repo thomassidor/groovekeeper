@@ -141,7 +141,7 @@ describe.skipIf(!engineProgram)('runs of a stage, with a scripted model', () => 
       script: [{ calls: [quieter(song.bass, -15, 'The bass comes down a little.')] }, { calls: [quieter(song.guitar, -15, 'The guitar comes down too.')] }, { calls: [finish] }],
     });
     expect(run.outcome).toBe('stopped');
-    expect(run.message).toBe('Stopped. Mix is not finished: 1 edit so far. Everything that was changed is in the activity list and can be undone. Resume to go on from here.');
+    expect(run.message).toBe('Stopped. Mix is not finished: 1 edit so far. Every change is in the activity list and can be undone. Resume to continue.');
     expect(run.ended).toBeNull();
     // Whole: applied and measured, and then kept
     expect(run.actions).toHaveLength(1);
@@ -210,12 +210,12 @@ describe.skipIf(!engineProgram)('runs of a stage, with a scripted model', () => 
     expect(await ends([measure, { error: 'usage_limit' }])).toEqual(['usage_limit', "Your Claude plan's limit was reached. Mix is paused: 0 edits so far, and nothing is lost. Resume when the limit has reset."]);
     expect(await ends([{ error: 'not_signed_in' }])).toEqual(['not_ready', 'Claude Code is not signed in. Run "claude" in a terminal and sign in there, then start again.']);
     expect(await ends([{ error: 'not_installed' }])).toEqual(['not_ready', 'Claude Code was not found on this computer. Install it, then start again.']);
-    expect(await ends([{ error: 'timeout' }])).toEqual(['failed', 'Mix took too long and was ended: 0 edits so far. Resume to go on from here.']);
+    expect(await ends([{ error: 'timeout' }])).toEqual(['failed', 'Mix took too long and was stopped: 0 edits so far. Resume to continue.']);
     expect((await ends([{ error: 'failed', message: 'The process ended with code 3.' }]))[0]).toBe('failed');
-    expect(await ends([measure, measure, measure, measure], { turns: 3 })).toEqual(['limit', 'Mix used all of its 3 turns without finishing: 0 edits so far. Resume to give it more.']);
-    expect(await ends([measure, { text: 'I think that is all.' }])).toEqual(['failed', 'The model stopped without finishing Mix: 0 edits so far. Resume to go on from here.']);
-    expect(await ends([{ stop: 'refusal' }])).toEqual(['failed', 'The model declined to go on. Mix is paused: 0 edits so far. Resume, or say in other words what you want.']);
-    expect(await ends([{ stop: 'max_tokens' }])).toEqual(['failed', "The model's answer was cut off. Mix is paused: 0 edits so far. Resume to go on from here."]);
+    expect(await ends([measure, measure, measure, measure], { turns: 3 })).toEqual(['limit', 'Mix used all 3 turns without finishing: 0 edits so far. Resume to give it more.']);
+    expect(await ends([measure, { text: 'I think that is all.' }])).toEqual(['failed', 'The AI stopped without finishing Mix: 0 edits so far. Resume to continue.']);
+    expect(await ends([{ stop: 'refusal' }])).toEqual(['failed', 'The AI declined to go on. Mix is paused: 0 edits so far. Resume, or say in other words what you want.']);
+    expect(await ends([{ stop: 'max_tokens' }])).toEqual(['failed', "The AI's answer was cut off. Mix is paused: 0 edits so far. Resume to continue."]);
   });
 
   test('a call that does not fit the tool is turned away before it reaches the engine', async () => {

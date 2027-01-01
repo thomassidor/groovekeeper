@@ -37,8 +37,8 @@ function versionLine(summary: LiveSetSummary): string {
 function tempoLine(summary: LiveSetSummary): string {
   const { bpm, changes } = summary.tempo;
   if (bpm === null) return 'Tempo: unknown';
-  if (!changes) return `Tempo: ${round(bpm)} BPM, no tempo changes`;
-  return `Tempo: ${round(bpm)} BPM, with tempo changes: ${plural(changes.points, 'point')} between ${round(changes.lowest)} and ${round(changes.highest)} BPM`;
+  if (!changes) return `Tempo: ${round(bpm)} bpm, no tempo changes`;
+  return `Tempo: ${round(bpm)} bpm, with tempo changes: ${plural(changes.points, 'point')} between ${round(changes.lowest)} and ${round(changes.highest)} bpm`;
 }
 
 function locatorLine(summary: LiveSetSummary): string {

@@ -253,7 +253,7 @@ export function place(clip: Clip, whole: number | null, tempo: TempoLine): Place
   const nothing = (leftOut: string): Placed => ({ pieces: [], stretch: null, notes: [], leftOut });
   if (!detail || clip.start === null || clip.end === null || !(clip.end > clip.start)) return nothing('The Set does not say where it begins and ends.');
   const { loop } = detail;
-  if (loop.start === null) return nothing('The Set does not say what of the file it plays.');
+  if (loop.start === null) return nothing('The Set does not say which part of the file it plays.');
 
   const notes: string[] = [];
   const start = Math.max(0, clip.start);
@@ -279,7 +279,7 @@ export function place(clip: Clip, whole: number | null, tempo: TempoLine): Place
       at += to - begin;
       begin = loop.start!;
     }
-    if (at < length - 1e-6) notes.push(`Looped more than ${MOST_ROUNDS} times in Live: the first ${MOST_ROUNDS} rounds are here.`);
+    if (at < length - 1e-6) notes.push(`Looped more than ${MOST_ROUNDS} times in Live: the first ${MOST_ROUNDS} repeats are here.`);
     else if (list.length > 1) notes.push(`A loop in Live, played ${list.length} times: ${list.length} clips here, one after the other.`);
     return list;
   };
@@ -290,7 +290,7 @@ export function place(clip: Clip, whole: number | null, tempo: TempoLine): Place
 
   if (clip.warped) {
     const markers = usableMarkers(detail.markers);
-    if (markers.length < 2) return nothing('It is warped, but the Set holds no warp markers for it that can be used.');
+    if (markers.length < 2) return nothing('It is warped, but the Set has no usable warp markers for it.');
     const warp = new Warp(markers);
 
     for (const run of runs(clip.end - start)) {
@@ -350,12 +350,12 @@ export function place(clip: Clip, whole: number | null, tempo: TempoLine): Place
     }
     if (pitch !== 0) {
       stretch = { timeRatio: rounded(1 / speed, 9), pitchSemitones: pitch };
-      notes.push('Not warped and transposed in Live, where it plays faster or slower as a tape would. Here it is stretched and its pitch shifted by as much, which sounds slightly different.');
+      notes.push('Transposed without warp in Live, so it plays faster or slower, like tape. Here it is stretched and pitch-shifted to match, which sounds slightly different.');
     }
   }
 
   if (!pieces.length) return nothing('What it plays lies outside its file.');
-  if (cut) notes.push('In Live it reaches beyond its file, where there is nothing to play: here it is as long as the file allows.');
+  if (cut) notes.push('In Live it reaches beyond its file. Here it is as long as the file allows.');
   return { pieces, stretch, notes };
 }
 
@@ -447,16 +447,16 @@ export function planLiveSetImport(summary: LiveSetSummary, options: LiveSetPlanO
     // The lowest and highest as the Set has them: the steps of a glide stop short of both
     const lowest = summary.tempo.changes?.lowest ?? Math.min(...map.points.map((point) => point.bpm));
     const highest = summary.tempo.changes?.highest ?? Math.max(...map.points.map((point) => point.bpm));
-    const speed = map.points.length === 1 ? `${map.points[0]!.bpm} BPM` : `${rounded(lowest, 2)} to ${rounded(highest, 2)} BPM`;
+    const speed = map.points.length === 1 ? `${map.points[0]!.bpm} bpm` : `${rounded(lowest, 2)} to ${rounded(highest, 2)} bpm`;
     steps.push({ kind: 'tempo', commands: [{ command: 'project.setTempo', params }], item: item('tempo', '', `${speed}, in ${bar.numerator}/${bar.denominator}`) });
   }
-  if (summary.tempo.bpm === null && !summary.tempo.points.length) changed.push(item('tempo', '', 'The Set does not say its tempo: 120 BPM is taken.'));
-  if (map.glides) changed.push(item('tempo', '', 'Where the tempo glides from one value to another in Live, it changes in small steps here, a beat apart or a little more.'));
+  if (summary.tempo.bpm === null && !summary.tempo.points.length) changed.push(item('tempo', '', 'The Set does not say its tempo: 120 bpm is used.'));
+  if (map.glides) changed.push(item('tempo', '', 'Tempo glides in Live become small steps here, a beat or more apart.'));
   if (map.cut) changed.push(item('tempo', '', `The tempo changes more often than a project can hold: it is followed up to the ${MOST_TEMPO_POINTS}th change, and stays there.`));
   if (summary.tempo.points.length > 20000 - 1) changed.push(item('tempo', '', 'The Set holds more tempo points than are read: the tempo is followed up to the 20000th.'));
-  if (signature === null) changed.push(item('time signature', '', 'The Set does not say its time signature: 4/4 is taken.'));
-  else if (!fits) changed.push(item('time signature', '', `${signature.numerator}/${signature.denominator} is not a time signature the project can hold: 4/4 is taken.`));
-  if (signature?.changes) leftOut.push(item('time signature', '', `The time signature changes along the song in Live. Here ${bar.numerator}/${bar.denominator} holds for all of it.`));
+  if (signature === null) changed.push(item('time signature', '', 'The Set does not say its time signature: 4/4 is used.'));
+  else if (!fits) changed.push(item('time signature', '', `The project cannot use ${signature.numerator}/${signature.denominator}: 4/4 is used.`));
+  if (signature?.changes) leftOut.push(item('time signature', '', `The time signature changes during the song in Live. Here it is ${bar.numerator}/${bar.denominator} throughout.`));
 
   //----------------------------------------------------------------------------
   // Which tracks are carried over
@@ -513,11 +513,11 @@ export function planLiveSetImport(summary: LiveSetSummary, options: LiveSetPlanO
     if (own.size) {
       const count = [...own.values()].reduce((sum, n) => sum + n, 0);
       const listed = [...own].map(([element, n]) => (n > 1 ? `${printable(element, 60)} ×${n}` : printable(element, 60))).join(', ');
-      leftOut.push(item('devices', track.kind === 'main' ? printable(track.name, 200) || 'Main' : name, `${count === 1 ? 'A device' : `${count} devices`} of Live's own (${printable(listed, 300)}). ${count === 1 ? 'It only runs' : 'They only run'} inside Live: ${without ? `${count === 1 ? 'its' : 'their'} sound is ${without}.` : `the track plays without ${count === 1 ? 'it' : 'them'}.`}`));
+      leftOut.push(item('devices', track.kind === 'main' ? printable(track.name, 200) || 'Main' : name, `${count === 1 ? 'A Live device' : `${count} Live devices`} (${printable(listed, 300)}). ${count === 1 ? 'It only runs' : 'They only run'} inside Live: ${without ? `${count === 1 ? 'its' : 'their'} sound is ${without}.` : `the track plays without ${count === 1 ? 'it' : 'them'}.`}`));
     }
     if (track.automation.settings > 0 && track.kind !== 'main') {
       const what = [track.automation.volume ? 'volume' : '', track.automation.pan ? 'pan' : ''].filter(Boolean).join(' and ');
-      leftOut.push(item('automation', name, `${plural(track.automation.settings, 'setting')} of this track ${track.automation.settings === 1 ? 'is' : 'are'} automated in Live${what ? `, its ${what} among them` : ''}. Automation is not carried over yet: each setting stays where the Set has it.`));
+      leftOut.push(item('automation', name, `${plural(track.automation.settings, 'setting')} of this track ${track.automation.settings === 1 ? 'is' : 'are'} automated in Live${what ? `, including its ${what}` : ''}. Automation is not carried over yet, so each setting keeps its value from the Set.`));
     }
     if (track.kind === 'main') return;
 
@@ -551,7 +551,7 @@ export function planLiveSetImport(summary: LiveSetSummary, options: LiveSetPlanO
     let mute = track.mixer.on === false;
     if (kind === 'return' && track.devices.length && !mute) {
       mute = true;
-      changed.push(item('track', name, 'This return track is muted here. Its effects are left out, and without them it would only make what is sent to it louder. Take the mute off when it has an effect again.'));
+      changed.push(item('track', name, 'Muted here. Its effects are left out, and without them it would only make what is sent to it louder. Unmute it once it has an effect again.'));
     }
     if (mute) commands.push({ command: 'track.setMute', params: { trackId: id, mute: true } });
     if (kind !== 'return' || stem) {
@@ -620,7 +620,7 @@ export function planLiveSetImport(summary: LiveSetSummary, options: LiveSetPlanO
       const path = stems.byTrack.get(i)!;
       const made = asset(path);
       if ('refused' in made) {
-        leftOut.push(item('file', basename(path), `The exported file for the track "${name}" can't be used: ${made.refused}`));
+        leftOut.push(item('file', basename(path), `The exported file for the track "${name}" could not be used: ${made.refused}`));
         return;
       }
       steps.push({
@@ -679,7 +679,7 @@ export function planLiveSetImport(summary: LiveSetSummary, options: LiveSetPlanO
       steps.push({ kind: 'clip', commands, item: item('clip', clipName, ''), track: i });
     }
   });
-  if (warped) changed.push(item('warp', '', `${plural(warped, 'warped clip')} ${warped === 1 ? 'is' : 'are'} stretched by another method than Live's. ${warped === 1 ? 'It keeps its' : 'They keep their'} timing and will sound slightly different.`));
+  if (warped) changed.push(item('warp', '', `${plural(warped, 'warped clip')} ${warped === 1 ? 'is' : 'are'} stretched by a different method from Live's. ${warped === 1 ? 'It keeps its' : 'They keep their'} timing but will sound slightly different.`));
   if (faded) changed.push(item('fades', '', `${plural(faded, 'clip')} ${faded === 1 ? 'has a fade' : 'have fades'}. The lengths are read as beats, which has not been checked against Live yet, and a curved fade becomes a straight one.`));
 
   //----------------------------------------------------------------------------
@@ -700,7 +700,7 @@ export function planLiveSetImport(summary: LiveSetSummary, options: LiveSetPlanO
       if (!file) continue;
       const part = region(clip, file.whole);
       if (!part) {
-        leftOut.push(item('clip', clipName, `From ${from}: the Set does not say what of its file it plays.`));
+        leftOut.push(item('clip', clipName, `From ${from}: the Set does not say which part of its file it plays.`));
         continue;
       }
       const params: Record<string, unknown> = { partId, assetId: file.id, name: printable(clip.name, 200) || name, offsetSeconds: part.offsetSeconds, lengthSeconds: part.lengthSeconds, id: newId('var') };
@@ -709,7 +709,7 @@ export function planLiveSetImport(summary: LiveSetSummary, options: LiveSetPlanO
     }
   });
 
-  if (warpedVariants) changed.push(item('variants', '', `${plural(warpedVariants, 'variant comes', 'variants come')} from ${warpedVariants === 1 ? 'a clip that is' : 'clips that are'} warped in Live. A variant says what of a file it is, not how it is stretched: that is set when it is put into the song.`));
+  if (warpedVariants) changed.push(item('variants', '', `${plural(warpedVariants, 'variant comes', 'variants come')} from ${warpedVariants === 1 ? 'a clip that is' : 'clips that are'} warped in Live. A variant does not carry the warp: stretching is set when it is placed in the song.`));
 
   // Files that are not there to be had
   for (const [index, entry] of lost) {
@@ -717,13 +717,13 @@ export function planLiveSetImport(summary: LiveSetSummary, options: LiveSetPlanO
     const where = `${plural(entry.clips, 'clip')} on ${[...entry.tracks].slice(0, 5).map((name) => `"${name}"`).join(', ')}${entry.tracks.size > 5 ? ' and other tracks' : ''} ${entry.clips === 1 ? 'is' : 'are'} left out.`;
     if (!sample) leftOut.push(item('file', '', `Clips that name no file: ${where}`));
     else if (sample.status === 'missing') leftOut.push(item('file', sample.name, `Missing: it is not where the Set says. ${where}`));
-    else if (sample.status === 'outside') leftOut.push(item('file', sample.name, `Outside the Set's project folder, so it was not looked for. Use "Collect All and Save" in Live, or allow its folder. ${where}`));
+    else if (sample.status === 'outside') leftOut.push(item('file', sample.name, `Outside the Set's project folder, so it was not looked for. Use "Collect All and Save" in Live, or pick its folder when you import. ${where}`));
     else if (sample.status === 'no-path') leftOut.push(item('file', sample.name, `The Set does not say where it is. ${where}`));
-    else leftOut.push(item('file', sample.name, `It can't be read: ${refused.get(sample.path ?? '') ?? 'the reason is not known'} ${where}`));
+    else leftOut.push(item('file', sample.name, `It could not be read: ${refused.get(sample.path ?? '') ?? 'the reason is not known'} ${where}`));
   }
-  for (const path of stems.unmatched) leftOut.push(item('file', basename(path), 'An exported file that fits no track of the Set by its name. It is not used.'));
-  if (tracks.some((track, i) => carried[i] === 'stem')) changed.push(item('stems', '', 'Exported files are placed at the start of the song and play at their own level: they are taken to be exported from the start, with each track\'s volume and pan in them.'));
-  if (tracks.some((track, i) => carried[i] && track.colorIndex !== null)) leftOut.push(item('colours', '', 'The tracks\' colours are not carried over yet.'));
+  for (const path of stems.unmatched) leftOut.push(item('file', basename(path), 'No track in the Set has this name, so the file is not used.'));
+  if (tracks.some((track, i) => carried[i] === 'stem')) changed.push(item('stems', '', 'Exported files start at the beginning of the song and play at their own level. This assumes they were exported from the start, with each track\'s volume and pan included.'));
+  if (tracks.some((track, i) => carried[i] && track.colorIndex !== null)) leftOut.push(item('colours', '', 'Track colours are not carried over yet.'));
 
   //----------------------------------------------------------------------------
   // Sections, from the locators: each runs to the next one, the last to the end of the song
@@ -734,7 +734,7 @@ export function planLiveSetImport(summary: LiveSetSummary, options: LiveSetPlanO
     for (const locator of found) {
       const bar = Math.round(locator.time / barBeats) + 1;
       if (Math.abs(locator.time - (bar - 1) * barBeats) > 0.001) moved++;
-      if (placedAt.some((other) => other.bar === bar)) leftOut.push(item('locator', printable(locator.name, 200), `Another locator is in bar ${bar} already: a section begins there once.`));
+      if (placedAt.some((other) => other.bar === bar)) leftOut.push(item('locator', printable(locator.name, 200), `Another locator is already in bar ${bar}: only one section can begin there.`));
       else placedAt.push({ name: locator.name, bar });
     }
     const lastBar = Math.max(Math.ceil(songEnd / barBeats), 1);
@@ -747,7 +747,7 @@ export function planLiveSetImport(summary: LiveSetSummary, options: LiveSetPlanO
         commands: [{ command: 'section.create', params: { name, startBar: section.bar, lengthBars, id: newId('sec') } }],
       });
     });
-    if (moved) changed.push(item('sections', '', `${plural(moved, 'locator')} ${moved === 1 ? 'is' : 'are'} not at the start of a bar in Live. A section begins with a bar: the nearest one is taken.`));
+    if (moved) changed.push(item('sections', '', `${plural(moved, 'locator')} ${moved === 1 ? 'is' : 'are'} not at the start of a bar in Live. Sections begin on a bar, so the nearest bar is used.`));
   }
 
   //----------------------------------------------------------------------------
@@ -758,7 +758,7 @@ export function planLiveSetImport(summary: LiveSetSummary, options: LiveSetPlanO
     if (own > 0) leftOut.push(item('automation', printable(main.name, 200) || 'Main', `${plural(own, 'setting')} of the main track ${own === 1 ? 'is' : 'are'} automated in Live. Automation is not carried over yet.`));
     const mixed = mix(main.mixer.volume, main.mixer.pan);
     if (options.masterTrackId && mixed.volumeDb !== 0) {
-      steps.push({ kind: 'master', commands: [{ command: 'track.setVolume', params: { trackId: options.masterTrackId, volumeDb: mixed.volumeDb } }], item: item('master', '', `The main track's volume: ${mixed.volumeDb} dB`) });
+      steps.push({ kind: 'master', commands: [{ command: 'track.setVolume', params: { trackId: options.masterTrackId, volumeDb: mixed.volumeDb } }], item: item('master', '', `The main track's volume: ${mixed.volumeDb.toFixed(1).replace('-', '\u2212')} dB`) });
     }
     if (mixed.pan !== 0) leftOut.push(item('master', '', 'The main track is panned to one side in Live. Here the master has no pan.'));
   }
@@ -794,7 +794,7 @@ export function importReport(plan: LiveSetPlan, refused: { step: Step; why: stri
   for (const step of plan.steps) {
     const why = failed.get(step);
     if (why !== undefined) {
-      leftOut.push(item(step.item.kind, step.item.name, `The engine did not take it: ${why}`));
+      leftOut.push(item(step.item.kind, step.item.name, `It could not be imported: ${why}`));
       continue;
     }
     if (step.kind === 'clip' || step.kind === 'variant') continue;
@@ -809,7 +809,7 @@ export function importReport(plan: LiveSetPlan, refused: { step: Step; why: stri
     carriedOver.push(item(step.item.kind, step.item.name, with_.length ? `${step.item.note}, with ${with_.join(' and ')}` : step.item.note));
   }
 
-  const fitted = (list: ReportItem[], what: string): ReportItem[] => (list.length <= MOST_ITEMS ? list : [...list.slice(0, MOST_ITEMS - 1), item('more', '', `And ${list.length - MOST_ITEMS + 1} more ${what} that the list has no room for.`)]);
+  const fitted = (list: ReportItem[], what: string): ReportItem[] => (list.length <= MOST_ITEMS ? list : [...list.slice(0, MOST_ITEMS - 1), item('more', '', `And ${list.length - MOST_ITEMS + 1} more ${what}.`)]);
   return { carriedOver: fitted(carriedOver, 'things carried over'), changed: fitted(plan.changed, 'changes'), leftOut: fitted(leftOut, 'things left out') };
 }
 

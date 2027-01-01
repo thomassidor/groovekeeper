@@ -48,8 +48,8 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await expect(page.locator('.c-tab').allTextContents()).resolves.toEqual(['Audio', 'Plugins', 'AI', 'From outside']);
     await expect(page.locator('[data-gk="set-audio"] .c-kv').textContent()).resolves.toContain('clock (no sound card)');
     await expect(page.locator('[data-gk="set-audio"] select').count()).resolves.toBe(0);
-    await expect(page.locator('[data-gk="set-plugins"]').textContent()).resolves.toContain('No VST3 effects are known yet.');
-    await expect(scan().textContent()).resolves.toBe('1 place is searched, as GK_PLUGIN_FOLDERS says. A plugin is tested in its own process first.');
+    await expect(page.locator('[data-gk="set-plugins"]').textContent()).resolves.toContain('No VST3 effects found yet.');
+    await expect(scan().textContent()).resolves.toBe('1 place is searched, as GK_PLUGIN_FOLDERS says. Each plugin is tested separately first.');
     await looksAsKept(page, 'settings-empty', '[data-gk="page"]');
   }, 60000);
 
@@ -90,11 +90,11 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await expect(look.count()).resolves.toBe(0);
 
     // The file that is none is looked at again when asked, and is what it was
-    await button('Try it again').click();
+    await button('Try again').click();
     await until('the second scan', () => scan().textContent(), (words) => words === 'Looked at 1 file \u00b7 found 0 plugins \u00b7 1 blocked.', 90000);
     await expect(rows().count()).resolves.toBe(2);
     await button('Scan again').click();
-    await until('the third scan', () => scan().textContent(), (words) => words === 'Looked at 1 file \u00b7 found 1 plugin \u00b7 1 left alone, blocked before.', 90000);
+    await until('the third scan', () => scan().textContent(), (words) => words === 'Looked at 1 file \u00b7 found 1 plugin \u00b7 1 skipped, blocked before.', 90000);
   }, 240000);
 
   test('the plugin is listened to from its row: the row says how far it is, and then what was found', async () => {
@@ -102,8 +102,8 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     const cell = () => page.locator('[data-gk="listening"]');
     await expect(cell().getAttribute('data-state')).resolves.toBe('none');
     // The AI may not use it, so there is nothing for "all" to listen to; its own button does it
-    await expect(button('Listen to the ones the AI may use').isDisabled()).resolves.toBe(true);
-    await expect(page.locator('[data-gk="to-listen"]').textContent()).resolves.toBe('Nothing is waiting to be listened to.');
+    await expect(button('Listen to all').isDisabled()).resolves.toBe(true);
+    await expect(page.locator('[data-gk="to-listen"]').textContent()).resolves.toBe('Nothing needs listening to.');
     await button('Listen to GK Test Gain').click();
     await until('the listening to begin', () => cell().getAttribute('data-state'), (state) => state === 'listening', 30000);
     await expect(button('Stop listening').count()).resolves.toBe(1);
@@ -132,14 +132,14 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
       await shown('plugin');
     };
     const settings = () => page.locator('[data-at="plugin"] .c-table-row');
-    const words = (of: string) => page.getByRole('textbox', { name: `Your words on ${of}`, exact: true });
+    const words = (of: string) => page.getByRole('textbox', { name: `Your notes on ${of}`, exact: true });
     await open();
     // Its own six, in the plugin's order. The bypass every VST3 has is not one the AI is shown.
     await expect(settings().locator('b').allTextContents()).resolves.toEqual(['Gain', 'Drive', 'Cutoff', 'Width', 'Mode', 'Invert']);
-    await expect(page.locator('[data-gk="more"]').textContent()).resolves.toBe('1 more setting is switched off: the AI is not shown it.');
+    await expect(page.locator('[data-gk="more"]').textContent()).resolves.toBe('1 more setting is switched off. The AI does not see it.');
     await expect(settings().nth(1).textContent()).resolves.toContain('0.0 dB to 24.0 dB');
     await expect(settings().nth(1).textContent()).resolves.toContain('Level: 0.0 dB at "0.0 dB"');
-    await expect(settings().nth(5).textContent()).resolves.toContain('Nothing heard from it alone');
+    await expect(settings().nth(5).textContent()).resolves.toContain('No change heard on its own');
     await expect(page.locator('[data-at="plugin"] [data-gk="listening"]').textContent()).resolves.toContain('Changes level');
 
     // Typed, and the page left at once: the words are with the plugin in the engine
@@ -211,39 +211,39 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await shown('settings');
     const line = () => page.locator('[data-gk="outside"]');
     const door = () => page.getByRole('switch', { name: 'Let an AI from outside work on the open project' });
-    await expect(line().textContent()).resolves.toBe('Off. Nothing listens.');
+    await expect(line().textContent()).resolves.toBe('Off. Nothing can connect.');
     await door().click();
     const words = await until('the door to be open', async () => (await line().textContent()) ?? '', (now) => now.startsWith('On, at '));
     expect(words).toMatch(/^On, at http:\/\/127\.0\.0\.1:\d+\/mcp\. The address and its token are in .+mcp\.json\.$/);
     // Nothing that looks like the token is on the page
     expect(await page.locator('body').innerText()).not.toMatch(/[0-9a-f]{64}/);
     await door().click();
-    await until('the door to be closed', async () => (await line().textContent()) ?? '', (now) => now === 'Off. Nothing listens.');
+    await until('the door to be closed', async () => (await line().textContent()) ?? '', (now) => now === 'Off. Nothing can connect.');
 
     // What the AI runs on: Claude Code until the user says otherwise; a key is kept and never shown again
     const runsOn = () => page.locator('[data-gk="runs-on"]');
     const key = () => page.locator('[data-gk="key"]');
-    await expect(runsOn().textContent()).resolves.toBe('Your Claude Code, on its own sign-in.');
+    await expect(runsOn().textContent()).resolves.toBe('Claude Code, with your Claude sign-in.');
     // One of two, each with its name: what a press chooses is what it says
     const choice = (name: string) => page.locator('[data-gk="runs-on-choice"] .c-seg-item', { hasText: name });
     await expect(choice('Claude Code').getAttribute('aria-checked')).resolves.toBe('true');
     await choice('API key').click();
     await until('the choice to show it', () => choice('API key').getAttribute('aria-checked'), (now) => now === 'true');
-    await until('the API key to be chosen', async () => (await runsOn().textContent()) ?? '', (now) => now === 'An API key of yours.');
-    if ((await key().textContent()) === 'No key is kept.') {
+    await until('the API key to be chosen', async () => (await runsOn().textContent()) ?? '', (now) => now === 'Your API key.');
+    if ((await key().textContent()) === 'No key is saved.') {
       // (A made-up key, on a computer whose keychain the app can use)
       await page.locator('input[aria-label="API key"]').fill('made-up-key-for-the-test-0123');
-      await page.locator('[data-gk="set-runs-on"] .c-btn', { hasText: 'Keep the key' }).click();
-      await until('the key to be kept', async () => (await key().textContent()) ?? '', (now) => now.startsWith('A key is kept'));
+      await page.locator('[data-gk="set-runs-on"] .c-btn', { hasText: 'Save key' }).click();
+      await until('the key to be kept', async () => (await key().textContent()) ?? '', (now) => now.startsWith('A key is saved'));
       await expect(page.locator('input[aria-label="API key"]').inputValue()).resolves.toBe('');
       expect(await page.content()).not.toContain('made-up-key-for-the-test-0123');
-      await page.locator('[data-gk="set-runs-on"] .c-btn', { hasText: 'Remove the key' }).click();
-      await until('the key to be gone', async () => (await key().textContent()) ?? '', (now) => now === 'No key is kept.');
+      await page.locator('[data-gk="set-runs-on"] .c-btn', { hasText: 'Remove key' }).click();
+      await until('the key to be gone', async () => (await key().textContent()) ?? '', (now) => now === 'No key is saved.');
     } else {
-      await expect(key().textContent()).resolves.toBe('This computer offers the app no keychain, so a key cannot be kept here.');
+      await expect(key().textContent()).resolves.toBe('This computer has no keychain the app can use, so a key cannot be saved here.');
     }
     await choice('Claude Code').click();
-    await until('Claude Code to be chosen again', async () => (await runsOn().textContent()) ?? '', (now) => now === 'Your Claude Code, on its own sign-in.');
+    await until('Claude Code to be chosen again', async () => (await runsOn().textContent()) ?? '', (now) => now === 'Claude Code, with your Claude sign-in.');
     await button('Close').click();
     await shown('welcome');
     expect(running.pageErrors).toEqual([]);
@@ -293,17 +293,17 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await expect(picked('audio-buffer')).resolves.toBe('256');
     await expect(page.locator('select[data-gk="audio-rate"] option').allTextContents()).resolves.toEqual(['44.1 kHz', '48 kHz', '96 kHz']);
     await expect(page.locator('[data-gk="set-audio"]').textContent()).resolves.toContain('5.3 ms');
-    await expect(button('Play a test tone').count()).resolves.toBe(1);
-    await expect(rows().locator('.c-tag').allTextContents()).resolves.toEqual(['Ready', 'Ready', 'Changed since', 'Ready', 'Blocked', 'Not installed']);
+    await expect(button('Play test tone').count()).resolves.toBe(1);
+    await expect(rows().locator('.c-tag').allTextContents()).resolves.toEqual(['Ready', 'Ready', 'Changed since then', 'Ready', 'Blocked', 'Not installed']);
     await expect(scan().textContent()).resolves.toBe('Looked at 4 files \u00b7 found 3 plugins \u00b7 1 blocked.');
     // What listening found is said in a few words, with how much of the plugin it was and when
     const listening = (): Promise<string[]> => page.locator('[data-gk="listening"]').evaluateAll((all) => all.map((one) => `${one.getAttribute('data-state')}: ${one.textContent}`));
     await expect(listening()).resolves.toEqual([
       'learned: Changes tone, tail and width9 settings \u00b7 30 Dec 2026',
-      'stale: Changes level and dynamics7 settings \u00b7 2 Nov 2026Changed sinceListen again',
+      'stale: Changes level and dynamics7 settings \u00b7 2 Nov 2026Changed since thenListen again',
       'none: Listen',
     ]);
-    await expect(page.locator('[data-gk="to-listen"]').textContent()).resolves.toBe('1 of them has not been listened to as it is now.');
+    await expect(page.locator('[data-gk="to-listen"]').textContent()).resolves.toBe('1 plugin the AI may use needs listening to.');
     await looksAsKept(page, 'settings', '[data-gk="page"]');
 
     // The page is longer than the window. Each tab brings its part into view, and the wheel scrolls the column.
@@ -337,7 +337,7 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
         plugins: [
           { name: 'Vintage Plate', maker: 'Greyfield', kind: 'effect', category: null, state: 'ready', reason: null, aiMayUse: true, aiMayLook: false, settings: 31, shown: 9, learned: null, listening: { state: 'listening', done: 3, of: 9, setting: 'Decay', problem: null } },
           { name: 'Glue Bus', maker: 'Northfield Audio', kind: 'effect', category: null, state: 'ready', reason: null, aiMayUse: true, aiMayLook: false, settings: 14, shown: 7, learned: { heard: ['level', 'dynamics'], settings: 7, at: '2026-11-02T10:30:00Z', stale: true }, listening: { state: 'waiting', done: 0, of: 0, setting: '', problem: null } },
-          { name: 'Hum Lifter', maker: 'Greyfield', kind: 'effect', category: null, state: 'ready', reason: null, aiMayUse: true, aiMayLook: false, settings: 5, shown: 5, learned: null, listening: { state: 'failed', done: 0, of: 0, setting: '', problem: 'The plugin stopped the engine it was listened to in. Nothing was learned of it.' } },
+          { name: 'Hum Lifter', maker: 'Greyfield', kind: 'effect', category: null, state: 'ready', reason: null, aiMayUse: true, aiMayLook: false, settings: 5, shown: 5, learned: null, listening: { state: 'failed', done: 0, of: 0, setting: '', problem: 'The plugin stopped working while it was listened to. Nothing was learned about it.' } },
           { name: 'Tilt', maker: 'Greyfield', kind: 'effect', category: null, state: 'ready', reason: null, aiMayUse: false, aiMayLook: false, settings: 12, shown: null, learned: null, listening: null },
         ],
       },
@@ -347,7 +347,7 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await expect(listening()).resolves.toEqual([
       'listening: Decay \u00b7 4 of 9',
       'waiting: Waiting its turn',
-      'failed: Not learnedThe plugin stopped the engine it was listened to in. Nothing was learned of it.Listen again',
+      'failed: Not learnedThe plugin stopped working while it was listened to. Nothing was learned about it.Listen again',
       'none: Listen',
     ]);
     await expect(button('Stop listening').count()).resolves.toBe(1);
@@ -390,7 +390,7 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
 
     // The main process is on its welcome page: what is pressed on a page it did not show is not taken
     await page.locator('select[data-gk="audio-rate"]').selectOption('96000');
-    await button('Play a test tone').click();
+    await button('Play test tone').click();
     await button('Close').click();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.send('gk:flow', null));
     expect(running.pageErrors).toEqual([]);
@@ -436,7 +436,7 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await shown('plugin');
     await expect(page.getByRole('switch', { name: /^The AI is shown / }).count()).resolves.toBe(9);
     await expect(page.getByRole('switch', { name: 'The AI is shown Freeze and may set it' }).getAttribute('aria-checked')).resolves.toBe('false');
-    await expect(page.getByRole('textbox', { name: 'Your words on Decay' }).inputValue()).resolves.toBe('Under 3 s on a voice');
+    await expect(page.getByRole('textbox', { name: 'Your notes on Decay' }).inputValue()).resolves.toBe('Under 3 s on a voice');
     await expect(button('Show 22 more').count()).resolves.toBe(1);
     await looksAsKept(page, 'plugin', '[data-gk="page"]');
     expect(running.pageErrors).toEqual([]);

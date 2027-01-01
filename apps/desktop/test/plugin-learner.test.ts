@@ -105,7 +105,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('learning plugins in engine
     await learner.act({ do: 'start', plugins: [falls, good] });
     const end = await ended();
     const byPlugin = new Map(end.items.map((item) => [item.plugin, item]));
-    expect(byPlugin.get(falls)).toMatchObject({ state: 'failed', problem: 'The plugin stopped the engine it was listened to in. Nothing was learned of it.' });
+    expect(byPlugin.get(falls)).toMatchObject({ state: 'failed', problem: 'The plugin stopped working while it was listened to. Nothing was learned about it.' });
     expect(byPlugin.get(good)).toMatchObject({ state: 'done', problem: null });
     expect((await keeper.command('plugin.getProfile', { meta: user, plugin: falls })).profile.learned).toBeUndefined();
     expect((await keeper.command('plugin.getProfile', { meta: user, plugin: good })).profile.learned).toBeDefined();

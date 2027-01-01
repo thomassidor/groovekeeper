@@ -62,9 +62,9 @@ export function Plugin({ screen }: { screen: Extract<Screen, { at: 'plugin' }> }
         <b>{setting.name}</b>
         <span className="mut small">{`${setting.from} to ${setting.to}`}</span>
       </span>,
-      <span className={setting.heard ? 'small pg-whole' : 'mut small pg-whole'}>{setting.heard ?? (setting.listened ? 'Nothing heard from it alone' : 'Not listened to')}</span>,
+      <span className={setting.heard ? 'small pg-whole' : 'mut small pg-whole'}>{setting.heard ?? (setting.listened ? 'No change heard on its own' : 'Not listened to')}</span>,
       // Its key is the setting: with more of them shown, a row is another setting's
-      <Words key={setting.id} value={setting.words} placeholder="Your words on it" label={`Your words on ${setting.name}`} most={300} onKeep={(words) => act({ do: 'plugin-words', setting: setting.id, words })} />,
+      <Words key={setting.id} value={setting.words} placeholder="Your notes on it" label={`Your notes on ${setting.name}`} most={300} onKeep={(words) => act({ do: 'plugin-words', setting: setting.id, words })} />,
       <Switch on={setting.matters} title={`The AI is shown ${setting.name} and may set it`} onChange={(on) => act({ do: 'plugin-matters', setting: setting.id, on })} />,
     ],
   });
@@ -87,19 +87,19 @@ export function Plugin({ screen }: { screen: Extract<Screen, { at: 'plugin' }> }
             Settings
           </Button>
           <Space />
-          <span className="mut small">What you change here is kept as you change it.</span>
+          <span className="mut small">Changes here are saved as you make them.</span>
         </>
       }
     >
       <section className="w-col">
         <h1 className="w-h1">What its settings do</h1>
-        <Table head={['Setting', 'What was heard', 'Your words', 'The AI sets it']} columns="minmax(0,0.8fr) minmax(0,1.4fr) minmax(0,1.2fr) 112px" rows={plugin.settings.map(row)} />
+        <Table head={['Setting', 'What was heard', 'Your notes', 'The AI sets it']} columns="minmax(0,0.8fr) minmax(0,1.4fr) minmax(0,1.2fr) 112px" rows={plugin.settings.map(row)} />
         {plugin.more > 0 && (
           <div className="w-row">
             <Button icon="plus" onPress={() => act({ do: 'plugin-more' })}>
               {`Show ${plugin.more} more`}
             </Button>
-            <span className="mut small" data-gk="more">{plugin.more === 1 ? '1 more setting is switched off: the AI is not shown it.' : `${plugin.more} more settings are switched off: the AI is not shown them.`}</span>
+            <span className="mut small" data-gk="more">{plugin.more === 1 ? '1 more setting is switched off. The AI does not see it.' : `${plugin.more} more settings are switched off. The AI does not see them.`}</span>
           </div>
         )}
       </section>
@@ -117,7 +117,7 @@ export function Plugin({ screen }: { screen: Extract<Screen, { at: 'plugin' }> }
                 <>
                   <span>{heardLine(plugin.learned.heard)}</span>
                   <span className="mut small">{`Listened to: ${listenedLine(plugin.learned)}`}</span>
-                  {plugin.learned.stale && <Tag kind="warn">Changed since</Tag>}
+                  {plugin.learned.stale && <Tag kind="warn">Changed since then</Tag>}
                 </>
               ) : (
                 <span className="mut small">Not listened to yet</span>
@@ -139,16 +139,16 @@ export function Plugin({ screen }: { screen: Extract<Screen, { at: 'plugin' }> }
             The AI may use it
           </Switch>
           {plugin.aiMayUse && (
-            <Switch on={plugin.aiMayLook} title={`The AI may see the window of ${plugin.name}. Pictures of it leave this computer with the AI.`} onChange={(on) => act({ do: 'ai-may-look', row: plugin.row, on })}>
+            <Switch on={plugin.aiMayLook} title={`The AI may see the window of ${plugin.name}. Pictures of it are sent to the AI, so they leave this computer.`} onChange={(on) => act({ do: 'ai-may-look', row: plugin.row, on })}>
               May see it
             </Switch>
           )}
         </div>
-        <Field label="Your words on the plugin">
-          <Words area value={plugin.words} placeholder="What it is, and what you use it for" label="Your words on the plugin" most={600} onKeep={(words) => act({ do: 'plugin-words', setting: null, words })} />
+        <Field label="Your notes on the plugin">
+          <Words area value={plugin.words} placeholder="What it is, and what you use it for" label="Your notes on the plugin" most={600} onKeep={(words) => act({ do: 'plugin-words', setting: null, words })} />
         </Field>
         <Space />
-        <Note icon="info">{'The AI is told your words beside what was heard, and where they differ, yours count. Listening again keeps them.'}</Note>
+        <Note icon="info">{'The AI gets your notes along with what was heard. Where they differ, yours count. Listening again keeps them.'}</Note>
       </aside>
     </Page>
   );

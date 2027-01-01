@@ -113,9 +113,9 @@ describe('what an item says', () => {
     expect(one('track.setSend', { trackId: vocal, toTrackId: reverb, levelDb: null }).said).toBe('Send removed');
     expect(one('clip.setGain', { clipId: clip, gainDb: -2 })).toMatchObject({ what: `Lead vocal${dot}clip gain`, said: `Gain ${minus}2.0 dB`, trackId: vocal });
     expect(one('clip.setFades', { clipId: clip, fadeInSeconds: 0.01, fadeOutSeconds: 1.5 }).said).toBe(`Fade in 10 ms${dot}Fade out 1.5 s`);
-    expect(one('automation.setPoints', { trackId: vocals, target: { kind: 'volume' }, points: [{}, {}, {}] })).toMatchObject({ what: `Vocals${dot}volume over time`, said: '3 points' });
-    expect(one('automation.setPoints', { trackId: vocal, target: { kind: 'parameter', pluginId: eq, parameterId: 'band4.gainDb' }, points: [{}] }).what).toBe(`Lead vocal${dot}EQ, band 4 gain over time`);
-    expect(one('automation.clear', { trackId: vocal, target: { kind: 'send', toTrackId: reverb } }).what).toBe(`Lead vocal${dot}send to Reverb no longer moves`);
+    expect(one('automation.setPoints', { trackId: vocals, target: { kind: 'volume' }, points: [{}, {}, {}] })).toMatchObject({ what: `Vocals${dot}volume automation`, said: '3 points' });
+    expect(one('automation.setPoints', { trackId: vocal, target: { kind: 'parameter', pluginId: eq, parameterId: 'band4.gainDb' }, points: [{}] }).what).toBe(`Lead vocal${dot}EQ, band 4 gain automation`);
+    expect(one('automation.clear', { trackId: vocal, target: { kind: 'send', toTrackId: reverb } }).what).toBe(`Lead vocal${dot}send to Reverb automation removed`);
     expect(one('section.create', { name: 'Chorus', startBar: 9, lengthBars: 8 })).toMatchObject({ what: `Sections${dot}Chorus`, said: 'Bars 9 to 16', trackId: null });
     expect(one('project.setTempo', { bpm: 96 })).toMatchObject({ what: `Project${dot}tempo`, said: 'Tempo 96 bpm' });
     expect(one('project.setKey', { key: { tonic: 'A', mode: 'minor' } }).said).toBe('Key A minor');
@@ -254,13 +254,13 @@ describe('what a comparison says of the two levels', () => {
   });
 
   test('equally loud, also when they differ by less than can be written', () => {
-    expect(matchWords(comparing(0, 0), null).text).toBe(`Matched loudness${dot}both are equally loud`);
-    expect(matchWords(comparing(-0.013, 0), null).text).toBe(`Matched loudness${dot}both are equally loud`);
+    expect(matchWords(comparing(0, 0), null).text).toBe(`Matched loudness${dot}already equal`);
+    expect(matchWords(comparing(-0.013, 0), null).text).toBe(`Matched loudness${dot}already equal`);
     expect(turnedDown(-0.05)).toBe(true);
     expect(turnedDown(-0.049)).toBe(false);
   });
 
   test('one that could not be measured: said as a warning', () => {
-    expect(matchWords(comparing(0, 0, { matched: false }), null)).toEqual({ text: `Not matched${dot}one of them is silent`, warn: true });
+    expect(matchWords(comparing(0, 0, { matched: false }), null)).toEqual({ text: `Not matched${dot}one side is silent`, warn: true });
   });
 });

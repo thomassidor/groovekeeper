@@ -71,7 +71,7 @@ export async function jobDone(engine: AgentEngine, meta: Meta, start: () => Prom
       }
       if (Date.now() - moved > quietMs()) {
         await cancel(job);
-        throw new MeasureError(`The measurement did not end: it stood still for ${Math.round((Date.now() - moved) / 1000)} seconds and was stopped. A plugin on the way may hang.`);
+        throw new MeasureError(`The measurement did not end: it stood still for ${Math.round((Date.now() - moved) / 1000)} seconds and was stopped. A plugin may be hanging.`);
       }
       await sleep(40);
       job = (await engine.command('job.status', { meta, jobId: job.id })).job;

@@ -101,7 +101,7 @@ export interface LiveSetImportResult {
  * project is there, half made, and open in the engine.
  */
 export async function runLiveSetImport(
-  client: Pick<EngineClient, 'command'>, summary: LiveSetSummary, options: LiveSetPlanOptions, meta: Meta = { source: 'import', reason: 'Live Set brought in' }, signal?: AbortSignal,
+  client: Pick<EngineClient, 'command'>, summary: LiveSetSummary, options: LiveSetPlanOptions, meta: Meta = { source: 'import', reason: 'Live Set imported' }, signal?: AbortSignal,
 ): Promise<LiveSetImportResult> {
   // 1. The project and its files. Only then is it known how long each file is, and which the engine can't read.
   const first = planLiveSetImport(summary, options);

@@ -59,8 +59,8 @@ export async function readLiveSet(file: string, options: ReadOptions = {}): Prom
 
   const warnings: string[] = [];
   const version = liveVersion(collected.root);
-  if (!version.live) warnings.push('The file does not say which Live version wrote it. The reader is made for Live 11 and 12, so parts of this report may be wrong or missing.');
-  else if (!version.supported) warnings.push(`Written by Live ${version.live.major}. The reader is made for Live 11 and 12. It tried anyway, so parts of this report may be wrong or missing.`);
+  if (!version.live) warnings.push('The file does not say which Live version wrote it. Groovekeeper reads Sets from Live 11 and 12, so parts of what was read may be wrong or missing.');
+  else if (!version.supported) warnings.push(`Written by Live ${version.live.major}. Groovekeeper reads Sets from Live 11 and 12. It tried anyway, so parts of what was read may be wrong or missing.`);
 
   const groups = new Map<number, string>();
   for (const track of collected.tracks) if (track.kind === 'group' && track.id !== null) groups.set(track.id, track.name);
@@ -172,7 +172,7 @@ function signature(collected: Collected, warnings: string[]): LiveSetSummary['ti
   if (value === null) return null;
   const read = timeSignature(value);
   if (!read) {
-    warnings.push(`The time signature is stored as ${value}, which the reader can't turn into two figures.`);
+    warnings.push(`The time signature is stored as ${value}, which could not be read.`);
     return null;
   }
   const envelope = target === null ? undefined : collected.envelopes.get(target);

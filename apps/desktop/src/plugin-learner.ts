@@ -106,7 +106,7 @@ export class PluginLearner {
         item.problem = signal.aborted
           ? null
           : gone
-            ? 'The plugin stopped the engine it was listened to in. Nothing was learned of it.'
+            ? 'The plugin stopped working while it was listened to. Nothing was learned about it.'
             : error instanceof Error ? error.message : String(error);
       }
       item.parameter = '';

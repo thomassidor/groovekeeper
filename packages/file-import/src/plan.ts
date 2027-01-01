@@ -79,7 +79,7 @@ export function planFileImport(proposal: Proposal, options: PlanOptions): Import
 }
 
 /** Makes the project and sends the batches. If one is refused, the error is the engine's and what went before stays. */
-export async function runImport(client: Pick<EngineClient, 'command'>, plan: ImportPlan, meta: Meta = { source: 'import', reason: 'Files brought in' }): Promise<{ revision: number }> {
+export async function runImport(client: Pick<EngineClient, 'command'>, plan: ImportPlan, meta: Meta = { source: 'import', reason: 'Files imported' }): Promise<{ revision: number }> {
   let revision = (await client.command('project.create', { meta, ...plan.create })).revision;
   for (const commands of plan.batches) revision = (await client.command('batch.apply', { meta, commands })).revision;
   return { revision };
@@ -107,7 +107,7 @@ export interface FileImportResult {
  * project is there, half made, and open in the engine.
  */
 export async function runFileImport(
-  client: Pick<EngineClient, 'command'>, proposal: Proposal, options: PlanOptions, said: (done: number, of: number) => void = () => {}, meta: Meta = { source: 'import', reason: 'Files brought in' },
+  client: Pick<EngineClient, 'command'>, proposal: Proposal, options: PlanOptions, said: (done: number, of: number) => void = () => {}, meta: Meta = { source: 'import', reason: 'Files imported' },
   signal?: AbortSignal,
 ): Promise<FileImportResult> {
   signal?.throwIfAborted();
@@ -164,9 +164,9 @@ export async function runFileImport(
   }
 
   // 3. The report, kept with the project
-  const carriedOver = kept.parts.map((part) => reportItem('part', part.name, `${part.role === 'unknown' ? 'No role' : part.role}, ${part.variants.length === 1 ? 'one recording' : `${part.variants.length} recordings, the first one is heard`}`));
+  const carriedOver = kept.parts.map((part) => reportItem('part', part.name, `${part.role === 'unknown' ? 'No role' : part.role}, ${part.variants.length === 1 ? 'one variant' : `${part.variants.length} variants, the first is used`}`));
   const sets = kept.sets.filter((set) => set.paths.length >= 2);
-  if (sets.length) carriedOver.push(reportItem('sets', '', `${plural(sets.length, 'set')} of recordings that belong together: ${sets.map((set) => set.name).join(', ')}`));
+  if (sets.length) carriedOver.push(reportItem('sets', '', `${plural(sets.length, 'set')} of variants that belong together: ${sets.map((set) => set.name).join(', ')}`));
   const leftOut = [
     ...[...unread].map(([path, reason]) => reportItem('file', path, reason)),
     ...parts.filter((part) => part.variants.length === 0).map((part) => reportItem('part', part.name, 'None of its files could be read.')),

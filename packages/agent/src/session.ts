@@ -165,6 +165,12 @@ function lengthProblems(schema: Record<string, unknown>, value: unknown, at: str
   return out;
 }
 
+/**
+ * What the check of an arrangement says when no variant is chosen. The user reads it too, so the tool's name is not
+ * in it: the model is told what to do about it where finishing the stage is refused.
+ */
+const NONE_CHOSEN = 'No variant is chosen in any section.';
+
 const fixed = (value: number | null): string => (value === null ? 'nothing to measure' : (Math.round(value * 100) / 100).toFixed(2));
 
 const object = (properties: Record<string, unknown>, required: string[] = []): Record<string, unknown> => ({ type: 'object', additionalProperties: false, required, properties });
@@ -696,7 +702,7 @@ export class Session {
       what: 'what is chosen is on the timeline',
       ok: chosen > 0 && missing.length === 0,
       must: true,
-      words: !chosen ? 'No variant is chosen in any section: record each choice with section.choose.' : missing.length ? `Chosen and not placed with a clip that begins in its section: ${missing.join('; ')}.` : `${chosen} choices, each with its clip in place.`,
+      words: !chosen ? NONE_CHOSEN : missing.length ? `Chosen and not placed with a clip that begins in its section: ${missing.join('; ')}.` : `${chosen} choices, each with its clip in place.`,
     });
 
     // Where a part has alternatives and plays in several sections, the same one throughout is worth a word
@@ -719,7 +725,7 @@ export class Session {
     // A Live Set that held only Session View clips comes in with parts and variants and an empty timeline: there is
     // nothing to prepare before the arrangement is built, and the Mix stage holds the headroom afterwards
     if (this.stage === 'prepare' && !(await this.project()).tracks.some((track) => track.clips.length)) {
-      return [{ what: 'something on the timeline', ok: true, must: false, words: 'Nothing is on the timeline yet. Levels are looked at once the arrangement is built.' }];
+      return [{ what: 'something on the timeline', ok: true, must: false, words: 'Nothing is on the timeline yet. Levels are checked once the arrangement is built.' }];
     }
     let mix;
     try {
@@ -1032,7 +1038,7 @@ export class Session {
         const off = checks.filter((check) => check.must && !check.ok);
         const unfinished = input.unfinished?.trim() || null;
         if (off.length && !unfinished) {
-          refuse(`Not finished: ${off.map((check) => check.words).join(' ')} Put it right, or call finish_stage again with "unfinished" saying what could not be reached and why.`);
+          refuse(`Not finished: ${off.map((check) => (check.words === NONE_CHOSEN ? 'No variant is chosen in any section: record each choice with section.choose.' : check.words)).join(' ')} Put it right, or call finish_stage again with "unfinished" saying what could not be reached and why.`);
         }
         this.ended = {
           how: 'finished',

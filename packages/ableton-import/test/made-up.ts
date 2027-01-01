@@ -27,7 +27,7 @@ export interface MadeUpAudioClip {
   start?: number;
   end?: number;
   warped?: boolean;
-  /** So many markers, a second and two beats apart: 120 BPM. */
+  /** So many markers, a second and two beats apart: 120 bpm. */
   markers?: number;
   /** Or the markers themselves. */
   markerList?: { seconds: number; beats: number }[];
@@ -199,7 +199,7 @@ export interface MadeUpSet {
   /** The root element's attributes, as text. Default: a Set from Live 11.3. */
   root?: string;
   tracks?: string[];
-  /** Default: a main track at 120 BPM in 4/4. Give an empty string for none. */
+  /** Default: a main track at 120 bpm in 4/4. Give an empty string for none. */
   main?: string;
   locators?: { name: string; time: number }[];
   /** Extra XML inside LiveSet. */

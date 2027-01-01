@@ -77,7 +77,7 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
   test('before anything is started: every stage is to come, and the panel offers the brief and a start', async () => {
     await until('the buttons', buttons, (all) => all.length === 2);
     // Without a brief, the one filled button is the way to its page: a run is started from there
-    expect(await buttons()).toEqual(['Compare A/B (off)', 'Write the brief']);
+    expect(await buttons()).toEqual(['Compare A/B (off)', 'Write brief']);
     await expect(page.locator('.ag-brief .c-btn').count()).resolves.toBe(0);
     expect(await status()).toBe('The engine is running.');
     expect(await stages()).toEqual(['1 Prepare to come', '2 Arrange to come', '3 Mix to come', '4 Master to come']);
@@ -85,7 +85,7 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
   });
 
   test('the brief: what is written and chosen there is kept, and the run starts from it', async () => {
-    await button('Write the brief').click();
+    await button('Write brief').click();
     await page.locator('[data-gk="page"][data-at="brief"]').waitFor();
     const tag = (): Promise<string | null> => page.locator('[data-gk="page"] .w-bar .c-tag').first().textContent();
     const start = page.locator('[data-gk="page"] .c-btn', { hasText: 'Start with Prepare' });
@@ -97,12 +97,12 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     // page says where a key is entered.
     const real = await told();
     await tell({ ...real, scripted: false, runsOn: { use: 'api', hasKey: false, canKeep: true, held: null } });
-    await until('the tag of the key', tag, (words) => words === `API key${dot}none kept`);
-    await expect(page.locator('[data-gk="no-key"]').innerText()).resolves.toBe('An API key is chosen in Settings, and none is kept there. Enter one in Settings, or choose Claude Code there.');
+    await until('the tag of the key', tag, (words) => words === `API key${dot}none saved`);
+    await expect(page.locator('[data-gk="no-key"]').innerText()).resolves.toBe('The AI is set to run on an API key, but none is saved. Add one in Settings, or switch to Claude Code.');
     await expect(start.getAttribute('aria-disabled')).resolves.toBe('true');
     await looksAsKept(page, 'brief-no-key', '[data-gk="page"]');
     await tell({ ...real, scripted: false, runsOn: { use: 'api', hasKey: true, canKeep: true, held: null } });
-    await until('the tag of the key', tag, (words) => words === `API key${dot}kept`);
+    await until('the tag of the key', tag, (words) => words === `API key${dot}saved`);
     await expect(start.getAttribute('aria-disabled')).resolves.toBeNull();
     await expect(page.locator('[data-gk="page"] .w-foot .mut').innerText()).resolves.toBe('Uses your API key. Anthropic bills what is used.');
     await expect(page.locator('[data-gk="no-key"]').count()).resolves.toBe(0);
@@ -157,7 +157,7 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     // Where the stage ended, what it says, and what is left to a human ear
     const end = page.locator('[data-gk="stage-end"][data-stage="prepare"]');
     await expect(end.locator('.c-act-what').innerText()).resolves.toBe(`Prepare${dot}1 edit`);
-    await expect(end.locator('.c-act-reason').innerText()).resolves.toBe('1 kept, 0 taken back. Measured when it finished:');
+    await expect(end.locator('.c-act-reason').innerText()).resolves.toBe('1 kept, 0 reverted. Measured when it finished:');
     await expect(page.locator('[data-gk="summary"]').last().innerText()).resolves.toBe('The bass was turned down 2 dB. There is room left for the master.');
     await expect(page.locator('[data-gk="needs-ear"] li').allInnerTexts()).resolves.toEqual(['Whether the bass still carries the song.']);
     // What was sent is in the project's runs folder, and the limit that was typed went with it
@@ -208,7 +208,7 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     expect(await buttons()).toEqual(['Compare A/B', 'Approve, start Master']);
     await button('Approve, start Master').click();
     await statusIs('Master to finish', /^Master \u00b7 finished in 2 turns/);
-    await expect(page.locator('[data-gk="stage-end"][data-stage="master"] .c-act-meas').innerText()).resolves.toMatch(/Integrated loudness \u2212?-?1[34]\.\d\d LUFS; the target is -14 LUFS, within 0\.5\. True peak/);
+    await expect(page.locator('[data-gk="stage-end"][data-stage="master"] .c-act-meas').innerText()).resolves.toMatch(/Integrated loudness \u22121[34]\.\d LUFS; the target is \u221214\.0 LUFS, within 0\.5\. True peak/);
     // The last stage sets nothing going
     expect(await buttons()).toEqual(['Compare A/B', 'Approve master']);
     await button('Approve master').click();
@@ -218,11 +218,11 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     expect((await state()).checkpoints.map((one) => one.name)).toEqual(['Before the AI', 'After Prepare', 'After Mix', 'After Mix', 'After Master']);
 
     // Back to before the master undoes a whole stage: it is asked first, and Cancel and Escape leave all as it is
-    const back = page.locator('[data-gk="stage-end"][data-stage="master"] .c-link', { hasText: 'Go back to before Master' });
+    const back = page.locator('[data-gk="stage-end"][data-stage="master"] .c-link', { hasText: 'Back to before Master' });
     const ask = page.locator('[data-gk="ask-back"] .c-dialog');
     await back.click();
     await expect(ask.locator('h3').innerText()).resolves.toBe('Go back to before Master?');
-    await expect(ask.locator('.c-dialog-body').innerText()).resolves.toContain('The project goes back to how it was before Master. Master is to do again.');
+    await expect(ask.locator('.c-dialog-body').innerText()).resolves.toContain('The project goes back to how it was before Master. Master will have to run again.');
     await expect(ask.locator('.c-btn').allInnerTexts()).resolves.toEqual([expect.stringMatching(/^cancel$/i), expect.stringMatching(/^go back to before master$/i)]);
     await looksAsKept(page, 'agent-ask-back', '[data-gk="ask-back"] .c-dialog');
     await ask.locator('.c-btn', { hasText: 'Cancel' }).click();
@@ -261,7 +261,7 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     // order, so the whole panel is not the same picture every time)
     await looksAsKept(page, 'agent-paused', '.ag-foot');
 
-    await page.locator('.c-banner .c-btn', { hasText: 'Try again now' }).click();
+    await page.locator('.c-banner .c-btn', { hasText: 'Resume now' }).click();
     await statusIs('Master to finish', /^Master \u00b7 finished in/);
     await expect(page.locator('.c-banner').count()).resolves.toBe(0);
     expect((await track(song.master)).plugins).toHaveLength(1);

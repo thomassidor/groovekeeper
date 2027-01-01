@@ -235,7 +235,7 @@ describe('the detail panel is its drawing', () => {
         </Card>
         <Card title="Devices">
           <StateBlock kind="empty" title="No devices yet">
-            The mix stage adds EQ, compression and space where they are needed.
+            The Mix stage adds EQ, compression and space where needed.
           </StateBlock>
         </Card>
         {levels(L, 0, 'no signal')}
@@ -303,13 +303,13 @@ describe('the detail panel is its drawing', () => {
       >
         <Card title="A" note="checkpoint" fixed>
           <Input kind="select" value={'Before mix \u00b7 14:02'} />
-          <KeyValue name="Integrated" value={`${minus}19.8 LUFS`} />
+          <KeyValue name="Loudness" value={`${minus}19.8 LUFS`} />
           <KeyValue name="Range" value="9.1 LU" />
           <KeyValue name="True peak" value={`${minus}7.1 dBTP`} />
         </Card>
         <Card title="B" note={'checkpoint \u00b7 playing'} fixed>
           <Input kind="select" value={'Mix \u00b7 now'} />
-          <KeyValue name="Integrated" value={`${minus}16.1 LUFS`} />
+          <KeyValue name="Loudness" value={`${minus}16.1 LUFS`} />
           <KeyValue name="Range" value="6.4 LU" />
           <KeyValue name="True peak" value={`${minus}3.2 dBTP`} />
         </Card>
@@ -318,7 +318,7 @@ describe('the detail panel is its drawing', () => {
           <KeyValue name="Edits kept" value="19" />
           <KeyValue name="Vocal overlap" value="0.41" was="0.62" />
           <KeyValue name="Low end range" value="4.1 LU" was="7.2" />
-          <p>Press A or B, or the A and B keys, while it plays. There is no gap.</p>
+          <p>Switch with the A and B buttons or keys while it plays. There is no gap.</p>
         </Card>
         <Card title="Spectrum" note={'A dashed \u00b7 B solid \u00b7 master'} wide>
           <SpectrumGraph width={G(L).spW} height={G(L).h} levels={spectrumDemo(12).after} before={spectrumDemo(12).before} label="Spectrum before (dashed) and after." />
@@ -342,7 +342,7 @@ describe('the detail panel is its drawing', () => {
           <p>Bypassed since 14:31. Its settings are kept.</p>
           <div className="c-card-btns">
             <Button small icon="refresh-cw">
-              Try it again
+              Try again
             </Button>
             <Button small disabled>
               Open its window
@@ -510,7 +510,7 @@ describe('the agent panel is its drawing', () => {
       <Agent
         brief={brief}
         status={'Mix \u00b7 finished in 61 turns \u00b7 118,900 tokens'}
-        input={write('Say what to change, or approve the mix')}
+        input={write('Say what to change')}
         buttons={
           <>
             <Button icon="headphones">Compare A/B</Button>
@@ -525,7 +525,7 @@ describe('the agent panel is its drawing', () => {
       <Agent
         brief={brief}
         status={'Mix \u00b7 finished in 61 turns \u00b7 118,900 tokens'}
-        input={write('Say what to change, or approve the mix')}
+        input={write('Say what to change')}
         buttons={
           <>
             <Button icon="headphones" on>
@@ -547,7 +547,7 @@ describe('the agent panel is its drawing', () => {
             title="A plugin stopped working"
             buttons={
               <>
-                <Button icon="refresh-cw">Try it again</Button>
+                <Button icon="refresh-cw">Try again</Button>
                 <Button>Keep it bypassed</Button>
               </>
             }
@@ -580,7 +580,7 @@ describe('the agent panel is its drawing', () => {
         banner={
           <Banner
             title="Your Claude plan has reached its limit"
-            buttons={<Button icon="refresh-cw">Try again now</Button>}
+            buttons={<Button icon="refresh-cw">Resume now</Button>}
           >
             The mix is paused after edit 17 of 40. Everything up to the last finished edit is kept. The plan says the limit resets at 16:00.
           </Banner>

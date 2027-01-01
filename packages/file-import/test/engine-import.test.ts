@@ -172,11 +172,11 @@ describe.skipIf(!engineProgram)('plain files into a project, with the real engin
     // The report is what the project keeps, and says what happened to each thing
     expect(project.importReport).toEqual(report);
     expect(report.carriedOver.map((item) => [item.kind, item.name, item.note])).toEqual([
-      ['part', 'Audio', 'keys, one recording'],
-      ['part', 'bass', 'bass, 2 recordings, the first one is heard'],
-      ['part', 'kick', 'kick, 2 recordings, the first one is heard'],
-      ['part', 'snare', 'snare, 2 recordings, the first one is heard'],
-      ['sets', '', '2 sets of recordings that belong together: take 1, take 2'],
+      ['part', 'Audio', 'keys, one variant'],
+      ['part', 'bass', 'bass, 2 variants, the first is used'],
+      ['part', 'kick', 'kick, 2 variants, the first is used'],
+      ['part', 'snare', 'snare, 2 variants, the first is used'],
+      ['sets', '', '2 sets of variants that belong together: take 1, take 2'],
     ]);
     expect(report.changed).toEqual([]);
     expect(report.leftOut.map((item) => [item.kind, item.name])).toEqual([

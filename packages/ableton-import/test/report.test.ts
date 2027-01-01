@@ -40,7 +40,7 @@ describe('the report', () => {
   it('says what wrote the Set, its tempo, time signature and locators', () => {
     expect(report).toContain('Live Set: made-up-report.als\n');
     expect(report).toContain('Written by: Ableton Live 11.3.4 (MajorVersion 5, MinorVersion 11.0_11300)\n');
-    expect(report).toContain('Tempo: 98.5 BPM, with tempo changes: 2 points between 98.5 and 110 BPM\n');
+    expect(report).toContain('Tempo: 98.5 bpm, with tempo changes: 2 points between 98.5 and 110 bpm\n');
     expect(report).toContain('Time signature: 4/4, no changes\n');
     expect(report).toContain('Locators: 2 ("Intro" at beat 0, "Chorus" at beat 32)\n');
   });
@@ -87,7 +87,7 @@ describe('the report', () => {
 
   it('shows the warnings', async () => {
     const old = await project.writeSet('made-up-old.als', liveSet({ root: 'MajorVersion="4" MinorVersion="9.7_327" Creator="Ableton Live 9.7.7"' }));
-    expect(formatReport(await readLiveSet(old))).toContain('Warnings\n  Written by Live 9. The reader is made for Live 11 and 12.');
+    expect(formatReport(await readLiveSet(old))).toContain('Warnings\n  Written by Live 9. Groovekeeper reads Sets from Live 11 and 12.');
   });
 
   it('says so when there is nothing to list', async () => {
@@ -124,7 +124,7 @@ describe('the command', () => {
     expect(plain.code).toBe(0);
     expect(plain.out).toContain('What an import of this Set would do. No project is made.');
     expect(plain.out).toContain('  track Guitar: An audio track\n');
-    expect(plain.out).toContain('  tempo: 98.5 to 110 BPM, in 4/4\n');
+    expect(plain.out).toContain('  tempo: 98.5 to 110 bpm, in 4/4\n');
     expect(plain.out).toContain('  file lost.wav: Missing: it is not where the Set says. 1 clip on "Guitar" is left out.\n');
     expect(plain.out).toContain('  track Keys: A MIDI track: it has to be audio first.');
 

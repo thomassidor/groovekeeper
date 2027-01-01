@@ -328,7 +328,7 @@ export const gallery: GalleryGroup[] = [
           <Card n={5} title="Tape Deck 2" maker="VST3" state="crashed">
             <p>Stopped working at 14:31 and is bypassed.</p>
             <div className="c-card-btns">
-              <Button small icon="refresh-cw">Try it again</Button>
+              <Button small icon="refresh-cw">Try again</Button>
             </div>
           </Card>
         ),
@@ -384,8 +384,8 @@ export const gallery: GalleryGroup[] = [
         style: `width:520px;${column};gap:8px`,
         body: (
           <>
-            <Banner title="Your Claude plan has reached its limit" buttons={<Button icon="refresh-cw">Try again now</Button>}>The mix is paused after edit 17 of 40. It resets at 16:00.</Banner>
-            <Banner title="A plugin stopped working" kind="danger" buttons={<Button>Try it again</Button>}>Tape Deck 2 on Guitars is bypassed.</Banner>
+            <Banner title="Your Claude plan has reached its limit" buttons={<Button icon="refresh-cw">Resume now</Button>}>The mix is paused after edit 17 of 40. It resets at 16:00.</Banner>
+            <Banner title="A plugin stopped working" kind="danger" buttons={<Button>Try again</Button>}>Tape Deck 2 on Guitars is bypassed.</Banner>
           </>
         ),
       },
@@ -412,7 +412,7 @@ export const gallery: GalleryGroup[] = [
     why: 'One block for all three. It says what is the case and what can be done.',
     top: true,
     cells: [
-      { label: 'Empty', body: <StateBlock kind="empty" title="No devices yet">The mix stage adds EQ, compression and space where they are needed.</StateBlock> },
+      { label: 'Empty', body: <StateBlock kind="empty" title="No devices yet">The Mix stage adds EQ, compression and space where needed.</StateBlock> },
       { label: 'Loading', body: <StateBlock kind="loading" title="Reading the waveforms">9 of 14 tracks</StateBlock> },
       { label: 'Error', body: <StateBlock kind="error" title="The audio device is gone" action={<Button>Choose another device</Button>}>Scarlett 2i2 is not connected. Playback is stopped; nothing is lost.</StateBlock> },
     ],

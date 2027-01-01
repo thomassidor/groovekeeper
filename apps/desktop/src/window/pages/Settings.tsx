@@ -67,7 +67,7 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
         <span className="mut small">{listenedLine(plugin.learned)}</span>
         {plugin.learned.stale && (
           <>
-            <Tag kind="warn">Changed since</Tag>
+            <Tag kind="warn">Changed since then</Tag>
             {listen('Listen again')}
           </>
         )}
@@ -91,7 +91,7 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
           two(plugin.name, plugin.reason ?? '', true),
           <Tag kind="danger">Blocked</Tag>,
           <Button small icon="refresh-cw" disabled={running} onPress={() => act({ do: 'scan-again', row: index })}>
-            Try it again
+            Try again
           </Button>,
           '',
         ],
@@ -116,7 +116,7 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
             <Link onPress={() => act({ do: 'plugin-open', row: index })}>{settingsOf(plugin)}</Link>
           </span>
           {plugin.aiMayUse && (
-            <Switch on={plugin.aiMayLook} title={`The AI may see the window of ${plugin.name}. Pictures of it leave this computer with the AI.`} onChange={(to) => act({ do: 'ai-may-look', row: index, on: to })}>
+            <Switch on={plugin.aiMayLook} title={`The AI may see the window of ${plugin.name}. Pictures of it are sent to the AI, so they leave this computer.`} onChange={(to) => act({ do: 'ai-may-look', row: index, on: to })}>
               May see it
             </Switch>
           )}
@@ -182,7 +182,7 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
               </div>
               <div className="w-row">
                 <Button icon="volume-2" disabled={!audio.output} onPress={() => act({ do: 'test-tone' })}>
-                  Play a test tone
+                  Play test tone
                 </Button>
               </div>
             </>
@@ -192,7 +192,7 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
               {audio.problem}
             </Note>
           )}
-          {!audio.fixed && <p className="mut small">{'The choice is kept for the next start. Export does not depend on it: a file is written at the project\u2019s own rate.'}</p>}
+          {!audio.fixed && <p className="mut small">{'This choice is remembered. It does not affect export: files are written at the project\u2019s own rate.'}</p>}
         </div>
       </section>
       <section className="w-col pg-scroll">
@@ -201,7 +201,7 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
           {effects.length ? (
             <Table head={['VST3 effect', 'State', 'What it does', 'The AI may use it']} columns="minmax(0,1fr) 128px minmax(0,1.5fr) 132px" rows={effects.map(({ plugin, index }) => row(plugin, index))} />
           ) : (
-            <p className="mut">{'No VST3 effects are known yet. A scan finds the ones on this computer.'}</p>
+            <p className="mut">{'No VST3 effects found yet. Scan to find the ones on this computer.'}</p>
           )}
           {instruments.length > 0 && (
             <div className="w-row" data-gk="instruments">
@@ -242,17 +242,17 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
                 </Button>
               ) : (
                 <Button icon="ear" disabled={!toListen} onPress={() => act({ do: 'listen-all' })}>
-                  Listen to the ones the AI may use
+                  Listen to all
                 </Button>
               )}
               <span className="mut small" data-gk="to-listen">
-                {screen.listens ? 'Listening. Nothing is heard, and your song is not touched.' : toListen ? `${toListen} of them ${toListen === 1 ? 'has' : 'have'} not been listened to as ${toListen === 1 ? 'it is' : 'they are'} now.` : 'Nothing is waiting to be listened to.'}
+                {screen.listens ? 'Listening. No sound is played, and your song is not touched.' : toListen ? `${toListen} ${toListen === 1 ? 'plugin' : 'plugins'} the AI may use ${toListen === 1 ? 'needs' : 'need'} listening to.` : 'Nothing needs listening to.'}
               </span>
             </div>
           )}
-          <Note icon="info">{'The AI only uses a plugin that is switched on here. The effects that come with Groovekeeper are always there.'}</Note>
+          <Note icon="info">{'The AI only uses plugins switched on here. Groovekeeper\u2019s own devices are always available.'}</Note>
           <Note icon="ear">
-            {'A plugin says little about what its settings do. Listening finds out: test sounds go through it while one setting at a time is moved, and what changes is measured. The AI is told what was found. It happens beside the app, without a sound card, and nothing leaves this computer.'}
+            {'A plugin says little about what its settings do. Listening finds out: test sounds go through it while one setting at a time is moved, and what changes is measured. The AI is told what was found. It runs in the background and plays no sound, and nothing leaves this computer.'}
           </Note>
           {screen.plugins.some((one) => one.aiMayUse) && (
             <Note icon="info">
@@ -265,7 +265,7 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
           <div className="w-row" data-gk="runs-on-choice">
             <Segments items={Object.values(RUNS_ON)} on={RUNS_ON[runsOn.use]} onChange={(to) => theStore().agentAct({ do: 'runs-on', use: to === RUNS_ON.api ? 'api' : 'claude-code' })} />
             <span className="mut small" data-gk="runs-on">
-              {runsOn.use === 'api' ? 'An API key of yours.' : 'Your Claude Code, on its own sign-in.'}
+              {runsOn.use === 'api' ? 'Your API key.' : 'Claude Code, with your Claude sign-in.'}
             </span>
           </div>
           <div className="w-row">
@@ -279,15 +279,15 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
                 setTypedKey('');
               }}
             >
-              Keep the key
+              Save key
             </Button>
-            {runsOn.hasKey && <Button onPress={() => theStore().agentAct({ do: 'api-key-clear' })}>Remove the key</Button>}
+            {runsOn.hasKey && <Button onPress={() => theStore().agentAct({ do: 'api-key-clear' })}>Remove key</Button>}
           </div>
           <p className="mut small" data-gk="key">
             {keyLine(runsOn)}
           </p>
           <Note icon="info">
-            {'This choice is the one place that decides it. On Claude Code a run goes on your Claude sign-in, and an API key set elsewhere on this computer is not used. On an API key, Anthropic bills what is used, apart from any Claude plan, and the AI\u2019s panel says about what each stage has cost. The key stays on this computer, is never shown again, and goes only to Anthropic with the calls.'}
+            {'Only this choice decides. With Claude Code, a run uses your Claude sign-in, and an API key set elsewhere on this computer is not used. With an API key, Anthropic bills what is used, separately from any Claude plan, and the AI\u2019s panel shows about what each stage has cost. The key stays on this computer, is never shown again, and goes only to Anthropic with the calls.'}
           </Note>
         </div>
         <div className="w-set" data-gk="set-outside">
@@ -299,7 +299,7 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
             </span>
           </div>
           <Note icon="info">
-            {'Claude Code, or another MCP client on this computer, gets the same tools as the AI in the app, with the same rules, while this window follows. It is off every time the app starts. The token is made anew each time and is only in the file: point your client at it.'}
+            {'Claude Code, or another MCP client on this computer, gets the same tools and rules as the AI in the app, and this window shows what it does. It is off each time the app starts. A new token is made each time and is only in the file: point your client at it.'}
           </Note>
         </div>
       </section>

@@ -247,7 +247,7 @@ describe.skipIf(!engineProgram)('the activity list and A/B, with a made-up song'
         .locator('.dt-body > .c-card')
         .evaluateAll((all) => all.map((card) => ({ labs: [...card.querySelectorAll('.c-card-head .lab')].map((one) => one.textContent), picked: card.querySelector('.c-in-v')?.textContent ?? null, rows: [...card.querySelectorAll('.c-kv')].map((row) => `${row.children[0]!.textContent}: ${row.children[1]!.textContent}`) })));
     let now = await cards();
-    const lufs = (value: number | null): string => `Integrated: ${value!.toFixed(1).replace('-', minus)} LUFS`;
+    const lufs = (value: number | null): string => `Loudness: ${value!.toFixed(1).replace('-', minus)} LUFS`;
     expect(now[0]!.labs).toEqual([`checkpoint${dot}playing`]);
     expect(now[0]!.picked).toMatch(/^After the levels \u00b7 \d\d:\d\d$/);
     expect(now[0]!.rows[0]).toBe(lufs(comparing.a.loudnessLufs));

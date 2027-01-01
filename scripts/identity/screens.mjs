@@ -111,7 +111,7 @@ export const importing = () =>
         ${task('todo', 'Find parts and variants')}
       </div>
       <span class="w-sp"></span>
-      ${note('lock', 'The original project is only read. Everything Groovekeeper needs is copied into a new project folder.')}
+      ${note('lock', 'The original project is only read. The audio is copied into a new project folder.')}
     </section>
     <section class="w-col">
       <h2 class="w-h2">2 tracks need to become audio</h2>
@@ -123,7 +123,7 @@ export const importing = () =>
         ${choice('Continue without them', 'Wurlitzer and Shaker are left out. The import report will say so.')}
       </div>
       <h2 class="w-h2">1 sample was not found</h2>
-      <div class="w-rowbox">${icon('file-audio', 16)}<div><b class="num">BV_double_03.wav</b><p class="mut small">Used by Backing vocals, bars 49 to 56. It is not in the project folder.</p></div><span class="w-sp"></span>${button('Point to a folder')}${button('Leave it out', { kind: 'quiet' })}</div>
+      <div class="w-rowbox">${icon('file-audio', 16)}<div><b class="num">BV_double_03.wav</b><p class="mut small">Used by Backing vocals, bars 49 to 56. It is not in the project folder.</p></div><span class="w-sp"></span>${button('Pick a folder')}${button('Leave it out', { kind: 'quiet' })}</div>
     </section>`,
     foot: `${button('Cancel import')}<span class="w-sp"></span><span class="mut small">Copying goes on while you choose</span>${button('Continue', { kind: 'primary', ic: 'arrow-right' })}`,
   });
@@ -200,7 +200,7 @@ export const brief = () =>
     bar: `${flow(2)}<span class="w-sp"></span>${signedIn()}`,
     body: `<section class="w-col">
       <h1 class="w-h1">What should it become?</h1>
-      ${field('Brief', input('Warm indie rock, about 3:30, vocals up front.', { kind: 'area', state: 'focus' }), { help: 'A sentence is enough. You can say more at any stage, in words.' })}
+      ${field('Brief', input('Warm indie rock, about 3:30, vocals up front.', { kind: 'area', state: 'focus' }), { help: 'A sentence is enough. You can say more at any stage.' })}
       <h2 class="w-h2">How much do you want to decide?</h2>
       <div class="w-pair" role="radiogroup">
         ${choice('Staged', 'The AI stops after Prepare, Arrange, Mix and Master. You approve, say what to change, or go back.', { on: true, tag: 'Usual' })}
@@ -208,15 +208,15 @@ export const brief = () =>
       </div>
       <h2 class="w-h2">The arrangement in the Set</h2>
       <div class="w-trio" role="radiogroup">
-        ${choice('Keep it', 'No sections are moved and no variants are swapped. Only prepare, mix and master.', { on: true })}
+        ${choice('Keep it', 'Sections and variants stay as they are. Only Prepare, Mix and Master run.', { on: true })}
         ${choice('Improve it', 'The AI may change sections and swap variants.')}
-        ${choice('Build a new one', 'Everything is treated as material to choose from.')}
+        ${choice('Build a new one', 'The AI chooses from everything that was recorded.')}
       </div>
     </section>
     <aside class="w-side">
       ${field('Master for', input(`Streaming \u00b7 ${M}14 LUFS, ${M}1 dBTP`, { kind: 'select' }))}
       <div class="w-pair">${field('Edits per stage', input('40', { kind: 'num' }))}${field('Turns per stage', input('80', { kind: 'num' }))}</div>
-      ${field('Leave as is', `<div class="w-locks">${toggle('Lead guitar', { on: true })}${toggle('Lead vocal')}${toggle('Reverb')}<span class="mut small">Any track can be switched later, in the timeline.</span></div>`, { help: 'The AI cannot change a track that is left as is.' })}
+      ${field('Leave as is', `<div class="w-locks">${toggle('Lead guitar', { on: true })}${toggle('Lead vocal')}${toggle('Reverb')}</div>`, { help: 'The AI cannot change these tracks. You can switch any track later, in the timeline.' })}
       <span class="w-sp"></span>
       ${privacy()}
     </aside>`,
@@ -280,7 +280,7 @@ export const settings = () =>
       <div class="w-set"><h2 class="w-h2">Audio</h2>
         <div class="w-pair">${field('Driver', input('WASAPI', { kind: 'select' }))}${field('Output', input('Speakers (Scarlett 2i2)', { kind: 'select' }))}</div>
         <div class="w-pair">${field('Sample rate', input('48 kHz', { kind: 'select' }))}${field('Buffer', input('256 samples', { kind: 'select' }), { help: '5.3 ms' })}</div>
-        <div class="w-row">${button('Play a test tone', { ic: 'volume-2' })}${meter(0.42, { w: 120, target: 0.86 })}</div>
+        <div class="w-row">${button('Play test tone', { ic: 'volume-2' })}${meter(0.42, { w: 120, target: 0.86 })}</div>
       </div>
     </section>
     <section class="w-col">
@@ -290,12 +290,12 @@ export const settings = () =>
           [
             ['<span class="w-two"><b>Vintage Plate</b><span class="mut small">Greyfield</span></span>', tag('Ready', { kind: 'ok' }), `${toggle('', { on: true, title: 'The AI may use Vintage Plate' })}<span class="mut small">9 of 31 settings</span>`],
             ['<span class="w-two"><b>Tilt</b><span class="mut small">Greyfield</span></span>', tag('Ready', { kind: 'ok' }), `${toggle('', { state: 'disabled', title: 'The AI may use Tilt' })}${button('Make a profile', { small: true })}`],
-            ['<span class="w-two"><b>Tape Deck 2</b><span class="mut small">Northfield Audio</span></span>', tag('Blocked: crashed', { kind: 'danger' }), button('Try it again', { small: true, ic: 'refresh-cw' })],
+            ['<span class="w-two"><b>Tape Deck 2</b><span class="mut small">Northfield Audio</span></span>', tag('Blocked: crashed', { kind: 'danger' }), button('Try again', { small: true, ic: 'refresh-cw' })],
             { state: 'off', cells: ['<span class="w-two"><b>Wide Boy</b><span class="mut small">Northfield Audio</span></span>', tag('Not installed', { kind: 'warn' }), '<span class="mut small">Its settings are kept</span>'] },
           ],
           { cols: 'minmax(0,1fr) 170px minmax(0,1.15fr)' },
         )}
-        <div class="w-row">${button('Scan again', { ic: 'search' })}<span class="mut small">2 folders \u00b7 scanned today 13:20 \u00b7 a plugin is tested in its own process first</span></div>
+        <div class="w-row">${button('Scan again', { ic: 'search' })}<span class="mut small">2 folders \u00b7 scanned today 13:20 \u00b7 each plugin is tested separately first</span></div>
       </div>
       <div class="w-set"><h2 class="w-h2">MCP server</h2>
         <div class="w-row">${toggle('Let other programs drive Groovekeeper', { on: true })}<span class="w-sp"></span>${tag('Claude Code connected', { kind: 'ok' })}</div>

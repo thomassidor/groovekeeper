@@ -125,10 +125,22 @@ export function stagesFor(agent: AgentView | null): Stage[] {
 const number = (value: number | null, goal: string): string =>
   value === null ? 'not measured' : value.toFixed(/covered by|correlation/.test(goal) ? 2 : /^how many/.test(goal) ? 0 : 1).replace('-', minus);
 
+/**
+ * A sentence with levels in it, as the window shows it: each level with one decimal and a real minus sign, as every
+ * other level in the window has. The checks of a stage come with two decimals and a hyphen, which is how the AI
+ * reads them: what the AI is told is not touched, only what is shown here.
+ */
+export function levelsShown(words: string): string {
+  return words.replace(/(?<![\w.\u2212-])-?\d+(?:\.\d+)?(?= (?:dBTP|dB|LUFS|LU)\b)/g, (level) => {
+    const shown = Number(level).toFixed(1);
+    return Number(shown) === 0 ? '0.0' : shown.replace('-', minus);
+  });
+}
+
 /** What an edit of the AI's measured: its goal, and the number before and after. */
 export function measuredLine(action: ActionView): string {
   const goal = action.goal.charAt(0).toUpperCase() + action.goal.slice(1);
-  return `${goal}: ${number(action.before, action.goal)} before, ${number(action.after, action.goal)} after${action.outcome === 'reverted' ? '. Worse, so it was taken back.' : ''}`;
+  return `${goal}: ${number(action.before, action.goal)} before, ${number(action.after, action.goal)} after${action.outcome === 'reverted' ? '. Worse, so it was reverted.' : ''}`;
 }
 
 /** What the input asks for, by where the work stands. null: there is nothing to write to. */

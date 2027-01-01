@@ -189,7 +189,7 @@ export function propose(paths: string[]): Proposal {
     const dot = file.lastIndexOf('.');
     const ending = dot > 0 ? file.slice(dot + 1).toLowerCase() : '';
     if (!AUDIO_ENDINGS.includes(ending)) {
-      skipped.push({ path, why: ending ? `.${ending} is not a kind of audio file that is taken. WAV, AIFF, FLAC, Ogg Vorbis and MP3 are.` : 'The name has no ending that says what kind of file it is.' });
+      skipped.push({ path, why: ending ? `.${ending} files cannot be used. WAV, AIFF, FLAC, Ogg Vorbis and MP3 can.` : 'The file name has no extension.' });
       continue;
     }
     taken.push({ path, folders: pieces, stem: file.slice(0, dot) });

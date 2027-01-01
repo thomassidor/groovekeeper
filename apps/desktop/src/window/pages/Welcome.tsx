@@ -52,7 +52,7 @@ export function Welcome({ flow, over }: { flow: FlowView; over: boolean }) {
             }))}
           />
         ) : (
-          <p className="mut">The projects you have had open are listed here.</p>
+          <p className="mut">Projects you open will be listed here.</p>
         )}
         <div className="w-row">
           <Button icon="folder-open" onPress={() => act({ do: 'open-project' })}>

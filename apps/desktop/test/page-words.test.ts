@@ -9,12 +9,12 @@ const item = (kind: string, name: string, note = ''): ReportItem => ({ kind, nam
 describe('an import report as the page shows it', () => {
   test('what was carried over is counted by kind, in the order the kinds came', () => {
     const { kept } = reportLines({
-      carriedOver: [item('tempo', '', '100 BPM, in 4/4'), item('track', 'Clicks', 'audio'), item('track', 'Strum', 'audio'), item('clip', 'Clicks \u203a one'), item('section', 'Intro', 'Bar 1'), item('track', 'Echo', 'a return')],
+      carriedOver: [item('tempo', '', '100 bpm, in 4/4'), item('track', 'Clicks', 'audio'), item('track', 'Strum', 'audio'), item('clip', 'Clicks \u203a one'), item('section', 'Intro', 'Bar 1'), item('track', 'Echo', 'a return')],
       changed: [],
       leftOut: [],
     });
     expect(kept).toEqual([
-      { text: 'Tempo: 100 BPM, in 4/4' },
+      { text: 'Tempo: 100 bpm, in 4/4' },
       { text: '3 tracks', more: 'Clicks, Strum, Echo' },
       { text: 'Clip: Clicks \u203a one' },
       { text: 'Section: Intro', more: 'Bar 1' },
@@ -40,7 +40,7 @@ describe('an import report as the page shows it', () => {
     const { out, changed } = reportLines({ carriedOver: [], changed: Array.from({ length: MOST_LINES }, (_, i) => item('clip', `c${i}`)), leftOut: Array.from({ length: MOST_LINES + 40 }, (_, i) => item('file', `f${i}`)) });
     expect(changed).toHaveLength(MOST_LINES);
     expect(out).toHaveLength(MOST_LINES);
-    expect(out.at(-1)).toEqual({ text: 'And 41 more things that were left out' });
+    expect(out.at(-1)).toEqual({ text: 'And 41 more left out' });
     expect(out.at(-2)).toEqual({ text: `f${MOST_LINES - 2}` });
   });
 });
@@ -73,14 +73,14 @@ test('a role reads with a capital', () => {
 
 test('what is said of a scan for plugins, and of a plugin\u2019s settings', () => {
   const none = { looked: 0, found: 0, blocked: 0, skipped: 0, message: null };
-  expect(scanLine({ state: 'idle', ...none }, null)).toBe('The system\u2019s VST3 folders are searched. A plugin is tested in its own process first.');
-  expect(scanLine({ state: 'idle', ...none }, 1)).toBe('1 place is searched, as GK_PLUGIN_FOLDERS says. A plugin is tested in its own process first.');
+  expect(scanLine({ state: 'idle', ...none }, null)).toBe('The system\u2019s VST3 folders are searched. Each plugin is tested separately first.');
+  expect(scanLine({ state: 'idle', ...none }, 1)).toBe('1 place is searched, as GK_PLUGIN_FOLDERS says. Each plugin is tested separately first.');
   expect(scanLine({ state: 'idle', ...none }, 3)).toMatch(/^3 places are searched/);
   expect(scanLine({ state: 'running', ...none, looked: 12, found: 9 }, null)).toBe('Scanning: looked at 12 files \u00b7 found 9 plugins so far.');
   expect(scanLine({ state: 'done', looked: 1, found: 1, blocked: 0, skipped: 0, message: null }, null)).toBe('Looked at 1 file \u00b7 found 1 plugin.');
-  expect(scanLine({ state: 'done', looked: 40, found: 37, blocked: 2, skipped: 1, message: 'One folder could not be read.' }, null)).toBe('Looked at 40 files \u00b7 found 37 plugins \u00b7 2 blocked \u00b7 1 left alone, blocked before. One folder could not be read.');
-  expect(scanLine({ state: 'stopped', ...none, looked: 3, found: 2 }, null)).toBe('Stopped. Looked at 3 files \u00b7 found 2 plugins, and that is kept.');
-  expect(scanLine({ state: 'failed', ...none, message: 'The scanner did not start.' }, null)).toBe('The scan did not go through. The scanner did not start.');
+  expect(scanLine({ state: 'done', looked: 40, found: 37, blocked: 2, skipped: 1, message: 'One folder could not be read.' }, null)).toBe('Looked at 40 files \u00b7 found 37 plugins \u00b7 2 blocked \u00b7 1 skipped, blocked before. One folder could not be read.');
+  expect(scanLine({ state: 'stopped', ...none, looked: 3, found: 2 }, null)).toBe('Stopped. Looked at 3 files \u00b7 found 2 plugins. What was found is saved.');
+  expect(scanLine({ state: 'failed', ...none, message: 'The scanner did not start.' }, null)).toBe('The scan could not finish. The scanner did not start.');
 
   expect(settingsOf({ settings: 31, shown: null })).toBe('31 settings');
   expect(settingsOf({ settings: 1, shown: null })).toBe('1 setting');

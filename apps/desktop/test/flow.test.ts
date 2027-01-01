@@ -144,7 +144,7 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     picks = [join(scratch, 'Empty')];
     await flow.act({ do: 'pick-files' });
     expect(flow.view.screen).toEqual({ at: 'welcome' });
-    expect(flow.view.problem).toBe('No audio files were found in "Empty". WAV, AIFF, FLAC, Ogg Vorbis and MP3 are taken.');
+    expect(flow.view.problem).toBe('No audio files were found in "Empty". WAV, AIFF, FLAC, Ogg Vorbis and MP3 can be used.');
     await flow.act({ do: 'dismiss' });
     expect(flow.view.problem).toBeNull();
 
@@ -428,7 +428,7 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     };
     await flow.act({ do: 'import' });
     const half = join(scratch, 'projects', 'Tin Roof 2');
-    expect(screen('working')).toMatchObject({ stopping: false, failed: `The import was cancelled. What was made up to then is in ${half}.` });
+    expect(screen('working')).toMatchObject({ stopping: false, failed: `The import was cancelled. What was made so far is in ${half}.` });
     // The page said that it was stopping, from the press until the import had ended
     const shownOnTheWay = views.map((view) => view.screen).filter((one): one is At<'working'> => one.at === 'working');
     expect(shownOnTheWay.map((one) => one.stopping)).toEqual([false, true, false]);
@@ -454,7 +454,7 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
       await flow.act({ do: 'import-cancel' });
     };
     await flow.act({ do: 'import' });
-    expect(screen('working').failed).toBe(`The import was cancelled. What was made up to then is in ${join(scratch, 'projects', 'Paper Kite 3')}.`);
+    expect(screen('working').failed).toBe(`The import was cancelled. What was made so far is in ${join(scratch, 'projects', 'Paper Kite 3')}.`);
     expect(sent).toEqual(['project.create', 'project.open']);
     expect(await projectNow()).toEqual(before);
     await flow.act({ do: 'back' });
@@ -483,7 +483,7 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     await bringIn();
     meddle = null;
     const stopped = screen('working');
-    expect(stopped.failed).toBe(`Made up: the engine did not answer. What was made up to then is in ${join(scratch, 'projects', 'Tin Roof 3')}.`);
+    expect(stopped.failed).toBe(`Made up: the engine did not answer. What was made so far is in ${join(scratch, 'projects', 'Tin Roof 3')}.`);
     expect(stopped.tasks.map((task) => task.state)).toEqual(['done', 'failed']);
     expect(existsSync(join(scratch, 'projects', 'Tin Roof 3', 'project.json'))).toBe(true);
     // The engine holds the project that was open, as it was, and the page says the same
@@ -569,7 +569,7 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     await flow.act({ do: 'back' });
 
     await flow.dropped([join(scratch, 'Tin Roof', 'notes.txt')]);
-    expect(flow.view.problem).toBe('Nothing of what was dropped is a folder, a Live Set or an audio file.');
+    expect(flow.view.problem).toBe('Nothing that was dropped is a folder, a Live Set or an audio file.');
     for (const not of [null, [], [7], 'a path', ['']]) await flow.dropped(not);
     screen('welcome');
   });
@@ -664,8 +664,8 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     await flow.act({ do: 'listen-all' });
     expect(listened).toHaveLength(3);
     // One that failed says why, until it is asked for again
-    await flow.learning({ running: false, items: [{ plugin: gainId, name: 'GK Test Gain', state: 'failed', done: 0, of: 0, parameter: '', problem: 'The plugin stopped the engine it was listened to in. Nothing was learned of it.' }] });
-    expect(screen('settings').plugins[0]!.listening).toEqual({ state: 'failed', done: 0, of: 0, setting: '', problem: 'The plugin stopped the engine it was listened to in. Nothing was learned of it.' });
+    await flow.learning({ running: false, items: [{ plugin: gainId, name: 'GK Test Gain', state: 'failed', done: 0, of: 0, parameter: '', problem: 'The plugin stopped working while it was listened to. Nothing was learned about it.' }] });
+    expect(screen('settings').plugins[0]!.listening).toEqual({ state: 'failed', done: 0, of: 0, setting: '', problem: 'The plugin stopped working while it was listened to. Nothing was learned about it.' });
     await client.command('plugin.setProfile', { meta: user, plugin: gainId, learned: null });
     await flow.learning({ running: false, items: [] });
     expect(screen('settings').plugins[0]!.listening).toBeNull();
@@ -767,7 +767,7 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     expect(screen('settings').scan.state).toBe('done');
     expect(flow.view.problem).toBeNull();
 
-    // "Try it again" looks at that one file again, and it is what it was
+    // "Try again" looks at that one file again, and it is what it was
     await flow.act({ do: 'scan-again', row: 1 });
     expect((await scanned()).scan).toMatchObject({ state: 'done', looked: 1, found: 0, blocked: 1 });
     // A scan of everything leaves a blocked file alone

@@ -115,8 +115,8 @@ describe('parts and variants from folders and names', () => {
       ['vox', ['vox.Mp3', 'vox.WAV']],
     ]);
     expect(proposal.skipped.map((file) => file.path)).toEqual(['cover.JPG', 'notes.txt', 'README', 'song.m4a']);
-    expect(proposal.skipped[0]!.why).toContain('.jpg is not a kind of audio file');
-    expect(proposal.skipped[2]!.why).toContain('no ending');
+    expect(proposal.skipped[0]!.why).toContain('.jpg files cannot be used.');
+    expect(proposal.skipped[2]!.why).toContain('no extension');
     // Two files that would be the same variant of the same part are told apart
     expect(proposal.parts[1]!.variants.map((variant) => variant.name)).toEqual(['vox', 'vox 2']);
   });

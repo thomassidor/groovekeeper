@@ -204,7 +204,7 @@ export function levelRows(track: Track, project: Project): Row[] {
   ];
   for (const send of track.sends) {
     const moved = lane((target) => target.kind === 'send' && target.toTrackId === send.toTrackId);
-    const to = project.tracks.find((other) => other.id === send.toTrackId)?.name ?? 'a track that is gone';
+    const to = project.tracks.find((other) => other.id === send.toTrackId)?.name ?? 'a removed track';
     rows.push({ name: `To ${to}`, value: moved ? rangeText(moved, level) : level(send.levelDb) });
   }
   // Muted in the mix, which is another thing than the M beside its name: that one is for listening only

@@ -84,7 +84,7 @@ function Device({ card, revision, wide }: { card: DeviceCard; revision: number; 
         <p>It stopped the engine and is bypassed. Its settings are kept.</p>
         <div className="c-card-btns">
           <Button small icon="refresh-cw" onPress={() => void store.command('plugin.bypass', { pluginId: card.pluginId, bypass: false })}>
-            Try it again
+            Try again
           </Button>
           <Button small disabled>
             Open its window
@@ -168,7 +168,7 @@ function Levels({ track, project, wide }: { track: Track; project: Project; wide
       <Rows rows={levelRows(track, project)} />
       {after && (
         <div className="dv-rows" data-gk="measured-rows">
-          <KeyValue name="Loudness" value={after.loudness.integratedLufs === null ? 'too quiet to say' : loudness(after.loudness.integratedLufs)} />
+          <KeyValue name="Loudness" value={after.loudness.integratedLufs === null ? 'too quiet to measure' : loudness(after.loudness.integratedLufs)} />
           <KeyValue name="True peak" value={after.peaks.trueDb === null ? 'no signal' : truePeak(after.peaks.trueDb)} />
         </div>
       )}
@@ -196,7 +196,7 @@ function Measured({ track, wide }: { track: Track; wide: boolean }) {
   if (!after) {
     return (
       <Card title={title} note={note} wide>
-        <p data-gk="measured">{measuring ? 'Being measured.' : master ? 'Nothing to measure yet: the project has no clips.' : 'Nothing to measure: nothing plays on this track or into it.'}</p>
+        <p data-gk="measured">{measuring ? 'Measuring.' : master ? 'Nothing to measure yet: the project has no clips.' : 'Nothing to measure: nothing plays on this track or into it.'}</p>
       </Card>
     );
   }
@@ -249,8 +249,8 @@ export function TrackDetail() {
   if (!project || !track) {
     return (
       <section className="w-detail" aria-label="Detail">
-        <StateBlock kind="empty" title={project ? 'No track is picked' : 'No project is open'}>
-          {project ? 'Click the name of a track to see its devices and its levels.' : 'The devices and levels of a track are shown here.'}
+        <StateBlock kind="empty" title={project ? 'No track selected' : 'No project is open'}>
+          {project ? 'Click a track\u2019s name to see its devices and levels.' : 'A track\u2019s devices and levels are shown here.'}
         </StateBlock>
       </section>
     );
@@ -265,7 +265,7 @@ export function TrackDetail() {
       {cards.length === 0 ? (
         <Card title="Devices">
           <StateBlock kind="empty" title="No devices yet">
-            The mix stage adds EQ, compression and space where they are needed.
+            The Mix stage adds EQ, compression and space where needed.
           </StateBlock>
         </Card>
       ) : (

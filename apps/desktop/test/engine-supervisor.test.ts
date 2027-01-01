@@ -295,7 +295,7 @@ describe.skipIf(!engineProgram)('the engine supervisor', () => {
       expect(state.lastOutageMs).toBeLessThan(10000);
       expect(state.projectFolder).toBe(made.folder);
       expect(state.fell).toEqual([{ pluginId: plugin.id, name: 'GK Test Gain', track: 'Tone' }]);
-      expect(state.message).toBe('The engine stopped while it was running "GK Test Gain" on "Tone". It was started again, and that plugin is switched off.');
+      expect(state.message).toBe('The engine stopped while it was running "GK Test Gain" on "Tone". It was started again, and that plugin is bypassed.');
 
       // The project is as it was, but for the plugin: switched off, by a command of the user that says why
       const { project } = await s.command('project.getState', { meta: user, detail: 'full' });
