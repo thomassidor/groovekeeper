@@ -265,7 +265,8 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
       for (let x = 0; x < a.width; x++) {
         const at = (y * a.width + x) * 4;
         if (Math.abs(a.pixels[at]! - b.pixels[at]!) + Math.abs(a.pixels[at + 1]! - b.pixels[at + 1]!) + Math.abs(a.pixels[at + 2]! - b.pixels[at + 2]!) > 24) {
-          expect(y, `a difference at ${x}, ${y}`).toBeGreaterThanOrEqual(44);
+          // (from a pixel above the ruler's foot: macOS smooths the top of the playhead's flag into that row)
+          expect(y, `a difference at ${x}, ${y}`).toBeGreaterThanOrEqual(43);
           differing.set(x, (differing.get(x) ?? 0) + 1);
         }
       }

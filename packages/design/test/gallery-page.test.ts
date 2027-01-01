@@ -142,7 +142,10 @@ describe.skipIf(!hasElectron)('the gallery page, in the browser the app has', ()
       // lies between two pixels each in their own way. Measured: of the timeline's 763 059 pixels, 4 807 differ at
       // all and 54 by more than 48 of 255; of the clips' 307 901, 221 and none. So 1 pixel in 2 000 may differ by
       // more than 48: a line that is missing, a waveform moved by a pixel or another colour is far more than that.
-      const { count, where } = painted[i] ? pixelsApart(a, b, 48) : pixelsApart(a, b, 2);
+      // What is not painted is the same markup drawn twice, and is the same picture. But for the smoothing of
+      // letters on macOS, which is not the same each time: measured there, two pixels of one letter apart by 6 of
+      // 255. So 8 is let through: nothing that an eye sees, and a wrong colour or a moved line is far more.
+      const { count, where } = painted[i] ? pixelsApart(a, b, 48) : pixelsApart(a, b, 8);
       if (count > (painted[i] ? a.width * a.height * 0.0005 : 0)) {
         apart.push(`${group.name}: ${count} of ${a.width * a.height} pixels, ${where}`);
         // Both pictures, for a person who goes looking

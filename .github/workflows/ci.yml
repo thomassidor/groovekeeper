@@ -130,6 +130,15 @@ jobs:
             apps/desktop/dist/installers/*.deb
           if-no-files-found: error
           retention-days: 14
+      # Where the engine crashed on macOS, the system wrote down where: kept, to be read
+      - name: Keep what macOS wrote down about a program that crashed
+        if: failure() && runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: crash-reports-${{ matrix.os }}
+          path: ~/Library/Logs/DiagnosticReports
+          if-no-files-found: ignore
+
       # The components and the window as this system draws them: where no screenshots are kept for it yet, or
       # where they no longer match the kept ones, the new ones are here to be looked at. And how fast the timeline
       # was painted here.

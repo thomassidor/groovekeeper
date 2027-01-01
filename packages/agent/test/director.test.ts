@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { FakeScript } from 'keeperkit/llm';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { EngineClient, startEngine, type Project, type RunningEngine } from '../../protocol/src/index.ts';
+import { lastWordsOf } from '../../protocol/src/last-words.ts';
 import { engineProgram } from '../../protocol/test/find-engine.ts';
 import { Director, presets, type Progress, type Stage } from '../src/index.ts';
 import { hooked, makeSong, masterByTheBook, user, type Song } from './song.ts';
@@ -17,6 +18,7 @@ describe.skipIf(!engineProgram)('the stages, one after another', () => {
   let song: Song;
   let runs: string;
   let n = 0;
+  let over = false;
 
   const project = async (): Promise<Project> => (await client.command('project.getState', { meta: user, detail: 'full' })).project!;
   const track = async (id: string) => (await project()).tracks.find((one) => one.id === id)!;
@@ -42,6 +44,11 @@ describe.skipIf(!engineProgram)('the stages, one after another', () => {
     scratch = mkdtempSync(join(tmpdir(), 'gk-agent-stages-'));
     engine = await startEngine({ program: engineProgram!, device: 'clock' });
     client = await EngineClient.connect(engine.port, engine.token);
+    // An engine that goes away in the middle of these tests says how it ended, for whoever reads the failed run
+    const { port } = engine;
+    void engine.exited.then(async (code) => {
+      if (!over) console.log(`The engine went away during the tests of the stages (exit code ${code}). ${await lastWordsOf(port)}`);
+    });
   });
 
   // A song of its own for every test
@@ -52,6 +59,7 @@ describe.skipIf(!engineProgram)('the stages, one after another', () => {
   });
 
   afterAll(async () => {
+    over = true;
     client?.close();
     await engine?.stop();
     rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
