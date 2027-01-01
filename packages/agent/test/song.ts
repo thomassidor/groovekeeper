@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FakeScript, Tool } from 'keeperkit/llm';
 import type { EngineClient, Meta } from '../../protocol/src/index.ts';
-import type { MasterTarget, Session } from '../src/index.ts';
+import type { AgentEngine, MasterTarget, Session } from '../src/index.ts';
 
 export const user: Meta = { source: 'user' };
 
@@ -64,6 +64,20 @@ export async function makeSong(client: EngineClient, scratch: string, name: stri
   const chorus = (await client.command('section.create', { meta: user, name: 'Chorus', startBar: 2, lengthBars: 1 })).section.id;
   const project = (await client.command('project.getState', { meta: user, detail: 'full' })).project!;
   return { voice, guitar, bass, master: project.tracks.find((one) => one.kind === 'master')!.id, verse, chorus };
+}
+
+/**
+ * An engine with a hook that is asked before every command goes to it: to let something else happen at a certain
+ * moment (the user moves a fader while the AI measures), or to fail there as an engine that fell would. What the
+ * hook gives back, if it gives something, is the answer, and the engine is not asked.
+ */
+export function hooked(engine: AgentEngine, hook: (name: string, params: Record<string, unknown>) => unknown): AgentEngine {
+  return {
+    command: async (name, params) => {
+      const instead = await hook(name, params as unknown as Record<string, unknown>);
+      return instead === undefined ? engine.command(name, params) : (instead as never);
+    },
+  };
 }
 
 /** Calls one of a session's tools as a model would, and gives what it answered. */

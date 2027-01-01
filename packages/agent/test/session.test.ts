@@ -5,10 +5,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { EngineClient, startEngine, type Project, type RunningEngine } from '../../protocol/src/index.ts';
+import { EngineClient, EngineError, startEngine, type Project, type RunningEngine } from '../../protocol/src/index.ts';
 import { engineProgram } from '../../protocol/test/find-engine.ts';
 import { newRunId, Session, type Action, type Stage } from '../src/index.ts';
-import { call, makeSong, user, type Song } from './song.ts';
+import { call, hooked, makeSong, user, type Song } from './song.ts';
 
 describe.skipIf(!engineProgram)("the agent's tools", () => {
   let engine: RunningEngine;
@@ -383,5 +383,284 @@ describe.skipIf(!engineProgram)("the agent's tools", () => {
     const asked = await call(mix, 'ask_user', { question: 'Which track is the lead?', options: ['Voice', 'Guitar'] });
     expect(asked).toEqual({ text: 'The question has been put to the user. Your turn ends here.', isError: false });
     expect(mix.ended).toEqual({ how: 'question', question: 'Which track is the lead?', options: ['Voice', 'Guitar'] });
+  });
+
+  test('tries are counted for each stretch of the song by itself', async () => {
+    const start = await mark();
+    const mix = session('mix', { limits: { roundsPerGoal: 1 } });
+    const quieter = (section: string, volumeDb: number) =>
+      call(mix, 'edit_mix', { reason: 'The bass comes down a little.', goal: { measure: 'integrated_lufs', of: song.bass, direction: 'down', section_id: section }, commands: [volume(song.bass, volumeDb)] });
+    expect((await quieter(song.verse, -13)).text).toContain('Try 1 of 1 at this goal.');
+    // The chorus is another goal, though the number and the track are the same
+    expect((await quieter(song.chorus, -14)).text).toContain('Try 1 of 1 at this goal.');
+    expect((await quieter(song.verse, -15)).text).toMatch(/^1 edits have been made towards this goal/);
+    await backTo(start);
+  });
+
+  test('an edit that changes nothing says so, is not counted, and never takes back a step of someone else', async () => {
+    const start = await mark();
+    const peakDown = { measure: 'true_peak_db', of: 'mix', direction: 'down' };
+    const nothing = 'Nothing changed: the project already was as these commands leave it. No edit was made, and none is counted.';
+
+    const plain = session('mix');
+    expect(await call(plain, 'edit_mix', { reason: 'The guitar is set to where it stands already.', goal: peakDown, commands: [volume(song.guitar, -12)] })).toEqual({ text: nothing, isError: false });
+    expect(plain.actions).toHaveLength(0);
+
+    // The user raises the bass after the goal was measured and before the commands arrive: the mix peaks higher for
+    // it, and the newest step of the project is theirs
+    const actions: Action[] = [];
+    const sent: string[] = [];
+    const engine = hooked(client, async (name) => {
+      sent.push(name);
+      if (name === 'batch.apply') await client.command('track.setVolume', { meta: user, trackId: song.bass, volumeDb: -3 });
+    });
+    const mix = session('mix', { engine, onAction: (action) => actions.push(action) });
+    const same = await call(mix, 'edit_mix', { reason: 'The guitar is set to where it stands already.', goal: peakDown, commands: [volume(song.guitar, -12)] });
+    expect(same).toEqual({ text: nothing, isError: false });
+    expect(actions).toHaveLength(0);
+    expect(sent).not.toContain('history.undo');
+    expect((await track(song.bass)).volumeDb).toBe(-3);
+    expect((await client.command('history.list', { meta: user, limit: 1 })).entries[0]).toMatchObject({ command: 'track.setVolume', source: 'user', undone: false });
+    // It was no try at the goal either
+    expect((await call(mix, 'edit_mix', { reason: 'The guitar comes down so the mix peaks lower.', goal: peakDown, commands: [volume(song.guitar, -20)] })).text).toContain('Edit 1 of 40 in this stage. Try 1 of 5 at this goal.');
+    await backTo(start);
+  });
+
+  test("an edit that got worse is taken back only while it is the newest step, and the model is told the truth when it can't be", async () => {
+    const start = await mark();
+    const louder = (mix: Session) => call(mix, 'edit_mix', { reason: 'The guitar goes up, which can only raise the peak.', goal: { measure: 'true_peak_db', of: 'mix', direction: 'down' }, commands: [volume(song.guitar, -6)] });
+
+    // The undo says which revision it is meant for: an engine that checks can hold it to that
+    const undos: Array<Record<string, unknown>> = [];
+    const watched = session('mix', { engine: hooked(client, (name, params) => void (name === 'history.undo' && undos.push(params.meta as Record<string, unknown>))) });
+    expect((await louder(watched)).text).toMatch(/^TAKEN BACK: the goal got worse\./);
+    expect(undos).toEqual([{ source: 'agent', runId: watched.meta.runId, reason: 'Taken back: it made its own goal worse.', baseRevision: watched.actions[0]!.step }]);
+    expect(watched.actions[0]).toMatchObject({ outcome: 'reverted', revision: watched.actions[0]!.step + 1 });
+
+    // The user moves the voice while the edit is measured: their step is the newest, and it is not the one to undo
+    let phase = 0;
+    const meanwhile = session('mix', {
+      engine: hooked(client, async (name) => {
+        if (name === 'batch.apply') phase = 1;
+        else if (name === 'analyze.mix' && phase === 1) {
+          phase = 2;
+          await client.command('track.setVolume', { meta: user, trackId: song.voice, volumeDb: -13 });
+        }
+      }),
+    });
+    const stands = await louder(meanwhile);
+    expect(stands.text).toMatch(/^The goal got worse \(true peak in dBTP of the mix, down: -\d+\.\d\d before, -\d+\.\d\d after\), but the project was changed by someone else meanwhile, so this edit could not be taken back as one step\. It stands\./);
+    expect(meanwhile.actions[0]).toMatchObject({ outcome: 'kept' });
+    expect((await track(song.guitar)).volumeDb).toBe(-6);
+    expect((await track(song.voice)).volumeDb).toBe(-13);
+    await backTo(start);
+
+    // An engine that refuses the undo: the edit stays, and that is what is said
+    const refusing = session('mix', {
+      engine: hooked(client, (name) => {
+        if (name === 'history.undo') throw new EngineError(-32000, 'The newest step is not one of yours.', { code: 'CONFLICT' });
+      }),
+    });
+    const refused = await louder(refusing);
+    expect(refused.text).toMatch(/after\), but the engine refused to undo it \(CONFLICT: The newest step is not one of yours\.\), so this edit could not be taken back as one step\. It stands\./);
+    expect(refusing.actions[0]).toMatchObject({ outcome: 'kept' });
+    expect((await track(song.guitar)).volumeDb).toBe(-6);
+    await backTo(start);
+  });
+
+  test('whatever fails after an edit reached the project, the edit is written down, counted and said to be there', async () => {
+    const start = await mark();
+    const down = () => new Error('The engine is starting again.');
+    const edit = (mix: Session) => call(mix, 'edit_mix', { reason: 'The bass comes down a little.', goal: { measure: 'integrated_lufs', of: song.bass, direction: 'down' }, commands: [volume(song.bass, -15)] });
+
+    // Only the measurement after the edit fails: the edit is taken back, as one whose effect is not known
+    let applied = false;
+    const actions: Action[] = [];
+    const unmeasured = session('mix', {
+      onAction: (action) => actions.push(action),
+      engine: hooked(client, (name) => {
+        if (name === 'batch.apply') applied = true;
+        else if (applied && name === 'analyze.track') throw down();
+      }),
+    });
+    const back = await edit(unmeasured);
+    expect(back.text).toMatch(/^TAKEN BACK: its effect could not be measured \(The engine is starting again\.\)\. The project is as it was before this edit\./);
+    expect(back.text).toContain('Edit 1 of 40 in this stage. Try 1 of 5 at this goal.');
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({ n: 1, outcome: 'reverted', after: null });
+    expect((await track(song.bass)).volumeDb).toBe(-12);
+
+    // The engine is gone from the moment the edit is in: nothing can be measured or taken back
+    applied = false;
+    const gone = session('mix', {
+      onAction: (action) => actions.push(action),
+      engine: hooked(client, (name) => {
+        if (name === 'batch.apply') applied = true;
+        else if (applied) throw down();
+      }),
+    });
+    const left = await edit(gone);
+    applied = false;
+    expect(left.text).toBe(
+      'The edit was applied, but its effect could not be measured (The engine is starting again.), and it could not be taken back: the engine did not answer (The engine is starting again.). It stands, unmeasured. Look at the project again with get_project before you go on, and undo it with an edit of your own if it should go.\nEdit 1 of 40 in this stage. Try 1 of 5 at this goal.',
+    );
+    expect(left.text).not.toContain('Nothing was changed');
+    expect(gone.actions).toHaveLength(1);
+    expect(actions[1]).toMatchObject({ n: 1, outcome: 'kept', after: null, reason: 'The bass comes down a little.' });
+    expect((await track(song.bass)).volumeDb).toBe(-15);
+    await backTo(start);
+  });
+
+  test('an edit that silences what was to get louder is taken back', async () => {
+    const mix = session('mix');
+    const silenced = await call(mix, 'edit_mix', { reason: 'The bass is turned all the way down.', goal: { measure: 'integrated_lufs', of: song.bass, direction: 'up' }, commands: [volume(song.bass, -100)] });
+    expect(silenced.text).toMatch(/^TAKEN BACK: the goal got worse\. integrated loudness in LUFS of "Bass", up: -\d+\.\d\d before, nothing to measure after\. The project is as it was before this edit\./);
+    expect((await track(song.bass)).volumeDb).toBe(-12);
+    expect(mix.actions[0]).toMatchObject({ outcome: 'reverted', after: null });
+  });
+
+  test('small moves hold for what an edit makes and sets in one step, and for a compressor worked by automation', async () => {
+    const start = await mark();
+    const mix = session('mix');
+    const beyond = /^This goes beyond a small move: /;
+
+    // An EQ that is set in the step that inserts it, by the id the model gave it
+    const eq = await call(mix, 'edit_plugins', {
+      reason: 'The guitar gives way at 1 kHz, where the voice is.',
+      goal: { measure: 'band_db', of: song.guitar, hz: 1000, direction: 'down' },
+      commands: [
+        { command: 'plugin.insert', params: { trackId: song.guitar, type: 'eq', id: 'plg_aaaaaaaaaaaa' } },
+        { command: 'plugin.setParameters', params: { pluginId: 'plg_aaaaaaaaaaaa', parameters: { 'band4.on': true, 'band4.gainDb': -18 } } },
+      ],
+    });
+    expect(eq.isError).toBe(true);
+    expect(eq.text).toMatch(/^This goes beyond a small move: band4\.gainDb of the EQ on "Guitar" at -18 dB\./);
+
+    expect((await track(song.guitar)).plugins).toHaveLength(0);
+
+    // A compressor that stands open is a small move. Worked by automation it is judged where the lane takes it furthest.
+    const open = await call(mix, 'edit_plugins', {
+      reason: 'A compressor on the bass, open for now.',
+      goal: { measure: 'crest_db', of: song.bass, direction: 'down' },
+      commands: [{ command: 'plugin.insert', params: { trackId: song.bass, type: 'compressor', id: 'plg_bbbbbbbbbbbb', parameters: { thresholdDb: 0, ratio: 4 } } }],
+    });
+    expect(open.text).toMatch(/^Kept/);
+    const automate = (parameterId: string, values: number[], more: Record<string, unknown> = {}) =>
+      call(mix, 'edit_automation', {
+        reason: 'The compressor closes in over the first bar.',
+        goal: { measure: 'integrated_lufs', of: song.bass, direction: 'down' },
+        commands: [{ command: 'automation.setPoints', params: { trackId: song.bass, target: { kind: 'parameter', pluginId: 'plg_bbbbbbbbbbbb', parameterId }, points: values.map((value, beat) => ({ beat, value })) } }],
+        ...more,
+      });
+    const far = await automate('thresholdDb', [0, -50]);
+    expect(far.isError).toBe(true);
+    // The bass peaks at about -8 dB before its fader: a threshold of -50 at 4:1 takes off some 31 dB
+    expect(far.text).toMatch(/^This goes beyond a small move: the compressor on "Bass", where its automation goes furthest, would take off about 31\.\d dB at the loudest moment \(peak -8\.0 dB, threshold -50 dB, ratio 4:1\)\./);
+    expect((await track(song.bass)).automation).toHaveLength(0);
+    // A threshold of -15 at 4:1 takes off some 5 dB
+    expect((await automate('thresholdDb', [0, -15])).text).toMatch(/^Kept/);
+    // With the threshold automated, a ratio is judged where the threshold's lane goes furthest: 20:1 there is some 7 dB
+    const steep = await automate('ratio', [4, 20]);
+    expect(steep.text).toMatch(beyond);
+    expect(steep.text).toContain('threshold -15 dB, ratio 20:1');
+    expect((await automate('ratio', [4, 20], { why_further: 'The bass jumps out on single notes and has to be held.' })).text).toMatch(/^(Kept|TAKEN BACK)/);
+
+    // A compressor on a bus that the same edit makes has nothing to measure yet: it is held to what it would take
+    // off sound at full scale. No tool of today takes both commands in one edit; the rule is there for when one does.
+    const now = await project();
+    const together = (parameters: Record<string, unknown>) =>
+      (mix as unknown as { bigMoves(project: Project, edits: unknown[]): Promise<string[]> }).bigMoves(now, [
+        { command: 'track.create', params: { kind: 'bus', name: 'Band', id: 'trk_aaaaaaaaaaaa' } },
+        { command: 'plugin.insert', params: { trackId: 'trk_aaaaaaaaaaaa', type: 'busCompressor', parameters } },
+      ]);
+    expect(await together({ thresholdDb: -40, ratio: 10 })).toEqual([
+      'the bus compressor on "Band", a track this edit makes and that can\'t be measured yet, would take off about 36.0 dB of sound that reaches full scale (threshold -40 dB, ratio 10:1)',
+    ]);
+    expect(await together({ thresholdDb: -10, ratio: 2 })).toEqual([]);
+    await backTo(start);
+  });
+
+  test('what a model sends is held to the tool, whoever carries the call: shape, lengths, and nothing after the run has ended', async () => {
+    const revision = (await project()).revision;
+    const mix = session('mix');
+    const edit = (more: Record<string, unknown>) =>
+      call(mix, 'edit_mix', { reason: 'The bass comes down a little.', goal: { measure: 'integrated_lufs', of: song.bass, direction: 'down' }, commands: [volume(song.bass, -15)], ...more });
+
+    expect(await edit({ goal: { measure: 'integrated_lufs', of: song.bass, direction: 'lower' } })).toEqual({ text: 'The input does not fit edit_mix: the input.goal.direction should be one of up, down, to. Nothing was done.', isError: true });
+    expect((await edit({ goal: { measure: 'loudness', of: song.bass, direction: 'down' } })).text).toMatch(/^The input does not fit edit_mix: the input\.goal\.measure should be one of integrated_lufs, /);
+    expect((await edit({ reason: '        ' })).text).toBe('The input does not fit edit_mix: the input.reason should be at least 8 characters long. Nothing was done.');
+    expect((await edit({ commands: [] })).text).toBe('The input does not fit edit_mix: the input.commands should have at least 1. Nothing was done.');
+    expect((await edit({ commands: Array.from({ length: 41 }, () => volume(song.bass, -15)) })).text).toBe('The input does not fit edit_mix: the input.commands should have at most 40. Nothing was done.');
+    expect((await call(mix, 'edit_mix', { reason: 'The bass comes down a little.', commands: [volume(song.bass, -15)] })).text).toMatch(/^The input does not fit edit_mix: the input is missing "goal"/);
+
+    const finish = (more: Record<string, unknown>) => call(mix, 'finish_stage', { summary: 'The levels are set and the voice is less covered by the guitar.', needs_ear: ['Whether the voice sits where you want it.'], ...more });
+    expect((await finish({ needs_ear: [] })).text).toBe('The input does not fit finish_stage: the input.needs_ear should have at least 1. Nothing was done.');
+    expect((await finish({ needs_ear: ['  '] })).text).toBe('"needs_ear" has to name at least one thing a person should listen to before trusting this. Nothing was done.');
+    expect((await call(mix, 'finish_stage', { needs_ear: ['Whether the voice sits where you want it.'] })).text).toMatch(/is missing "summary"/);
+    expect(mix.ended).toBeNull();
+    expect(mix.actions).toHaveLength(0);
+    expect((await project()).revision).toBe(revision);
+
+    // A loop that goes on with the calls of an answer after the one that finished the stage: they are not done
+    expect((await finish({})).isError).toBe(false);
+    expect(await edit({})).toEqual({ text: 'The run has ended with finish_stage. Nothing was done.', isError: true });
+    expect((await project()).revision).toBe(revision);
+  });
+
+  test('the model edits again and again without looking, as long as nobody else changed the project', async () => {
+    const start = await mark();
+    const mix = session('mix');
+    await call(mix, 'get_project');
+    const down = (volumeDb: number) => call(mix, 'edit_mix', { reason: 'The bass comes down a little.', goal: { measure: 'integrated_lufs', of: song.bass, direction: 'down' }, commands: [volume(song.bass, volumeDb)] });
+    for (const volumeDb of [-13, -14, -15]) {
+      const done = await down(volumeDb);
+      expect(done.text).toMatch(/^Kept\./);
+      expect(done.text).not.toContain('changed by someone else');
+    }
+    // Also after one of its own was taken back
+    expect((await call(mix, 'edit_mix', { reason: 'The bass goes up, against its goal.', goal: { measure: 'integrated_lufs', of: song.bass, direction: 'down' }, commands: [volume(song.bass, -9)] })).text).toMatch(/^TAKEN BACK/);
+    expect((await down(-16)).text).toMatch(/^Kept\./);
+    await backTo(start);
+  });
+
+  test('an edit elsewhere does not carry the model past a change of the user that it has not seen', async () => {
+    const start = await mark();
+    const mix = session('mix');
+    await call(mix, 'get_project');
+    await client.command('track.setVolume', { meta: user, trackId: song.bass, volumeDb: -10 });
+    const quieter = (trackId: string, volumeDb: number) => call(mix, 'edit_mix', { reason: 'It comes down a little.', goal: { measure: 'integrated_lufs', of: trackId, direction: 'down' }, commands: [volume(trackId, volumeDb)] });
+
+    // The guitar is not what the user touched: the edit goes through, and says that the project has moved on
+    const guitar = await quieter(song.guitar, -14);
+    expect(guitar.text).toMatch(/^Kept\. .*\nThe project was changed by someone else since you last read it\. Read it again with get_project before you go on\.\nEdit 1 of 40/s);
+    // One track or the parts are not the whole project: the user's change of the bass is still unseen
+    await call(mix, 'get_track', { track_id: song.guitar });
+    await call(mix, 'get_parts');
+    const bass = await quieter(song.bass, -15);
+    expect(bass.isError).toBe(true);
+    expect(bass.text).toMatch(/^CONFLICT: /);
+    expect((await track(song.bass)).volumeDb).toBe(-10);
+    // Having been shown how the bass stands now, the model can act on it
+    expect((await quieter(song.bass, -15)).text).toMatch(/^Kept\./);
+    await backTo(start);
+  });
+
+  test('stop ends at once what only measures, and the engine is told to let the job go', async () => {
+    const sent: string[] = [];
+    // A render that never ends, as through a plugin that hangs
+    const engine = hooked(client, async (name, params) => {
+      sent.push(name);
+      if (name === 'analyze.mix' || name === 'job.status') return { job: { ...(await client.command(name, params as never)).job, stage: 'running', progress: 0.5 } };
+      return undefined;
+    });
+    const mix = session('mix', { engine });
+    const measuring = call(mix, 'measure', { what: 'mix' });
+    const late = call(mix, 'measure', { what: 'mix' });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    mix.stop();
+    expect(await measuring).toEqual({ text: 'The run was stopped while this was being measured.', isError: true });
+    expect(await late).toEqual({ text: 'The run has been stopped. Nothing was done.', isError: true });
+    expect(sent).toContain('job.cancel');
+    await mix.idle();
   });
 });

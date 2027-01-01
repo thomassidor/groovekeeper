@@ -18,13 +18,39 @@ export interface Range {
 /** Why something could not be measured, in words for the model. */
 export class MeasureError extends Error {}
 
+/** How a measurement is waited for. */
+export interface Waiting {
+  /** Fires when the one who asked no longer wants the answer: the job under way is cancelled, and none is begun. */
+  signal?: AbortSignal;
+  /**
+   * How long a job may run without its progress moving, in milliseconds, before it is given up and cancelled. A
+   * render of a long song takes minutes and moves all the while; one that stands still this long hangs, in a plugin
+   * as likely as not. Asked anew at every look, so that it can grow shorter once the run has been stopped.
+   */
+  quietMs?: number | (() => number);
+}
+
+/** Ten minutes: far longer than any render stands still that is still going to end. */
+export const usualQuietMs = 600000;
+
 /**
  * Starts a job and waits for its end. An engine that is busy with a render or with stretched audio is waited for
- * and asked again, for up to `patienceMs`.
+ * and asked again, for up to `patienceMs`. A job that no longer moves is cancelled: see `Waiting`.
  */
-export async function jobDone(engine: AgentEngine, meta: Meta, start: () => Promise<{ job: Job }>, patienceMs = 180000): Promise<Job> {
+export async function jobDone(engine: AgentEngine, meta: Meta, start: () => Promise<{ job: Job }>, patienceMs = 180000, waiting: Waiting = {}): Promise<Job> {
   const end = Date.now() + patienceMs;
+  const gone = (): boolean => waiting.signal?.aborted === true;
+  const quietMs = (): number => (typeof waiting.quietMs === 'function' ? waiting.quietMs() : (waiting.quietMs ?? usualQuietMs));
+  // The engine is told to let the job go. If it can't be told, the job is left: there is no one to wait for it.
+  const cancel = async (job: Job): Promise<void> => {
+    try {
+      await engine.command('job.cancel', { meta, jobId: job.id });
+    } catch (error) {
+      if (!(error instanceof EngineError)) throw error;
+    }
+  };
   for (;;) {
+    if (gone()) throw new MeasureError('The run was stopped before this was measured.');
     let job: Job;
     try {
       job = (await start()).job;
@@ -36,9 +62,23 @@ export async function jobDone(engine: AgentEngine, meta: Meta, start: () => Prom
       if (error instanceof EngineError) throw new MeasureError(error.message);
       throw error;
     }
+    let moved = Date.now();
+    let progress = job.progress;
     while (job.stage === 'running') {
+      if (gone()) {
+        await cancel(job);
+        throw new MeasureError('The run was stopped while this was being measured.');
+      }
+      if (Date.now() - moved > quietMs()) {
+        await cancel(job);
+        throw new MeasureError(`The measurement did not end: it stood still for ${Math.round((Date.now() - moved) / 1000)} seconds and was stopped. A plugin on the way may hang.`);
+      }
       await sleep(40);
       job = (await engine.command('job.status', { meta, jobId: job.id })).job;
+      if (job.progress !== progress) {
+        progress = job.progress;
+        moved = Date.now();
+      }
     }
     if (job.stage === 'done') return job;
     // Cancelled: someone else needed the engine, or the user stopped it. Once more, while there is patience.
@@ -47,24 +87,24 @@ export async function jobDone(engine: AgentEngine, meta: Meta, start: () => Prom
   }
 }
 
-export async function measureMix(engine: AgentEngine, meta: Meta, range: Range = {}, checkpointId: string | null = null): Promise<Analysis> {
-  return (await jobDone(engine, meta, () => engine.command('analyze.mix', { meta, ...range, ...(checkpointId ? { checkpointId } : {}) }))).analysis!;
+export async function measureMix(engine: AgentEngine, meta: Meta, range: Range = {}, checkpointId: string | null = null, waiting?: Waiting): Promise<Analysis> {
+  return (await jobDone(engine, meta, () => engine.command('analyze.mix', { meta, ...range, ...(checkpointId ? { checkpointId } : {}) }), undefined, waiting)).analysis!;
 }
 
-export async function measureTrack(engine: AgentEngine, meta: Meta, trackId: string, where: 'output' | 'source' = 'output', range: Range = {}): Promise<Analysis> {
-  return (await jobDone(engine, meta, () => engine.command('analyze.track', { meta, trackId, where, ...range }))).analysis!;
+export async function measureTrack(engine: AgentEngine, meta: Meta, trackId: string, where: 'output' | 'source' = 'output', range: Range = {}, waiting?: Waiting): Promise<Analysis> {
+  return (await jobDone(engine, meta, () => engine.command('analyze.track', { meta, trackId, where, ...range }), undefined, waiting)).analysis!;
 }
 
-export async function measureMasking(engine: AgentEngine, meta: Meta, trackIds: string[] | null, range: Range = {}): Promise<Masking> {
-  return (await jobDone(engine, meta, () => engine.command('analyze.masking', { meta, ...(trackIds ? { trackIds } : {}), ...range }))).masking!;
+export async function measureMasking(engine: AgentEngine, meta: Meta, trackIds: string[] | null, range: Range = {}, waiting?: Waiting): Promise<Masking> {
+  return (await jobDone(engine, meta, () => engine.command('analyze.masking', { meta, ...(trackIds ? { trackIds } : {}), ...range }), undefined, waiting)).masking!;
 }
 
-export async function measureAsset(engine: AgentEngine, meta: Meta, assetId: string): Promise<Analysis> {
-  return (await jobDone(engine, meta, () => engine.command('asset.analyze', { meta, assetId }))).analysis!;
+export async function measureAsset(engine: AgentEngine, meta: Meta, assetId: string, waiting?: Waiting): Promise<Analysis> {
+  return (await jobDone(engine, meta, () => engine.command('asset.analyze', { meta, assetId }), undefined, waiting)).analysis!;
 }
 
-export async function measureCompared(engine: AgentEngine, meta: Meta, a: string | null, b: string | null, range: Range = {}): Promise<Comparison> {
-  return (await jobDone(engine, meta, () => engine.command('analyze.compare', { meta, a, b, ...range }))).comparison!;
+export async function measureCompared(engine: AgentEngine, meta: Meta, a: string | null, b: string | null, range: Range = {}, waiting?: Waiting): Promise<Comparison> {
+  return (await jobDone(engine, meta, () => engine.command('analyze.compare', { meta, a, b, ...range }), undefined, waiting)).comparison!;
 }
 
 //======================================================================================================================
@@ -100,9 +140,12 @@ export const goalWords: Record<GoalMeasure, string> = {
   problems: 'how many problems are found (clipping, hum, DC offset, silence, polarity)',
 };
 
-/** What is the same goal twice: its rounds are counted by this. */
+/**
+ * What is the same goal twice: its rounds are counted by this. The stretch of the song is part of it: the loudness
+ * of the verse and the loudness of the chorus are two goals.
+ */
 export function goalKey(goal: Goal): string {
-  return [goal.measure, goal.of, goal.by ?? '', goal.hz ?? ''].join(':');
+  return [goal.measure, goal.of, goal.by ?? '', goal.hz ?? '', goal.range ? JSON.stringify([goal.range.from ?? null, goal.range.to ?? null]) : ''].join(':');
 }
 
 /** A goal in words: "true peak of the mix, down". */
@@ -122,12 +165,12 @@ export function goalProblem(goal: Goal): string | null {
 }
 
 /** The goal's number as things stand. null: there is no such number (silence has no loudness). */
-export async function goalValue(engine: AgentEngine, meta: Meta, goal: Goal): Promise<number | null> {
+export async function goalValue(engine: AgentEngine, meta: Meta, goal: Goal, waiting?: Waiting): Promise<number | null> {
   if (goal.measure === 'masking') {
-    const masking = await measureMasking(engine, meta, [goal.of, goal.by!], goal.range);
+    const masking = await measureMasking(engine, meta, [goal.of, goal.by!], goal.range, waiting);
     return masking.pairs.find((pair) => pair.coveredTrackId === goal.of && pair.byTrackId === goal.by)?.score ?? 0;
   }
-  const analysis = goal.of === 'mix' ? await measureMix(engine, meta, goal.range) : await measureTrack(engine, meta, goal.of, 'output', goal.range);
+  const analysis = goal.of === 'mix' ? await measureMix(engine, meta, goal.range, null, waiting) : await measureTrack(engine, meta, goal.of, 'output', goal.range, waiting);
   switch (goal.measure) {
     case 'integrated_lufs':
       return analysis.loudness.integratedLufs;

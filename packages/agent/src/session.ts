@@ -1,7 +1,7 @@
 // One stage's work on a project, and the tools a model does it with. Everything that has to hold is checked here and
 // not left to the prompt: which commands a stage may use, the limits, small moves, and that an edit which made its own
 // goal worse is taken back. The same tools serve the built-in agent and, from milestone 8, the MCP server.
-import type { Tool } from 'keeperkit/llm';
+import { checkAnswer, type Tool } from 'keeperkit/llm';
 import { EngineError } from '../../protocol/src/client.ts';
 import { EFFECTS, type Analysis, type Commands, type Meta, type PluginProfile, type Project, type Track } from '../../protocol/src/generated.ts';
 import { commandLine, effectText, shapeLines } from './protocol-text.ts';
@@ -20,8 +20,10 @@ import {
   measureTrack,
   MeasureError,
   type AgentEngine,
+  usualQuietMs,
   type Goal,
   type Range,
+  type Waiting,
 } from './measure.ts';
 import { heardAt, pluginText } from './learn.ts';
 import { analysisText, beatsPerBar, comparisonText, maskingText, partsText, projectText, trackText, unusedVariants, type MeasureDetail } from './say.ts';
@@ -137,6 +139,32 @@ const refuse = (words: string): never => {
 // About 2,000 tokens
 const mostCharacters = 7000;
 
+// Once the run has been stopped, a measurement that has to be seen through is given this long without moving
+const quietAfterStopMs = 30000;
+
+/**
+ * What the lengths in a tool's schema say of an input that has the right shape: texts too short (blank space does not
+ * count), lists too short or too long. No loop checks these, so a "reason" of nothing or an edit of no commands
+ * would go through. A text longer than asked for is not turned away here.
+ */
+function lengthProblems(schema: Record<string, unknown>, value: unknown, at: string, out: string[] = []): string[] {
+  if (typeof value === 'string' && typeof schema.minLength === 'number' && value.trim().length < schema.minLength) {
+    out.push(`${at} should be at least ${schema.minLength} characters long`);
+  }
+  if (Array.isArray(value)) {
+    if (typeof schema.minItems === 'number' && value.length < schema.minItems) out.push(`${at} should have at least ${schema.minItems}`);
+    if (typeof schema.maxItems === 'number' && value.length > schema.maxItems) out.push(`${at} should have at most ${schema.maxItems}`);
+    const items = schema.items as Record<string, unknown> | undefined;
+    if (items) value.forEach((one, index) => lengthProblems(items, one, `${at}[${index}]`, out));
+  } else if (value && typeof value === 'object') {
+    const properties = (schema.properties ?? {}) as Record<string, Record<string, unknown>>;
+    for (const [key, one] of Object.entries(value)) {
+      if (Object.hasOwn(properties, key)) lengthProblems(properties[key]!, one, `${at}.${key}`, out);
+    }
+  }
+  return out;
+}
+
 const fixed = (value: number | null): string => (value === null ? 'nothing to measure' : (Math.round(value * 100) / 100).toFixed(2));
 
 const object = (properties: Record<string, unknown>, required: string[] = []): Record<string, unknown> => ({ type: 'object', additionalProperties: false, required, properties });
@@ -156,9 +184,12 @@ export class Session {
   private readonly engine: AgentEngine;
   private readonly rounds = new Map<string, number>();
   private said: string[] = [];
+  private carried: string[] = [];
+  /** The revision at which the model last saw the whole project. null: it has not looked yet. */
   private seen: number | null = null;
   private line: Promise<unknown> = Promise.resolve();
   private stopped = false;
+  private readonly halt = new AbortController();
 
   constructor(options: SessionOptions) {
     this.options = options;
@@ -184,9 +215,38 @@ export class Session {
     return [...this.said];
   }
 
-  /** From now on every tool refuses. An edit that is under way is seen through to its end. */
+  /** What the user said that went out with a tool result: a run that takes the stage up again is told it too. */
+  get heard(): string[] {
+    return [...this.carried];
+  }
+
+  /** The model was shown the whole project as it is at this revision: the prompt of a run does that. */
+  saw(revision: number): void {
+    this.seen = revision;
+  }
+
+  /**
+   * From now on every tool refuses. An edit that has reached the project is seen through to its end, kept or taken
+   * back. What only measures, and an edit that has not reached the project yet, ends at once: its measurement is
+   * cancelled.
+   */
   stop(): void {
     this.stopped = true;
+    this.halt.abort();
+  }
+
+  /** For what changes nothing, and for what comes before an edit reaches the project: Stop ends it at once. */
+  private get untilStopped(): Waiting {
+    return { signal: this.halt.signal };
+  }
+
+  /**
+   * For what has to be seen through, Stop or not: the measurement after an edit, and the checks of a stage that is
+   * finishing. Once stopped it is given only a short while without moving, so that a render that hangs does not hold
+   * the run open.
+   */
+  private get seenThrough(): Waiting {
+    return { quietMs: () => (this.stopped ? quietAfterStopMs : usualQuietMs) };
   }
 
   /** Resolves when no tool is at work. */
@@ -262,7 +322,7 @@ export class Session {
       if (!peaks.has(track.id)) {
         let peak: number | null = null;
         try {
-          const out = (await measureTrack(this.engine, this.meta, track.id)).peaks.sampleDb;
+          const out = (await measureTrack(this.engine, this.meta, track.id, 'output', {}, this.untilStopped)).peaks.sampleDb;
           peak = out === null ? null : out - track.volumeDb;
         } catch (error) {
           if (!(error instanceof MeasureError)) throw error;
@@ -288,34 +348,90 @@ export class Session {
       return profiles.get(plugin)!;
     };
 
+    // The commands of one edit build on each other: a device is set, or automated, in the step that inserts it, and a
+    // bus is made with its compressor on it. So every device is followed through the edit, those it makes by the id
+    // the model gave them, each with its parameters as the commands so far leave them.
+    const devices = new Map<string, { type: string; trackId: string | undefined; plugin: string | undefined; parameters: Record<string, unknown> }>();
+    // How far the automation of a compressor takes what decides how hard it works: while a lane is there, it is
+    // what is heard, and the plain value is not
+    const squashing = ['thresholdDb', 'ratio', 'mixPercent'];
+    const automated = new Map<string, Record<string, number>>();
+    const furthest = (parameterId: string, values: number[]): number => (parameterId === 'thresholdDb' ? Math.min(...values) : Math.max(...values));
+    for (const track of project.tracks) {
+      for (const plugin of track.plugins) devices.set(plugin.id, { type: plugin.type, trackId: track.id, plugin: plugin.plugin?.id, parameters: { ...plugin.parameters } });
+      for (const lane of track.automation) {
+        if (lane.target.kind === 'parameter' && squashing.includes(lane.target.parameterId) && lane.points.length) {
+          automated.set(lane.target.pluginId, { ...automated.get(lane.target.pluginId), [lane.target.parameterId]: furthest(lane.target.parameterId, lane.points.map((point) => point.value)) });
+        }
+      }
+    }
+    const newTracks = new Map<string, string>();
+    const nameOf = (trackId: unknown): string => project.tracks.find((track) => track.id === trackId)?.name ?? (typeof trackId === 'string' ? newTracks.get(trackId) : undefined) ?? 'a track';
+
+    // How much a compressor that stands like this takes off at the loudest moment of what reaches it
+    const squash = async (type: string, trackId: string | undefined, now: Record<string, unknown>, how = ''): Promise<void> => {
+      const threshold = Number(now.thresholdDb);
+      const ratio = Number(now.ratio);
+      const mix = Number(now.mixPercent ?? 100) / 100;
+      if (!Number.isFinite(threshold) || !(ratio > 1)) return;
+      const name = type === 'compressor' ? 'compressor' : 'bus compressor';
+      const track = project.tracks.find((one) => one.id === trackId);
+      if (track) {
+        const peak = await peakInto(track);
+        if (peak === null) return;
+        const takesOff = Math.max(0, peak - threshold) * (1 - 1 / ratio) * mix;
+        if (takesOff > smallMoves.compressionDb + 0.05) {
+          big.push(`the ${name} on "${track.name}"${how} would take off about ${takesOff.toFixed(1)} dB at the loudest moment (peak ${peak.toFixed(1)} dB, threshold ${threshold} dB, ratio ${ratio}:1)`);
+        }
+      } else if (trackId !== undefined && newTracks.has(trackId)) {
+        // A track that this same edit makes has nothing to measure yet. The compressor is held to what it would take
+        // off sound that reaches full scale: within that it is a small move whatever comes to play into the track.
+        const takesOff = Math.max(0, -threshold) * (1 - 1 / ratio) * mix;
+        if (takesOff > smallMoves.compressionDb + 0.05) {
+          big.push(`the ${name} on "${newTracks.get(trackId)}", a track this edit makes and that can't be measured yet,${how} would take off about ${takesOff.toFixed(1)} dB of sound that reaches full scale (threshold ${threshold} dB, ratio ${ratio}:1)`);
+        }
+      }
+    };
+    const defaultsOf = (type: string): Record<string, unknown> => Object.fromEntries(EFFECTS.find((effect) => effect.type === type)!.parameters.map((parameter) => [parameter.id, parameter.default]));
+
     for (const edit of edits) {
       const { params } = edit;
       const set = (params.parameters ?? {}) as Record<string, unknown>;
       const track = this.touched(project, edit);
+      if (edit.command === 'track.create' && typeof params.id === 'string') newTracks.set(params.id, typeof params.name === 'string' ? params.name : params.id);
       // A recording is stretched to fit only so far: beyond that it no longer sounds like itself
       const ratio = edit.command === 'clip.setStretch' ? (params.stretch as { timeRatio?: number } | null)?.timeRatio : undefined;
       if (typeof ratio === 'number' && Math.abs(ratio - 1) > stretchLimit + 1e-9) big.push(`a clip on "${track?.name}" stretched to ${ratio.toFixed(2)} of its length (the limit is ${Math.round(stretchLimit * 100)}% either way)`);
       if (edit.command === 'plugin.insert' || edit.command === 'plugin.setParameters') {
-        const device = track?.plugins.find((plugin) => plugin.id === params.pluginId);
-        const type = edit.command === 'plugin.insert' ? String(params.type) : device?.type;
+        const inserting = edit.command === 'plugin.insert';
+        const id = inserting ? params.id : params.pluginId;
+        const device = inserting
+          ? { type: String(params.type), trackId: typeof params.trackId === 'string' ? params.trackId : undefined, plugin: typeof params.plugin === 'string' ? params.plugin : undefined, parameters: {} as Record<string, unknown> }
+          : typeof id === 'string'
+            ? devices.get(id)
+            : undefined;
+        // Not a device of the project and not one this edit makes: the engine refuses the command, with the ids there are
+        if (!device) continue;
+        if (inserting && typeof id === 'string') devices.set(id, device);
+        const { type } = device;
+        const on = nameOf(device.trackId);
         if (type === 'eq') {
-          for (const [id, value] of Object.entries(set)) {
-            if (eqGain.test(id) && typeof value === 'number' && Math.abs(value) > smallMoves.eqDb) big.push(`${id} of the EQ on "${track?.name}" at ${value} dB`);
+          for (const [parameter, value] of Object.entries(set)) {
+            if (eqGain.test(parameter) && typeof value === 'number' && Math.abs(value) > smallMoves.eqDb) big.push(`${parameter} of the EQ on "${on}" at ${value} dB`);
           }
         }
         // A plugin of the user's has no ranges that are known beforehand. Once it has been listened to, what a
         // setting was heard to do to the test sound is: its greatest change of tone, and how far it held loud
         // sound back. Where that is not known, nothing is said.
-        const scanned = type === 'vst3' ? (edit.command === 'plugin.insert' ? params.plugin : device?.plugin?.id) : undefined;
-        const profile = typeof scanned === 'string' ? await profileOf(scanned) : null;
+        const profile = type === 'vst3' && device.plugin !== undefined ? await profileOf(device.plugin) : null;
         if (profile?.learned) {
-          for (const [id, value] of Object.entries(set)) {
-            const parameter = profile.parameters.find((one) => one.id === id);
-            const kept = profile.learned.parameters.find((one) => one.id === id);
+          for (const [parameterId, value] of Object.entries(set)) {
+            const parameter = profile.parameters.find((one) => one.id === parameterId);
+            const kept = profile.learned.parameters.find((one) => one.id === parameterId);
             if (!parameter || !kept || (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')) continue;
             const heard = heardAt(parameter, kept.places, value);
             if (!heard) continue;
-            const where = `"${parameter.name}" of "${profile.name}" on "${track?.name}" at ${typeof value === 'string' ? `"${value}"` : String(value)}`;
+            const where = `"${parameter.name}" of "${profile.name}" on "${on}" at ${typeof value === 'string' ? `"${value}"` : String(value)}`;
             if (Math.abs(heard.toneDb) > smallMoves.eqDb + 0.05) {
               big.push(`${where}, which was heard to change the tone by about ${heard.toneDb > 0 ? '+' : '\u2212'}${Math.abs(heard.toneDb).toFixed(1)} dB when the plugin was listened to`);
             }
@@ -324,41 +440,51 @@ export class Session {
             }
           }
         }
-        if ((type === 'compressor' || type === 'busCompressor') && track) {
-          const defaults = Object.fromEntries(EFFECTS.find((effect) => effect.type === type)!.parameters.map((parameter) => [parameter.id, parameter.default]));
-          const now = { ...defaults, ...(device?.parameters ?? {}), ...set } as Record<string, unknown>;
-          const threshold = Number(now.thresholdDb);
-          const ratio = Number(now.ratio);
-          const mix = Number(now.mixPercent ?? 100) / 100;
-          const peak = await peakInto(track);
-          if (peak !== null && Number.isFinite(threshold) && ratio > 1) {
-            const takesOff = Math.max(0, peak - threshold) * (1 - 1 / ratio) * mix;
-            if (takesOff > smallMoves.compressionDb + 0.05) {
-              big.push(`the ${type === 'compressor' ? 'compressor' : 'bus compressor'} on "${track.name}" would take off about ${takesOff.toFixed(1)} dB at the loudest moment (peak ${peak.toFixed(1)} dB, threshold ${threshold} dB, ratio ${ratio}:1)`);
-            }
-          }
+        Object.assign(device.parameters, set);
+        if (type === 'compressor' || type === 'busCompressor') {
+          await squash(type, device.trackId, { ...defaultsOf(type), ...device.parameters, ...(typeof id === 'string' ? automated.get(id) : undefined) });
         }
       }
-      if (edit.command === 'automation.setPoints') {
+      if (edit.command === 'automation.setPoints' || edit.command === 'automation.clear') {
         const target = (params.target ?? {}) as { kind?: string; pluginId?: string; parameterId?: string };
-        const device = track?.plugins.find((plugin) => plugin.id === target.pluginId);
-        if (target.kind === 'parameter' && device?.type === 'eq' && eqGain.test(target.parameterId ?? '')) {
-          const most = Math.max(0, ...((params.points ?? []) as Array<{ value?: number }>).map((point) => Math.abs(Number(point.value))));
-          if (most > smallMoves.eqDb) big.push(`${target.parameterId} of the EQ on "${track?.name}" automated to ${most} dB`);
+        const device = target.kind === 'parameter' && typeof target.pluginId === 'string' ? devices.get(target.pluginId) : undefined;
+        const parameterId = target.parameterId ?? '';
+        const values = edit.command === 'automation.clear' ? [] : ((params.points ?? []) as Array<{ value?: unknown }>).map((point) => Number(point.value)).filter((value) => Number.isFinite(value));
+        if (device?.type === 'eq' && eqGain.test(parameterId) && values.length) {
+          const most = Math.max(...values.map((value) => Math.abs(value)));
+          if (most > smallMoves.eqDb) big.push(`${parameterId} of the EQ on "${nameOf(device.trackId)}" automated to ${most} dB`);
+        }
+        // A compressor worked by automation is a compressor all the same: it is judged where the lane takes it furthest
+        if (device && (device.type === 'compressor' || device.type === 'busCompressor') && squashing.includes(parameterId)) {
+          const lanes = { ...automated.get(target.pluginId!) };
+          if (values.length) lanes[parameterId] = furthest(parameterId, values);
+          else delete lanes[parameterId];
+          automated.set(target.pluginId!, lanes);
+          if (values.length) await squash(device.type, device.trackId, { ...defaultsOf(device.type), ...device.parameters, ...lanes }, ', where its automation goes furthest,');
         }
       }
     }
     return big;
   }
 
-  /** Takes the latest step back, if it is still the one made here. */
-  private async takeBack(revision: number, why: string): Promise<boolean> {
-    const now = (await this.engine.command('project.getState', { meta: this.meta })).summary!.revision;
+  /**
+   * Takes this run's own step back, if it is still the newest thing that happened to the project. Gives the
+   * project's revision after it, or why it was not done, in words that end the sentence "could not be taken back: …".
+   */
+  private async takeBack(revision: number, why: string): Promise<{ revision: number } | { why: string }> {
+    const newest = (await this.engine.command('history.list', { meta: this.meta, limit: 1 })).entries[0];
     // Someone changed the project while the edit was measured: an undo would take their change, not this one
-    if (now !== revision) return false;
-    const undone = await this.engine.command('history.undo', { meta: { ...this.meta, reason: why } });
-    this.seen = undone.revision;
-    return true;
+    if (!newest || newest.revision !== revision || newest.runId !== this.options.runId || newest.undone || /^history\./.test(newest.command)) {
+      return { why: 'the project was changed by someone else meanwhile' };
+    }
+    try {
+      // The engine is told which revision the undo is meant for, and holds it to that where it checks
+      const undone = await this.engine.command('history.undo', { meta: { ...this.meta, reason: why, baseRevision: revision } });
+      return { revision: undone.revision };
+    } catch (error) {
+      if (!(error instanceof EngineError)) throw error;
+      return { why: `the engine refused to undo it (${error.reason ?? 'ERROR'}: ${error.message})` };
+    }
   }
 
   private async edit(tool: EditTool, input: { reason: string; goal: Record<string, unknown>; commands: EditCommand[]; why_further?: string }): Promise<string> {
@@ -407,8 +533,10 @@ export class Session {
 
     let before: number | null;
     try {
-      before = await goalValue(this.engine, this.meta, goal);
+      before = await goalValue(this.engine, this.meta, goal, this.untilStopped);
     } catch (error) {
+      // Stopped before the edit reached the project: it is not made
+      if (error instanceof MeasureError && this.stopped) refuse('The run has been stopped. Nothing was done.');
       // An arrangement that starts from an empty timeline has nothing to measure before its first clips are placed:
       // the edit stands if what it made can be measured
       if (!(error instanceof MeasureError) || this.stage !== 'arrange' || project.tracks.some((track) => track.clips.length)) throw error;
@@ -425,19 +553,54 @@ export class Session {
       } else {
         applied = await this.engine.command('batch.apply', { meta, commands: edits });
       }
-      this.seen = applied.revision;
+
+      // From here on nothing is thrown: the edit may be in the project, and whatever fails after it, the edit is
+      // written down, counted, and told to the model as what it is.
+      //
+      // Commands that leave everything as it was make no step. The engine then answers with the revision the
+      // project had already, which is the step of whoever changed it last: not one to count, and never one to undo.
+      let changed = applied.revision > project.revision;
+      if (changed) {
+        try {
+          const newest = (await this.engine.command('history.list', { meta: this.meta, limit: 1 })).entries[0];
+          if (newest && newest.revision === applied.revision && (newest.runId !== this.options.runId || /^history\./.test(newest.command))) changed = false;
+        } catch {
+          // The log can't be asked: the edit counts as made, and taking it back looks again
+        }
+      }
+      if (!changed) return 'Nothing changed: the project already was as these commands leave it. No edit was made, and none is counted.';
+
       this.rounds.set(key, tried + 1);
+      // The model has seen what it did itself. Where someone else changed the project since it last looked, it
+      // has not seen that, and its view stays as old as it is: a later edit of what they changed is a CONFLICT.
+      const inStep = this.seen === null || applied.revision === this.seen + 1;
+      if (inStep) this.seen = applied.revision;
 
       let after: number | null = null;
       let unmeasured: string | null = null;
       try {
-        after = await goalValue(this.engine, this.meta, goal);
+        after = await goalValue(this.engine, this.meta, goal, this.seenThrough);
       } catch (error) {
-        if (!(error instanceof MeasureError)) throw error;
-        unmeasured = error.message;
+        // A measurement that can't be made, or the engine itself falling over what the edit put in
+        unmeasured = error instanceof Error ? error.message : String(error);
       }
-      const worse = unmeasured !== null || (before !== null && after !== null && gotWorse(goal, before, after));
-      const back = worse ? await this.takeBack(applied.revision, unmeasured ? 'Taken back: its effect could not be measured.' : 'Taken back: it made its own goal worse.') : false;
+      // Worse too: what could be measured before and is silent now, unless less of it was the goal
+      const worse = unmeasured !== null || (before !== null && after !== null && gotWorse(goal, before, after)) || (before !== null && after === null && goal.direction !== 'down');
+      let back = false;
+      let notBack = '';
+      let revision = applied.revision;
+      if (worse) {
+        try {
+          const took = await this.takeBack(applied.revision, unmeasured ? 'Taken back: its effect could not be measured.' : 'Taken back: it made its own goal worse.');
+          if ('revision' in took) {
+            back = true;
+            revision = took.revision;
+            if (inStep) this.seen = took.revision;
+          } else notBack = took.why;
+        } catch (error) {
+          notBack = `the engine did not answer (${error instanceof Error ? error.message : String(error)})`;
+        }
+      }
 
       const action: Action = {
         n: this.actions.length + 1,
@@ -452,19 +615,27 @@ export class Session {
         outcome: back ? 'reverted' : 'kept',
         whyFurther: why || null,
         step: applied.revision,
-        revision: this.seen ?? applied.revision,
+        revision,
         at: new Date().toISOString(),
       };
       this.actions.push(action);
-      this.options.onAction?.(action);
+      try {
+        this.options.onAction?.(action);
+      } catch {
+        // The one who listens failed, not the edit: it is in the list all the same
+      }
 
       const count = `Edit ${this.actions.length} of ${limits.edits} in this stage. Try ${tried + 1} of ${limits.roundsPerGoal} at this goal.`;
+      const stale = inStep ? [] : ['The project was changed by someone else since you last read it. Read it again with get_project before you go on.'];
       if (back) {
         const what = unmeasured ? `its effect could not be measured (${unmeasured})` : `the goal got worse. ${inWords}: ${fixed(before)} before, ${fixed(after)} after`;
-        return `TAKEN BACK: ${what}. The project is as it was before this edit. Try something else, or leave this goal.\n${count}`;
+        return [`TAKEN BACK: ${what}. The project is as it was before this edit. Try something else, or leave this goal.`, ...stale, count].join('\n');
+      }
+      if (unmeasured) {
+        return `The edit was applied, but its effect could not be measured (${unmeasured}), and it could not be taken back: ${notBack}. It stands, unmeasured. Look at the project again with get_project before you go on, and undo it with an edit of your own if it should go.\n${count}`;
       }
       if (worse) {
-        return `The goal got worse (${inWords}: ${fixed(before)} before, ${fixed(after)} after), but the project was changed by someone else meanwhile, so this edit could not be taken back as one step. It stands. Look at the project again and undo it with an edit of your own if it should go.\n${count}`;
+        return `The goal got worse (${inWords}: ${fixed(before)} before, ${fixed(after)} after), but ${notBack}, so this edit could not be taken back as one step. It stands. Look at the project again and undo it with an edit of your own if it should go.\n${count}`;
       }
       // What the edit made, by the names the engine gave
       const made: string[] = [];
@@ -477,9 +648,13 @@ export class Session {
       const moved = before === null || after === null ? 'there is nothing to compare: one of the two could not be measured' : `${fixed(before)} before, ${fixed(after)} after`;
       // An edit that left its goal where it was is kept, and said to have done nothing for it
       const still = before !== null && after !== null && fixed(before) === fixed(after);
-      return [`Kept${still ? ', but the goal did not move' : ''}. ${inWords}: ${moved}.`, ...(made.length ? [`New: ${made.join(', ')}.`] : []), count].join('\n');
+      return [`Kept${still ? ', but the goal did not move' : ''}. ${inWords}: ${moved}.`, ...(made.length ? [`New: ${made.join(', ')}.`] : []), ...stale, count].join('\n');
     } finally {
-      this.options.onWorking?.(null);
+      try {
+        this.options.onWorking?.(null);
+      } catch {
+        // As with onAction: the edit is done, whoever was told of it
+      }
     }
   }
 
@@ -548,7 +723,7 @@ export class Session {
     }
     let mix;
     try {
-      mix = await measureMix(this.engine, this.meta);
+      mix = await measureMix(this.engine, this.meta, {}, null, this.seenThrough);
     } catch (error) {
       if (!(error instanceof MeasureError)) throw error;
       return [{ what: 'the mix can be measured', ok: false, must: true, words: `The mix could not be measured: ${error.message}` }];
@@ -596,7 +771,22 @@ export class Session {
     const position = { type: 'object', description: 'A place: {"bar": 9}, {"bar": 9, "beat": 3}, {"beats": 32} or {"seconds": 12.5}.' };
     const tools: Tool[] = [];
     const add = (name: string, description: string, input_schema: Record<string, unknown>, run: (input: never) => Promise<string | Seen>): void => {
-      tools.push({ name, description, input_schema, run: (input: unknown) => this.inLine(name, input, () => run(input as never)) });
+      tools.push({
+        name,
+        description,
+        input_schema,
+        run: (input: unknown) =>
+          this.inLine(name, input, async () => {
+            // Checked here, whoever calls: not every loop holds what a model sends against the tool's schema, and
+            // none of them looks at lengths. A command of another stage is left to the edit itself, which says in
+            // words what this stage takes.
+            const problems = [...checkAnswer(input_schema, input).map((problem) => problem.replace(/^answer/, 'the input')), ...lengthProblems(input_schema, input, 'the input')].filter(
+              (problem) => !/\.commands\[\d+\]\.command should be one of /.test(problem),
+            );
+            if (problems.length) refuse(`The input does not fit ${name}: ${problems.slice(0, 8).join('; ')}. Nothing was done.`);
+            return run(input as never);
+          }),
+      });
     };
 
     add('get_project', 'The project in a screenful: tempo, key, brief, sections, and every track in a line with its id, level, routing and devices. Start here.', object({}), async () => {
@@ -611,14 +801,16 @@ export class Session {
       object({ track_id: { type: 'string' } }, ['track_id']),
       async (input: { track_id: string }) => {
         const project = await this.project();
-        this.seen = project.revision;
+        // One track is not the whole project: what else has changed since the model last saw all of it, it has
+        // still not seen. Only where it has seen nothing yet does this count as its first look.
+        this.seen ??= project.revision;
         return trackText(project, input.track_id) ?? refuse(`There is no track ${input.track_id}. get_project lists the tracks with their ids.`);
       },
     );
 
     add('get_parts', 'The parts with their variants: the alternative recordings of each musical role, the track that plays it, which variant is chosen in which section, and what is used nowhere.', object({}), async () => {
       const project = await this.project();
-      this.seen = project.revision;
+      this.seen ??= project.revision;
       return partsText(project);
     });
 
@@ -714,23 +906,23 @@ export class Session {
         const detail = input.detail ?? 'summary';
         switch (input.what) {
           case 'mix':
-            return analysisText(await measureMix(this.engine, this.meta, range), 'The whole mix', detail);
+            return analysisText(await measureMix(this.engine, this.meta, range, null, this.untilStopped), 'The whole mix', detail);
           case 'checkpoint': {
             const checkpoint = project.checkpoints.find((one) => one.id === input.checkpoint_id) ?? refuse(`There is no checkpoint ${input.checkpoint_id}. get_project lists them.`);
-            return analysisText(await measureMix(this.engine, this.meta, range, checkpoint.id), `The mix as it was at "${checkpoint.name}"`, detail);
+            return analysisText(await measureMix(this.engine, this.meta, range, checkpoint.id, this.untilStopped), `The mix as it was at "${checkpoint.name}"`, detail);
           }
           case 'track':
           case 'track_source': {
             const track = this.trackOf(project, input.track_id ?? refuse(`"${input.what}" needs track_id.`));
             const source = input.what === 'track_source';
-            return analysisText(await measureTrack(this.engine, this.meta, track.id, source ? 'source' : 'output', range), `"${track.name}" alone, ${source ? 'before its devices and fader' : 'after its devices and fader'}`, detail);
+            return analysisText(await measureTrack(this.engine, this.meta, track.id, source ? 'source' : 'output', range, this.untilStopped), `"${track.name}" alone, ${source ? 'before its devices and fader' : 'after its devices and fader'}`, detail);
           }
           case 'masking':
             for (const id of input.track_ids ?? []) this.trackOf(project, id);
-            return maskingText(await measureMasking(this.engine, this.meta, input.track_ids ?? null, range), project);
+            return maskingText(await measureMasking(this.engine, this.meta, input.track_ids ?? null, range, this.untilStopped), project);
           default: {
             const asset = project.assets.find((one) => one.id === input.asset_id) ?? refuse(`There is no file ${input.asset_id ?? '(asset_id is missing)'}. get_track names the file of each clip; its id starts with ast_.`);
-            return analysisText(await measureAsset(this.engine, this.meta, asset.id), `The file "${asset.name}" as it was imported`, detail);
+            return analysisText(await measureAsset(this.engine, this.meta, asset.id, this.untilStopped), `The file "${asset.name}" as it was imported`, detail);
           }
         }
       },
@@ -743,7 +935,7 @@ export class Session {
       async (input: { a: string; b: string; section_id?: string; from?: unknown; to?: unknown }) => {
         const project = await this.project();
         const side = (id: string): string | null => (id === 'now' ? null : (project.checkpoints.find((one) => one.id === id)?.id ?? refuse(`There is no checkpoint ${id}. Give a checkpoint's id, or "now".`)));
-        return comparisonText(await measureCompared(this.engine, this.meta, side(input.a), side(input.b), this.rangeOf(project, input)));
+        return comparisonText(await measureCompared(this.engine, this.meta, side(input.a), side(input.b), this.rangeOf(project, input), this.untilStopped));
       },
     );
 
@@ -827,6 +1019,8 @@ export class Session {
       async (input: { summary: string; needs_ear: string[]; problems?: Array<{ what: string; fixed: boolean; todo?: string }>; unfinished?: string }) => {
         const judged = /\bsounds?\s+(?:\w+\s+)?(good|great|better|best|nice|warm|clear|clean|full|rich|punchy|tight|amazing|perfect|professional|polished)\b/i.exec(input.summary);
         if (judged) refuse(`The summary says "${judged[0]}". You have not heard it. Say what was measured and which way it moved, and leave how it sounds to the user.`);
+        const needsEar = input.needs_ear.map((one) => one.trim()).filter((one) => one);
+        if (!needsEar.length) refuse('"needs_ear" has to name at least one thing a person should listen to before trusting this. Nothing was done.');
         const checks = await this.checks();
         const off = checks.filter((check) => check.must && !check.ok);
         const unfinished = input.unfinished?.trim() || null;
@@ -836,7 +1030,7 @@ export class Session {
         this.ended = {
           how: 'finished',
           summary: input.summary,
-          needsEar: input.needs_ear,
+          needsEar,
           problems: (input.problems ?? []).map((problem) => ({ what: problem.what, fixed: problem.fixed, todo: problem.todo ?? null })),
           unfinished,
           checks,
@@ -858,6 +1052,10 @@ export class Session {
       if (this.stopped) {
         text = 'The run has been stopped. Nothing was done.';
         isError = true;
+      } else if (this.ended) {
+        // Not every loop stops at the call that ended the run: what comes in the same answer after it is not done
+        text = `The run has ended with ${this.ended.how === 'finished' ? 'finish_stage' : 'ask_user'}. Nothing was done.`;
+        isError = true;
       } else {
         try {
           const answer = await run();
@@ -868,21 +1066,29 @@ export class Session {
           if (error instanceof Refusal || error instanceof MeasureError) text = error.message;
           else if (error instanceof EngineError) {
             const more = ['at', 'range', 'options', 'current'].filter((key) => error.data[key] !== undefined).map((key) => `${key}: ${JSON.stringify(error.data[key])}`);
-            if (error.reason === 'CONFLICT') this.seen = null;
+            // The model is shown how the thing stands now, and has then seen the project up to that change of it.
+            // Not further: what else was changed later it has still not seen.
+            if (error.reason === 'CONFLICT' && error.data.current !== undefined && typeof error.data.changedAt === 'number' && this.seen !== null) this.seen = Math.max(this.seen, error.data.changedAt);
             text = `${error.reason ?? 'ERROR'}: ${error.message}${more.length ? ` (${more.join(', ')})` : ''} Nothing was changed.`;
           } else text = `Something went wrong inside the app, not in what you sent: ${error instanceof Error ? error.message : String(error)}`;
         }
       }
       if (text.length > mostCharacters) text = `${text.slice(0, mostCharacters)}\n… cut here. Ask for less at a time: one track, one section, or a narrower detail.`;
-      // What the user said meanwhile goes out with whatever comes next
-      if (this.said.length && !this.stopped) {
+      // What the user said meanwhile goes out with whatever comes next. Not with the result that ends the run, which
+      // no model reads: those words stay unheard, and the next run is given them.
+      if (this.said.length && !this.stopped && !this.ended) {
         text += `\n\nMESSAGE FROM THE USER, sent while you worked. It outranks your own goals; act on it first:\n${this.said.map((words) => JSON.stringify(words)).join('\n')}`;
+        this.carried.push(...this.said);
         this.said = [];
       }
       const call: Call = { tool, input, text, isError, ms: Date.now() - started, ...(picture ? { picture: { width: picture.width, height: picture.height } } : {}) };
       this.calls.push(call);
       if (picture && this.options.keepPictures) this.pictures.push({ call: this.calls.length - 1, mediaType: picture.mediaType, data: picture.data });
-      this.options.onCall?.(call);
+      try {
+        this.options.onCall?.(call);
+      } catch {
+        // The one who listens failed, not the tool: the model is answered all the same
+      }
       return picture ? { text, isError, image: { mediaType: picture.mediaType, data: picture.data } } : { text, isError };
     });
     this.line = next.catch(() => undefined);

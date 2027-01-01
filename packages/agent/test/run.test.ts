@@ -1,7 +1,7 @@
 // Whole runs of a stage against the real engine, with a scripted model in place of Claude (KeeperKit's "fake"
 // backend): the tools really run, the engine really renders and measures. How a run ends, one way and another, what
 // it leaves in the project's runs folder, and how a stage is taken up again.
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FakeScript } from 'keeperkit/llm';
@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { EngineClient, startEngine, type Project, type RunningEngine } from '../../protocol/src/index.ts';
 import { engineProgram } from '../../protocol/test/find-engine.ts';
 import { presets, runStage, type Session } from '../src/index.ts';
-import { makeSong, masterByTheBook, user, type Song } from './song.ts';
+import { hooked, makeSong, masterByTheBook, user, type Song } from './song.ts';
 
 describe.skipIf(!engineProgram)('runs of a stage, with a scripted model', () => {
   let engine: RunningEngine;
@@ -209,10 +209,10 @@ describe.skipIf(!engineProgram)('runs of a stage, with a scripted model', () => 
 
     expect(await ends([measure, { error: 'usage_limit' }])).toEqual(['usage_limit', "Your Claude plan's limit was reached. Mix is paused: 0 edits so far, and nothing is lost. Resume when the limit has reset."]);
     expect(await ends([{ error: 'not_signed_in' }])).toEqual(['not_ready', 'Claude Code is not signed in. Run "claude" in a terminal and sign in there, then start again.']);
-    expect(await ends([{ error: 'not_installed' }])).toEqual(['not_ready', 'Claude Code was not found on this computer. Install it, or say in Settings where it is, then start again.']);
+    expect(await ends([{ error: 'not_installed' }])).toEqual(['not_ready', 'Claude Code was not found on this computer. Install it, then start again.']);
     expect(await ends([{ error: 'timeout' }])).toEqual(['failed', 'Mix took too long and was ended: 0 edits so far. Resume to go on from here.']);
     expect((await ends([{ error: 'failed', message: 'The process ended with code 3.' }]))[0]).toBe('failed');
-    expect(await ends([measure, measure, measure, measure], { turns: 3 })).toEqual(['limit', 'Mix used all of its 3 turns without finishing: 0 edits so far. Resume to give it more, or go on to the next stage as it is.']);
+    expect(await ends([measure, measure, measure, measure], { turns: 3 })).toEqual(['limit', 'Mix used all of its 3 turns without finishing: 0 edits so far. Resume to give it more.']);
     expect(await ends([measure, { text: 'I think that is all.' }])).toEqual(['failed', 'The model stopped without finishing Mix: 0 edits so far. Resume to go on from here.']);
     expect(await ends([{ stop: 'refusal' }])).toEqual(['failed', 'The model declined to go on. Mix is paused: 0 edits so far. Resume, or say in other words what you want.']);
     expect(await ends([{ stop: 'max_tokens' }])).toEqual(['failed', "The model's answer was cut off. Mix is paused: 0 edits so far. Resume to go on from here."]);
@@ -238,5 +238,143 @@ describe.skipIf(!engineProgram)('runs of a stage, with a scripted model', () => 
     expect((await project()).revision).toBe(revision);
     // Only the call that passed the schema reached the tool at all
     expect(texts).toHaveLength(1);
+  });
+
+  test('what the user says while the stage is finishing is not lost with the result that no model reads', async () => {
+    let session: Session | null = null;
+    let finishing = false;
+    // The checks of finish_stage measure the whole mix: the user writes while they run
+    const engine = hooked(client, (name) => {
+      if (finishing && name === 'analyze.mix') session!.say('Keep the bass louder.');
+    });
+    const texts: string[] = [];
+    const run = await runStage({
+      engine,
+      stage: 'mix',
+      backend: 'fake',
+      onSession: (one) => (session = one),
+      onCall: (one) => texts.push(one.text),
+      script: ({ turn }) => {
+        if (turn === 0) return { calls: [{ name: 'measure', input: { what: 'mix' } }] };
+        if (turn === 1) {
+          finishing = true;
+          return { calls: [finish] };
+        }
+        return null;
+      },
+    });
+    expect(run.outcome).toBe('finished');
+    expect(texts.at(-1)).toMatch(/^The Mix stage is finished\./);
+    expect(texts.at(-1)).not.toContain('MESSAGE FROM THE USER');
+    expect(run.unheard).toEqual(['Keep the bass louder.']);
+    expect(run.heard).toEqual([]);
+  });
+
+  test('the answers of the model are counted from one as they come', async () => {
+    const turns: number[] = [];
+    const measure = { calls: [{ name: 'measure', input: { what: 'mix' } }] };
+    const run = await runStage({ engine: client, stage: 'mix', backend: 'fake', script: [measure, measure, { calls: [finish] }], onTurn: (turn) => turns.push(turn.turns) });
+    expect(turns).toEqual([1, 2, 3]);
+    expect(run.turns).toBe(3);
+  });
+
+  test('the file of a run is there while the run is under way, and shows what was sent up to then', async () => {
+    const folder = join(scratch, 'Runs', 'runs-under-way');
+    const seen: Array<{ outcome: unknown; ended: unknown; calls: number; prompt: boolean }> = [];
+    const run = await runStage({
+      engine: client,
+      stage: 'mix',
+      backend: 'fake',
+      runsFolder: folder,
+      onCall: () => {
+        const files = readdirSync(folder);
+        expect(files).toHaveLength(1);
+        const record = JSON.parse(readFileSync(join(folder, files[0]!), 'utf8'));
+        seen.push({ outcome: record.outcome, ended: record.ended, calls: record.calls.length, prompt: record.sent.prompt.includes('The project as it stands:') });
+      },
+      script: [{ calls: [{ name: 'get_project', input: {} }] }, { calls: [{ name: 'measure', input: { what: 'mix' } }] }, { calls: [finish] }],
+    });
+    expect(seen).toEqual([
+      { outcome: null, ended: null, calls: 1, prompt: true },
+      { outcome: null, ended: null, calls: 2, prompt: true },
+      { outcome: null, ended: null, calls: 3, prompt: true },
+    ]);
+    const record = JSON.parse(readFileSync(run.file!, 'utf8'));
+    expect(record).toMatchObject({ outcome: 'finished', turns: 3 });
+    expect(record.ended).toMatch(/^\d{4}-/);
+    // Written whole each time: nothing half done is left beside it
+    expect(readdirSync(folder)).toHaveLength(1);
+    expect(existsSync(`${run.file}.part`)).toBe(false);
+  });
+
+  test('a run that takes up a stage is told what the user said to the run before it', async () => {
+    let prompt = '';
+    const taken = async (more: Record<string, unknown>): Promise<string> => {
+      const run = await runStage({ engine: client, stage: 'mix', backend: 'fake', runsFolder: join(scratch, 'Runs', 'runs-told'), script: [{ calls: [finish] }], ...more });
+      prompt = JSON.parse(readFileSync(run.file!, 'utf8')).sent.prompt;
+      return prompt;
+    };
+    expect(await taken({ toldBefore: ['The bass is too quiet.'], fromUser: ['And the guitar too loud.'] })).toContain(
+      'The user said this to the run before this one, which did not finish. It outranks your own goals. Hold what was done so far against it, and do what is still missing:\n"The bass is too quiet."\n\nThe user says, and this outranks your own goals:\n"And the guitar too loud."',
+    );
+    // The answer to a question that the run before did not live to act on is still the answer
+    expect(await taken({ asked: 'Is the voice the lead?', toldBefore: ['Yes.'] })).toContain('You asked the user: "Is the voice the lead?"\nThey answered: "Yes."');
+    expect(await taken({})).not.toContain('The user sa');
+  });
+
+  describe('on an API key', () => {
+    /** A made-up client of the Claude API: it answers what it is told to, one answer for each request, and keeps what it was sent. */
+    const apiClient = (answers: Array<unknown[] | Error>) => {
+      const requests: Array<{ messages: Array<{ role: string; content: unknown }> }> = [];
+      let n = 0;
+      return {
+        requests,
+        beta: {
+          messages: {
+            stream: (request: { messages: Array<{ role: string; content: unknown }> }) => ({
+              finalMessage: async () => {
+                requests.push(structuredClone(request));
+                const answer = answers[n++] ?? [{ type: 'text', text: 'That is all.' }];
+                if (answer instanceof Error) throw answer;
+                return { model: 'claude-opus-5-5', content: answer, stop_reason: answer.some((block) => (block as { type: string }).type === 'tool_use') ? 'tool_use' : 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } };
+              },
+            }),
+          },
+        },
+      };
+    };
+    const use = (id: string, name: string, input: unknown) => ({ type: 'tool_use', id, name, input });
+
+    test('a key that is refused is said to be the key, not Claude Code', async () => {
+      const refused = Object.assign(new Error('invalid x-api-key'), { status: 401 });
+      const run = await runStage({ engine: client, stage: 'mix', backend: 'api', client: apiClient([refused]) });
+      expect([run.outcome, run.message]).toEqual(['not_ready', 'Anthropic did not accept the API key. Enter a working key in Settings, then start again.']);
+    });
+
+    test('what the model sends is checked there too, and nothing is done after the call that finished the stage', async () => {
+      const start = await mark();
+      const revision = (await project()).revision;
+      const bass = (volumeDb: number, direction: string) => ({
+        reason: 'The bass comes down a little.',
+        goal: { measure: 'integrated_lufs', of: song.bass, direction },
+        commands: [{ command: 'track.setVolume', params: { trackId: song.bass, volumeDb } }],
+      });
+      const api = apiClient([
+        // A way for the number to go that there is not: without a check it would be kept whatever it did
+        [use('a', 'edit_mix', bass(-15, 'lower'))],
+        // The stage is finished, and an edit comes after it in the same answer
+        [use('b', 'finish_stage', finish.input), use('c', 'edit_mix', bass(-15, 'down'))],
+      ]);
+      const texts: string[] = [];
+      const run = await runStage({ engine: client, stage: 'mix', backend: 'api', client: api, onCall: (one) => texts.push(one.text) });
+      expect(run.outcome).toBe('finished');
+      expect(texts[0]).toBe('The input does not fit edit_mix: the input.goal.direction should be one of up, down, to. Nothing was done.');
+      expect(texts[1]).toMatch(/^The Mix stage is finished\./);
+      expect(texts[2]).toBe('The run has ended with finish_stage. Nothing was done.');
+      expect(run.actions).toHaveLength(0);
+      expect((await project()).revision).toBe(revision);
+      expect((await track(song.bass)).volumeDb).toBe(-12);
+      await backTo(start);
+    });
   });
 });

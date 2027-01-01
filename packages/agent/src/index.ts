@@ -21,7 +21,7 @@ export {
   type MasterTarget,
   type Stage,
 } from './stages.ts';
-export { goalKey, goalMeasures, goalText, jobDone, MeasureError, type AgentEngine, type Goal, type GoalMeasure } from './measure.ts';
+export { goalKey, goalMeasures, goalText, jobDone, MeasureError, usualQuietMs, type AgentEngine, type Goal, type GoalMeasure, type Waiting } from './measure.ts';
 export { analysisText, barOf, clock, comparisonText, maskingText, projectText, songSeconds, trackText } from './say.ts';
 export { commandLine, effectText, effectsList } from './protocol-text.ts';
 export { Director, type ChatLine, type DirectorOptions, type Mode, type Progress, type StageProgress, type StageStatus } from './director.ts';

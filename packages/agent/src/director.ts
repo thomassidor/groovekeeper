@@ -2,13 +2,13 @@
 // the runs, takes what the user says and presses (approve, stop, resume, go back), leaves a checkpoint after every
 // stage, and keeps where things stand in the project's runs folder, so that a project opened again goes on from
 // there. The project itself is the memory of what was done; this is only the memory of where the work stands.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import type { FakeScript } from 'keeperkit/llm';
-import type { AgentEngine } from './measure.ts';
-import { runStage, type Backend, type RunOutcome } from './run.ts';
+import { goalMeasures, type AgentEngine } from './measure.ts';
+import { runStage, writeWhole, type Backend, type RunOutcome } from './run.ts';
 import type { Action, Check, EditCommand, ReportedProblem, Session } from './session.ts';
-import { presets, stageNames, stages, usualLimits, type Arrangement, type EditTool, type Limits, type MasterTarget, type Stage } from './stages.ts';
+import { editTools, presets, stageNames, stages, usualLimits, type Arrangement, type EditTool, type Limits, type MasterTarget, type Stage } from './stages.ts';
 
 /**
  * todo: not begun. running: the model is at work. waiting: finished, and the user has to approve it.
@@ -29,6 +29,12 @@ export interface StageProgress {
   checks: Check[];
   question: string | null;
   options: string[];
+  /**
+   * What the user said to a run of the stage that is not over yet, or that did not end by itself: their answer to
+   * its question, their words before and while it worked. The run that takes the stage up again is told them too.
+   * Emptied when a run finishes the stage or asks something new.
+   */
+  told: string[];
   /** Why it is paused, and what to do. */
   paused: { why: RunOutcome; message: string } | null;
   /** Answers of the model and tokens over every run of the stage. */
@@ -107,6 +113,7 @@ const freshStage = (stage: Stage, status: StageStatus = 'todo'): StageProgress =
   checks: [],
   question: null,
   options: [],
+  told: [],
   paused: null,
   turns: 0,
   tokens: 0,
@@ -114,6 +121,108 @@ const freshStage = (stage: Stage, status: StageStatus = 'todo'): StageProgress =
   runs: 0,
   checkpointId: null,
 });
+
+//======================================================================================================================
+// What was kept is read with care: the file may come from another build, from someone else, or from a disk that
+// lost part of it. Each thing is taken only if it has the shape this build writes; what does not fit is left as a
+// fresh start has it. The window reads the result without looking again.
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isText = (value: unknown): value is string => typeof value === 'string';
+const textOrNull = (value: unknown): string | null => (isText(value) ? value : null);
+const numberOr = (value: unknown, otherwise: number): number => (typeof value === 'number' && Number.isFinite(value) ? value : otherwise);
+const listOf = <T>(value: unknown, fits: (one: unknown) => one is T): T[] => (Array.isArray(value) ? value.filter(fits) : []);
+const statuses: StageStatus[] = ['todo', 'running', 'waiting', 'question', 'paused', 'done', 'skipped'];
+const outcomes: RunOutcome[] = ['finished', 'question', 'stopped', 'limit', 'usage_limit', 'not_ready', 'failed'];
+
+// An edit as the tools wrote it down: the limits are counted by its goal, and the window shows the rest
+const isAction = (one: unknown): one is Action =>
+  isObject(one) &&
+  typeof one.n === 'number' &&
+  isText(one.runId) &&
+  (editTools as string[]).includes(one.tool as string) &&
+  isText(one.reason) &&
+  isObject(one.goal) &&
+  (goalMeasures as readonly string[]).includes(one.goal.measure as string) &&
+  isText(one.goal.of) &&
+  ['up', 'down', 'to'].includes(one.goal.direction as string) &&
+  isText(one.goalWords) &&
+  Array.isArray(one.commands) &&
+  one.commands.every((command) => isObject(command) && isText(command.command) && isObject(command.params)) &&
+  (one.before === null || typeof one.before === 'number') &&
+  (one.after === null || typeof one.after === 'number') &&
+  (one.outcome === 'kept' || one.outcome === 'reverted') &&
+  typeof one.step === 'number' &&
+  typeof one.revision === 'number' &&
+  isText(one.at);
+const isCheck = (one: unknown): one is Check => isObject(one) && isText(one.what) && typeof one.ok === 'boolean' && typeof one.must === 'boolean' && isText(one.words);
+const isProblem = (one: unknown): one is ReportedProblem => isObject(one) && isText(one.what) && typeof one.fixed === 'boolean' && (one.todo === null || isText(one.todo));
+const isChatLine = (one: unknown): one is ChatLine =>
+  isObject(one) &&
+  ['user', 'agent', 'app'].includes(one.from as string) &&
+  ['words', 'summary', 'question', 'paused', 'note'].includes(one.kind as string) &&
+  isText(one.words) &&
+  (one.stage === null || stages.includes(one.stage as Stage)) &&
+  isText(one.at) &&
+  (one.needsEar === undefined || (Array.isArray(one.needsEar) && one.needsEar.every(isText))) &&
+  (one.problems === undefined || (Array.isArray(one.problems) && one.problems.every(isProblem))) &&
+  (one.options === undefined || (Array.isArray(one.options) && one.options.every(isText)));
+
+/** One stage as it was kept, laid over a fresh one. */
+function stageFrom(kept: unknown, fresh: StageProgress): StageProgress {
+  if (!isObject(kept)) return fresh;
+  const paused = isObject(kept.paused) && outcomes.includes(kept.paused.why as RunOutcome) && isText(kept.paused.message) ? { why: kept.paused.why as RunOutcome, message: kept.paused.message } : null;
+  return {
+    stage: fresh.stage,
+    status: statuses.includes(kept.status as StageStatus) ? (kept.status as StageStatus) : fresh.status,
+    actions: listOf(kept.actions, isAction),
+    summary: textOrNull(kept.summary),
+    needsEar: listOf(kept.needsEar, isText),
+    problems: listOf(kept.problems, isProblem),
+    unfinished: textOrNull(kept.unfinished),
+    checks: listOf(kept.checks, isCheck),
+    question: textOrNull(kept.question),
+    options: listOf(kept.options, isText),
+    told: listOf(kept.told, isText),
+    paused,
+    turns: numberOr(kept.turns, 0),
+    tokens: numberOr(kept.tokens, 0),
+    costUsd: typeof kept.costUsd === 'number' && Number.isFinite(kept.costUsd) ? kept.costUsd : null,
+    runs: numberOr(kept.runs, 0),
+    checkpointId: textOrNull(kept.checkpointId),
+  };
+}
+
+/**
+ * Where the work stood, from the text of the file, laid over a fresh start. null: the text is not what this app
+ * writes at all (not JSON, or without its list of stages), and nothing can be taken from it.
+ */
+function progressFrom(text: string, fresh: Progress): Progress | null {
+  let kept: unknown;
+  try {
+    kept = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isObject(kept) || !Array.isArray(kept.stages)) return null;
+  const list = kept.stages;
+  const target = isObject(kept.target) && isText(kept.target.name) && typeof kept.target.lufs === 'number' && typeof kept.target.ceilingDb === 'number' ? { name: kept.target.name, lufs: kept.target.lufs, ceilingDb: kept.target.ceilingDb } : fresh.target;
+  const limits = isObject(kept.limits) ? kept.limits : {};
+  const atLeastOne = (value: unknown, otherwise: number): number => (typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.floor(value) : otherwise);
+  return {
+    mode: kept.mode === 'finish' || kept.mode === 'staged' ? kept.mode : fresh.mode,
+    arrangement: kept.arrangement === 'keep' || kept.arrangement === 'improve' || kept.arrangement === 'new' ? kept.arrangement : fresh.arrangement,
+    target,
+    limits: { edits: atLeastOne(limits.edits, fresh.limits.edits), turns: atLeastOne(limits.turns, fresh.limits.turns), roundsPerGoal: atLeastOne(limits.roundsPerGoal, fresh.limits.roundsPerGoal) },
+    started: kept.started === true,
+    stages: fresh.stages.map((one) => stageFrom(list.find((other) => isObject(other) && other.stage === one.stage), one)),
+    chat: listOf(kept.chat, isChatLine),
+    running: null,
+    working: null,
+    since: null,
+    turn: 0,
+    startCheckpointId: textOrNull(kept.startCheckpointId),
+  };
+}
 
 const tokensOf = (usage: Record<string, unknown>): number =>
   ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'].reduce((sum, key) => sum + (typeof usage[key] === 'number' ? (usage[key] as number) : 0), 0);
@@ -126,6 +235,8 @@ export class Director {
   private loop: Promise<void> | null = null;
   /** What the user said that the next run has to take in. */
   private toSay: string[] = [];
+  /** Stop was pressed while the work was under way: no further run begins, also where none is there to abort. */
+  private stopAsked = false;
 
   constructor(options: DirectorOptions) {
     this.options = options;
@@ -146,9 +257,14 @@ export class Director {
     };
     const file = this.file();
     if (file && existsSync(file)) {
+      let kept: Progress | null = null;
       try {
-        const kept = JSON.parse(readFileSync(file, 'utf8')) as Progress;
-        this.state = { ...this.state, ...kept, running: null, working: null, since: null, turn: 0 };
+        kept = progressFrom(readFileSync(file, 'utf8'), this.state);
+      } catch {
+        // It is there and can't be opened: as below
+      }
+      if (kept) {
+        this.state = kept;
         // The app was closed, or fell, while a stage ran: what it did is in the project, and it can be taken up again
         for (const one of this.state.stages) {
           if (one.status === 'running') {
@@ -156,8 +272,23 @@ export class Director {
             one.paused = { why: 'stopped', message: `${stageNames[one.stage]} was under way when the app was closed. Resume to go on from where it was.` };
           }
         }
-      } catch {
-        // A file that can't be read is as good as none: the project itself is whole
+      } else {
+        // The project itself is whole, and the work can only start again from the first stage. The file is not
+        // written over: it is set aside, in case it can still be read by hand, and the user is told.
+        const aside = `progress unreadable ${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+        let moved = false;
+        try {
+          renameSync(file, join(this.options.runsFolder!, aside));
+          moved = true;
+        } catch {
+          // It stays where it is until the next change is written over it
+        }
+        this.chat({
+          from: 'app',
+          kind: 'note',
+          words: `Could not read where the AI's work stood (runs/progress.json).${moved ? ` The file was set aside as "${aside}".` : ''} The stages start again from the first. The project itself is not changed.`,
+          stage: null,
+        });
       }
     }
   }
@@ -173,8 +304,15 @@ export class Director {
   private changed(): void {
     const file = this.file();
     if (file) {
-      mkdirSync(this.options.runsFolder!, { recursive: true });
-      writeFileSync(file, `${JSON.stringify(this.state, null, 2)}\n`);
+      // Whole or not at all, so that a crash in the middle leaves the file as it was. A folder that can't be written
+      // to at this moment does not fail the tool call or the run that led here: where the work stands is in memory,
+      // and the next change writes it again.
+      try {
+        mkdirSync(this.options.runsFolder!, { recursive: true });
+        writeWhole(file, `${JSON.stringify(this.state, null, 2)}\n`);
+      } catch {
+        // Said above
+      }
     }
     this.options.onChange?.(this.progress);
   }
@@ -241,8 +379,9 @@ export class Director {
     else this.changed();
   }
 
-  /** Stops the run under way. The edit that is being made is seen through first. */
+  /** Stops the run under way. The edit that is being made is seen through first. Between two runs: the next does not begin. */
   stop(): void {
+    if (this.busy) this.stopAsked = true;
     this.stopper?.abort();
   }
 
@@ -254,8 +393,11 @@ export class Director {
     const said = words.trim();
     if (!said) return;
     this.chat({ from: 'user', kind: 'words', words: said, stage: this.state.running ?? this.current?.stage ?? null });
-    if (this.session && this.busy) {
-      this.session.say(said);
+    // While the work is under way nothing new is started. Between two runs, or before a run has its session, the
+    // words wait for the next chance: the session as soon as there is one, or the run after this.
+    if (this.busy) {
+      if (this.session) this.session.say(said);
+      else this.toSay.push(said);
       this.changed();
       return;
     }
@@ -287,6 +429,7 @@ export class Director {
   }
 
   private go(): void {
+    this.stopAsked = false;
     this.loop = this.runOn()
       .catch((error: unknown) => {
         const stage = this.state.running ? this.stage(this.state.running) : this.current;
@@ -294,6 +437,9 @@ export class Director {
         if (stage) {
           stage.status = 'paused';
           stage.paused = { why: 'failed', message };
+          // What the user said to the run that fell is in `told` since it began; what they said while it worked is
+          // taken from its session
+          if (this.session) stage.told.push(...this.session.heard, ...this.session.unheard);
         }
         this.chat({ from: 'app', kind: 'paused', words: message, stage: stage?.stage ?? null });
       })
@@ -301,6 +447,7 @@ export class Director {
         this.loop = null;
         this.session = null;
         this.stopper = null;
+        this.stopAsked = false;
         this.state.running = null;
         this.state.working = null;
         this.state.since = null;
@@ -319,13 +466,22 @@ export class Director {
       const stage = this.current;
       if (!stage) return;
       const name = stageNames[stage.stage];
-      const asked = stage.status === 'question' ? stage.question : null;
+      // Stop, pressed while no run was there to abort (a checkpoint was being taken, or one stage had just ended):
+      // the stage that would be next does not begin
+      if (this.stopAsked) {
+        this.chat({ from: 'app', kind: 'note', words: `Stopped before ${name} began.`, stage: stage.stage });
+        return;
+      }
+      // The question stays with the stage, and what the user said with it, until a run has ended by itself: a run
+      // that dies on the way (a limit, a failure, the app closed) has not carried them through, and the next one
+      // is given them again.
+      const asked = stage.question;
+      const toldBefore = stage.told;
       const fromUser = this.toSay;
       this.toSay = [];
+      stage.told = [...toldBefore, ...fromUser];
       stage.status = 'running';
       stage.paused = null;
-      stage.question = null;
-      stage.options = [];
       stage.runs += 1;
       this.state.running = stage.stage;
       this.state.turn = 0;
@@ -350,10 +506,15 @@ export class Director {
         arrangement: this.state.arrangement === 'keep' ? 'new' : this.state.arrangement,
         earlier: stage.actions,
         fromUser,
+        toldBefore,
         ...(asked ? { asked } : {}),
         signal: this.stopper.signal,
         runsFolder: this.options.runsFolder,
-        onSession: (session) => (this.session = session),
+        onSession: (session) => {
+          this.session = session;
+          // Said after this run had taken its words and before it had a session: it hears them with its first tool result
+          for (const words of this.toSay.splice(0)) session.say(words);
+        },
         onAction: (action) => {
           stage.actions.push(action);
           this.changed();
@@ -385,6 +546,9 @@ export class Director {
 
       if (run.outcome === 'finished' && run.ended?.how === 'finished') {
         const { ended } = run;
+        stage.question = null;
+        stage.options = [];
+        stage.told = [];
         stage.summary = ended.summary;
         stage.needsEar = ended.needsEar;
         stage.problems = ended.problems;
@@ -408,9 +572,12 @@ export class Director {
         stage.status = 'question';
         stage.question = run.ended.question;
         stage.options = run.ended.options;
+        stage.told = [];
         this.chat({ from: 'agent', kind: 'question', words: run.ended.question, stage: stage.stage, options: run.ended.options });
         return;
       }
+      // Not ended by itself: what the user said while it worked is kept with the rest, for the run that goes on
+      stage.told.push(...run.heard);
       stage.status = 'paused';
       stage.paused = { why: run.outcome, message: run.message };
       this.chat({ from: 'app', kind: 'paused', words: run.message, stage: stage.stage });

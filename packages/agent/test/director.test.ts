@@ -1,6 +1,6 @@
 // The stages one after another, against the real engine and with a scripted model: both modes, approval, feedback,
 // a question, stop and resume, a plan limit, going back, and a project that is opened again.
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FakeScript } from 'keeperkit/llm';
@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import { EngineClient, startEngine, type Project, type RunningEngine } from '../../protocol/src/index.ts';
 import { engineProgram } from '../../protocol/test/find-engine.ts';
 import { Director, presets, type Progress, type Stage } from '../src/index.ts';
-import { makeSong, masterByTheBook, user, type Song } from './song.ts';
+import { hooked, makeSong, masterByTheBook, user, type Song } from './song.ts';
 
 describe.skipIf(!engineProgram)('the stages, one after another', () => {
   let engine: RunningEngine;
@@ -290,5 +290,172 @@ describe.skipIf(!engineProgram)('the stages, one after another', () => {
     expect(statuses(again.progress)).toBe('prepare done, arrange skipped, mix waiting, master todo');
     // Only one checkpoint from before the AI, however often the app was opened
     expect((await project()).checkpoints.filter((one) => one.name === 'Before the AI')).toHaveLength(1);
+  });
+
+  test('an answer is not lost with a run that dies before the model has read it', async () => {
+    const director = new Director({
+      engine: client,
+      backend: 'fake',
+      runsFolder: runs,
+      script: (stage, run) => {
+        if (stage !== 'prepare') return byTheBook(stage);
+        if (run === 1) return [{ calls: [{ name: 'ask_user', input: { question: 'The tempo of the bass file is unsure. Is it 120?', options: ['Yes', 'No'] } }] }];
+        // The plan's limit is reached before the model gives a single answer
+        if (run === 2) return [{ error: 'usage_limit' }];
+        return byTheBook(stage);
+      },
+    });
+    director.start();
+    await director.settled();
+    director.say('Yes');
+    await director.settled();
+    let now = director.progress;
+    expect(statuses(now)).toBe('prepare paused, arrange skipped, mix todo, master todo');
+    expect(now.stages[0]).toMatchObject({ runs: 2, turns: 1, question: 'The tempo of the bass file is unsure. Is it 120?', told: ['Yes'] });
+
+    // Also when the app was closed in between: the question and the answer are kept with where the work stands
+    const again = new Director({ engine: client, backend: 'fake', runsFolder: runs, script: (stage) => byTheBook(stage) });
+    again.resume();
+    await again.settled();
+    now = again.progress;
+    expect(statuses(now)).toBe('prepare waiting, arrange skipped, mix todo, master todo');
+    expect(promptOf('prepare')).toContain('You asked the user: "The tempo of the bass file is unsure. Is it 120?"\nThey answered: "Yes"');
+    // Carried through: the next run is not told again
+    expect(now.stages[0]).toMatchObject({ question: null, told: [] });
+  });
+
+  test('what the user said to a run that did not finish is told to the run that takes the stage up again', async () => {
+    let director: Director;
+    let sayOnce = true;
+    director = new Director({
+      engine: client,
+      backend: 'fake',
+      runsFolder: runs,
+      onChange: (progress) => {
+        // Written while the first edit of Prepare is being made: it goes out with that edit's result
+        if (sayOnce && progress.running === 'prepare' && progress.working) {
+          sayOnce = false;
+          director.say('Leave the voice as it is.');
+        }
+      },
+      script: (stage, run) => (stage === 'prepare' && run === 1 ? [{ calls: [quieter(song.bass, -14, 'The bass is brought in line with the others.')] }, { error: 'usage_limit' }] : byTheBook(stage)),
+    });
+    director.start();
+    await director.settled();
+    expect(director.progress.stages[0]).toMatchObject({ status: 'paused', told: ['Leave the voice as it is.'] });
+    const first = JSON.parse(readFileSync(join(runs, readdirSync(runs).filter((name) => name.includes(' prepare ')).sort()[0]!), 'utf8'));
+    expect(first.calls[0].text).toMatch(/MESSAGE FROM THE USER, sent while you worked\. It outranks your own goals; act on it first:\n"Leave the voice as it is\."$/);
+
+    director.say('And go easy on the bass.');
+    await director.settled();
+    expect(statuses(director.progress)).toBe('prepare waiting, arrange skipped, mix todo, master todo');
+    expect(promptOf('prepare')).toContain(
+      'The user said this to the run before this one, which did not finish. It outranks your own goals. Hold what was done so far against it, and do what is still missing:\n"Leave the voice as it is."\n\nThe user says, and this outranks your own goals:\n"And go easy on the bass."',
+    );
+    expect(director.progress.stages[0]!.told).toEqual([]);
+  });
+
+  test('words and Stop that come while no run is there to take them: no second run begins, and the next one does not start', async () => {
+    // The checkpoint before the first stage takes its time: the work is under way, and there is no run yet
+    const gate = (): { wait: Promise<void>; open(): void } => {
+      let open!: () => void;
+      const wait = new Promise<void>((resolve) => (open = resolve));
+      return { wait, open };
+    };
+    let held = gate();
+    const engine = hooked(client, async (name) => {
+      if (name === 'history.checkpoint') await held.wait;
+    });
+    const director = new Director({ engine, backend: 'fake', runsFolder: runs, script: byTheBook });
+    director.start();
+    director.say('The bass is the lead here.');
+    held.open();
+    await director.settled();
+    let now = director.progress;
+    expect(statuses(now)).toBe('prepare waiting, arrange skipped, mix todo, master todo');
+    expect(now.stages[0]!.runs).toBe(1);
+    expect(readdirSync(runs).filter((name) => name.includes(' prepare '))).toHaveLength(1);
+    expect(promptOf('prepare')).toContain('The user says, and this outranks your own goals:\n"The bass is the lead here."');
+    expect((await project()).checkpoints.map((one) => one.name)).toEqual(['Before the AI', 'After Prepare']);
+
+    // Just finish it, and Stop while the checkpoint after Mix is taken: Master does not begin
+    director.configure({ mode: 'finish' });
+    held = gate();
+    let stopOnce = true;
+    const stopper = setInterval(() => {
+      if (stopOnce && director.progress.stages[2]!.summary !== null) {
+        stopOnce = false;
+        director.stop();
+        held.open();
+      }
+    }, 5);
+    // Prepare's approval needs no checkpoint; the first one that waits is the one after Mix
+    director.approve();
+    await director.settled();
+    clearInterval(stopper);
+    now = director.progress;
+    expect(statuses(now)).toBe('prepare done, arrange skipped, mix done, master todo');
+    expect(now.chat.at(-1)).toMatchObject({ from: 'app', kind: 'note', words: 'Stopped before Master began.', stage: 'master' });
+    expect(director.busy).toBe(false);
+    // …and Start goes on from there
+    director.start();
+    await director.settled();
+    expect(statuses(director.progress)).toBe('prepare done, arrange skipped, mix done, master done');
+  });
+
+  test('a file of where the work stands that is not what the app writes does not stop the project from opening', async () => {
+    mkdirSync(runs, { recursive: true });
+    const file = join(runs, 'progress.json');
+    const fresh = 'prepare todo, arrange skipped, mix todo, master todo';
+
+    // Not this app's at all: set aside, said, and the work starts from the first stage
+    for (const text of ['{"limits": null}', '{"stages": {}}', '{"mode": "finish", "stages": [', 'null']) {
+      writeFileSync(file, text);
+      const director = new Director({ engine: client, backend: 'fake', runsFolder: runs, script: byTheBook });
+      const now = director.progress;
+      expect(statuses(now)).toBe(fresh);
+      expect(now).toMatchObject({ started: false, mode: 'staged', limits: { edits: 40, turns: 80, roundsPerGoal: 5 }, target: presets.streaming });
+      expect(now.chat).toHaveLength(1);
+      expect(now.chat[0]).toMatchObject({ from: 'app', kind: 'note', stage: null });
+      expect(now.chat[0]!.words).toMatch(/^Could not read where the AI's work stood \(runs\/progress\.json\)\. The file was set aside as "progress unreadable [\dTZ-]+\.json"\. The stages start again from the first\. The project itself is not changed\.$/);
+      expect(existsSync(file)).toBe(false);
+      const aside = readdirSync(runs).filter((name) => name.startsWith('progress unreadable '));
+      expect(aside.length).toBeGreaterThanOrEqual(1);
+      expect(aside.some((name) => readFileSync(join(runs, name), 'utf8') === text)).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+
+    // This app's, with parts that do not fit: what fits is taken, the rest is as a fresh start has it
+    writeFileSync(
+      file,
+      JSON.stringify({
+        mode: 'finish',
+        target: { name: 'Loud' },
+        limits: { edits: 'many', turns: 20 },
+        started: true,
+        startCheckpointId: 7,
+        chat: [{ from: 'app', kind: 'note', words: 'Kept.', stage: null, at: '2027-01-01T00:00:00.000Z' }, { from: 'nobody' }, 'words'],
+        stages: [
+          { stage: 'prepare', status: 'waiting', summary: 'The bass was turned down.', checks: 'none', needsEar: ['The bass.', 3], actions: [{ n: 1, reason: 'Half an edit.' }], turns: 'three', paused: { why: 'tired' } },
+          { stage: 'mix', status: 'running' },
+          { stage: 'encore', status: 'done' },
+          null,
+        ],
+      }),
+    );
+    const director = new Director({ engine: client, backend: 'fake', runsFolder: runs, script: byTheBook });
+    const now = director.progress;
+    expect(statuses(now)).toBe('prepare waiting, arrange skipped, mix paused, master todo');
+    expect(now).toMatchObject({ mode: 'finish', started: true, target: presets.streaming, limits: { edits: 40, turns: 20, roundsPerGoal: 5 }, startCheckpointId: null });
+    expect(now.chat.map((line) => line.words)).toEqual(['Kept.']);
+    expect(now.stages[0]).toMatchObject({ summary: 'The bass was turned down.', checks: [], needsEar: ['The bass.'], actions: [], turns: 0, paused: null, told: [] });
+    expect(now.stages[2]!.paused).toMatchObject({ why: 'stopped' });
+    expect(now.stages).toHaveLength(4);
+    expect(existsSync(file)).toBe(true);
+
+    // Every change is written whole: nothing half done is left beside the file
+    director.configure({ mode: 'staged' });
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ mode: 'staged', started: true });
+    expect(readdirSync(runs).filter((name) => name.endsWith('.part'))).toEqual([]);
   });
 });
