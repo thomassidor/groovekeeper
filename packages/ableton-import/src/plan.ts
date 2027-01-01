@@ -114,14 +114,17 @@ export class TempoLine {
   }
 }
 
+/** As many tempo changes as a project holds. */
+const MOST_TEMPO_POINTS = 2000;
+
 /**
  * The Set's tempo as the project's map. Between two points Live glides evenly from one tempo to the other; the
  * project holds each tempo until the next point, so a glide becomes steps, each at the tempo of its middle.
  */
-export function tempoMap(tempo: LiveSetSummary['tempo']): { points: TempoPoint[]; glides: boolean } {
+export function tempoMap(tempo: LiveSetSummary['tempo']): { points: TempoPoint[]; glides: boolean; cut: boolean } {
   const bpm = (value: number): number => rounded(clamp(value, 20, 999), 4);
   const events = tempo.points.filter((point) => Number.isFinite(point.beat) && Number.isFinite(point.bpm));
-  if (!events.length) return { points: [{ beat: 0, bpm: bpm(tempo.bpm ?? 120) }], glides: false };
+  if (!events.length) return { points: [{ beat: 0, bpm: bpm(tempo.bpm ?? 120) }], glides: false, cut: false };
 
   // A step is a beat long, or longer when the glides are so long that the map would pass what the project holds
   let gliding = 0;
@@ -148,8 +151,8 @@ export function tempoMap(tempo: LiveSetSummary['tempo']): { points: TempoPoint[]
   points[0]!.beat = 0;
 
   // Points that change nothing are left out
-  const kept = points.filter((point, i) => i === 0 || point.bpm !== points[i - 1]!.bpm).slice(0, 2000);
-  return { points: kept, glides: gliding > 0 };
+  const kept = points.filter((point, i) => i === 0 || point.bpm !== points[i - 1]!.bpm);
+  return { points: kept.slice(0, MOST_TEMPO_POINTS), glides: gliding > 0, cut: kept.length > MOST_TEMPO_POINTS };
 }
 
 //==============================================================================
@@ -449,6 +452,7 @@ export function planLiveSetImport(summary: LiveSetSummary, options: LiveSetPlanO
   }
   if (summary.tempo.bpm === null && !summary.tempo.points.length) changed.push(item('tempo', '', 'The Set does not say its tempo: 120 BPM is taken.'));
   if (map.glides) changed.push(item('tempo', '', 'Where the tempo glides from one value to another in Live, it changes in small steps here, a beat apart or a little more.'));
+  if (map.cut) changed.push(item('tempo', '', `The tempo changes more often than a project can hold: it is followed up to the ${MOST_TEMPO_POINTS}th change, and stays there.`));
   if (summary.tempo.points.length > 20000 - 1) changed.push(item('tempo', '', 'The Set holds more tempo points than are read: the tempo is followed up to the 20000th.'));
   if (signature === null) changed.push(item('time signature', '', 'The Set does not say its time signature: 4/4 is taken.'));
   else if (!fits) changed.push(item('time signature', '', `${signature.numerator}/${signature.denominator} is not a time signature the project can hold: 4/4 is taken.`));

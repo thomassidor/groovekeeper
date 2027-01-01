@@ -63,6 +63,19 @@ describe('the limit on the unpacked size', () => {
   });
 });
 
+describe('the limit on how much a Set may hold', () => {
+  it('stops a small file made to hold more tracks than any Set has', async () => {
+    const error = await refusedAs('too-large', 'made-up-many-tracks.als', gzipSync(liveSet({ tracks: Array.from({ length: 5001 }, (_, i) => `<AudioTrack Id="${i}"/>`) })));
+    expect(error.message).toBe('The file holds more than 5,000 tracks. A Live Set does not.');
+  });
+
+  it('reads one with many tracks that stays under it', async () => {
+    const summary = await readLiveSet(await project.writeSet('made-up-some-tracks.als', liveSet({ tracks: Array.from({ length: 300 }, (_, i) => `<AudioTrack Id="${i}"/>`) })));
+    // The 300, and the main track
+    expect(summary.tracks.length).toBe(301);
+  });
+});
+
 describe('the limit on nesting', () => {
   const nested = (levels: number): string => liveSet({ tracks: [track({ devices: [device('Eq8', '<a>'.repeat(levels) + '</a>'.repeat(levels))] })] });
 

@@ -98,6 +98,8 @@ export class ProjectMirror {
   private fetching: Promise<void> | null = null;
   /** Changes that came while the whole state was on its way. Each is in that state already, or comes right after it. */
   private held: Array<Events['project.changed']> = [];
+  /** Another project was opened while the whole state was on its way. */
+  private again = false;
   private readonly client: ProjectSource;
   /** How often the whole state had to be fetched because an event did not fit. Stays 0 when all is well. */
   refetched = 0;
@@ -111,6 +113,8 @@ export class ProjectMirror {
 
     client.onEvent((event) => {
       if (event.name === 'project.opened') {
+        // The state that is on its way may still be of the project before: it is fetched once more when it is in
+        if (mirror.fetching) mirror.again = true;
         void mirror.fetch();
       } else if (event.name === 'project.changed') {
         if (mirror.fetching) mirror.held.push(event.params);
@@ -167,6 +171,13 @@ export class ProjectMirror {
         this.set(null); // no project is open, or the engine has gone
       } finally {
         this.fetching = null;
+      }
+
+      if (this.again) {
+        this.again = false;
+        // What was held is looked at when that state is in
+        await this.fetch();
+        return;
       }
 
       // What came in the meantime, in its order. If one of them calls for another fetch, the rest wait for that one.

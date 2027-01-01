@@ -38,6 +38,15 @@ describe('a proposal as commands', () => {
     ]);
   });
 
+  test('a name longer than the engine takes is cut to 200 characters', () => {
+    const long = 'x'.repeat(260);
+    const plan = planFileImport(propose([`${long}.wav`]), { root: '/music/song', projectFolder: '/projects/Song', name: 'Song', bpm: 96, newId: counter() });
+    const names = plan.batches.flat().map((item) => (item.params as { name?: string }).name).filter((name): name is string => name !== undefined);
+    expect(names.length).toBeGreaterThan(1);
+    for (const name of names) expect(Array.from(name).length).toBeLessThanOrEqual(200);
+    expect(names[0]).toBe('x'.repeat(200));
+  });
+
   test('the ids it makes up are ones the engine takes, and no two are the same', () => {
     const plan = planFileImport(propose(['a/kick.wav', 'a/snare.wav', 'bass.wav']), { root: '.', projectFolder: 'p', name: 'Song' });
     const ids = plan.batches.flat().flatMap((item) => Object.entries(item.params).filter(([key]) => key === 'id' || key === 'variantSetId').map(([, value]) => value as string));

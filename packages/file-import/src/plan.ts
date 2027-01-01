@@ -37,6 +37,9 @@ const randomId = (kind: string): string => `${kind}_${Array.from({ length: 12 },
  * first variant from the start. Which variant plays where is for the arrangement to say (M5): until then a part with
  * several variants is heard as its first.
  */
+/** A name as long as the engine takes one: 200 characters. File and folder names can be longer, and joined they often are. */
+const named = (name: string): string => Array.from(name).slice(0, 200).join('').trim() || 'Unnamed';
+
 export function planFileImport(proposal: Proposal, options: PlanOptions): ImportPlan {
   const newId = options.newId ?? randomId;
   const items: BatchItem[] = [];
@@ -44,7 +47,7 @@ export function planFileImport(proposal: Proposal, options: PlanOptions): Import
 
   for (const part of proposal.parts) {
     const partId = newId('prt');
-    items.push({ command: 'part.create', params: { name: part.name, role: part.role, id: partId } });
+    items.push({ command: 'part.create', params: { name: named(part.name), role: part.role, id: partId } });
     let first: string | null = null;
     for (const variant of part.variants) {
       const assetId = options.imported?.get(variant.path) ?? newId('ast');
@@ -52,11 +55,11 @@ export function planFileImport(proposal: Proposal, options: PlanOptions): Import
       variantOf.set(variant.path, variantId);
       first ??= assetId;
       if (!options.imported?.has(variant.path)) items.push({ command: 'asset.import', params: { path: resolve(options.root, variant.path), id: assetId } });
-      items.push({ command: 'part.assignVariant', params: { partId, assetId, name: variant.name, id: variantId } });
+      items.push({ command: 'part.assignVariant', params: { partId, assetId, name: named(variant.name), id: variantId } });
     }
     if (first) {
       const trackId = newId('trk');
-      items.push({ command: 'track.create', params: { kind: 'audio', name: part.name, partId, id: trackId } });
+      items.push({ command: 'track.create', params: { kind: 'audio', name: named(part.name), partId, id: trackId } });
       items.push({ command: 'clip.add', params: { trackId, assetId: first, at: { beats: 0 }, id: newId('clp') } });
     }
   }

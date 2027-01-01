@@ -241,7 +241,7 @@ describe('tempo', () => {
   it('a glide becomes steps a beat apart, each at the tempo of its middle', async () => {
     const summary = await read({ main: mainTrack({ tempo: 100, tempoEvents: [{ time: -63072000, value: 100 }, { time: 8, value: 100 }, { time: 12, value: 140 }, { time: 12, value: 90 }] }) });
     const map = tempoMap(summary.tempo);
-    expect(map).toEqual({ glides: true, points: [{ beat: 0, bpm: 100 }, { beat: 8, bpm: 105 }, { beat: 9, bpm: 115 }, { beat: 10, bpm: 125 }, { beat: 11, bpm: 135 }, { beat: 12, bpm: 90 }] });
+    expect(map).toEqual({ glides: true, cut: false, points: [{ beat: 0, bpm: 100 }, { beat: 8, bpm: 105 }, { beat: 9, bpm: 115 }, { beat: 10, bpm: 125 }, { beat: 11, bpm: 135 }, { beat: 12, bpm: 90 }] });
     const made = plan(summary);
     expect(commands(made, 'tempo')).toEqual([['project.setTempo', { tempoMap: map.points, timeSignature: { numerator: 4, denominator: 4 } }]]);
     expect(notes(made.changed, 'tempo')).toHaveLength(1);
@@ -258,10 +258,19 @@ describe('tempo', () => {
     const map = tempoMap({ bpm: 60, changes: { points: 2, lowest: 60, highest: 180 }, points: [{ beat: 0, bpm: 60 }, { beat: 9000, bpm: 180 }] });
     expect(map.points.length).toBeLessThanOrEqual(2000);
     expect(map.points.length).toBeGreaterThan(1000);
+    expect(map.cut).toBe(false);
+  });
+
+  it('more changes than a project holds are cut, and the report says so', () => {
+    // Each tempo is held for a bar and then jumps: two points at one beat, as Live writes a jump
+    const points = Array.from({ length: 2500 }, (_unused, i) => [{ beat: i * 4, bpm: i % 2 ? 100 : 120 }, { beat: i * 4 + 4, bpm: i % 2 ? 100 : 120 }]).flat();
+    const map = tempoMap({ bpm: 120, changes: { points: points.length, lowest: 100, highest: 120 }, points });
+    expect(map.points).toHaveLength(2000);
+    expect(map.cut).toBe(true);
   });
 
   it('a Set with one tempo has one, also when Live noted it as automation with one value', () => {
-    expect(tempoMap({ bpm: 133.5, changes: null, points: [] })).toEqual({ glides: false, points: [{ beat: 0, bpm: 133.5 }] });
+    expect(tempoMap({ bpm: 133.5, changes: null, points: [] })).toEqual({ glides: false, cut: false, points: [{ beat: 0, bpm: 133.5 }] });
   });
 });
 

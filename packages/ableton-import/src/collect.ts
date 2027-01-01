@@ -4,6 +4,12 @@
 // Most of a Set is of no interest here: view state, device settings, automation. When an element
 // opens that nothing is read from, everything below it is passed over without a look.
 import { LiveSetError } from './errors.ts';
+
+/** Far more than any Live Set holds, and few enough that reading a file made to be huge ends before the memory does. */
+const MOST_TRACKS = 5000;
+const MOST_CLIPS = 500_000;
+const MOST_SAMPLES = 100_000;
+const MOST_SKIPPED_KINDS = 10_000;
 import {
   AUDIO_CLIP_CHILDREN, CLIP_ELEMENTS, CLIP_LISTS, FILE_REF_CHILDREN, LIVE_SET_CHILDREN, MAIN_TRACK_ELEMENTS,
   PLUGIN_INFO_ELEMENTS, PLUGIN_NAME_ELEMENTS, ROOT, ROOT_CHILDREN, TRACK_CHILDREN, TRACK_ELEMENTS, deviceKind,
@@ -123,6 +129,7 @@ export class Collector {
   #panTarget: number | null = null;
   /** False while reading a frozen track's rendered clip: its file goes into the list of rendered files. */
   #countSample = true;
+  readonly #counted = { tracks: 0, clips: 0, samples: 0 };
   #fileRef: SampleReference | null = null;
 
   /** The devices that are open, outermost first, with the depth each opened at. */
@@ -139,8 +146,15 @@ export class Collector {
   }
 
   #skip(path: string, depth: number): void {
-    this.#skipped.set(path, (this.#skipped.get(path) ?? 0) + 1);
+    // A made-up file could name a new kind of element every time: past the limit they are counted together
+    const key = this.#skipped.has(path) || this.#skipped.size < MOST_SKIPPED_KINDS ? path : 'other elements';
+    this.#skipped.set(key, (this.#skipped.get(key) ?? 0) + 1);
     this.#passOver = depth;
+  }
+
+  /** A Live Set holds hundreds of tracks and thousands of clips at most. A file with far more is made up to fill the memory. */
+  #count(what: 'tracks' | 'clips' | 'samples', most: number): void {
+    if (++this.#counted[what] > most) throw new LiveSetError('too-large', `The file holds more than ${most.toLocaleString('en-US')} ${what}. A Live Set does not.`);
   }
 
   opened(name: string, attributes: Attributes): void {
@@ -209,6 +223,7 @@ export class Collector {
   }
 
   #startTrack(kind: TrackKind, element: string, attributes: Attributes, depth: number): void {
+    this.#count('tracks', MOST_TRACKS);
     this.#track = {
       kind, element, id: number(attributes.Id), name: '', groupId: null, groupName: null, colorIndex: null, frozen: false,
       frozenClips: [], mixer: { volume: null, pan: null, on: null, sends: [] }, automation: { settings: 0, volume: false, pan: false },
@@ -305,6 +320,7 @@ export class Collector {
     const track = this.#track!;
     const kind = CLIP_ELEMENTS.get(name);
     if (!kind) return this.#skip(`${track.element}/${view} clips/${name}`, depth);
+    this.#count('clips', MOST_CLIPS);
     const detail: ClipDetail | null = kind === 'midi' ? null : {
       loop: { start: null, end: null, startRelative: null, on: null }, markers: [],
       fades: { inLength: null, outLength: null, on: null, defaultIn: null, defaultOut: null },
@@ -387,6 +403,7 @@ export class Collector {
     const key = JSON.stringify([this.#countSample, reference.relativePathType, reference.relativePath, reference.absolutePath]);
     let index = this.#sampleIndex.get(key);
     if (index === undefined) {
+      this.#count('samples', MOST_SAMPLES);
       index = list.push({ ...reference, clips: 0 }) - 1;
       this.#sampleIndex.set(key, index);
     }
