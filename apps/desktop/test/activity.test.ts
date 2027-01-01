@@ -212,6 +212,9 @@ describe.skipIf(!engineProgram)('the activity list and A/B, with a made-up song'
     // Forward again, one and then the rest
     await link(pan!.seq, 'Redo').click();
     await until('the first step to be back', async () => body(await state()), (now) => JSON.stringify(now) === JSON.stringify(body(afterOne)));
+    // The next press is on what the list shows once it has caught up, as a user's is: a press while the list is
+    // still behind does nothing (store.test.ts)
+    await untilShown('the first step to be shown as back', (all) => all[4]!.state !== 'Reverted' && all[5]!.links.includes('Redo'));
     await link(mute!.seq, 'Redo to here').click();
     await until('all three steps to be back', async () => body(await state()), (now) => JSON.stringify(now) === JSON.stringify(body(afterThree)));
     items = await untilShown('all three to be shown as kept', (all) => all.slice(4).every((item) => item.state === 'Kept'));
