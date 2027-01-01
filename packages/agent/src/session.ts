@@ -747,12 +747,19 @@ export class Session {
         words: `True peak ${fixed(peak)} dBTP; the ceiling is ${this.target.ceilingDb} dBTP.`,
       });
     } else {
+      // A master fader that is turned down hides how loud the tracks add up: mastering raises it again, and the
+      // room has to be there then. So the peak is taken as it would be with the fader at 0 dB.
+      const fader = (await this.project()).tracks.find((track) => track.kind === 'master')?.volumeDb ?? 0;
+      const down = fader < 0 && Number.isFinite(fader) ? fader : 0;
+      const raised = peak === null ? null : peak - down;
       checks.push({
         what: 'room left for mastering',
-        ok: peak !== null && peak <= mixHeadroomDb + 0.05,
+        ok: raised !== null && raised <= mixHeadroomDb + 0.05,
         // Arrange has no faders: a mix that got louder with more parts playing is said, and is the Mix stage's to put right
         must: this.stage !== 'arrange',
-        words: `True peak of the mix ${fixed(peak)} dBTP; it should be at or below ${mixHeadroomDb} dBTP.`,
+        words: down
+          ? `True peak of the mix ${fixed(peak)} dBTP with the master fader at ${fixed(fader)} dB, so ${fixed(raised)} dBTP with it at 0 dB; it should be at or below ${mixHeadroomDb} dBTP.`
+          : `True peak of the mix ${fixed(peak)} dBTP; it should be at or below ${mixHeadroomDb} dBTP.`,
       });
     }
     if (this.stage === 'arrange') checks.push(...this.arrangeChecks(await this.project(), mix));

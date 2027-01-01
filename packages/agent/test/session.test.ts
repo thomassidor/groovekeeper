@@ -370,6 +370,14 @@ describe.skipIf(!engineProgram)("the agent's tools", () => {
     expect(anyway.isError).toBe(false);
     expect(mix.ended).toMatchObject({ how: 'finished', unfinished: 'The tracks are too hot and I ran out of edits.', needsEar: ['Whether the voice sits where you want it.'] });
 
+    // A master fader that is turned down does not make the room: the peak is judged as with the fader at 0 dB
+    const master = (await client.command('project.getState', { meta: user, detail: 'full' })).project!.tracks.find((one) => one.kind === 'master')!;
+    await client.command('track.setVolume', { meta: user, trackId: master.id, volumeDb: -20 });
+    const hidden = await call(session('mix'), 'finish_stage', { summary: 'The levels are set and the voice is less covered by the guitar.', needs_ear: ['Whether the voice sits where you want it.'] });
+    expect(hidden.isError).toBe(true);
+    expect(hidden.text).toMatch(/True peak of the mix -\d+\.\d\d dBTP with the master fader at -20\.00 dB, so \d\.\d\d dBTP with it at 0 dB; it should be at or below -3 dBTP\./);
+    await client.command('track.setVolume', { meta: user, trackId: master.id, volumeDb: 0 });
+
     for (const id of [song.voice, song.guitar, song.bass]) await client.command('track.setVolume', { meta: user, trackId: id, volumeDb: -12 });
     const fine = session('mix');
     const done = await call(fine, 'finish_stage', { summary: 'The levels are set and the voice is less covered by the guitar.', needs_ear: ['Whether the voice sits where you want it.'], problems: [{ what: 'The bass hums at 50 Hz.', fixed: false, todo: 'Record it again.' }] });
