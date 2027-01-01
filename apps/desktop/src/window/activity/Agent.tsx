@@ -264,10 +264,12 @@ export function AgentPanel() {
     list.addEventListener('scroll', onScroll, { passive: true });
     return () => list.removeEventListener('scroll', onScroll);
   }, []);
-  const newest = items.at(-1)?.seq;
+  // After every drawing, not only when an entry is added: what stands in the list also grows in place (a summary
+  // that gets its words, what a step measured, a step that was reverted). A list that had grown out of sight
+  // without this was then taken for one the user had scrolled up in, and never came back to its end.
   useLayoutEffect(() => {
     if (stream.current && atEnd.current) stream.current.scrollTop = stream.current.scrollHeight;
-  }, [newest, items.length, warnings?.length, agent?.chat.length, agent?.working?.reason]);
+  });
 
   // What the AI's edits measured, by the revision each made
   const measured = useMemo(() => new Map((agent?.actions ?? []).map((action) => [action.step, measuredLine(action)])), [agent?.actions]);

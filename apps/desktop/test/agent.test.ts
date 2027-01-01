@@ -211,6 +211,18 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     await expect(page.locator('[data-gk="stage-end"][data-stage="master"] .c-act-meas').innerText()).resolves.toMatch(/Integrated loudness \u22121[34]\.\d LUFS; the target is \u221214\.0 LUFS, within 0\.5\. True peak/);
     // The last stage sets nothing going
     expect(await buttons()).toEqual(['Compare A/B', 'Approve master']);
+    // The list is at its newest, and stays there when what stands in it grows without a new entry: a real model's
+    // summary is longer than the panel is high
+    const fromEnd = (): Promise<number> => page.locator('.ag-stream').evaluate((list) => list.scrollHeight - list.scrollTop - list.clientHeight);
+    expect(await fromEnd()).toBeLessThan(8);
+    const asItIs = await told();
+    const longer = asItIs.chat.map((line, index) => (index === asItIs.chat.length - 1 ? { ...line, words: `${line.words}\n\n${'The low end is steadier now, and the voice sits in front. '.repeat(40)}` } : line));
+    const before = await page.locator('.ag-stream').evaluate((list) => list.scrollHeight);
+    await tell({ ...asItIs, chat: longer });
+    await until('the longer words to stand in the list', () => page.locator('.ag-stream').evaluate((list) => list.scrollHeight), (height) => height > before + 200);
+    expect(await fromEnd()).toBeLessThan(8);
+    await tell(asItIs);
+    await until('the words as they were', () => page.locator('.ag-stream').evaluate((list) => list.scrollHeight), (height) => height === before);
     await button('Approve master').click();
     await statusIs('all done', /^Done \u00b7 9 turns \u00b7 [\d,]+ tokens$/);
     expect(await stages()).toEqual(['1 Prepare kept', '2 Arrange kept as it was', '3 Mix kept', '4 Master kept']);
