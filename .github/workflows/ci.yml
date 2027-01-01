@@ -28,6 +28,14 @@ jobs:
       - run: npm run check
       - run: npm run typecheck
       - run: npm test
+      # Where a component is not its drawing on this system, both pictures are here to be looked at
+      - name: Keep the pictures of components that differ
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: checks-screenshots-${{ matrix.os }}
+          path: packages/design/dist/shots
+          if-no-files-found: ignore
 
   engine:
     name: engine (${{ matrix.os }})
