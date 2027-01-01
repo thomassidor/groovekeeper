@@ -6,7 +6,7 @@
 // What a move adds sits on the Flair tracks, which play into one bus: muting that bus gives the song without what
 // was added. A move that takes something away from the song's own tracks (a drop-out, the cut under a stutter) or
 // changes their clips (a lift) is not on those tracks: dropping the moment puts it back.
-import type { Analysis, Clip, Project, Section, Track } from '../../protocol/src/generated.ts';
+import type { Analysis, Clip, Part, Project, Section, Track, Variant } from '../../protocol/src/generated.ts';
 import { clipSpan, Tempo, type ClipSpan } from '../../protocol/src/time.ts';
 import { beatsPerBar } from './say.ts';
 import type { Flair } from './stages.ts';
@@ -16,9 +16,9 @@ export interface Step {
   params: Record<string, unknown>;
 }
 
-export type Move = 'drop_out' | 'throw' | 'tail' | 'fill' | 'stutter' | 'swell' | 'lift';
-export const moves: Move[] = ['drop_out', 'throw', 'tail', 'fill', 'stutter', 'swell', 'lift'];
-export const moveNames: Record<Move, string> = { drop_out: 'Drop-out', throw: 'Throw', tail: 'Tail', fill: 'Fill', stutter: 'Stutter', swell: 'Swell', lift: 'Lift' };
+export type Move = 'drop_out' | 'throw' | 'tail' | 'fill' | 'stutter' | 'swell' | 'lift' | 'double';
+export const moves: Move[] = ['drop_out', 'throw', 'tail', 'fill', 'stutter', 'swell', 'lift', 'double'];
+export const moveNames: Record<Move, string> = { drop_out: 'Drop-out', throw: 'Throw', tail: 'Tail', fill: 'Fill', stutter: 'Stutter', swell: 'Swell', lift: 'Lift', double: 'Double' };
 
 /** What the model says of a move. Which of these a move reads is said in `moveHelp`. */
 export interface MoveSpec {
@@ -45,6 +45,7 @@ export const moveHelp: Record<Move, string> = {
   fill: 'fill: a recording that is used nowhere plays in the last bar or two before the section. "variant_id"; "bars": 1 (usual) or 2; "from_seconds": where in the recording it starts, 0 if left out.',
   stutter: 'stutter: one track repeats a short slice in the last beat or two before the section, in place of what it played there. "track_id"; "slice": "1/8" (usual) or "1/16"; "length_beats": 1 (usual) or 2.',
   swell: 'swell: what one track plays first in the section is turned round and swells up to the section\'s first beat, pulling into its entry: a voice\'s first word, a hit, a chord. "track_id"; "length_beats" from 1 to 8 (one bar if left out); "effect": "reverb" lets it swell in a long reverb instead of dry.',
+  double: 'double: through the section a second recording of one track\'s part plays beside the one that is there, the one to the left and the other to the right: the part gets wide. "track_id", and in "variant_id" another variant of the same part (get_parts lists them). The app compares the two first and refuses a pair that is not played tightly enough; a section that comes back can be doubled each time.',
   lift: 'lift: one to four tracks play a little louder through the section. "track_ids"; "gain_db" from 0.5 to 3 (1.5 if left out).',
 };
 
@@ -69,10 +70,41 @@ export interface Moment {
   /** The commands that put it in, and those that take it out again. */
   apply: Step[];
   undo: Step[];
+  /** A double: the stretch of the track that is moved to one side while its second recording plays on the other. */
+  pan?: PanStretch;
   /** The project's revision after the step that put it in: where it stands in the list of what was done. */
   revision: number;
   at: string;
 }
+
+/**
+ * A stretch of a track that a move pans to one side. The pan of a track is one line of points for the whole song, so
+ * what is sent is worked out against the line as it is when the move goes in or out: see `panSteps`.
+ */
+export interface PanStretch {
+  trackId: string;
+  fromBeat: number;
+  toBeat: number;
+  value: number;
+}
+
+/** Two recordings of the same part, over the same stretch of each: what is compared to tell how tightly they are played. */
+export interface TakePair {
+  a: { assetId: string; fromSeconds: number };
+  b: { assetId: string; fromSeconds: number };
+  seconds: number;
+}
+
+/** How tightly two recordings are played: how alike the places are where their sounds start (1: the same), and how late the second is. */
+export interface Tightness {
+  alike: number;
+  lateMs: number;
+}
+
+/** Tight enough to double: less alike, or further apart, and the two are heard as two players, not as one part made wide. */
+export const tightEnough = { alike: 0.5, lateMs: 30 };
+/** How far to each side a doubled part sits: 1 is all the way. */
+export const doubleWidth = 0.7;
 
 /** A move can't be made as it was asked for: said to the model, in words it can act on. */
 export class MoveError extends Error {}
@@ -81,7 +113,7 @@ const no = (words: string): never => {
 };
 
 export const flairBus = 'Flair';
-export const flairTracks = { dry: 'Flair dry', echo: 'Flair echo', space: 'Flair space' } as const;
+export const flairTracks = { dry: 'Flair dry', echo: 'Flair echo', space: 'Flair space', left: 'Flair left', right: 'Flair right' } as const;
 type FlairTrack = keyof typeof flairTracks;
 
 /** A track that holds what moves add, or the bus they play into. */
@@ -92,6 +124,9 @@ const flairEffects: Partial<Record<FlairTrack, { type: string; parameters: Recor
   echo: { type: 'delay', parameters: { sync: true, note: '1/4', feedbackPercent: 45, lowCutHz: 200, highCutHz: 6000, mixPercent: 100 } },
   space: { type: 'reverb', parameters: { preDelayMs: 20, decaySeconds: 3.5, sizePercent: 70, mixPercent: 100 } },
 };
+
+/** Where the tracks of a doubled part's second recording sit. */
+const flairPans: Partial<Record<FlairTrack, number>> = { left: -doubleWidth, right: doubleWidth };
 
 const letters = '0123456789abcdefghijklmnopqrstuvwxyz';
 /** An id as the engine takes them: a prefix and twelve letters or digits. */
@@ -108,7 +143,52 @@ interface Built {
   apply: Step[];
   undo: Step[];
   words: string;
+  /** A double: the stretch of the track that moves to one side. Its steps are not in apply and undo: `panSteps` gives them. */
+  pan?: PanStretch;
 }
+
+// The pan moves to its side over this many beats before the stretch, and back over as many at its end: no click
+const panRamp = 0.125;
+
+const valueAt = (points: ReadonlyArray<{ beat: number; value: number }>, beat: number): number => {
+  if (beat <= points[0]!.beat) return points[0]!.value;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!;
+    const b = points[i]!;
+    if (beat <= b.beat) return b.beat - a.beat < eps ? b.value : a.value + ((b.value - a.value) * (beat - a.beat)) / (b.beat - a.beat);
+  }
+  return points.at(-1)!.value;
+};
+
+/**
+ * The steps that pan a stretch of a track to its side ("in"), or back to where the track sits ("out"), with the
+ * rest of the track's pan line left as it is. Worked out against the project as it is now: two doubles on one
+ * track share the line, and either can go out first.
+ */
+export function panSteps(project: Project, pan: PanStretch, way: 'in' | 'out'): Step[] {
+  const track = project.tracks.find((one) => one.id === pan.trackId);
+  if (!track) return [];
+  const target = { kind: 'pan' as const };
+  const lane = track.automation.find((one) => one.target.kind === 'pan');
+  const old = lane?.points ?? [];
+  const was = (beat: number): number => (old.length ? valueAt(old, beat) : track.pan);
+  const from = Math.max(0, pan.fromBeat - panRamp);
+  const value = way === 'in' ? pan.value : track.pan;
+  const points = [
+    ...old.filter((point) => point.beat < from - eps || point.beat > pan.toBeat + eps),
+    { beat: round(from), value: was(from) },
+    { beat: round(pan.fromBeat), value },
+    { beat: round(pan.toBeat - panRamp), value },
+    { beat: round(pan.toBeat), value: was(pan.toBeat) },
+  ].sort((a, b) => a.beat - b.beat);
+  // Nothing of the line is off the track's own pan any more: the line goes, and the plain pan is heard and can be set
+  if (points.every((point) => Math.abs(point.value - track.pan) < 1e-9)) return lane ? [{ command: 'automation.clear', params: { trackId: track.id, target } }] : [];
+  return [{ command: 'automation.setPoints', params: { trackId: track.id, target, points } }];
+}
+
+/** The steps that put a moment in, or take it out, as the project is now. */
+export const stepsOf = (project: Project, moment: Pick<Moment, 'apply' | 'undo' | 'pan'>, way: 'in' | 'out'): Step[] =>
+  way === 'in' ? [...moment.apply, ...(moment.pan ? panSteps(project, moment.pan, 'in') : [])] : [...(moment.pan ? panSteps(project, moment.pan, 'out') : []), ...moment.undo];
 
 /** The sums of one build: the project as it is, and the Flair tracks that are made on the way. */
 class Build {
@@ -161,6 +241,8 @@ class Build {
       this.apply.push({ command: 'track.create', params: { kind: 'audio', name, id } }, { command: 'track.routeTo', params: { trackId: id, outputTrackId: bus } });
       const effect = flairEffects[which];
       if (effect) this.apply.push({ command: 'plugin.insert', params: { trackId: id, type: effect.type, parameters: effect.parameters } });
+      const pan = flairPans[which];
+      if (pan !== undefined) this.apply.push({ command: 'track.setPan', params: { trackId: id, pan } });
     }
     return id;
   }
@@ -169,13 +251,16 @@ class Build {
    * A copy of what a clip plays from one beat to another, on another track, moved later by `shift` beats. The copy
    * is the clip whole, stretched as it is, and then cut to the stretch: so it plays just what the clip plays there.
    */
-  copy(clip: Clip, toTrackId: string, from: number, to: number, shift = 0, fade = cutFade): string {
+  copy(clip: Clip, toTrackId: string, from: number, to: number, shift = 0, fade = cutFade, other?: { assetId: string; laterSeconds: number }): string {
     const span = this.span(clip);
     const a = Math.max(from, span.fromBeat);
     const b = Math.min(to, span.toBeat);
     const id = this.id('clp');
-    this.apply.push({ command: 'clip.add', params: { trackId: toTrackId, assetId: clip.assetId, at: { beats: round(clip.startBeats + shift) }, offsetSeconds: clip.offsetSeconds, lengthSeconds: clip.lengthSeconds, gainDb: clip.gainDb, id } });
-    if (clip.stretch) this.apply.push({ command: 'clip.setStretch', params: { clipId: id, stretch: clip.stretch } });
+    // Of another recording of the same part: the same stretch of it, which lies `laterSeconds` further into its file
+    const later = other?.laterSeconds ?? 0;
+    this.apply.push({ command: 'clip.add', params: { trackId: toTrackId, assetId: other?.assetId ?? clip.assetId, at: { beats: round(clip.startBeats + shift) }, offsetSeconds: round(clip.offsetSeconds + later), lengthSeconds: clip.lengthSeconds, gainDb: clip.gainDb, id } });
+    const stretch = clip.stretch?.markers && later ? { ...clip.stretch, markers: clip.stretch.markers.map((marker) => ({ ...marker, seconds: round(marker.seconds + later) })) } : clip.stretch;
+    if (stretch) this.apply.push({ command: 'clip.setStretch', params: { clipId: id, stretch } });
     const trim: Record<string, unknown> = { clipId: id };
     if (a > span.fromBeat + eps) trim.start = { beats: round(a + shift) };
     if (b < span.toBeat - eps) trim.end = { beats: round(b + shift) };
@@ -259,7 +344,76 @@ const lengthWords = (beats: number, per: number): string => (beats === per ? 'ba
  * The commands of a move, and those that take it out again, worked out from the project as it stands. Nothing is
  * sent to the engine here. Throws a MoveError where the move can't be made as asked.
  */
-export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string) => string = newId): Built {
+/**
+ * What a double is made of: the track, the second recording, the clips it plays beside, and the stretches of the two
+ * recordings that are to be compared before it is made. Refuses what can't be doubled, in words for the model.
+ */
+export function doublePlan(project: Project, spec: MoveSpec): { track: Track; part: Part; variant: Variant; clips: Array<{ clip: Clip; laterSeconds: number }>; pairs: TakePair[]; fromBeat: number; toBeat: number } {
+  const build = new Build(project, newId);
+  const section = project.sections.find((one) => one.id === spec.section_id) ?? no(`There is no section ${spec.section_id}. get_moments lists the changes of section with the id of the section each leads into.`);
+  const into = `"${section.name}"`;
+  const fromBeat = (section.startBar - 1) * build.per;
+  const toBeat = fromBeat + section.lengthBars * build.per;
+  const track = build.track(spec.track_id, 'A double');
+  if (track.locked) no(`"${track.name}" is left as it is by the user: a double moves it to one side, so it can't be doubled. Pick another track or another move.`);
+  const part = project.parts.find((one) => one.id === track.partId) ?? no(`"${track.name}" plays no part with more than one recording: there is nothing to double it with. get_parts lists the parts and their variants.`);
+  const variant = part.variants.find((one) => one.id === spec.variant_id) ?? no(`A double takes a second recording of the same part in "variant_id". ${spec.variant_id ?? '(none given)'} is not a variant of ${part.name}: get_parts lists them.`);
+  const clips: Array<{ clip: Clip; laterSeconds: number }> = [];
+  const pairs: TakePair[] = [];
+  for (const clip of build.playing(track, fromBeat, toBeat)) {
+    if (clip.reversed) no(`A clip of "${track.name}" in ${into} is reversed: it can't be doubled.`);
+    const end = clip.offsetSeconds + clip.lengthSeconds;
+    const own = part.variants.find((one) => one.assetId === clip.assetId && clip.offsetSeconds >= one.offsetSeconds - 0.001 && end <= one.offsetSeconds + one.lengthSeconds + 0.001);
+    if (!own) return no(`What "${track.name}" plays in ${into} is not one of the recordings of ${part.name}: the second recording can't be laid beside it.`);
+    if (own.assetId === variant.assetId && Math.abs(own.offsetSeconds - variant.offsetSeconds) < 0.001) no(`"${variant.name}" is what "${track.name}" plays in ${into} already. A double takes another recording of the part.`);
+    const laterSeconds = variant.offsetSeconds - own.offsetSeconds;
+    if (end + laterSeconds > variant.offsetSeconds + variant.lengthSeconds + 0.001) no(`"${variant.name}" is shorter than what "${track.name}" plays in ${into}: it does not reach to the end of it.`);
+    const span = build.span(clip);
+    const a = span.sourceAt(Math.max(fromBeat, span.fromBeat));
+    const b = span.sourceAt(Math.min(toBeat, span.toBeat));
+    clips.push({ clip, laterSeconds });
+    pairs.push({ a: { assetId: clip.assetId, fromSeconds: a }, b: { assetId: variant.assetId, fromSeconds: a + laterSeconds }, seconds: b - a });
+  }
+  if (!clips.length) no(`"${track.name}" does not play in ${into}: there is nothing to double.`);
+  return { track, part, variant, clips, pairs, fromBeat, toBeat };
+}
+
+/**
+ * How tightly two recordings are played, from their outlines (`asset.getPeaks`: a level for every `perSecond`th of
+ * a second, in steps of decibels). Where a sound starts the level jumps up: the jumps of the two are laid over each
+ * other, and moved against each other by up to a tenth of a second to find how late the second is.
+ */
+export function tightness(pairs: ReadonlyArray<TakePair>, outlines: ReadonlyMap<string, { perSecond: number; peaks: Uint8Array }>): Tightness | null {
+  const rises = (assetId: string, fromSeconds: number, seconds: number): number[] => {
+    const { perSecond, peaks } = outlines.get(assetId)!;
+    const first = Math.round(fromSeconds * perSecond);
+    // A rise of less than about a decibel is the sound wavering, not a sound starting
+    return Array.from({ length: Math.max(0, Math.round(seconds * perSecond)) }, (_, i) => Math.max(0, (peaks[first + i] ?? 0) - (peaks[first + i - 1] ?? 0) - 4));
+  };
+  const perSecond = outlines.get(pairs[0]?.a.assetId ?? '')?.perSecond ?? 50;
+  const most = Math.max(1, Math.round(perSecond / 10));
+  const sums = new Array<number>(2 * most + 1).fill(0);
+  let aa = 0;
+  let bb = 0;
+  for (const pair of pairs) {
+    const a = rises(pair.a.assetId, pair.a.fromSeconds, pair.seconds);
+    const b = rises(pair.b.assetId, pair.b.fromSeconds, pair.seconds);
+    for (let i = 0; i < a.length; i++) {
+      aa += a[i]! * a[i]!;
+      bb += b[i]! * b[i]!;
+      for (let lag = -most; lag <= most; lag++) sums[lag + most]! += a[i]! * (b[i + lag] ?? 0);
+    }
+  }
+  // One of the two has no sound that starts there: silence, or one held note
+  if (aa === 0 || bb === 0) return null;
+  const best = sums.indexOf(Math.max(...sums));
+  // Between two levels of the outline: where the top of a curve through the best one and its neighbours lies
+  const [l, m, r] = [sums[best - 1] ?? 0, sums[best]!, sums[best + 1] ?? 0];
+  const between = l + r - 2 * m < 0 ? (0.5 * (l - r)) / (l + r - 2 * m) : 0;
+  return { alike: Math.round((m / Math.sqrt(aa * bb)) * 100) / 100, lateMs: Math.round(((best - most + between) * 1000) / perSecond) };
+}
+
+export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string) => string = newId, heard?: Tightness | null): Built {
   const build = new Build(project, id);
   const { per } = build;
   const sections = [...project.sections].sort((a, b) => a.startBar - b.startBar);
@@ -387,6 +541,29 @@ export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string)
       }
       if (!names.length) no(`None of these tracks has a clip that begins in ${into}: there is nothing to lift.`);
       return { apply: build.apply, undo: build.undo, words: `Lift: ${quoted(names)} ${names.length === 1 ? 'plays' : 'play'} ${gain} dB louder through ${into}.` };
+    }
+
+    case 'double': {
+      const plan = doublePlan(project, spec);
+      const { track, variant } = plan;
+      if (heard === undefined) no('A double is made only of two recordings that were compared first.');
+      if (heard === null) no(`"${variant.name}" or what "${track.name}" plays in ${into} has no sounds that start there (silence, or one held note): how tightly the two are played can't be told, so they are not doubled.`);
+      const { alike, lateMs } = heard!;
+      const apart = `${alike.toFixed(2)} alike in where their sounds start (1 is the same), "${variant.name}" ${lateMs === 0 ? 'neither early nor late' : `${Math.abs(lateMs)} ms ${lateMs > 0 ? 'late' : 'early'}`}`;
+      if (alike < tightEnough.alike || Math.abs(lateMs) > tightEnough.lateMs)
+        no(`"${variant.name}" is not played tightly enough against what "${track.name}" plays in ${into}: ${apart}. A double needs at least ${tightEnough.alike} and at most ${tightEnough.lateMs} ms. Pick another variant or another move.`);
+      // The track goes to the side it leans to, or to the left; its second recording to the other
+      const lane = track.automation.find((one) => one.target.kind === 'pan');
+      const sits = lane?.points.length ? valueAt(lane.points, plan.fromBeat - panRamp) : track.pan;
+      const side = sits > 0.1 ? 1 : -1;
+      const to = build.flair(side > 0 ? 'left' : 'right');
+      for (const { clip, laterSeconds } of plan.clips) build.copy(clip, to, plan.fromBeat, plan.toBeat, 0, cutFade, { assetId: variant.assetId, laterSeconds });
+      return {
+        apply: build.apply,
+        undo: build.undo,
+        pan: { trackId: track.id, fromBeat: round(plan.fromBeat), toBeat: round(plan.toBeat), value: side * doubleWidth },
+        words: `Double: through ${into} "${variant.name}" of ${plan.part.name} plays beside "${track.name}", the one to the ${side > 0 ? 'left' : 'right'} and the other to the ${side > 0 ? 'right' : 'left'}.`,
+      };
     }
 
     default:

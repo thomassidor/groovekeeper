@@ -57,6 +57,7 @@ A moment is one small move where one section goes into the next, made from the s
 - **Stutter**: one track repeats a short slice.
 - **Swell**: what a track plays first in the new section, a voice's first word or a hit, is turned round and swells up to its entry.
 - **Lift**: a few tracks play a little louder through the section.
+- **Double**: a second recording of a part plays beside the first through the section, one to the left and one to the right, so the part gets wide. Only where the two are played tightly: the app compares them first.
 
 Each moment has a card in the panel and a small mark on the energy line. On the card:
 

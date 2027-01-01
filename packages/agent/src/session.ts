@@ -26,7 +26,7 @@ import {
   type Waiting,
 } from './measure.ts';
 import { heardAt, pluginText } from './learn.ts';
-import { buildMove, changesOf, moveHelp, MoveError, momentsText, moves, mostMoments, newId, standing, stepWords, type Moment, type MoveSpec } from './moments.ts';
+import { buildMove, changesOf, doublePlan, moveHelp, MoveError, momentsText, moves, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Moment, type MoveSpec, type Tightness } from './moments.ts';
 import { analysisText, beatsPerBar, comparisonText, maskingText, partsText, projectText, trackText, unusedVariants, type MeasureDetail } from './say.ts';
 import {
   allowed,
@@ -404,6 +404,23 @@ export class Session {
         refuse(`The ${stageNames[this.stage]} stage has these effects: ${effects.join(', ') || 'none'}. "${String(edit.params.type)}" belongs to a later stage.`);
       }
     }
+  }
+
+  /** How tightly two recordings are played, from their outlines: the engine makes an outline once and keeps it. */
+  private async tightness(pairs: Parameters<typeof tightness>[0]): Promise<Tightness | null> {
+    const outlines = new Map<string, { perSecond: number; peaks: Uint8Array }>();
+    for (const assetId of new Set(pairs.flatMap((pair) => [pair.a.assetId, pair.b.assetId]))) {
+      for (let tries = 0; ; tries++) {
+        const outline = await this.engine.command('asset.getPeaks', { meta: this.meta, assetId });
+        if (outline.ready) {
+          outlines.set(assetId, { perSecond: outline.perSecond, peaks: new Uint8Array(Buffer.from(outline.peaks, 'base64')) });
+          break;
+        }
+        if (tries >= 600) refuse('The outline of a recording is still being made. Ask again in a moment.');
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    return tightness(pairs, outlines);
   }
 
   /** The moves of an edit that go beyond small ones, each in a line. */
@@ -1142,17 +1159,19 @@ export class Session {
           if (there.length >= most) refuse(`The song has its ${most} moment${most === 1 ? '' : 's'}: with flair at "${flair === 'little' ? 'a little' : 'plenty'}" no more may be added. Take one out with remove_moment if another change needs one more.`);
           let built;
           try {
-            built = buildMove(project, input);
+            // A double is made only of two recordings that are played tightly: they are compared first
+            const heard = input.move === 'double' ? await this.tightness(doublePlan(project, input).pairs) : undefined;
+            built = buildMove(project, input, newId, heard);
           } catch (error) {
             if (!(error instanceof MoveError)) throw error;
             return refuse(`${error.message} Nothing was changed.`);
           }
           const section = change!.section;
-          const done = await this.engine.command('batch.apply', { meta: { ...this.meta, reason: built.words }, commands: built.apply });
+          const done = await this.engine.command('batch.apply', { meta: { ...this.meta, reason: built.words }, commands: stepsOf(project, built, 'in') });
           // Its own change: the model has seen the project up to here as far as it had before
           if (this.seen !== null && this.seen === project.revision) this.seen = done.revision;
           const after = changesOf(await this.project(), await this.mixOrNone()).find((one) => one.section.id === section.id)?.step ?? null;
-          const moment: Moment = { id: newId('mom'), sectionId: section.id, sectionName: section.name, bar: section.startBar, move: input.move, words: built.words, why: input.why, state: 'proposed', stepBefore: change!.step, stepAfter: after, apply: built.apply, undo: built.undo, revision: done.revision, at: new Date().toISOString() };
+          const moment: Moment = { id: newId('mom'), sectionId: section.id, sectionName: section.name, bar: section.startBar, move: input.move, words: built.words, why: input.why, state: 'proposed', stepBefore: change!.step, stepAfter: after, apply: built.apply, undo: built.undo, ...(built.pan ? { pan: built.pan } : {}), revision: done.revision, at: new Date().toISOString() };
           this.moments.push(moment);
           this.toldOfMoments();
           return `${moment.id} is in. ${built.words} The step into "${section.name}": ${stepWords(moment.stepBefore)} before, ${stepWords(after)} with it. The user will keep it or drop it.`;
@@ -1163,7 +1182,7 @@ export class Session {
         const moment = standing(this.moments).find((one) => one.id === input.moment_id) ?? refuse(`There is no moment ${input.moment_id} in the song. get_moments lists them.`);
         if (moment.state === 'kept') refuse(`The user has kept ${moment.id}. It stays.`);
         const project = await this.project();
-        const done = await this.engine.command('batch.apply', { meta: { ...this.meta, reason: `Taken out: ${moment.words}` }, commands: moment.undo });
+        const done = await this.engine.command('batch.apply', { meta: { ...this.meta, reason: `Taken out: ${moment.words}` }, commands: stepsOf(project, moment, 'out') });
         if (this.seen !== null && this.seen === project.revision) this.seen = done.revision;
         this.moments.splice(this.moments.indexOf(moment), 1);
         this.toldOfMoments();

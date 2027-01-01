@@ -9,7 +9,7 @@ import { goalMeasures, type AgentEngine } from './measure.ts';
 import { runStage, writeWhole, type Backend, type RunOutcome } from './run.ts';
 import type { Action, Check, EditCommand, ReportedProblem, Session } from './session.ts';
 import { EngineError } from '../../protocol/src/client.ts';
-import { moveNames, moves, standing, type Moment } from './moments.ts';
+import { moveNames, moves, standing, stepsOf, type Moment } from './moments.ts';
 import { editTools, flairFor, flairs, presets, stageNames, stages, usualLimits, type Arrangement, type EditTool, type Flair, type Limits, type MasterTarget, type Stage } from './stages.ts';
 
 /**
@@ -189,6 +189,7 @@ const isMoment = (one: unknown): one is Moment =>
   one.apply.every(isStep) &&
   Array.isArray(one.undo) &&
   one.undo.every(isStep) &&
+  (one.pan === undefined || (isObject(one.pan) && isText(one.pan.trackId) && [one.pan.fromBeat, one.pan.toBeat, one.pan.value].every((value) => typeof value === 'number' && Number.isFinite(value)))) &&
   typeof one.revision === 'number' &&
   isText(one.at);
 
@@ -483,8 +484,11 @@ export class Director {
     if (!moment) return;
     const engine = this.options.engine;
     const say = (words: string): void => this.chat({ from: 'app', kind: 'note', words, stage: 'arrange' });
-    const send = async (commands: Moment['apply'], reason: string): Promise<boolean> => {
+    const send = async (way: 'in' | 'out', reason: string): Promise<boolean> => {
       try {
+        // A double's pan is worked out against the track's pan line as it is now
+        const project = moment.pan ? (await engine.command('project.getState', { meta: { source: 'user' }, detail: 'full' })).project : null;
+        const commands = project ? stepsOf(project, moment, way) : way === 'in' ? moment.apply : moment.undo;
         await engine.command('batch.apply', { meta: { source: 'user', reason }, commands });
         return true;
       } catch (error) {
@@ -509,13 +513,13 @@ export class Director {
         this.changed();
         return;
       }
-      if (await send(moment.apply, `Put in again: ${moment.words}`)) moment.state = 'kept';
+      if (await send('in', `Put in again: ${moment.words}`)) moment.state = 'kept';
       this.changed();
       return;
     }
     if (what === 'another' && !this.momentsOpen) return;
     if (moment.state === 'dropped') return;
-    if (!(await send(moment.undo, `Dropped: ${moment.words}`))) {
+    if (!(await send('out', `Dropped: ${moment.words}`))) {
       this.changed();
       return;
     }
