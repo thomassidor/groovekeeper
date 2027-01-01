@@ -525,7 +525,14 @@ export function TrackHeader({ name, kind, colour, state, locked, solo, muted, se
       }
     : undefined;
   return (
-    <div className={cx('c-tr', kind !== 'audio' && 'is-bus', state && `is-${state}`, locked && 'is-locked', selected && 'is-selected', muted && 'is-muted')} onClick={select}>
+    <div
+      className={cx('c-tr', kind !== 'audio' && 'is-bus', state && `is-${state}`, locked && 'is-locked', selected && 'is-selected', muted && 'is-muted')}
+      // To a screen reader: one thing with the track's name, which holds its buttons, and says so when it is the picked one
+      role="group"
+      aria-label={kind === 'audio' ? name : `${name}, ${kind}`}
+      aria-current={selected ? 'true' : undefined}
+      onClick={select}
+    >
       <i className={cx('c-tr-sw', kind !== 'audio' && 'is-hollow', `tk-${colour}`)} />
       <span className="c-tr-name" title={hints ? name : undefined}>
         {name}

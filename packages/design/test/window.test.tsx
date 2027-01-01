@@ -112,8 +112,8 @@ describe('the timeline\'s panel is its drawing: the track names and their switch
   });
 
   test('the track names go with their rows when those are scrolled', () => {
-    expect(renderToStaticMarkup(<TrackArea followAi={null} headers={null} scrollY={66} />)).toContain('class="w-tl-rows" style="transform:translateY(-66px)"');
-    expect(renderToStaticMarkup(<TrackArea followAi={null} headers={null} />)).toContain('class="w-tl-rows"></div>');
+    expect(renderToStaticMarkup(<TrackArea followAi={null} headers={null} scrollY={66} />)).toContain('class="w-tl-rows" role="group" aria-label="Tracks" style="transform:translateY(-66px)"');
+    expect(renderToStaticMarkup(<TrackArea followAi={null} headers={null} />)).toContain('class="w-tl-rows" role="group" aria-label="Tracks"></div>');
   });
 });
 

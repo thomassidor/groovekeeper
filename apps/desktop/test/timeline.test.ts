@@ -86,6 +86,17 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
   const canvas = () => page.locator('[data-gk="timeline"]');
   const number = async (name: string): Promise<number> => Number(await canvas().getAttribute(`data-${name}`));
   const header = (name: string) => page.locator('.w-tl-rows .c-tr', { has: page.locator('.c-tr-name', { hasText: new RegExp(`^${name}$`) }) });
+  // A row outside the picture cannot be clicked, by a person or by a test, and the list does not scroll by itself:
+  // the row is brought in as the keyboard brings it, by the focus on one of its buttons, which is then let go again
+  const bringIn = async (name: string): Promise<void> => {
+    await header(name).getByRole('button', { name: `Mute ${name}, for listening only` }).focus();
+    await page.evaluate('document.activeElement?.blur()');
+    await until(`${name} in the picture`, () => header(name).evaluate((element) => {
+      const row = element.getBoundingClientRect();
+      const list = element.closest('.w-tl-head')!.getBoundingClientRect();
+      return row.top >= list.top && row.bottom <= list.bottom;
+    }), (inside) => inside);
+  };
   const box = async (): Promise<{ x: number; y: number; width: number; height: number }> => (await canvas().boundingBox())!;
 
   async function until<T>(what: string, read: () => Promise<T>, wanted: (value: T) => boolean, timeout = 15000): Promise<T> {
@@ -439,6 +450,7 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     expect(await header('Master').getByRole('button', { name: 'Mute Master, for listening only' }).getAttribute('tabindex')).toBe('-1');
     // (shown as "not now", and says why)
     expect(await masterSolo.getAttribute('aria-disabled')).toBe('true');
+    await bringIn('Master');
     await masterSolo.click({ force: true });
     await sleep(300);
     expect((await transport()).listening).toEqual({ solo: [], mute: [] });
@@ -449,12 +461,20 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
 
   test('a click on a track\'s name picks it, and a second one lets it go; its switches do not pick it', async () => {
     const picked = (name: string): Promise<boolean> => header(name).evaluate((element) => element.classList.contains('is-selected'));
+    await bringIn('Bass DI');
     await header('Bass DI').locator('.c-tr-name').click();
     await until('the track picked', () => picked('Bass DI'), (is) => is);
+    await bringIn('Piano');
     await header('Piano').locator('.c-tr-name').click();
     await until('another picked instead', async () => [await picked('Bass DI'), await picked('Piano')], ([a, b]) => !a && !!b);
+    // To a screen reader a row is one thing with the track's name, and the picked one says that it is
+    expect(await page.getByRole('group', { name: 'Tracks' }).getByRole('group', { name: 'Piano', exact: true }).getAttribute('aria-current')).toBe('true');
+    expect(await page.getByRole('group', { name: 'Bass DI', exact: true }).getAttribute('aria-current')).toBeNull();
+    expect(await page.getByRole('group', { name: 'Master, master', exact: true }).count()).toBe(1);
+    await bringIn('Organ');
     await header('Organ').getByRole('button', { name: 'Mute Organ, for listening only' }).click();
     await header('Organ').getByRole('button', { name: 'Mute Organ, for listening only' }).click();
+    await bringIn('Piano');
     expect(await picked('Organ')).toBe(false);
     await header('Piano').locator('.c-tr-name').click();
     await until('none picked', () => picked('Piano'), (is) => !is);
@@ -469,6 +489,7 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
 
     // None picked: the first row. With one picked: that one, and no other
     expect(await stops()).toEqual([names[0]]);
+    await bringIn('Piano');
     await header('Piano').locator('.c-tr-name').click();
     await until('the picked row to be the stop', stops, (rows) => rows.join() === 'Piano');
 
@@ -487,7 +508,6 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     // The master has no switch: from the switch of the row above it, Down lands on the nearest it has. At the
     // last row, Down stays
     const last = names.at(-2)!;
-    const scrolledByBrowser = await page.locator('.w-tl-head').evaluate((element) => element.scrollTop);
     await header('Piano').getByRole('switch').focus();
     for (let row = names.indexOf('Piano'); row < names.length - 2; row++) await page.keyboard.press('ArrowDown');
     await until('the last row before the master to be picked', stops, (rows) => rows.join() === last);
@@ -498,17 +518,16 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     await page.keyboard.press('ArrowDown');
     expect(await inFocus()).toBe('Mute Master, for listening only');
 
-    // The keys took the picture along, by the app's own scrolling and not the browser's: the names stand beside
-    // their lanes as they did
-    expect(await page.locator('.w-tl-head').evaluate((element) => element.scrollTop)).toBe(scrolledByBrowser);
+    // The keys took the picture along, by the app's own scrolling. The browser has not scrolled the column of
+    // names, and cannot: the names stand beside their lanes
+    expect(await page.locator('.w-tl-head').evaluate((element) => element.scrollTop)).toBe(0);
+    expect(await page.locator('.w-tl-head').evaluate((element) => { element.scrollTop = 40; return element.scrollTop; })).toBe(0);
     expect(await number('scroll-y')).toBeGreaterThan(0);
 
     // As it was: none picked
     await canvas().focus();
     await page.keyboard.press('Escape');
     await until('none picked', stops, (rows) => rows.join() === names[0]);
-    // (What this test's own presses on rows outside the picture had the browser scroll is put back)
-    await page.locator('.w-tl-head').evaluate((element) => void (element.scrollTop = 0));
     expect(pageErrors).toEqual([]);
   });
 

@@ -71,7 +71,7 @@ export function trackArea(L, s) {
   return `<section class="w-tl" aria-label="Timeline">
     <div class="w-tl-head">
       <div class="w-tl-corner">${toggle('Follow AI', { on: true })}<span class="w-cols"><span>listen</span><span>as is</span></span></div>
-      <div class="w-tl-rows">${rows}</div>
+      <div class="w-tl-rows" role="group" aria-label="Tracks">${rows}</div>
     </div>
     <div class="w-tl-lanes">${timeline(L.size, s.timeline)}${s.toast ? `<div class="w-toast">${s.toast}</div>` : ''}</div>
   </section>`;
@@ -306,7 +306,7 @@ export const mainCss = tk(`
 .w-top .c-stages{margin-left:auto}
 
 .w-tl{display:grid;grid-template-columns:var(--head) minmax(0,1fr);background:$sunken;overflow:hidden;min-height:0}
-.w-tl-head{background:$panel;border-right:$thin solid $line;overflow:hidden}
+.w-tl-head{background:$panel;border-right:$thin solid $line;overflow:clip;min-width:0;min-height:0}
 .w-tl-corner{position:relative;z-index:1;background:$panel;height:var(--ruler);display:flex;flex-direction:column;justify-content:space-between;padding:6px $sp3 3px 10px;border-bottom:$thin solid $line}
 .w-tl-corner .c-sw{font-family:$f-data;font-size:$s-label;letter-spacing:$t-label;text-transform:uppercase}
 .w-cols{display:flex;justify-content:flex-end;gap:5px;font-size:$s-label;line-height:1.2;color:$muted;white-space:nowrap}

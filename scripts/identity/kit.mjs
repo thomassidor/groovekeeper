@@ -222,7 +222,7 @@ export function trackHeader(t, { withMeter = false } = {}) {
   const st = t.state ? `<span class="c-tr-state" title="${STATES[t.state]}">${sign(t.state, 13)}</span>` : '';
   const lock = t.kind === 'master' ? '<span class="c-tr-nolock"></span>' : toggle('', { on: !!t.locked, title: `Leave ${t.name} as is` });
   const level = withMeter ? meter(t.level ?? 0.5, { w: 40, h: 4, cls: 'c-tr-meter' }) : '';
-  return `<div class="${cls}">${swatch}<span class="c-tr-name">${esc(t.name)}</span>${kind}${st}<span class="c-tr-sp"></span>${level}${button('S', { small: true, state: t.solo ? 'on' : '', title: 'Solo, for listening only' })}${button('M', { small: true, state: t.muted ? 'on' : '', title: 'Mute, for listening only' })}${lock}</div>`;
+  return `<div class="${cls}" role="group" aria-label="${esc(t.kind === 'audio' ? t.name : `${t.name}, ${t.kind}`)}"${t.selected ? ' aria-current="true"' : ''}>${swatch}<span class="c-tr-name">${esc(t.name)}</span>${kind}${st}<span class="c-tr-sp"></span>${level}${button('S', { small: true, state: t.solo ? 'on' : '', title: 'Solo, for listening only' })}${button('M', { small: true, state: t.muted ? 'on' : '', title: 'Mute, for listening only' })}${lock}</div>`;
 }
 
 // A device on the selected track. state: '' | now | bypassed | missing | crashed.

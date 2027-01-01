@@ -140,7 +140,7 @@ export function TrackArea({ followAi, onFollowAi, headers, scrollY = 0, children
             <span>as is</span>
           </span>
         </div>
-        <div className="w-tl-rows" style={scrollY ? { transform: `translateY(${-scrollY}px)` } : undefined} onKeyDown={onRowsKey} onFocus={onRowsFocus}>
+        <div className="w-tl-rows" role="group" aria-label="Tracks" style={scrollY ? { transform: `translateY(${-scrollY}px)` } : undefined} onKeyDown={onRowsKey} onFocus={onRowsFocus}>
           {headers}
         </div>
       </div>

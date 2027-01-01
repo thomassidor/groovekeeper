@@ -202,13 +202,12 @@ export function Timeline({ children }: { children?: ReactNode }) {
     else if (top + f.rowHeight > y + shown) setLooking((before) => ({ ...before, scrollY: Math.min(l.y, top + f.rowHeight - shown) }));
   };
   useEffect(() => intoView(pickedRow), [pickedRow]);
-  // A row whose button or switch takes the focus above the picture, as with Tab, is brought into it. (The browser
-  // can't do that: the rows there are moved out, not scrolled out.)
+  // A row whose button or switch takes the focus outside the picture, as with Tab, is brought into it. The browser
+  // does not do that: the rows are moved, not scrolled, and the column they are in cannot be scrolled at all, so
+  // that the names never stand beside the wrong lanes.
   const onRowsFocus = (event: FocusEvent<HTMLDivElement>): void => {
     const row = (event.target as Element).closest('.c-tr');
-    const { frame: f, scrollY: y } = now.current;
-    const top = row ? [...event.currentTarget.children].indexOf(row) * f.rowHeight : -1;
-    if (top >= 0 && f.rowHeight > 0 && top < y) setLooking((before) => ({ ...before, scrollY: top }));
+    if (row) intoView([...event.currentTarget.children].indexOf(row));
   };
 
   // With the timeline in focus: Left and Right move playback a bar, Home and End to the song's ends; Up and Down
