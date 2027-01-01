@@ -123,14 +123,27 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
   // Whoever has to know that the list is as the log is now waits for what this gives back.
   let historyRead: Promise<void> | null = null;
   let historyWanted = false;
+  // Undo and redo go a step at a time, and one run of steps at a time: the number of the run that is on its way.
+  // A press meanwhile does nothing. It ends with the first list that was asked for after the run's last step
+  // (`stepsDoneAt`, counted in `asked`), at the moment that list is shown: a press on what the list then shows is
+  // never one that does nothing.
+  let stepping: number | null = null;
+  let runs = 0;
+  let asked = 0;
+  let stepsDoneAt: number | null = null;
   const readHistory = (): Promise<void> => {
     historyWanted = true;
     historyRead ??= (async () => {
       try {
         while (historyWanted) {
           historyWanted = false;
+          const mine = ++asked;
           const answer = await bridge.command('history.list', { limit: historyKept, detail: true });
           const entries = answer.ok ? (answer.value.entries ?? null) : null;
+          if (stepsDoneAt !== null && mine > stepsDoneAt) {
+            stepping = null;
+            stepsDoneAt = null;
+          }
           // The steps are numbered from 1: a list that is full and does not reach the first has left older ones out
           set({ history: entries, historyCut: !!entries && entries.length >= historyKept && (entries.at(-1)?.seq ?? 1) > 1 });
         }
@@ -293,8 +306,14 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
     if (!flowTold) set({ flow });
   });
 
-  // Undo and redo go a step at a time, and one run of steps at a time
-  let stepping = false;
+  // The end of a run of undo or redo steps: the list is read again, and the run is over when it is shown
+  const stepsDone = async (run: number): Promise<void> => {
+    stepsDoneAt = ++asked;
+    await readHistory().catch(() => undefined);
+    if (stepping !== run) return;
+    stepping = null;
+    stepsDoneAt = null;
+  };
   // Electron puts its own words before what the main process said: only the latter is for the user
   const said = (error: unknown): void => set({ refused: (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']*': (Error: )?/, '') });
 
@@ -334,8 +353,9 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
     async undoTo(seq) {
       // One at a time, and the next only once the list shows what this one did: a second press on a list that is
       // not yet up to date would take back a step too many
-      if (stepping) return;
-      stepping = true;
+      if (stepping !== null) return;
+      const run = ++runs;
+      stepping = run;
       try {
         // No more steps than there are to take back: the log may have gone on while this was on its way
         for (let left = historyKept; left > 0; left--) {
@@ -346,13 +366,13 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
           if (!answer.ok || answer.value.seq <= seq) return;
         }
       } finally {
-        await readHistory().catch(() => undefined);
-        stepping = false;
+        await stepsDone(run);
       }
     },
     async redoTo(seq) {
-      if (stepping) return;
-      stepping = true;
+      if (stepping !== null) return;
+      const run = ++runs;
+      stepping = run;
       try {
         for (let left = historyKept; left > 0; left--) {
           const answer = await bridge.command('history.redo');
@@ -360,8 +380,7 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
           if (!answer.ok || answer.value.seq >= seq) return;
         }
       } finally {
-        await readHistory().catch(() => undefined);
-        stepping = false;
+        await stepsDone(run);
       }
     },
   };

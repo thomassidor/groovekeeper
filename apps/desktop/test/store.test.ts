@@ -352,6 +352,27 @@ describe('the window\'s store', () => {
     expect(m.engine.kept).toEqual([2, 3, 4]);
   });
 
+  test('a press on what the list shows after an undo is never one that does nothing', async () => {
+    const m = made();
+    m.engine.kept = [2, 3, 4, 5];
+    const store = follow(m.bridge);
+    await tick();
+
+    // Pressed at the very moment the list shows the step as taken back, and with a change from elsewhere that
+    // has the list read once more just then
+    let pressed: Promise<void> | null = null;
+    store.subscribe(() => {
+      if (pressed || !store.get().history?.find((entry) => entry.seq === 5)?.undone) return;
+      m.event({ event: 'project.changed', data: { revision: 9, seq: 9 } } as never);
+      pressed = store.redoTo(5);
+    });
+    await store.undoTo(5);
+    await pressed;
+    await tick();
+    expect(m.engine.asked.filter((name) => name === 'history.redo')).toHaveLength(1);
+    expect(m.engine.kept).toEqual([2, 3, 4, 5]);
+  });
+
   test('an undo that the engine refuses ends it, and is said', async () => {
     const m = made();
     m.engine.kept = [4, 5];
