@@ -37,7 +37,8 @@ describe.skipIf(!engineProgram || !testPluginFolder)('a plugin in the engine', (
     folder = mkdtempSync(join(tmpdir(), 'gk-plugins-'));
     tone = join(folder, 'tone.wav');
     writeTone(tone, 60);
-    engine = await startEngine({ program: engineProgram!, device: 'clock' });
+    // The old scan of one folder is a test door now
+    engine = await startEngine({ program: engineProgram!, device: 'clock', env: { GK_TEST_DOOR: '1' } });
     client = await EngineClient.connect(engine.port, engine.token);
     client.onMeter((meter) => {
       latest = meter;
@@ -102,7 +103,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('a plugin in the engine', (
   });
 
   test('a plugin that dies while it plays takes the engine with it, and the app is told', async () => {
-    const doomed = await startEngine({ program: engineProgram!, device: 'clock', env: { GK_TEST_PLUGIN: 'die-on-process' } });
+    const doomed = await startEngine({ program: engineProgram!, device: 'clock', env: { GK_TEST_PLUGIN: 'die-on-process', GK_TEST_DOOR: '1' } });
     const link = await EngineClient.connect(doomed.port, doomed.token);
     const closed = new Promise<void>((resolve) => link.onClose(resolve));
     try {

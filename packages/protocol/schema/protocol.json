@@ -371,8 +371,10 @@
           "$ref": "#/definitions/AssetId"
         },
         "startBeats": {
+          "description": "No Position that a command takes reaches the maximum: it is there so that a place that is not a number at all never gets into a project.",
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 10000000000
         },
         "offsetSeconds": {
           "description": "Where in the file the clip begins.",
@@ -1875,7 +1877,7 @@
       }
     },
     "Position": {
-      "description": "A place on the timeline, in one unit that is named. Beats are quarter notes from the start. Bars and the beats inside them count from 1 and follow the time signature.",
+      "description": "A place on the timeline, in one unit that is named. Beats are quarter notes from the start. Bars and the beats inside them count from 1 and follow the time signature. No place is further out than ten million of its unit: months of music.",
       "oneOf": [
         {
           "type": "object",
@@ -1886,7 +1888,8 @@
           "properties": {
             "beats": {
               "type": "number",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 10000000
             }
           }
         },
@@ -1899,7 +1902,8 @@
           "properties": {
             "seconds": {
               "type": "number",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 10000000
             }
           }
         },
@@ -1912,12 +1916,14 @@
           "properties": {
             "bar": {
               "type": "integer",
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 10000000
             },
             "beat": {
               "description": "1 if left out. May have a fraction.",
               "type": "number",
-              "minimum": 1
+              "minimum": 1,
+              "maximum": 10000000
             }
           }
         }

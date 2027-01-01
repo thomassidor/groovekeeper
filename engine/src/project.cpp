@@ -181,6 +181,7 @@ struct ProjectHost::Impl
     std::vector<long long> undoable, redoable;
     std::map<std::string, long long> touched;   // an id or a top-level field -> the revision that last changed it
     std::FILE* logFile = nullptr;
+    std::uintmax_t logBytes = 0;           // how long the log is with every confirmed line, and nothing else
     int sinceSnapshot = 0;
     std::mt19937_64 random { std::random_device{}() };
 
@@ -237,8 +238,34 @@ struct ProjectHost::Impl
     {
         const auto line = entry.line().dump (-1, ' ', false, json::error_handler_t::replace) + "\n";
 
-        if (logFile == nullptr || std::fwrite (line.data(), 1, line.size(), logFile) != line.size() || ! flushToDisk (logFile))
+        if (logFile == nullptr)
             refuse ("IO", "The command log could not be written. Nothing was changed.");
+
+        bool written = false;
+
+        if (options.spoilLogWrite && options.spoilLogWrite())
+            std::fwrite (line.data(), 1, line.size() / 2, logFile);
+        else
+            written = std::fwrite (line.data(), 1, line.size(), logFile) == line.size();
+
+        if (written && flushToDisk (logFile))
+        {
+            logBytes += line.size();
+            return;
+        }
+
+        // Part of the line may be in the file, or still on its way there. It is taken out again: the next line
+        // would otherwise be written straight after it, and the two would read as one broken line at the next
+        // open, which ends the log there. If it can't be taken out, the log stays shut and every change is refused.
+        std::fclose (logFile);
+        logFile = nullptr;
+        std::error_code problem;
+        fs::resize_file (folder / "commands.jsonl", logBytes, problem);
+
+        if (! problem)
+            logFile = openFile (folder / "commands.jsonl", "ab");
+
+        refuse ("IO", "The command log could not be written. Nothing was changed.");
     }
 
     // Whole or not at all: written beside the old file, flushed, then swapped in
@@ -262,6 +289,20 @@ struct ProjectHost::Impl
             refuse ("IO", "project.json could not be written.");
 
         sinceSnapshot = 0;
+    }
+
+    // After a change that is already in the log. A project file that can't be written just now (another program
+    // holds it, the disk is full) takes nothing back: the change stands, the log has it, and the file is tried
+    // again with the next change and when the project closes.
+    void writeSnapshotIfPossible()
+    {
+        try
+        {
+            writeSnapshot();
+        }
+        catch (const CommandError&)
+        {
+        }
     }
 
     //==============================================================================
@@ -406,7 +447,7 @@ struct ProjectHost::Impl
         log.push_back (std::move (entry));
 
         if (++sinceSnapshot >= options.snapshotEvery)
-            writeSnapshot();
+            writeSnapshotIfPossible();
 
         result["revision"] = state["revision"];
         return { std::move (result), true, false, from, state["revision"].get<long long>(), std::move (patch) };
@@ -515,11 +556,23 @@ struct ProjectHost::Impl
 
         folder = where;
         logFile = openFile (folder / "commands.jsonl", "ab");
-        append (entry);
+        logBytes = 0;
+
+        try
+        {
+            append (entry);
+        }
+        catch (const CommandError&)
+        {
+            closeFiles();
+            folder.clear();
+            throw;
+        }
+
         state = std::move (full);
         log.push_back (std::move (entry));
         open = true;
-        writeSnapshot();
+        writeSnapshotIfPossible();
         return { summaryOf (state), true, true, 0, 1, json::array() };
     }
 
@@ -585,8 +638,15 @@ struct ProjectHost::Impl
         if (snapshot.is_object() && snapshot.value ("schemaVersion", 0) > schemas.projectSchemaVersion())
             refuse ("UNSUPPORTED", "This project was written by a newer Groovekeeper (project format " + std::to_string (snapshot.value ("schemaVersion", 0)) + ").");
 
-        const bool snapshotGood = snapshot.is_object() && ! schemas.checkProject (snapshot).has_value()
-                                  && snapshot["seq"].get<long long>() <= static_cast<long long> (entries.size());
+        const bool snapshotGood = snapshot.is_object() && ! schemas.checkProject (snapshot).has_value();
+
+        // A whole project file that is further than the log can be read: lines of the log are damaged or missing,
+        // or an older log was put back. Going on from the log would cut it short and write an older state over
+        // the newer one, so the project is refused and nothing in its folder is touched.
+        if (snapshotGood && snapshot["seq"].get<long long>() > static_cast<long long> (entries.size()))
+            refuse ("IO", "The project in " + textOf (where) + " can't be opened: its project file is at step " + std::to_string (snapshot["seq"].get<long long>())
+                              + ", and its command log can only be read up to step " + std::to_string (entries.size())
+                              + ". The log is damaged, or an older copy of it was put back. Nothing in the folder was changed.");
 
         if (! snapshotGood && entries.empty())
             refuse ("IO", "The project in " + textOf (where) + " can't be read: neither its project file nor its command log is whole.");
@@ -624,20 +684,26 @@ struct ProjectHost::Impl
             refuse ("IO", "The project in " + textOf (where) + " can't be read (" + broken->at + ": " + broken->message + ").");
 
         closeProject();
-        folder = where;
         std::error_code problem;
 
+        // What comes after the last whole line is taken off. If it has to stay, nothing may be written after it:
+        // a new line would be lost behind it at the next open.
         if (cutOff)
-            fs::resize_file (folder / "commands.jsonl", goodBytes, problem);
+            fs::resize_file (where / "commands.jsonl", goodBytes, problem);
+
+        if (problem)
+            refuse ("IO", "The command log in " + textOf (where) + " ends in a broken line that can't be taken off: " + problem.message());
 
         for (const auto& name : folders)
-            fs::create_directories (folder / name, problem);
+            fs::create_directories (where / name, problem);
 
-        logFile = openFile (folder / "commands.jsonl", "ab");
+        logFile = openFile (where / "commands.jsonl", "ab");
 
         if (logFile == nullptr)
             refuse ("IO", "The command log in " + textOf (where) + " can't be opened for writing.");
 
+        folder = where;
+        logBytes = goodBytes;
         const auto recovered = static_cast<long long> (entries.size()) - from;
         state = std::move (full);
         log = std::move (entries);
@@ -645,7 +711,7 @@ struct ProjectHost::Impl
         rebuildHistory();
 
         if (recovered != 0 || ! snapshotGood)
-            writeSnapshot();
+            writeSnapshotIfPossible();
 
         return { { { "project", summaryOf (state) }, { "recovered", recovered } }, false, true, 0, state["revision"].get<long long>(), json::array() };
     }
@@ -676,23 +742,84 @@ struct ProjectHost::Impl
     }
 
     //==============================================================================
+    // Going back and forth in the history is the user's. The agent and MCP may take back and bring forward only
+    // steps of their own, and may go back to a checkpoint, and none of it may reach a track that is marked
+    // "leave as is": the lock is held here as it is for every other command, not by what a tool list offers.
+    static bool fromAi (const json& meta)
+    {
+        const auto source = meta.value ("source", "");
+        return source == "agent" || source == "mcp";
+    }
+
+    // Before anything is looked at: the sender has to have seen the project as it is now. A step back is about
+    // the whole project, so any change since then counts, not only one to a single thing.
+    void historyBasedOn (const json& meta) const
+    {
+        if (fromAi (meta) && meta.contains ("baseRevision") && meta["baseRevision"].get<long long>() != state["revision"].get<long long>())
+            refuse ("CONFLICT", "The project has changed since revision " + std::to_string (meta["baseRevision"].get<long long>()) + ".",
+                    { { "revision", state["revision"] } });
+    }
+
+    // `next` is the project's body as the step would leave it
+    void historyLeavesLockedAsIs (const json& meta, const json& next) const
+    {
+        if (! fromAi (meta))
+            return;
+
+        const auto trackIn = [] (const json& body, const json& id) -> const json*
+        {
+            for (const auto& track : body.at ("tracks"))
+                if (track["id"] == id)
+                    return &track;
+
+            return nullptr;
+        };
+
+        const auto check = [&] (const json& here, const json& there)
+        {
+            for (const auto& track : here.at ("tracks"))
+            {
+                if (! track["locked"].get<bool>())
+                    continue;
+
+                const auto* other = trackIn (there, track["id"]);
+
+                if (other == nullptr || *other != track)
+                    refuse ("LOCKED", "The track \"" + track["name"].get<std::string>() + "\" is marked \"leave as is\", and that step would change it.",
+                            { { "trackId", track["id"] }, { "name", track["name"] } });
+            }
+        };
+
+        // Locked now, or locked afterwards: either way the step would change the track, or its lock
+        check (state, next);
+        check (next, state);
+    }
+
     Outcome history (const std::string& command, const json& params)
     {
         needOpen();
         Entry entry;
         entry.command = command;
         entry.params = params;
+        const auto& sender = params.at ("meta");
 
         if (command == "history.undo" || command == "history.redo")
         {
             const bool undo = command == "history.undo";
             auto& from = undo ? undoable : redoable;
+            historyBasedOn (sender);
 
             if (from.empty())
                 refuse ("NOTHING_TO_UNDO", undo ? "There is nothing to take back." : "There is nothing to bring forward again.");
 
             const auto seq = from.back();
             const auto& step = log[static_cast<std::size_t> (seq - 1)];
+
+            if (fromAi (sender) && ! fromAi (step.params.value ("meta", json::object())))
+                refuse ("LOCKED", undo ? "The latest step was not made by the AI, so the AI can't take it back."
+                                       : "The step that would come forward again was not made by the AI, so the AI can't bring it forward.",
+                        { { "seq", seq }, { "command", step.command } });
+
             json next;
 
             try
@@ -704,6 +831,7 @@ struct ProjectHost::Impl
                 refuse ("INTERNAL", "That step does not fit the project as it is now. Nothing was changed.");
             }
 
+            historyLeavesLockedAsIs (sender, next);
             (undo ? entry.undoes : entry.redoes) = seq;
             return commit (std::move (entry), std::move (next), { { "seq", seq } }, false);
         }
@@ -720,6 +848,7 @@ struct ProjectHost::Impl
 
         if (command == "history.restore")
         {
+            historyBasedOn (sender);
             const auto wanted = params["checkpointId"].get<std::string>();
             const auto& checkpoints = state["checkpoints"];
             const auto found = std::find_if (checkpoints.begin(), checkpoints.end(), [&] (const json& c) { return c["id"] == wanted; });
@@ -740,6 +869,7 @@ struct ProjectHost::Impl
 
             // The checkpoints are not part of what a restore brings back: all of them stay
             next["checkpoints"] = checkpoints;
+            historyLeavesLockedAsIs (sender, next);
             return commit (std::move (entry), std::move (next), json::object(), true);
         }
 

@@ -113,6 +113,7 @@ export interface Section {
 export interface Clip {
   id: ClipId;
   assetId: AssetId;
+  /** No Position that a command takes reaches the maximum: it is there so that a place that is not a number at all never gets into a project. */
   startBeats: number;
   /** Where in the file the clip begins. */
   offsetSeconds: number;
@@ -535,7 +536,7 @@ export interface Changed {
   revision: Revision;
 }
 
-/** A place on the timeline, in one unit that is named. Beats are quarter notes from the start. Bars and the beats inside them count from 1 and follow the time signature. */
+/** A place on the timeline, in one unit that is named. Beats are quarter notes from the start. Bars and the beats inside them count from 1 and follow the time signature. No place is further out than ten million of its unit: months of music. */
 export type Position = {
   beats: number;
 } | {

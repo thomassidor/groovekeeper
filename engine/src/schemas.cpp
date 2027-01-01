@@ -36,6 +36,42 @@ namespace
         validator.validate (value, handler);
         return handler.problem;
     }
+
+    // The longest text any command takes is a few thousand characters. One far longer is refused before the
+    // validator sees it: a pattern is matched against a text whatever its length, and the matcher can go as deep
+    // as the text is long, which ends the program.
+    constexpr std::size_t longestText = 65536;
+
+    std::optional<SchemaProblem> textTooLong (const json& value, const json::json_pointer& at)
+    {
+        const auto problem = [&] (const json::json_pointer& where)
+        {
+            return SchemaProblem { where.to_string(), "A text here is no longer than " + std::to_string (longestText) + " characters." };
+        };
+
+        if (value.is_string())
+            return value.get_ref<const std::string&>().size() > longestText ? std::optional<SchemaProblem> (problem (at)) : std::nullopt;
+
+        if (value.is_array())
+        {
+            for (std::size_t i = 0; i < value.size(); ++i)
+                if (auto found = textTooLong (value[i], at / i))
+                    return found;
+        }
+        else if (value.is_object())
+        {
+            for (const auto& [key, inner] : value.items())
+            {
+                if (key.size() > longestText)
+                    return problem (at);
+
+                if (auto found = textTooLong (inner, at / key))
+                    return found;
+            }
+        }
+
+        return std::nullopt;
+    }
 }
 
 struct Schemas::Impl
@@ -105,6 +141,9 @@ bool Schemas::changesProject (const std::string& name) const   { return impl->ch
 
 std::optional<SchemaProblem> Schemas::checkParams (const std::string& command, const json& params) const
 {
+    if (auto tooLong = textTooLong (params, json::json_pointer()))
+        return tooLong;
+
     return check (impl->params.at (command), params);
 }
 

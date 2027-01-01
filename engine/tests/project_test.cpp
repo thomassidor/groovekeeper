@@ -244,6 +244,237 @@ TEST_CASE ("after a crash the project comes back from its file and its log, to t
     }
 }
 
+TEST_CASE ("a line of the log that could not be written is taken out again, and what is confirmed after it stays")
+{
+    const gk::Schemas& schemas = gkt::sharedSchemas();
+    Scratch scratch;
+    bool fullDisk = false;
+    json before;
+    {
+        gk::ProjectHost host (schemas, { .snapshotEvery = 1000, .spoilLogWrite = [&] { return fullDisk; } });
+        create (host, scratch.path);
+        brief (host, "one");
+        const auto size = fs::file_size (scratch.path / "commands.jsonl");
+
+        fullDisk = true;
+        const auto error = refusal ([&] { brief (host, "two, and the disk is full"); });
+        CHECK (error.code == "IO");
+        CHECK (host.state()["brief"] == "one");
+        CHECK (host.state()["revision"] == 2);
+        // The half of the line that did reach the file is gone again
+        CHECK (fs::file_size (scratch.path / "commands.jsonl") == size);
+
+        fullDisk = false;
+        brief (host, "three");
+        brief (host, "four");
+        CHECK (lines (scratch.path) == 4);
+        before = host.state();
+    }
+
+    // From the log alone: every line after the failed one is read
+    fs::remove (scratch.path / "project.json");
+    gk::ProjectHost again (schemas);
+    again.execute ("project.open", { { "meta", user }, { "folder", text (scratch.path) } });
+    CHECK (again.state() == before);
+}
+
+TEST_CASE ("a project file that is further than its log can be read is refused, and nothing in the folder is touched")
+{
+    const gk::Schemas& schemas = gkt::sharedSchemas();
+    Scratch scratch;
+    {
+        gk::ProjectHost host (schemas, { .snapshotEvery = 1 });
+        create (host, scratch.path);
+
+        for (int i = 0; i < 5; ++i)
+            brief (host, "Version " + std::to_string (i));
+    }
+
+    const auto read = [&] (const char* name)
+    {
+        std::ifstream file (scratch.path / name, std::ios::binary);
+        return std::string (std::istreambuf_iterator<char> (file), std::istreambuf_iterator<char>());
+    };
+
+    // The third line of the log is damaged: the log reads up to step 2, and the project file is at step 6
+    {
+        auto log = read ("commands.jsonl");
+        const auto third = log.find ('\n', log.find ('\n') + 1) + 1;
+        log.replace (third, 10, "##########");
+        std::ofstream (scratch.path / "commands.jsonl", std::ios::binary | std::ios::trunc) << log;
+    }
+
+    const auto log = read ("commands.jsonl"), file = read ("project.json");
+    REQUIRE (json::parse (file)["seq"] == 6);
+
+    gk::ProjectHost again (schemas);
+    const auto error = refusal ([&] { again.execute ("project.open", { { "meta", user }, { "folder", text (scratch.path) } }); });
+    CHECK (error.code == "IO");
+    CHECK (error.message.find ("step 6") != std::string::npos);
+    CHECK_FALSE (again.isOpen());
+    CHECK (read ("commands.jsonl") == log);
+    CHECK (read ("project.json") == file);
+    CHECK_FALSE (fs::exists (scratch.path / "project.json.new"));
+}
+
+TEST_CASE ("a project file that can't be written just now takes no change back")
+{
+    const gk::Schemas& schemas = gkt::sharedSchemas();
+    Scratch scratch, elsewhere;
+    gk::ProjectHost host (schemas, withProbe ({ .snapshotEvery = 1 }));
+    create (host, scratch.path);
+
+    const auto onDisk = [&]
+    {
+        std::ifstream file (scratch.path / "project.json");
+        return json::parse (file);
+    };
+
+    // Something is in the way of the file the project is written to before it is swapped in: a folder of that name
+    fs::create_directories (scratch.path / "project.json.new");
+
+    const auto changed = brief (host, "Confirmed all the same.");
+    CHECK (changed.changed);
+    CHECK (changed.revision == 2);
+    CHECK (host.state()["brief"] == "Confirmed all the same.");
+
+    // An import keeps the file it copied: the change is in the log, and the clips of it would play nothing otherwise
+    const auto asset = host.execute ("asset.import", { { "meta", user }, { "path", text (pretendAudio (elsewhere.path / "take.wav", 2.0)) } }).result["asset"];
+    CHECK (fs::is_regular_file (scratch.path / asset["file"].get<std::string>()));
+    CHECK (lines (scratch.path) == 3);
+    CHECK (onDisk()["revision"] == 1);
+
+    // The way is free again: the next change writes the file, with everything in it
+    fs::remove (scratch.path / "project.json.new");
+    brief (host, "And written.");
+    CHECK (onDisk() == host.state());
+}
+
+TEST_CASE ("the history, for the agent and MCP: steps of their own, a project as they saw it, and never round a lock")
+{
+    const gk::Schemas& schemas = gkt::sharedSchemas();
+    gk::ProjectHost host (schemas);
+    Scratch scratch;
+    create (host, scratch.path);
+    const json mcp = { { "source", "mcp" } };
+
+    const auto newTrack = [&] (const char* name)
+    {
+        return host.execute ("track.create", { { "meta", user }, { "kind", "audio" }, { "name", name } }).result["track"]["id"].get<std::string>();
+    };
+    const auto vocal = newTrack ("Vocal"), guitar = newTrack ("Guitar");
+
+    const auto pan = [&] (const std::string& id, double value, const json& meta) { return host.execute ("track.setPan", { { "meta", meta }, { "trackId", id }, { "pan", value } }); };
+    const auto lock = [&] (const std::string& id, bool locked) { host.execute ("track.setLocked", { { "meta", user }, { "trackId", id }, { "locked", locked } }); };
+    const auto history = [&] (const char* command, const json& meta, json params = json::object()) { return host.execute (command, with (std::move (params), meta)); };
+    const auto seen = [] (json meta, long long revision) { meta["baseRevision"] = revision; return meta; };
+    const auto revision = [&] { return host.state()["revision"].get<long long>(); };
+    const auto panOf = [&] (const std::string& id)
+    {
+        for (const auto& track : host.state()["tracks"])
+            if (track["id"] == id)
+                return track["pan"].get<double>();
+
+        return 99.0;
+    };
+
+    SECTION ("a step of the user's is not theirs to take back, nor to bring forward")
+    {
+        pan (vocal, 0.5, user);
+        const auto before = host.state();
+        const auto error = refusal ([&] { history ("history.undo", agent); });
+        CHECK (error.code == "LOCKED");
+        CHECK (error.data["command"] == "track.setPan");
+        CHECK (refusal ([&] { history ("history.undo", mcp); }).code == "LOCKED");
+        CHECK (host.state() == before);
+
+        history ("history.undo", user);
+        CHECK (refusal ([&] { history ("history.redo", agent); }).code == "LOCKED");
+        history ("history.redo", user);
+        CHECK (panOf (vocal) == 0.5);
+
+        // The user's lock is a step of the user's too: an agent's undo does not take it off
+        lock (vocal, true);
+        CHECK (refusal ([&] { history ("history.undo", agent); }).code == "LOCKED");
+        CHECK (host.state()["tracks"][0]["locked"] == true);
+    }
+
+    SECTION ("their own step they take back and bring forward, if the project is still as they saw it")
+    {
+        const auto made = pan (vocal, 0.5, agent);
+
+        // It saw the revision before its own step, and something has been done since: its own step, here
+        const auto stale = refusal ([&] { history ("history.undo", seen (agent, made.revision - 1)); });
+        CHECK (stale.code == "CONFLICT");
+        CHECK (stale.data["revision"] == made.revision);
+        CHECK (panOf (vocal) == 0.5);
+
+        const auto undone = history ("history.undo", seen (agent, made.revision));
+        CHECK (panOf (vocal) == 0.0);
+        CHECK (refusal ([&] { history ("history.redo", seen (mcp, made.revision)); }).code == "CONFLICT");
+        history ("history.redo", seen (mcp, undone.revision));
+        CHECK (panOf (vocal) == 0.5);
+
+        // Without a revision nothing is compared, as for every other command
+        history ("history.undo", agent);
+        CHECK (panOf (vocal) == 0.0);
+
+        // The user's history is not held to a revision at all: it is as it always was
+        pan (guitar, 0.25, user);
+        history ("history.undo", seen (user, 1));
+        CHECK (panOf (guitar) == 0.0);
+    }
+
+    SECTION ("going back to a checkpoint: not over a track that is left as it is, and not over its lock")
+    {
+        lock (guitar, true);
+        const auto checkpoint = host.execute ("history.checkpoint", { { "meta", user }, { "name", "Before Mix" } }).result["checkpoint"]["id"].get<std::string>();
+        pan (vocal, 0.5, agent);
+        const json back = { { "checkpointId", checkpoint } };
+
+        SECTION ("back to before a stage, past a locked track nothing was done to")
+        {
+            CHECK (refusal ([&] { history ("history.restore", seen (agent, revision() - 1), back); }).code == "CONFLICT");
+            history ("history.restore", seen (agent, revision()), back);
+            CHECK (panOf (vocal) == 0.0);
+            // Going back is a step of the agent's own, and it can take it back
+            history ("history.undo", agent);
+            CHECK (panOf (vocal) == 0.5);
+        }
+
+        SECTION ("the track was locked since, and going back would change it")
+        {
+            lock (vocal, true);
+            const auto before = host.state();
+            const auto error = refusal ([&] { history ("history.restore", agent, back); });
+            CHECK (error.code == "LOCKED");
+            CHECK (error.data["trackId"] == vocal);
+            CHECK (refusal ([&] { history ("history.restore", mcp, back); }).code == "LOCKED");
+            CHECK (host.state() == before);
+
+            // The user goes back where the agent may not
+            history ("history.restore", user, back);
+            CHECK (panOf (vocal) == 0.0);
+        }
+
+        SECTION ("the lock was taken off since, and going back would put it on again")
+        {
+            lock (guitar, false);
+            const auto error = refusal ([&] { history ("history.restore", agent, back); });
+            CHECK (error.code == "LOCKED");
+            CHECK (error.data["trackId"] == guitar);
+            CHECK (panOf (vocal) == 0.5);
+        }
+
+        SECTION ("a locked track that was made since would be gone")
+        {
+            const auto made = newTrack ("Keys");
+            lock (made, true);
+            CHECK (refusal ([&] { history ("history.restore", agent, back); }).data["trackId"] == made);
+        }
+    }
+}
+
 TEST_CASE ("undo takes back the latest step, redo brings it forward, and a new change ends what could be redone")
 {
     const gk::Schemas& schemas = gkt::sharedSchemas();

@@ -89,7 +89,8 @@ PluginLibrary::PluginLibrary (fs::path file) : path (std::move (file))
     std::ifstream in (path, std::ios::binary);
     const auto read = in ? json::parse (in, nullptr, false) : json();
 
-    const auto readVersion = read.is_object() ? read.value ("version", 0) : 0;
+    // Asked with its kind: a version that is text, in a file someone changed by hand, is no version
+    const auto readVersion = read.is_object() && read.contains ("version") && read["version"].is_number_integer() ? read["version"].get<int>() : 0;
 
     if (readVersion != version && readVersion != versionBefore)
         return;
@@ -111,7 +112,7 @@ PluginLibrary::PluginLibrary (fs::path file) : path (std::move (file))
                 if (older)
                 {
                     // The version before had them here
-                    if (! parameters.is_array())
+                    if (! parameters.is_array() || ! std::all_of (parameters.begin(), parameters.end(), [] (const json& one) { return one.is_object(); }))
                         throw json::other_error::create (0, "parameters", &plugin);
 
                     count = parameters.size();
@@ -182,7 +183,9 @@ std::shared_ptr<const json> PluginLibrary::parametersOf (const std::string& id) 
         const auto read = in ? json::parse (in, nullptr, false) : json();
 
         // The file says whose it is: two ids with one name are not told apart by the name
-        if (read.is_object() && read.value ("plugin", std::string()) == id && read.contains ("parameters") && read["parameters"].is_array())
+        // and every parameter is an object, which is what everything that reads them takes them for
+        if (read.is_object() && read.contains ("plugin") && read["plugin"] == id && read.contains ("parameters") && read["parameters"].is_array()
+            && std::all_of (read["parameters"].begin(), read["parameters"].end(), [] (const json& one) { return one.is_object(); }))
             parameters = read["parameters"];
     }
 

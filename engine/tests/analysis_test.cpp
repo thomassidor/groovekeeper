@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using Catch::Approx;
@@ -142,6 +143,36 @@ TEST_CASE ("the level in each band, over time")
 
         // One side alone is half the power of both
         CHECK (gk::spectrumOf (gk::bandsOverTime (make (3.0, tone (1000.0), [] (double) { return 0.0; }).sound()))[band (1000.0)] == Approx (0.0).margin (0.3));
+    }
+
+    SECTION ("the bands lie side by side: a tone between two centres is in the two of them, at its level")
+    {
+        // Each of these lies where edges worked out from the centres alone left a hole between two bands. Right at
+        // an edge a tone is shared by the bands on either side, and the two together hold all of it.
+        for (const auto& [hz, lower, upper] : { std::tuple { 7100.0, 6300.0, 8000.0 }, std::tuple { 1414.0, 1250.0, 1600.0 },
+                                               std::tuple { 3550.0, 3150.0, 4000.0 }, std::tuple { 14100.0, 12500.0, 16000.0 } })
+        {
+            CAPTURE (hz);
+            const auto spectrum = gk::spectrumOf (gk::bandsOverTime (both (3.0, tone (hz)).sound()));
+            const auto together = 10.0 * std::log10 (std::pow (10.0, spectrum[band (lower)] / 10.0) + std::pow (10.0, spectrum[band (upper)] / 10.0));
+            CHECK (together == Approx (3.01).margin (0.3));
+        }
+
+        // Nothing is counted twice either: the bands of a noise sum up to the noise's own level. (0 dB is a
+        // full-scale sine on one side, which is twice the mean square of one side.)
+        Noise noise;
+        const auto hiss = both (4.0, [&] (double) { return 0.25 * noise.next(); });
+        double squares = 0, inBands = 0;
+
+        for (const auto sample : hiss.samples)
+            squares += static_cast<double> (sample) * static_cast<double> (sample);
+
+        for (const auto level : gk::spectrumOf (gk::bandsOverTime (hiss.sound())))
+            inBands += std::pow (10.0, level / 10.0);
+
+        // White noise up to 24 kHz has a little outside the bands, below 22 Hz and above 22.4 kHz: about 0.3 dB
+        const auto whole = 10.0 * std::log10 (2.0 * squares / (static_cast<double> (hiss.samples.size()) / 2.0));
+        CHECK (10.0 * std::log10 (inBands) == Approx (whole - 0.3).margin (0.4));
     }
 
     SECTION ("each stretch of time has its own row")
@@ -294,6 +325,10 @@ TEST_CASE ("what is wrong with a recording")
         REQUIRE (nothing.found.size() == 1);
         CHECK (nothing.found[0].kind == "silent");
         CHECK_FALSE (nothing.noiseFloorDb.has_value());
+
+        // A click of 30 ms is shorter than the pieces silence is looked for in, and it is not silence
+        CHECK_FALSE (has (gk::problemsOf (both (0.03, tone (1000.0, 0.8)).sound()), "silent"));
+        CHECK (has (gk::problemsOf (both (0.03, [] (double) { return 0.0; }).sound()), "silent"));
     }
 
     SECTION ("the noise under a recording, and sides that are opposite")

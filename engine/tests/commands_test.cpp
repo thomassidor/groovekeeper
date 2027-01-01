@@ -104,7 +104,7 @@ namespace
               { { "report", { { "carriedOver", json::array() } } } }, "/report", "", "project.setImportReport",
               { { "report", { { "carriedOver", json::array() }, { "changed", json::array() }, { "leftOut", json::array ({ { { "kind", "track" }, { "name", "Keys" }, { "note", "MIDI" } } }) } } } } },
             { "section.create", { { "name", "Chorus" }, { "startBar", 9 }, { "lengthBars", 8 } }, { { "name", "Chorus" }, { "startBar", 0 }, { "lengthBars", 8 } }, "/startBar", "", nullptr, nullptr },
-            { "section.delete", { { "sectionId", S1 } }, { { "sectionId", "sec_000000000000" } }, "/sectionId", "", nullptr, nullptr },
+            { "section.delete", { { "sectionId", S1 } }, { { "sectionId", "sec_000000000000" } }, "/sectionId", "", "section.choose", { { "sectionId", S1 }, { "partId", P2 }, { "variantId", V2 } } },
             { "section.choose", { { "sectionId", S1 }, { "partId", P1 }, { "variantId", V1 } }, { { "sectionId", S1 }, { "partId", P1 }, { "variantId", V2 } }, "/variantId", "", "section.choose", { { "sectionId", S1 }, { "partId", P2 }, { "variantId", V2 } } },
             { "asset.import", { { "path", file } }, { { "path", "bass take.wav" } }, "/path", "", nullptr, nullptr },
             { "part.create", { { "name", "Keys" }, { "role", "keys" } }, { { "name", "" } }, "/name", "", nullptr, nullptr },
@@ -833,6 +833,24 @@ TEST_CASE ("clips: add, move, trim, split, fades")
 
         CHECK (refusal ([&] { song.run ("clip.move", { { "clipId", C1 }, { "trackId", R1 } }); }).code == "INVALID");
 
+        // A place too far out to be a number any more is refused, in every unit: written down, it would be no
+        // number at all, and the project could not be opened again
+        const auto before = song.host.state();
+
+        for (const json far : { json { { "seconds", 1.0e308 } }, json { { "beats", 1.0e308 } }, json { { "bar", 10000001 } }, json { { "bar", 1 }, { "beat", 1.0e300 } } })
+        {
+            CAPTURE (far.dump());
+            const auto error = refusal ([&] { song.run ("clip.move", { { "clipId", C1 }, { "at", far } }); });
+            CHECK (error.code == "INVALID");
+            CHECK (error.data["at"].get<std::string>().rfind ("/at", 0) == 0);
+        }
+
+        CHECK (song.host.state() == before);
+        // The furthest place there is, is a place
+        song.run ("clip.move", { { "clipId", C1 }, { "at", { { "seconds", 1.0e7 } } } });
+        CHECK_FALSE (song.schemas.checkProject (song.host.state()).has_value());
+        song.run ("history.undo", json::object());
+
         // The agent may not move a clip onto a "leave as is" track, nor off one
         song.run ("track.setLocked", { { "trackId", T1 }, { "locked", true } });
         CHECK (refusal ([&] { song.run ("clip.move", { { "clipId", C1 }, { "trackId", T1 } }, agent); }).code == "LOCKED");
@@ -1391,6 +1409,22 @@ TEST_CASE ("a third-party plugin on a track: one a scan found, kept with its nam
         CHECK (plugins (T1)[1]["id"] == made["id"]);
         CHECK (plugins (T1)[0]["id"] == E1);   // the bundled ones are around it as they were
 
+        // A place far beyond the list, one that would wrap round to before its start if read as a small number,
+        // is refused like any place that is not there
+        for (const auto far : { 4294967295ULL, 4294967296ULL, 9223372036854775807ULL })
+        {
+            CAPTURE (far);
+            const auto in = refusal ([&] { song.run ("plugin.insert", { { "trackId", T1 }, { "type", "eq" }, { "index", far } }); });
+            CHECK (in.code == "INVALID");
+            CHECK (in.data["at"] == "/index");
+            CHECK (in.data["range"]["max"] == 3);
+            const auto to = refusal ([&] { song.run ("plugin.reorder", { { "pluginId", made["id"] }, { "index", far } }); });
+            CHECK (to.code == "INVALID");
+            CHECK (to.data["range"]["max"] == 2);
+        }
+
+        CHECK (plugins (T1).size() == 3);
+
         // It is moved, switched off and taken away like any effect, and undo brings it back as it was
         song.run ("plugin.reorder", { { "pluginId", made["id"] }, { "index", 0 } });
         CHECK (plugins (T1)[0]["id"] == made["id"]);
@@ -1481,6 +1515,36 @@ TEST_CASE ("a third-party plugin on a track: one a scan found, kept with its nam
         CHECK (notAllowed.data["at"] == "/pluginId");
         CHECK (notAllowed.message.find ("has not let agents use \"Made Up Verb\"") != std::string::npos);
         CHECK_NOTHROW (song.run ("plugin.setState", { { "pluginId", verb }, { "state", nullptr } }));
+    }
+
+    SECTION ("an instrument is never the agent's to use, whatever a choice from before that rule says")
+    {
+        // As a list of plugins can still hold it: switched on for the AI when that was still offered
+        const std::string synth = "VST3-Made Up Synth-0c0ffee0-87654321";
+        auto options = withProbe();
+        options.scannedPlugins = [&]
+        {
+            auto all = pretendPlugins();
+            all["plugins"].push_back ({ { "id", synth }, { "name", "Made Up Synth" }, { "maker", "Nobody & Sons" }, { "format", "vst3" }, { "file", "/plugins/Made Up Synth.vst3" },
+                                        { "kind", "instrument" }, { "aiMayUse", true }, { "aiMayLook", true }, { "listened", false }, { "parameters", 40 } });
+            return all;
+        };
+
+        song.host.close();
+        gk::ProjectHost host (song.schemas, options);
+        host.execute ("project.open", with ({ { "folder", text (song.scratch.path / "song") } }, user));
+
+        const auto refused = refusal ([&] { host.execute ("plugin.insert", with ({ { "trackId", T1 }, { "type", "vst3" }, { "plugin", synth } }, agent)); });
+        CHECK (refused.code == "UNSUPPORTED");
+        CHECK (refused.message.find ("\"Made Up Synth\" is an instrument") != std::string::npos);
+        REQUIRE (refused.data["options"].size() == 1);
+        CHECK (refused.data["options"][0]["name"] == "Made Up Tape");
+
+        // By hand it goes on a track, and there an agent leaves its settings be
+        const auto there = host.execute ("plugin.insert", with ({ { "trackId", T1 }, { "type", "vst3" }, { "plugin", synth } }, user)).result["plugin"]["id"].get<std::string>();
+        CHECK (refusal ([&] { host.execute ("plugin.setState", with ({ { "pluginId", there }, { "state", nullptr } }, agent)); }).code == "UNSUPPORTED");
+        CHECK (refusal ([&] { host.execute ("plugin.setState", with ({ { "pluginId", there }, { "state", nullptr } }, { { "source", "mcp" } })); }).code == "UNSUPPORTED");
+        CHECK_NOTHROW (host.execute ("plugin.setState", with ({ { "pluginId", there }, { "state", nullptr } }, user)));
     }
 
     SECTION ("its settings are a file in the project's plugin-state folder, which has to be there and as long as said")

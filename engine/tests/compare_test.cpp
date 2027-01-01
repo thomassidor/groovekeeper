@@ -9,6 +9,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -160,6 +161,108 @@ namespace
 
         std::string first, empty, quiet, loud;
     };
+}
+
+TEST_CASE ("what the engine holds by itself: play and export are the user's, a fault is answered, and no message takes the engine with it")
+{
+    Song song;
+
+    SECTION ("the agent and MCP neither play the song nor export it")
+    {
+        const auto out = song.scratch.path / "mix.wav";
+
+        for (const json& meta : { agent, json { { "source", "mcp" } } })
+        {
+            const auto play = song.refused ("transport.play", {}, meta);
+            CHECK (play["code"] == "UNSUPPORTED");
+            CHECK (play["at"] == "/meta/source");
+            const auto written = song.refused ("render.export", { { "path", text (out) } }, meta);
+            CHECK (written["code"] == "UNSUPPORTED");
+            CHECK (written["at"] == "/meta/source");
+        }
+
+        song.host.pump (100);
+        CHECK (song.ok ("transport.get")["playing"] == false);
+        CHECK_FALSE (fs::exists (out));
+
+        // What they do instead is theirs as before, and the user plays and exports
+        CHECK (song.waitFor (song.ok ("analyze.mix", { { "to", { { "seconds", 2 } } } }, agent)["job"]["id"].get<std::string>())["stage"] == "done");
+        CHECK (song.ok ("transport.play")["playing"] == true);
+        song.ok ("transport.stop");
+        CHECK (song.waitFor (song.ok ("render.export", { { "path", text (out) }, { "to", { { "seconds", 1 } } } })["job"]["id"].get<std::string>())["stage"] == "done");
+        CHECK (fs::exists (out));
+    }
+
+    SECTION ("a path with letters the system's own alphabet may lack is answered like any other")
+    {
+        // (the last word is five Cyrillic letters, in UTF-8)
+        const auto odd = song.refused ("render.export", { { "path", text (song.scratch.path / "mix") + ".\xd1\x84\xd0\xb8\xd0\xbd\xd0\xb0\xd0\xbb" } });
+        CHECK (odd["code"] == "INVALID");
+        CHECK (odd["at"] == "/path");
+        CHECK (song.ok ("transport.get")["playing"] == false);   // and the engine is still there
+    }
+
+    SECTION ("a message nested hundreds of thousands deep, and a text of a million letters, are refused")
+    {
+        const auto deep = R"({"jsonrpc":"2.0","id":1,"method":"project.getState","params":)" + std::string (200000, '[') + std::string (200000, ']') + "}";
+        const auto answer = json::parse (song.rpc.handle (deep));
+        CHECK (answer["error"]["code"] == -32600);
+        CHECK (json::parse (song.rpc.handle (R"({"jsonrpc":"2.0","id":2,"method":"project.getState","params":{"meta":{"source":"user"},"x":)" + std::string (65, '{')))["error"]["code"] == -32600);
+
+        // Brackets inside a text are text, and 64 deep is still taken for what it is: a command that does not fit
+        song.ok ("project.setBrief", { { "brief", std::string (500, '[') + "\\\"[[" } });
+        json nested = 1;
+
+        for (int i = 0; i < 62; ++i)
+            nested = json::array ({ nested });
+
+        CHECK (song.refused ("project.setBrief", { { "brief", nested } })["code"] == "INVALID");
+
+        // A text that a pattern would be matched against, far longer than any text a command takes
+        const auto lane = song.refused ("automation.clear", { { "trackId", song.first }, { "target", { { "kind", "parameter" }, { "pluginId", "plg_aaaaaaaaaaaa" }, { "parameterId", std::string (900000, 'a') } } } });
+        CHECK (lane["code"] == "INVALID");
+        CHECK (lane["at"] == "/target/parameterId");
+        CHECK (song.refused ("project.setBrief", { { "brief", std::string (70000, 'a') } })["code"] == "INVALID");
+    }
+
+    SECTION ("a job that is still running stays on the list, however many come after it")
+    {
+        const auto asset = song.rpc.projectHost().state()["assets"][0]["id"];
+        CHECK (song.waitFor (song.ok ("asset.analyze", { { "assetId", asset } })["job"]["id"].get<std::string>())["stage"] == "done");
+
+        // A scan, which is told of only when the engine's own thread gets to it: until then it runs
+        fs::create_directories (song.scratch.path / "no plugins");
+        const auto scan = song.ok ("plugin.scan", { { "folders", { text (song.scratch.path / "no plugins") } } })["job"]["id"].get<std::string>();
+
+        // Twenty-five jobs that are over as they are asked for: the sound was measured before
+        for (int i = 0; i < 25; ++i)
+            CHECK (song.ok ("asset.analyze", { { "assetId", asset } })["job"]["stage"] == "done");
+
+        CHECK (song.ok ("job.status", { { "jobId", scan } })["job"]["kind"] == "scan");
+        CHECK (song.waitFor (scan)["stage"] == "done");
+
+        // And its end was told
+        CHECK (std::any_of (song.events.begin(), song.events.end(), [&] (const json& event)
+        {
+            return event["method"] == "job.progress" && event["params"]["job"]["id"] == scan && event["params"]["job"]["stage"] == "done";
+        }));
+        song.checkEvents();
+    }
+}
+
+TEST_CASE ("the engine ends while an export runs: the render is ended first, nothing is called afterwards, and no file is left")
+{
+    Scratch outside;
+    const auto out = outside.path / "mix.wav";
+
+    {
+        // What holds the commands goes before the host does, as in the program. The host then ends what it was
+        // doing, and whoever asked for it is no longer there to be told.
+        Song song;
+        CHECK (song.ok ("render.export", { { "path", text (out) } })["job"]["stage"] == "running");
+    }
+
+    CHECK (fs::is_empty (outside.path));
 }
 
 TEST_CASE ("A/B: two checkpoints are switched while they play, without a gap or a click, and equally loud")

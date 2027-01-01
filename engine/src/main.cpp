@@ -21,6 +21,9 @@
 #include "rpc.h"
 #include "trace.h"
 
+#include <chrono>
+#include <csignal>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -156,6 +159,11 @@ namespace
 {
 int run (const std::string& command, const std::vector<std::string>& args)
 {
+   #ifndef _WIN32
+    // Writing to something whose other end is gone (the app's pipe, the display, a log) is an error to be read off
+    // the write, not a signal that ends the engine in the middle of whatever it was doing
+    std::signal (SIGPIPE, SIG_IGN);
+   #endif
 
     if (command == "--version" && args.empty())
     {
@@ -184,6 +192,15 @@ int run (const std::string& command, const std::vector<std::string>& args)
 
     if (command == "--scan-plugin" && args.size() == 2)
     {
+        // The engine that started this ends it when its time is up. Should that engine be gone, nobody would: a
+        // plugin that hangs would keep this process, and the plugin's file, for good. So it ends itself, a while
+        // after the longest time a scan may give one plugin (600 seconds).
+        std::thread ([]
+        {
+            std::this_thread::sleep_for (std::chrono::seconds (660));
+            std::_Exit (3);
+        }).detach();
+
         const auto result = gk::Host::describePluginFile (pathOf (args[0]), pathOf (args[1]));
 
         if (! result.ok)

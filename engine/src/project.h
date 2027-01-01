@@ -59,6 +59,9 @@ struct ProjectOptions
     std::function<std::string (const std::string& kind)> makeId;
     /// For tests: the time to write into the log.
     std::function<std::string()> now;
+    /// For tests: asked before each line of the command log is written. True writes half of the line and then
+    /// fails, as a disk that fills up in the middle does.
+    std::function<bool()> spoilLogWrite;
 };
 
 class ProjectHost

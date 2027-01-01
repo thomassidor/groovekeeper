@@ -2,6 +2,7 @@
 // against the real program (packages/protocol).
 #include "link_server.h"
 #include "rpc.h"
+#include "trace.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -49,6 +50,10 @@ TEST_CASE ("bad messages get the JSON-RPC error that names the fault")
     CHECK (ask (rpc, R"({"jsonrpc":"2.0","id":1,"method":"engine.hello","params":"x"})")["error"]["code"] == -32600);
     CHECK (ask (rpc, R"({"jsonrpc":"2.0","id":"a","method":"no.such"})")["error"]["code"] == -32601);
     CHECK (ask (rpc, R"({"jsonrpc":"2.0","id":"a","method":"no.such"})")["id"] == "a");
+
+    // The scan from before plugin.scan is there for the tests that start the engine with the test door open
+    if (! gk::Trace::the().on())
+        CHECK (ask (rpc, R"({"jsonrpc":"2.0","id":1,"method":"plugins.scan","params":{"path":"C:/nowhere"}})")["error"]["code"] == -32601);
     CHECK (ask (rpc, R"({"jsonrpc":"2.0","id":1,"method":"probe.load"})")["error"]["code"] == -32602);
     CHECK (ask (rpc, R"({"jsonrpc":"2.0","id":1,"method":"probe.load","params":{"path":5}})")["error"]["code"] == -32602);
     CHECK (ask (rpc, R"({"jsonrpc":"2.0","id":1,"method":"probe.play","params":{"from":"now"}})")["error"]["code"] == -32602);

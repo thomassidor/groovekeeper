@@ -22,7 +22,7 @@ namespace
 {
     static_assert (std::endian::native == std::endian::little, "the meter frame is written as the machine holds it");
 
-    constexpr int parseError = -32700, invalidRequest = -32600, methodNotFound = -32601, invalidParams = -32602, failed = -32000;
+    constexpr int parseError = -32700, invalidRequest = -32600, methodNotFound = -32601, invalidParams = -32602, internalError = -32603, failed = -32000;
     constexpr int refused = -32001;   // a command of the protocol was refused: data.code says why
 
     std::string text (const json& j)
@@ -41,6 +41,53 @@ namespace
         int code;
         std::string message;
     };
+
+    // The agent and MCP, as against the user and an import
+    bool fromAi (const json& params)
+    {
+        if (! params.is_object() || ! params.contains ("meta") || ! params["meta"].is_object())
+            return false;
+
+        const auto source = params["meta"].value ("source", json());
+        return source == "agent" || source == "mcp";
+    }
+
+    // How deep the lists and objects of a message are nested, as far as it is JSON at all. Looked at in the text,
+    // before anything is made of it: copying a value goes as deep as the value does, and a message a few hundred
+    // thousand deep would take the engine's stack with it.
+    bool nestedDeeperThan (const std::string& message, int most)
+    {
+        int depth = 0;
+        bool inText = false, escaped = false;
+
+        for (const char c : message)
+        {
+            if (inText)
+            {
+                if (escaped)
+                    escaped = false;
+                else if (c == '\\')
+                    escaped = true;
+                else if (c == '"')
+                    inText = false;
+            }
+            else if (c == '"')
+            {
+                inText = true;
+            }
+            else if (c == '[' || c == '{')
+            {
+                if (++depth > most)
+                    return true;
+            }
+            else if (c == ']' || c == '}')
+            {
+                --depth;
+            }
+        }
+
+        return false;
+    }
 
     bool isEngineCommand (const std::string& name)
     {
@@ -194,7 +241,9 @@ namespace
             return { { "db", db } };
         }
 
-        if (method == "plugins.scan")
+        // The scan from before plugin.scan: it looks wherever it is told and keeps the engine's thread until it is
+        // done. Only the tests still use it, so it is there only with the test door open.
+        if (method == "plugins.scan" && Trace::the().on())
         {
             double timeout = 30.0;
             const bool timeoutGiven = params.is_object() && params.contains ("timeoutSeconds");
@@ -274,6 +323,14 @@ Rpc::Rpc (Host& h, std::filesystem::path scannerProgram)
 
 Rpc::~Rpc()
 {
+    // While everything here is still whole. The host outlives this, and ends what it is doing by calling back:
+    // a render that is running is ended now, so that its job is told here and nothing is left to call later.
+    sendEvent = nullptr;
+    host.cancelRender();
+    host.cancelStretching();
+    host.cancelScan();
+    host.onStoppedAtEnd ({});
+    host.onPluginState ({});
     *alive = false;
 
     for (auto& thread : measurers)
@@ -368,9 +425,17 @@ void Rpc::stretchWhatWaits()
     }
 
     const auto id = newJobId();
-    const auto started = host.startStretching ([this, id] (const StretchState& state)
+    const auto started = host.startStretching ([this, id, stillAlive = std::weak_ptr<bool> (alive)] (const StretchState& state)
     {
+        // The host can outlive this, and tells of the job's end whenever that comes
+        if (stillAlive.expired())
+            return;
+
         auto* j = job (id);
+
+        // Over is over, whether the list still has the job or not
+        if (state.stage != StretchState::Stage::running)
+            stretchJob.clear();
 
         if (j == nullptr)
             return;
@@ -383,7 +448,6 @@ void Rpc::stretchWhatWaits()
             return;
         }
 
-        stretchJob.clear();
         (*j)["stage"] = state.stage == StretchState::Stage::done ? "done" : state.stage == StretchState::Stage::cancelled ? "cancelled" : "failed";
 
         if (state.stage == StretchState::Stage::failed)
@@ -404,11 +468,8 @@ void Rpc::stretchWhatWaits()
         return;
 
     stretchJob = id;
-    jobs.push_back ({ { "id", id }, { "kind", "stretch" }, { "stage", "running" }, { "progress", 0.0 },
-                      { "revision", project.state()["revision"] }, { "warnings", json::array() } });
-
-    while (jobs.size() > 20)
-        jobs.pop_front();
+    remember ({ { "id", id }, { "kind", "stretch" }, { "stage", "running" }, { "progress", 0.0 },
+                { "revision", project.state()["revision"] }, { "warnings", json::array() } });
 
     event ("job.progress", { { "job", jobs.back() } });
 }
@@ -752,10 +813,7 @@ json Rpc::startMeasuring (std::unique_ptr<Measuring> next)
     const auto id = next->job;
     measuring = std::move (next);
     runningJob = id;
-    jobs.push_back ({ { "id", id }, { "kind", "analyze" }, { "stage", "running" }, { "progress", 0.0 }, { "revision", project.state()["revision"] }, { "warnings", json::array() } });
-
-    while (jobs.size() > 20)
-        jobs.pop_front();
+    remember ({ { "id", id }, { "kind", "analyze" }, { "stage", "running" }, { "progress", 0.0 }, { "revision", project.state()["revision"] }, { "warnings", json::array() } });
 
     measureNext();
     return { { "job", *job (id) } };
@@ -998,6 +1056,23 @@ void Rpc::endMeasuring (const std::string& stage, const std::string& why)
     }
 }
 
+// A new job goes on the list, which keeps the last twenty. The oldest one that is over makes room: never one that
+// still runs, which would then end without anyone being told, and leave what waits for its end waiting for good.
+void Rpc::remember (json job)
+{
+    jobs.push_back (std::move (job));
+
+    while (jobs.size() > 20)
+    {
+        const auto over = std::find_if (jobs.begin(), jobs.end(), [] (const json& one) { return one.value ("stage", std::string()) != "running"; });
+
+        if (over == jobs.end())
+            break;
+
+        jobs.erase (over);
+    }
+}
+
 json* Rpc::job (const std::string& id)
 {
     for (auto& j : jobs)
@@ -1168,6 +1243,13 @@ json Rpc::engineCommand (const std::string& command, const json& params)
     if (const auto problem = schemas.checkParams (command, params))
         refuse ("INVALID", problem->message, { { "at", problem->at } });
 
+    // Playing the song and writing a mix to a file of one's choosing are for the person at the computer. The agent
+    // and MCP measure the song instead, and the engine holds that itself, not the list of tools they are given.
+    if (fromAi (params) && (command == "transport.play" || command == "render.export"))
+        refuse ("UNSUPPORTED", command == "transport.play" ? "Only the user starts playback. analyze.mix and analyze.track say how the song sounds."
+                                                           : "Only the user exports the song to a file. analyze.mix says how the song sounds.",
+                { { "at", "/meta/source" } });
+
     if (command == "job.status" || command == "job.cancel")
     {
         const auto id = params["jobId"].get<std::string>();
@@ -1254,6 +1336,38 @@ json Rpc::engineCommand (const std::string& command, const json& params)
                     if (params.value (word, false))
                         refuse ("UNSUPPORTED", "The plugin " + plugin + " is an instrument, and an agent is offered effects only. plugin.list says of each plugin which of the two it is.", { { "at", std::string ("/") + word } });
 
+            // Everything is checked before anything is kept: each of the four parts below holds, and is written
+            // down, as soon as it is taken, and a later part that is refused would leave the earlier ones standing
+            {
+                const auto profile = host.pluginProfile (plugin);
+
+                if (profile.is_null())
+                    unknownPlugin();
+
+                std::set<std::string> has;
+
+                for (const auto& parameter : profile["parameters"])
+                    if (parameter.is_object() && parameter.contains ("id") && parameter["id"].is_string())
+                        has.insert (parameter["id"].get<std::string>());
+
+                // (each list in a name of its own: what items() goes through has to outlive the loop)
+                const auto asked = params.value ("matters", json::object());
+                const auto worded = params.contains ("words") ? params["words"].value ("parameters", json::object()) : json::object();
+                const auto heard = params.contains ("learned") && params["learned"].is_object() ? params["learned"].value ("parameters", json::array()) : json::array();
+
+                for (const auto& [id, said] : asked.items())
+                    if (has.count (id) == 0)
+                        refuse ("NOT_FOUND", "The plugin has no parameter " + id + ". plugin.getProfile gives the ones it has.", { { "at", "/matters/" + id } });
+
+                for (const auto& [id, said] : worded.items())
+                    if (has.count (id) == 0)
+                        refuse ("NOT_FOUND", "The plugin has no parameter " + id + ". plugin.getProfile gives the ones it has.", { { "at", "/words/parameters/" + id } });
+
+                for (const auto& one : heard)
+                    if (const auto id = one.value ("id", std::string()); has.count (id) == 0)
+                        refuse ("NOT_FOUND", "What was learned names a parameter " + id + ", which the plugin does not have. plugin.getProfile gives the ones it has.", { { "at", "/learned/parameters" } });
+            }
+
             std::string unknown, problem;
             const auto matters = params.value ("matters", json::object()).get<std::map<std::string, bool>>();
 
@@ -1333,8 +1447,11 @@ json Rpc::engineCommand (const std::string& command, const json& params)
             }
 
         const auto id = newJobId();
-        const auto started = host.startScan (request, [this, id] (const ScanState& state)
+        const auto started = host.startScan (request, [this, id, stillAlive = std::weak_ptr<bool> (alive)] (const ScanState& state)
         {
+            if (stillAlive.expired())
+                return;
+
             const bool over = state.stage != ScanState::Stage::running;
 
             if (over)
@@ -1374,12 +1491,9 @@ json Rpc::engineCommand (const std::string& command, const json& params)
             refuse ("UNSUPPORTED", started.error);
 
         scanJob = id;
-        jobs.push_back ({ { "id", id }, { "kind", "scan" }, { "stage", "running" }, { "progress", 0.0 },
-                          { "revision", project.isOpen() ? project.state()["revision"].get<long long>() : 0 }, { "warnings", json::array() },
-                          { "scan", { { "looked", 0 }, { "found", 0 }, { "blocked", 0 }, { "skipped", 0 } } } });
-
-        while (jobs.size() > 20)
-            jobs.pop_front();
+        remember ({ { "id", id }, { "kind", "scan" }, { "stage", "running" }, { "progress", 0.0 },
+                    { "revision", project.isOpen() ? project.state()["revision"].get<long long>() : 0 }, { "warnings", json::array() },
+                    { "scan", { { "looked", 0 }, { "found", 0 }, { "blocked", 0 }, { "skipped", 0 } } } });
 
         return { { "job", jobs.back() } };
     }
@@ -1514,7 +1628,7 @@ json Rpc::engineCommand (const std::string& command, const json& params)
         if (params.contains ("path"))
         {
             request.destination = pathOf (params["path"].get<std::string>());
-            auto extension = request.destination.extension().string();
+            auto extension = textOf (request.destination.extension());   // as UTF-8: string() throws on letters the system's code page lacks
 
             for (auto& c : extension)
                 c = static_cast<char> (std::tolower (static_cast<unsigned char> (c)));
@@ -1555,6 +1669,9 @@ json Rpc::engineCommand (const std::string& command, const json& params)
         {
             auto* j = job (id);
 
+            if (state.stage != RenderState::Stage::running)
+                runningJob.clear();
+
             if (j == nullptr)
                 return;
 
@@ -1562,7 +1679,6 @@ json Rpc::engineCommand (const std::string& command, const json& params)
 
             if (state.stage != RenderState::Stage::running)
             {
-                runningJob.clear();
                 (*j)["stage"] = state.stage == RenderState::Stage::done ? "done" : state.stage == RenderState::Stage::cancelled ? "cancelled" : "failed";
 
                 if (state.stage == RenderState::Stage::failed)
@@ -1579,11 +1695,8 @@ json Rpc::engineCommand (const std::string& command, const json& params)
             refuse ("IO", started.error);
 
         runningJob = id;
-        jobs.push_back ({ { "id", id }, { "kind", "render" }, { "stage", "running" }, { "progress", 0.0 },
-                          { "revision", project.state()["revision"] }, { "warnings", problems } });
-
-        while (jobs.size() > 20)
-            jobs.pop_front();
+        remember ({ { "id", id }, { "kind", "render" }, { "stage", "running" }, { "progress", 0.0 },
+                    { "revision", project.state()["revision"] }, { "warnings", problems } });
 
         return { { "job", jobs.back() } };
     }
@@ -1848,11 +1961,8 @@ json Rpc::engineCommand (const std::string& command, const json& params)
 
         compared = std::move (next);
         runningJob = compared->job;
-        jobs.push_back ({ { "id", compared->job }, { "kind", "compare" }, { "stage", "running" }, { "progress", 0.0 },
-                          { "revision", project.state()["revision"] }, { "warnings", json::array() } });
-
-        while (jobs.size() > 20)
-            jobs.pop_front();
+        remember ({ { "id", compared->job }, { "kind", "compare" }, { "stage", "running" }, { "progress", 0.0 },
+                    { "revision", project.state()["revision"] }, { "warnings", json::array() } });
 
         const auto id = compared->job;
         renderCompared (0);
@@ -1988,6 +2098,10 @@ json Rpc::engineCommand (const std::string& command, const json& params)
 
 std::string Rpc::handle (const std::string& message)
 {
+    // No command is nested anywhere near this deep
+    if (nestedDeeperThan (message, 64))
+        return error (nullptr, invalidRequest, "A request is nested no deeper than 64 lists and objects.");
+
     const json request = json::parse (message, nullptr, false);
 
     if (request.is_discarded())
@@ -2027,6 +2141,20 @@ std::string Rpc::handle (const std::string& message)
                 && fell.count (params["pluginId"].get<std::string>()) != 0 && params.contains ("meta") && params["meta"].is_object()
                 && (params["meta"].value ("source", json()) == "agent" || params["meta"].value ("source", json()) == "mcp"))
                 refuse ("UNSUPPORTED", "This plugin stopped the engine and was switched off for that. Whether to try it again is the user's to say.", { { "at", "/pluginId" } });
+
+            // The same inside a batch, which is how an agent sends its edits
+            if (method == "batch.apply" && ! fell.empty() && fromAi (params) && params.contains ("commands") && params["commands"].is_array())
+                for (std::size_t i = 0; i < params["commands"].size(); ++i)
+                {
+                    const auto& one = params["commands"][i];
+
+                    if (one.is_object() && one.value ("command", json()) == "plugin.bypass" && one.contains ("params") && one["params"].is_object()
+                        && one["params"].value ("bypass", json()) == false && one["params"].contains ("pluginId") && one["params"]["pluginId"].is_string()
+                        && fell.count (one["params"]["pluginId"].get<std::string>()) != 0)
+                        refuse ("UNSUPPORTED", "Command " + std::to_string (i + 1) + " of the batch (plugin.bypass): This plugin stopped the engine and was switched off for that. "
+                                               "Whether to try it again is the user's to say. None of the batch was applied.",
+                                { { "at", "/commands/" + std::to_string (i) + "/params/pluginId" }, { "index", i } });
+                }
 
             if (isEngineCommand (method) || forThirdParty (method, params))
             {
@@ -2072,6 +2200,14 @@ std::string Rpc::handle (const std::string& message)
                                    { "error", { { "code", refusal.code == "INVALID" ? invalidParams : refused }, { "message", refusal.message }, { "data", data } } } })
                          : std::string();
         }
+        catch (const std::exception& fault)
+        {
+            // Anything else is a fault of the engine's own. It is answered like one: left to itself it would end
+            // the engine, and everyone on the link with it.
+            return hasId ? text ({ { "jsonrpc", "2.0" }, { "id", id },
+                                   { "error", { { "code", refused }, { "message", std::string ("The engine found a fault of its own: ") + fault.what() }, { "data", { { "code", "INTERNAL" } } } } } })
+                         : std::string();
+        }
     }
 
     // For finding a fault, and only with the test door: the last things that went over the link
@@ -2101,6 +2237,10 @@ std::string Rpc::handle (const std::string& message)
     catch (const Failure& failure)
     {
         return hasId ? error (id, failure.code, failure.message) : std::string();
+    }
+    catch (const std::exception& fault)
+    {
+        return hasId ? error (id, internalError, std::string ("The engine found a fault of its own: ") + fault.what()) : std::string();
     }
 }
 

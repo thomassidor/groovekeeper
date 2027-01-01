@@ -17,7 +17,7 @@ namespace gk
 
 /// Counted up when a measurement gives other numbers than before: readings that were kept under the last one are
 /// not found again.
-inline constexpr int measureVersion = 1;
+inline constexpr int measureVersion = 2;   // 2: the bands of the spectrum lie side by side, without holes
 
 /// The project in which one track is heard alone, before the master's effects and fader. An audio track or a bus
 /// plays straight to the master, with whatever plays into it and without its sends. A return is heard with what is

@@ -143,19 +143,29 @@ namespace
         return size;
     }
 
-    // Which band each place of a spectrum belongs to, or -1
+    // Which band each place of a spectrum belongs to, or -1 below the lowest band and above the highest.
+    //
+    // Two neighbours meet half way between their centres, as the ear counts. The centres are the round numbers
+    // everyone knows them by, not exactly a third of an octave apart: edges worked out from each centre alone
+    // leave holes between some bands (7.07 to 7.13 kHz, for one), and a tone in a hole would be in no band at all.
     std::vector<int> bandOfEach (std::size_t size, double rate)
     {
         const auto& centres = bandCentres();
+        std::vector<double> edges (centres.size() + 1);
+        edges.front() = centres.front() * std::pow (2.0, -1.0 / 6.0);
+        edges.back() = centres.back() * std::pow (2.0, 1.0 / 6.0);
+
+        for (std::size_t b = 1; b < centres.size(); ++b)
+            edges[b] = std::sqrt (centres[b - 1] * centres[b]);
+
         std::vector<int> band (size / 2 + 1, -1);
 
         for (std::size_t k = 1; k < band.size(); ++k)
         {
             const auto hz = static_cast<double> (k) * rate / static_cast<double> (size);
 
-            for (std::size_t b = 0; b < centres.size(); ++b)
-                if (hz >= centres[b] * std::pow (2.0, -1.0 / 6.0) && hz < centres[b] * std::pow (2.0, 1.0 / 6.0))
-                    band[k] = static_cast<int> (b);
+            if (hz >= edges.front() && hz < edges.back())
+                band[k] = static_cast<int> (std::upper_bound (edges.begin(), edges.end(), hz) - edges.begin()) - 1;
         }
 
         return band;
@@ -447,7 +457,8 @@ Problems problemsOf (const Sound& sound)
     }
 
     // Silence, and the noise under what is not silence: in blocks of 50 ms
-    const auto block = std::max (1LL, static_cast<long long> (sound.sampleRate * 0.05));
+    // A sound shorter than one block is one block: a click of 30 ms is not silence
+    const auto block = std::max (1LL, std::min (sound.frames, static_cast<long long> (sound.sampleRate * 0.05)));
     std::vector<double> levels;
 
     for (long long start = 0; start + block <= sound.frames; start += block)

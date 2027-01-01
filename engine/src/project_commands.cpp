@@ -462,7 +462,7 @@ namespace
             refuse ("NOT_FOUND", "There is no section " + id + ".", { { "at", "/sectionId" }, { "options", all } });
         }
 
-        c.basedOn ("section:" + id, *found);
+        c.basedOn (id, *found);
         sections.erase (found);
         return json::object();
     }
@@ -1663,6 +1663,18 @@ namespace
                 { { "at", at } });
     }
 
+    // Whether the agent and MCP may use a scanned plugin: the user's choice, and never an instrument, whatever a
+    // choice from before that rule says
+    bool isInstrument (const json& scanned)
+    {
+        return scanned.value ("kind", "") == "instrument";
+    }
+
+    bool aiMayUse (const json& scanned)
+    {
+        return scanned.value ("aiMayUse", false) && ! isInstrument (scanned);
+    }
+
     // The scanned plugin with this id, as the project keeps it: its id, name and maker
     json scannedPlugin (Context& c)
     {
@@ -1677,7 +1689,7 @@ namespace
         const auto byAgent = fromAi (c);
 
         for (const auto& one : all)
-            if ((! byAgent || one.value ("aiMayUse", false)) && options.size() < 50)
+            if ((! byAgent || aiMayUse (one)) && options.size() < 50)
                 options.push_back ({ { "id", one["id"] }, { "name", one["name"] }, { "maker", one["maker"] } });
 
         for (const auto& one : all)
@@ -1685,7 +1697,11 @@ namespace
             if (one["id"] != id)
                 continue;
 
-            if (byAgent && ! one.value ("aiMayUse", false))
+            if (byAgent && isInstrument (one))
+                refuse ("UNSUPPORTED", "\"" + one["name"].get<std::string>() + "\" is an instrument, and instruments are not offered to the AI. Use a bundled effect.",
+                        { { "at", "/plugin" }, { "options", options } });
+
+            if (byAgent && ! aiMayUse (one))
                 refuse ("UNSUPPORTED", "The user has not let agents use \"" + one["name"].get<std::string>() + "\". Use a bundled effect, or ask the user to allow it.",
                         { { "at", "/plugin" }, { "options", options } });
 
@@ -1717,9 +1733,11 @@ namespace
             refuse ("INVALID", "A track holds up to " + std::to_string (mostEffectsOnATrack) + " effects. \"" + track["name"].get<std::string>() + "\" has that many.",
                     { { "at", "/trackId" }, { "range", { { "min", 0 }, { "max", mostEffectsOnATrack } } } });
 
-        const auto index = c.params.value ("index", count);
+        // Read as wide as it can be sent: a number too large for an int would otherwise wrap round to a place
+        // before the list's start
+        const auto index = c.params.value ("index", plugins.size());
 
-        if (index > count)
+        if (index > plugins.size())
             refuse ("INVALID", "The track has " + std::to_string (count) + " effects: a new one can be at 0 to " + std::to_string (count) + ".",
                     { { "at", "/index" }, { "range", { { "min", 0 }, { "max", count } } } });
 
@@ -1739,7 +1757,7 @@ namespace
         }
 
         checkListening (state, track, plugin);
-        plugins.insert (plugins.begin() + index, plugin);
+        plugins.insert (plugins.begin() + static_cast<std::ptrdiff_t> (index), plugin);
         return { { "plugin", plugin } };
     }
 
@@ -1760,7 +1778,7 @@ namespace
         // The order is the track's: a change of it behind the sender's back counts too
         trackToChange (state, c, (*found.track)["id"].get<std::string>());
         auto& plugins = (*found.track)["plugins"];
-        const auto index = c.params["index"].get<int>(), last = static_cast<int> (plugins.size()) - 1;
+        const auto index = c.params["index"].get<std::size_t>(), last = plugins.size() - 1;   // there is one at least: the plugin itself
 
         if (index > last)
             refuse ("INVALID", "The track has " + std::to_string (last + 1) + " effects: this one can be at 0 to " + std::to_string (last) + ".",
@@ -1768,7 +1786,7 @@ namespace
 
         const json plugin = found.plugin();
         plugins.erase (plugins.begin() + static_cast<std::ptrdiff_t> (found.index));
-        plugins.insert (plugins.begin() + index, plugin);
+        plugins.insert (plugins.begin() + static_cast<std::ptrdiff_t> (index), plugin);
         return json::object();
     }
 
@@ -1829,7 +1847,7 @@ namespace
             bool allowed = false;
 
             for (const auto& one : c.scannedPlugins ? c.scannedPlugins() : json::array())
-                allowed = allowed || (one["id"] == plugin["plugin"]["id"] && one.value ("aiMayUse", false));
+                allowed = allowed || (one["id"] == plugin["plugin"]["id"] && aiMayUse (one));
 
             if (! allowed)
                 refuse ("UNSUPPORTED", "The user has not let agents use \"" + plugin["plugin"]["name"].get<std::string>() + "\". Its settings stay as they are.", { { "at", "/pluginId" } });

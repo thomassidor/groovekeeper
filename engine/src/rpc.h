@@ -167,6 +167,7 @@ private:
     nlohmann::json transportNow();
     nlohmann::json engineCommand (const std::string& command, const nlohmann::json& params);
     nlohmann::json* job (const std::string& id);
+    void remember (nlohmann::json job);
 };
 
 } // namespace gk

@@ -1259,6 +1259,23 @@ TEST_CASE ("an agent uses a third-party plugin only when the user has said so, a
     CHECK (noSuch["at"] == "/matters/p1");
     CHECK (link.ok ("plugin.getProfile", { { "plugin", scanned } })["profile"]["aiMayUse"] == false);
 
+    // Nothing of a refused command holds, whichever of its parts it was refused for
+    const auto noWord = link.refused ("plugin.setProfile", { { "plugin", scanned }, { "aiMayUse", true }, { "aiMayLook", true }, { "words", { { "parameters", { { "gone", "It was there once." } } } } } });
+    CHECK (noWord["code"] == "NOT_FOUND");
+    CHECK (noWord["at"] == "/words/parameters/gone");
+    const json learned = { { "method", "listening-1" }, { "at", "2026-12-31T15:00:00Z" }, { "atDefaults", "It changes nothing that was measured." }, { "heard", json::array ({ "level" }) }, { "left", 0 },
+                           { "parameters", json::array ({ { { "id", "p999" }, { "heard", json::array ({ "level" }) }, { "does", "Level: up." },
+                                                          { "places", json::array ({ { { "text", "24.0 dB" }, { "levelDb", 24.0 }, { "toneDb", 0.0 }, { "dynamicsDb", 0.0 } } }) } } }) } };
+    const auto noneLearned = link.refused ("plugin.setProfile", { { "plugin", scanned }, { "aiMayUse", true }, { "words", { { "plugin", "A tape." } } }, { "learned", learned } });
+    CHECK (noneLearned["code"] == "NOT_FOUND");
+    CHECK (noneLearned["at"] == "/learned/parameters");
+    {
+        const auto still = link.ok ("plugin.getProfile", { { "plugin", scanned } })["profile"];
+        CHECK (still["aiMayUse"] == false);
+        CHECK (still["aiMayLook"] == false);
+        CHECK_FALSE (still.contains ("words"));
+    }
+
     const auto allowed = link.ok ("plugin.setProfile", { { "plugin", scanned }, { "aiMayUse", true }, { "matters", { { mode, false } } } });
     CHECK_FALSE (schemas.checkResult ("plugin.setProfile", allowed).has_value());
     CHECK (allowed["profile"]["aiMayUse"] == true);
@@ -1393,6 +1410,50 @@ TEST_CASE ("an instrument is not offered to an agent: the user's word for it is 
 
     for (const auto& plugin : link.ok ("plugin.list")["plugins"])
         CHECK (plugin["aiMayUse"] == (plugin["id"] == squash));
+}
+
+TEST_CASE ("an instrument that was switched on for agents before that was refused is not offered all the same")
+{
+    Link link (gk::Device::clock);
+    const auto file = madeUpKinds (link.scratch.path / "kinds");
+    const std::string keys = "VST3-Made Up Keys-1-1", squash = "VST3-Made Up Squash-1-1";
+
+    // The list of plugins as an older engine left it: both switched on, the instrument too
+    {
+        json kept;
+        {
+            std::ifstream in (file, std::ios::binary);
+            kept = json::parse (in);
+        }
+
+        for (const auto& id : { keys, squash })
+            kept["choices"][id] = { { "aiMayUse", true }, { "aiMayLook", true }, { "matters", json::object() } };
+
+        std::ofstream (file, std::ios::binary | std::ios::trunc) << kept.dump();
+    }
+
+    REQUIRE (link.host.usePluginLibrary (file).ok);
+
+    for (const auto& plugin : link.ok ("plugin.list")["plugins"])
+    {
+        CAPTURE (plugin["id"]);
+        CHECK (plugin["aiMayUse"] == (plugin["id"] == squash));
+        CHECK (plugin["aiMayLook"] == (plugin["id"] == squash));
+    }
+
+    const auto profile = link.ok ("plugin.getProfile", { { "plugin", keys } })["profile"];
+    CHECK (profile["aiMayUse"] == false);
+    CHECK (profile["aiMayLook"] == false);
+    CHECK (link.ok ("plugin.getProfile", { { "plugin", squash } })["profile"]["aiMayLook"] == true);
+
+    // And an agent does not get it onto a track
+    link.ok ("project.create", { { "folder", text (link.scratch.path / "song") }, { "name", "Song" } });
+    const auto track = link.ok ("track.create", { { "kind", "audio" }, { "name", "Keys" } })["track"]["id"].get<std::string>();
+    const auto notOffered = link.refused ("plugin.insert", { { "trackId", track }, { "type", "vst3" }, { "plugin", keys } }, agent);
+    CHECK (notOffered["code"] == "UNSUPPORTED");
+    CHECK (contains (notOffered["message"].get<std::string>(), "is an instrument"));
+    REQUIRE (notOffered["options"].size() == 1);
+    CHECK (notOffered["options"][0]["id"] == squash);
 }
 
 // The plan's check for profiles, with the plugin the owner chose for trying a real one. It is not in the repository
@@ -1595,6 +1656,15 @@ TEST_CASE ("told which plugin the engine before it was inside, the engine switch
     CHECK (notTheirs["code"] == "UNSUPPORTED");
     CHECK (contains (notTheirs["message"].get<std::string>(), "stopped the engine"));
     CHECK (bypassOf (plugin));
+
+    // Nor inside a batch, which is how an agent sends its edits
+    const auto inBatch = link.refused ("batch.apply", { { "commands", json::array ({ { { "command", "track.setPan" }, { "params", { { "trackId", track }, { "pan", 0.5 } } } },
+                                                                                       { { "command", "plugin.bypass" }, { "params", { { "pluginId", plugin }, { "bypass", false } } } } }) } }, agent);
+    CHECK (inBatch["code"] == "UNSUPPORTED");
+    CHECK (inBatch["at"] == "/commands/1/params/pluginId");
+    CHECK (inBatch["index"] == 1);
+    CHECK (bypassOf (plugin));
+    CHECK (link.rpc.projectHost().state()["tracks"][0]["pan"] == 0.0);
     link.ok ("plugin.bypass", { { "pluginId", fine }, { "bypass", true } }, agent);
     link.ok ("plugin.bypass", { { "pluginId", fine }, { "bypass", false } }, agent);
     link.ok ("plugin.bypass", { { "pluginId", plugin }, { "bypass", true } }, agent);   // switching it off is nothing new

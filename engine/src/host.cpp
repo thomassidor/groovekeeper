@@ -132,6 +132,13 @@ namespace
         void closeButtonPressed() override { plugin.windowState->closeWindowExplicitly(); }
         float getDesktopScaleFactor() const override { return 1.0f; }
 
+        // Where the user put it is where it opens the next time: Tracktion asks for this, and nothing else tells it
+        void moved() override
+        {
+            juce::DocumentWindow::moved();
+            plugin.windowState->lastWindowBounds = getBounds();
+        }
+
         te::ExternalPlugin& plugin;
         std::unique_ptr<EditorHolder> holder;
     };
@@ -432,8 +439,12 @@ struct Host::Impl : private juce::Timer
         stretching.reset();
         scanning.reset();
 
+        // Whoever started a render may be gone already: it is ended without telling anyone
         if (rendering != nullptr)
+        {
+            rendering->changed = nullptr;
             endRender (RenderState::Stage::cancelled, {});
+        }
 
         unload();
         clock.reset();
@@ -557,6 +568,10 @@ struct Host::Impl : private juce::Timer
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);
     /// Posts the next slice of a render. Made with the first render; goes before everything above it.
     std::unique_ptr<PostFromOutside> nextSlice;
+    // How many slices are on their way to the message loop. A render that is ended leaves its next slice on its way,
+    // and a render started before that one arrives takes it over instead of sending one of its own: two chains of
+    // slices would leave the loop no room between them, which is what the slices are posted from outside for.
+    int slicesOnTheirWay = 0;
 
     /// A stretched clip's file that is to be made, or is there already.
     struct StretchWork
@@ -737,16 +752,21 @@ struct Host::Impl : private juce::Timer
         explicit Inside (unsigned char* mark) : byte (mark != nullptr ? mark + 1 : nullptr)
         {
             if (byte != nullptr)
-                std::atomic_ref<unsigned char> (*byte).store (1);
+                before = std::atomic_ref<unsigned char> (*byte).exchange (1);
         }
 
+        // Back to what it said before: one of these inside another leaves the outer one's mark standing
         ~Inside()
         {
             if (byte != nullptr)
-                std::atomic_ref<unsigned char> (*byte).store (0);
+                std::atomic_ref<unsigned char> (*byte).store (before);
         }
 
+        Inside (const Inside&) = delete;
+        Inside& operator= (const Inside&) = delete;
+
         unsigned char* byte;
+        unsigned char before = 0;
     };
 
     // Plugins of the project, by their ids in it, that are not made: they stopped the engine the last time
@@ -2249,11 +2269,19 @@ static void addEffects (te::Edit& edit, te::PluginList& list, int at, const nloh
         for (auto& [id, lane] : lanesOfEffect (track, plugin, *table, timeline, &problems))
             own->automate (id, std::move (lane));
 
-        if (made_ != nullptr)
-            (*made_)[plugin.at ("id").get<std::string>()] = own;
-
         own->setEnabled (! plugin.at ("bypass").get<bool>());
         list.insertPlugin (made, at++, nullptr);
+
+        // A list that is full takes nothing more and says nothing. The effect is then not in the sound, and nothing
+        // may keep a pointer to it: Tracktion lets go of a plugin that is in no list.
+        if (list.indexOf (made.get()) < 0)
+        {
+            problems.push_back ("The effect \"" + table->at ("name").get<std::string>() + "\" on \"" + track.at ("name").get<std::string>() + "\" could not be put in. The sound passes it unchanged.");
+            continue;
+        }
+
+        if (made_ != nullptr)
+            (*made_)[plugin.at ("id").get<std::string>()] = own;
 
         // Switched off it listens to nothing: Tracktion would not call it, and what it was to hear would go on
         // down the track instead
@@ -2920,11 +2948,11 @@ Result Host::showProject (const nlohmann::json& project, const std::filesystem::
         edit = impl->build (project, folder, problems, &live, when);
 
         // The plugin windows that are open are opened again on the song that is built anew
-        std::vector<std::string> windows;
+        std::vector<std::pair<std::string, std::optional<juce::Rectangle<int>>>> windows;
 
         for (const auto& [id, one] : impl->live.outside)
             if (one->plugin != nullptr && one->plugin->windowState->isWindowShowing())
-                windows.push_back (id);
+                windows.emplace_back (id, one->plugin->windowState->lastWindowBounds);
 
         if (shown != nullptr)
         {
@@ -2952,7 +2980,10 @@ Result Host::showProject (const nlohmann::json& project, const std::filesystem::
         if (auto plugin = edit->getPluginCache().createNewPlugin (te::LevelMeterPlugin::xmlTypeName, {}))
         {
             edit->getMasterPluginList().insertPlugin (plugin, -1, nullptr);
-            impl->meter = dynamic_cast<te::LevelMeterPlugin*> (plugin.get());
+
+            // Only one that is in the list measures anything, and stays
+            if (edit->getMasterPluginList().indexOf (plugin.get()) >= 0)
+                impl->meter = dynamic_cast<te::LevelMeterPlugin*> (plugin.get());
         }
 
         if (impl->meter == nullptr)
@@ -2973,9 +3004,12 @@ Result Host::showProject (const nlohmann::json& project, const std::filesystem::
         if (impl->device != Device::none)
             impl->edit->getTransport().ensureContextAllocated();
 
-        for (const auto& id : windows)
+        for (const auto& [id, where] : windows)
             if (const auto found = impl->live.outside.find (id); found != impl->live.outside.end() && found->second->plugin != nullptr)
             {
+                // Where it stood, and marked like every call into a plugin's window: making its editor runs its code
+                const Impl::Inside inside (found->second->mark);
+                found->second->plugin->windowState->lastWindowBounds = where;
                 found->second->plugin->windowState->showWindowExplicitly();
                 found->second->windowWasOpen = true;
             }
@@ -3041,12 +3075,20 @@ Result Host::startRender (const nlohmann::json& project, const std::filesystem::
     rendering->task = std::make_unique<te::Renderer::RenderTask> ("Render", p, &rendering->progress, nullptr);
     impl->rendering = std::move (rendering);
     impl->lastRender = { RenderState::Stage::running, 0.0, {}, end - request.fromSeconds, p.sampleRateForAudio, request.bitDepth };
-    juce::MessageManager::callAsync ([impl = impl.get(), alive = std::weak_ptr<bool> (impl->alive)] { if (! alive.expired()) impl->renderSlice(); });
+
+    if (impl->slicesOnTheirWay == 0)
+    {
+        ++impl->slicesOnTheirWay;
+        juce::MessageManager::callAsync ([impl = impl.get(), alive = std::weak_ptr<bool> (impl->alive)] { if (! alive.expired()) impl->renderSlice(); });
+    }
+
     return {};
 }
 
 void Host::Impl::renderSlice()
 {
+    slicesOnTheirWay = juce::jmax (0, slicesOnTheirWay - 1);
+
     if (rendering == nullptr)
         return;   // cancelled in the meantime
 
@@ -3087,6 +3129,7 @@ void Host::Impl::renderSlice()
             juce::MessageManager::callAsync ([this, stillAlive] { if (! stillAlive.expired()) renderSlice(); });
         });
 
+    ++slicesOnTheirWay;
     nextSlice->ask();
 }
 
@@ -3489,6 +3532,13 @@ nlohmann::json Host::pluginLibrary() const
         const auto kind = impl->kinds.find (plugin.value ("id", std::string()));
         plugin["kind"] = kind != impl->kinds.end() && kind->second.first ? "instrument" : "effect";
 
+        // An instrument is not offered to an agent, whatever a choice from before that rule says
+        if (plugin["kind"] == "instrument")
+        {
+            plugin["aiMayUse"] = false;
+            plugin["aiMayLook"] = false;
+        }
+
         if (kind != impl->kinds.end() && ! kind->second.second.empty())
             plugin["category"] = kind->second.second;
     }
@@ -3738,8 +3788,19 @@ void Host::savePluginStates()
 
 nlohmann::json Host::pluginProfile (const std::string& plugin) const
 {
-    const auto profile = impl->library.profile (plugin);
-    return profile ? *profile : nlohmann::json();
+    auto profile = impl->library.profile (plugin);
+
+    if (! profile)
+        return nlohmann::json();
+
+    // As in the list: an instrument is not offered to an agent, whatever an older choice in the file says
+    if (pluginIsInstrument (plugin))
+    {
+        (*profile)["aiMayUse"] = false;
+        (*profile)["aiMayLook"] = false;
+    }
+
+    return *profile;
 }
 
 bool Host::choosePluginProfile (const std::string& plugin, std::optional<bool> aiMayUse, const std::map<std::string, bool>& matters, std::string& unknown, std::string& problem)

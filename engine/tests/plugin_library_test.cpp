@@ -367,6 +367,63 @@ TEST_CASE ("the plugin library: what was found, what is blocked, and what a file
     }
 }
 
+TEST_CASE ("the plugin library: a file that someone changed by hand into something else is no library, and never a fault")
+{
+    Scratch scratch;
+    const auto tape = text (pretendPluginFile (scratch.path / "vst3" / "Tape.vst3"));
+    const auto file = scratch.path / "library.json";
+    const auto id = made ("Tape", tape).id;
+    std::string problem;
+    {
+        PluginLibrary library (file);
+        library.found (tape, "1", { made ("Tape", tape) });
+        REQUIRE (library.save (problem));
+    }
+
+    const auto read = [] (const fs::path& path)
+    {
+        std::ifstream in (path, std::ios::binary);
+        return json::parse (in);
+    };
+    const auto write = [] (const fs::path& path, const json& value) { std::ofstream (path, std::ios::binary | std::ios::trunc) << value.dump(); };
+    const auto kept = read (file);
+
+    SECTION ("a version that is text")
+    {
+        auto changed = kept;
+        changed["version"] = std::to_string (kept["version"].get<int>());
+        write (file, changed);
+        PluginLibrary library (file);
+        CHECK (library.all().empty());
+    }
+
+    SECTION ("parameters that are not objects")
+    {
+        // The plugin's own file of parameters, found by what is in it
+        fs::path ofPlugin;
+
+        for (const auto& entry : fs::recursive_directory_iterator (scratch.path))
+            if (entry.is_regular_file() && entry.path() != file && entry.path().extension() == ".json")
+                if (const auto one = read (entry.path()); one.is_object() && one.value ("plugin", std::string()) == id)
+                    ofPlugin = entry.path();
+
+        REQUIRE_FALSE (ofPlugin.empty());
+        auto changed = read (ofPlugin);
+        REQUIRE (changed["parameters"].size() >= 1);
+        changed["parameters"].push_back ("not a parameter");
+        write (ofPlugin, changed);
+
+        // Read as a plugin without parameters: everything that asks about them gets an answer
+        PluginLibrary library (file);
+        REQUIRE (library.profile (id).has_value());
+        CHECK ((*library.profile (id))["parameters"].empty());
+        std::string unknown;
+        CHECK_FALSE (library.choose (id, true, { { "p1", true } }, unknown));
+        CHECK (unknown == "p1");
+        CHECK (library.choose (id, true, {}, unknown));
+    }
+}
+
 TEST_CASE ("the plugin library: what listening to a plugin found is kept with it, and said to be old when the file has changed")
 {
     Scratch scratch;

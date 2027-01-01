@@ -2077,6 +2077,47 @@ TEST_CASE ("a project plays: the transport moves and the master's meter shows it
         CHECK (right == Approx (-100.0f));
     }
 
+    SECTION ("a master with more effects than Tracktion takes by itself: every one is heard, and the meter still reads")
+    {
+        // Tracktion takes four plugins on the master unless told otherwise, and the engine puts two of its own
+        // there. Six effects of 2 dB less each: all of them in the sound is 12 dB less.
+        const auto master = project.state()["tracks"].back()["id"];
+
+        for (int i = 0; i < 6; ++i)
+            project.execute ("plugin.insert", with ({ { "trackId", master }, { "type", "eq" }, { "parameters", { { "outputGainDb", -2 } } } }, user));
+
+        float left = -100.0f;
+        host.onMeter ([&] (const gk::Meter& meter) { left = meter.peakDb[0]; });
+
+        const auto played = [&]
+        {
+            REQUIRE (host.showProject (project.state(), project.folder(), problems).ok);
+            REQUIRE (host.play (1.5).ok);
+
+            for (int i = 0; i < 100 && host.transport().seconds < 2.0; ++i)
+                host.pump (20);
+
+            REQUIRE (host.stop().ok);
+        };
+
+        played();
+        CHECK (problems.empty());
+        CHECK (left == Approx (-18.06).margin (0.1));
+
+        // A plugin that is in no list is let go of by Tracktion within a second or two. None was left out, so
+        // after that time a move of the master's fader, made on the song as it stands, still finds every one.
+        host.pump (2500);
+        project.execute ("track.setVolume", with ({ { "trackId", master }, { "volumeDb", -6 } }, user));
+        played();
+        CHECK (left == Approx (-24.08).margin (0.1));
+
+        for (int i = 0; i < 6; ++i)
+            project.execute ("plugin.bypass", with ({ { "pluginId", project.state()["tracks"].back()["plugins"][static_cast<std::size_t> (i)]["id"] }, { "bypass", true } }, user));
+
+        played();
+        CHECK (left == Approx (-12.04).margin (0.1));
+    }
+
     SECTION ("seek moves it, playing or not, and never past the end")
     {
         REQUIRE (host.seek (0.5).ok);
