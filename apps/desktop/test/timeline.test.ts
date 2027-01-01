@@ -284,17 +284,28 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     expect(pageErrors).toEqual([]);
   });
 
-  test('a click moves playback there, in the ruler and in the lanes alike', async () => {
+  test('a click moves playback there, in the ruler and in the lanes alike; in a lane it also picks that lane\u2019s track', async () => {
     const lanes = await box();
-    // Bar 25, where Chorus 1 begins, is 24 bars in
+    const picked = (): Promise<string[]> => page.locator('.w-tl-rows .c-tr.is-selected .c-tr-name').allTextContents();
+    expect(await picked()).toEqual([]);
+    // Bar 25, where Chorus 1 begins, is 24 bars in. 200 pixels down is the fifth lane: 68 of ruler, then 33 a row
     await page.mouse.click(lanes.x + (24 * 712) / 92, lanes.y + 200);
     await until('playback at bar 25', async () => (await transport()).beats, (beats) => Math.abs(beats - 96) < 0.6);
     await until('the top bar', () => page.locator('[data-gk="bar"]').textContent(), (bar) => bar === '25.1' || bar === '24.4');
     expect(Math.abs((await number('playhead-beat')) - (await transport()).beats)).toBeLessThan(0.01);
+    const fifth = await page.locator('.w-tl-rows .c-tr .c-tr-name').nth(4).textContent();
+    await until('the track of that lane picked', picked, (names) => names.join() === fifth);
 
+    // In the ruler: playback moves, and the track that is picked stays picked
     await page.mouse.click(lanes.x + 356, lanes.y + 10);
     await until('playback in the middle of the song', async () => (await transport()).beats, (beats) => Math.abs(beats - 184) < 0.6);
     expect((await transport()).playing).toBe(false);
+    expect(await picked()).toEqual([fifth]);
+    // Another lane: that one's track. Escape: none.
+    await page.mouse.click(lanes.x + 356, lanes.y + 68 + 10);
+    await until('the first track picked', picked, (names) => names.join() === 'Kick');
+    await page.keyboard.press('Escape');
+    await until('none picked', picked, (names) => names.length === 0);
   });
 
   test('the playhead is where playback is: a white line down the lanes', async () => {

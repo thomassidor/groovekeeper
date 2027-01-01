@@ -9,6 +9,7 @@ import {
   TrackArea,
   TrackHeader,
   beatAtX,
+  rowAtY,
   scrollLimits,
   xOfBeat,
   zoomAbout,
@@ -224,9 +225,16 @@ export function Timeline({ children }: { children?: ReactNode }) {
     });
   };
 
+  // A click moves playback there and, in a track's lane, picks that track: the panel below then shows it
   const onClick = (event: MouseEvent<HTMLCanvasElement>): void => {
+    const box = event.currentTarget.getBoundingClientRect();
+    const row = rowAtY({ rulerHeight: size.ruler, rowHeight, scrollY, rows: lined }, event.clientY - box.top);
+    const track = row === null ? null : tracks?.[row];
+    if (track) store.select(track.id);
+    // Under the last track there is none to pick: a click there picks none
+    else if (event.clientY - box.top >= size.ruler) store.select(null);
     if (!can) return;
-    seek(beatAtX({ pxPerBeat, scrollX }, event.clientX - event.currentTarget.getBoundingClientRect().left));
+    seek(beatAtX({ pxPerBeat, scrollX }, event.clientX - box.left));
   };
 
   // ---- the energy line: how loud the song is bar by bar, as measured of the mix; and while the AI is at a stage,

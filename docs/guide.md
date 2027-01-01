@@ -68,6 +68,7 @@ What a moment adds is on tracks named "Flair", which play into one bus of that n
 - **The line under the section names** is how loud the whole song is, bar by bar: where it sags and where it lifts. Point at a section and its loudness is said in its box. While the AI is at a stage, and until you have said yes or no to it, the dashed line behind is the song as it was before.
 - **Rows** at the foot of the timeline makes the tracks lower or taller; **Fit** makes them all fill the panel. **Time** zooms.
 - **The wheel** zooms in and out where the pointer is, over the song. Over the track names it goes up and down through the tracks (over the song too, with Alt). With Shift it goes sideways through the song.
+- **A click** in the timeline moves playback there. In a track's lane it also picks that track, and the panel below shows it. Escape, or a click under the last track, picks none.
 - **A track's name** is changed with a double-click on it, or F2.
 - **The menu** opens with a click on the project's name at the top left, where the small arrow is: open or import, the import report, export, settings. Ctrl+O opens a project, Ctrl+E exports, Ctrl+, opens Settings.
 - **The window** is moved by its top bar, and a double-click there makes it large. In a narrow window the bar leaves the tempo and key out; make the window wider and they are back.
