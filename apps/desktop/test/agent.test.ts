@@ -112,15 +112,10 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     await page.locator('[data-gk="master-for"]').selectOption('Loud');
     await until('the target', () => page.locator('.cmp-pick .c-in-v').innerText(), (words) => words === `Loud${dot}\u22129 LUFS, \u22121 dBTP`);
     await page.locator('[data-gk="master-for"]').selectOption('Streaming');
-    // A number that cannot be used says so under its field, and there is no start until it is put right
-    const edits = page.locator('input[aria-label="Edits per stage"]');
-    await edits.fill('0');
-    await expect(page.locator('.c-help.is-error').innerText()).resolves.toBe('A whole number, 1 to 200.');
-    await expect(start.getAttribute('aria-disabled')).resolves.toBe('true');
-    await edits.fill('12');
-    await expect(page.locator('.c-help.is-error').count()).resolves.toBe(0);
-    await expect(start.getAttribute('aria-disabled')).resolves.toBeNull();
-    await expect(page.locator('.c-help').allInnerTexts()).resolves.toEqual(expect.arrayContaining(['The stage pauses after this many edits.', 'A turn is one answer from the AI.']));
+    // The two limits are not the song's: they are in Settings, and a run takes what stands there
+    await expect(page.locator('input[aria-label="Edits per stage"]').count()).resolves.toBe(0);
+    await page.evaluate(() => (globalThis as unknown as { gk: { agentAct(action: unknown): Promise<unknown> } }).gk.agentAct({ do: 'limits', edits: 12 }));
+    await until('the limit', async () => (await told()).limits.edits, (edits) => edits === 12);
     // The arrangement: kept unless the user says otherwise
     // …and with it kept, nothing is added unless the user picks flair: the moments are then all Arrange does
     const flair = page.locator('[data-gk="flair"]');
@@ -140,10 +135,11 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     await until('the arrangement kept', () => page.locator('[data-gk="arrangement"] .is-on').innerText(), (words) => words.startsWith('Keep it'));
     await until('no flair with it, until it is picked', flairIs, (words) => words.startsWith('none | NONE | null | Nothing is added: only'));
     // A track is left as it is from here, as from the timeline
-    await page.locator('[data-gk="locks"]').getByRole('switch', { name: 'Voice' }).click();
-    await until('the lock', async () => (await track(song.voice)).locked, (locked) => locked);
-    await page.locator('[data-gk="locks"]').getByRole('switch', { name: 'Voice' }).click();
-    await until('the lock off', async () => (await track(song.voice)).locked, (locked) => !locked);
+    await expect(page.locator('[data-gk="as-is"]').count()).resolves.toBe(0);
+    await done(page, 'track.setLocked', { trackId: song.voice, locked: true });
+    await until('the track that is left as is', () => page.locator('[data-gk="as-is"]').allInnerTexts(), (all) => all.join() === 'Voice');
+    await done(page, 'track.setLocked', { trackId: song.voice, locked: false });
+    await until('none left as is', () => page.locator('[data-gk="as-is"]').count(), (count) => count === 0);
     await stillTimes(page, '.c-act-time');
     await looksAsKept(page, 'brief', '[data-gk="page"]');
 

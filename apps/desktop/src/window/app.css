@@ -328,9 +328,8 @@ ol {
 }
 
 /* The brief: the tracks that are left as they are */
-.w-locks {
-  max-height: calc(9 * var(--gk-space-6));
-  overflow-y: auto;
+.w-asis {
+  margin: 0;
 }
 
 .w-brief {

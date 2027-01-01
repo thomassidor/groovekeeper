@@ -24,6 +24,9 @@ export interface AgentHostDeps {
   lookForClaude?(): Promise<ClaudeView>;
 }
 
+/** A whole number, held within what it may be. undefined: it is none. */
+const wholeWithin = (value: unknown, least: number, most: number): number | undefined => (typeof value === 'number' && Number.isInteger(value) ? Math.max(least, Math.min(most, value)) : undefined);
+
 const noKey = 'The AI is set to run on an API key, but none is saved. Add one in Settings, or switch to Claude Code.';
 
 const targets: TargetView[] = [presets.streaming, presets.loud, presets.dynamic];
@@ -59,14 +62,17 @@ export class AgentHost {
   private model: ModelName = 'fable';
   /** How hard it thinks. High until the user chooses otherwise. */
   private effort: EffortName = 'high';
+  /** How many edits and turns a stage may use: what every run starts with, whatever the project. */
+  private limits = { edits: 40, turns: 80 };
   private held: string | null = null;
 
   constructor(deps: AgentHostDeps) {
     this.deps = deps;
     try {
       if (deps.userData) {
-        const kept = JSON.parse(readFileSync(join(deps.userData, 'agent.json'), 'utf8')) as { use?: unknown; model?: unknown; effort?: unknown };
+        const kept = JSON.parse(readFileSync(join(deps.userData, 'agent.json'), 'utf8')) as { use?: unknown; model?: unknown; effort?: unknown; edits?: unknown; turns?: unknown };
         if (kept.use === 'api') this.use = 'api';
+        this.limits = { edits: wholeWithin(kept.edits, 1, 200) ?? this.limits.edits, turns: wholeWithin(kept.turns, 5, 400) ?? this.limits.turns };
         if (MODELS.includes(kept.model as ModelName)) this.model = kept.model as ModelName;
         if (EFFORTS.includes(kept.effort as EffortName)) this.effort = kept.effort as EffortName;
       }
@@ -118,9 +124,17 @@ export class AgentHost {
     this.keep();
   }
 
+  /** The limits of the runs to come. Not changed while a run is under way: that run has its limits. */
+  private setLimits(edits: unknown, turns: unknown): void {
+    if (this.director?.busy) return;
+    this.limits = { edits: wholeWithin(edits, 1, 200) ?? this.limits.edits, turns: wholeWithin(turns, 5, 400) ?? this.limits.turns };
+    this.director?.configure({ limits: this.limits });
+    if (this.deps.userData) this.keep();
+  }
+
   private keep(): void {
     mkdirSync(this.deps.userData!, { recursive: true });
-    writeFileSync(join(this.deps.userData!, 'agent.json'), `${JSON.stringify({ use: this.use, model: this.model, effort: this.effort })}\n`);
+    writeFileSync(join(this.deps.userData!, 'agent.json'), `${JSON.stringify({ use: this.use, model: this.model, effort: this.effort, ...this.limits })}\n`);
   }
 
   private async client(): Promise<unknown> {
@@ -149,6 +163,8 @@ export class AgentHost {
       runsFolder: join(folder, 'runs'),
       onChange: () => this.tell(),
     });
+    // The limits are the app's, not the project's: a project opened again runs on what Settings says now
+    this.director.configure({ limits: this.limits });
     this.tell();
     // Nothing on the timeline and variants to choose from, as a Live Set with only Session View clips comes in:
     // there is no arrangement to keep, so a new one is what the brief starts out with
@@ -190,7 +206,7 @@ export class AgentHost {
       tryingAt: progress?.tryingAt ?? null,
       target: progress?.target ?? presets.streaming,
       targets,
-      limits: { edits: progress?.limits.edits ?? 40, turns: progress?.limits.turns ?? 80 },
+      limits: { ...this.limits },
       stages: (progress?.stages ?? []).map((one, index, all) => ({
         stage: one.stage,
         fromCheckpointId: all.slice(0, index).reduce<string | null>((from, before) => before.checkpointId ?? from, progress?.startCheckpointId ?? null),
@@ -328,6 +344,10 @@ export class AgentHost {
     const action = asked as AgentAction;
     if (action.do === 'check-claude') return this.checkClaude();
     if (action.do === 'outside') return this.setOutside(action.on === true);
+    if (action.do === 'limits') {
+      this.setLimits(action.edits, action.turns);
+      return this.tell();
+    }
     if (action.do === 'runs-on' || action.do === 'model' || action.do === 'effort' || action.do === 'api-key' || action.do === 'api-key-clear') {
       if (action.do === 'runs-on') this.setUse(action.use);
       else if (action.do === 'model') this.setModel(action.model);
@@ -380,15 +400,11 @@ export class AgentHost {
         // A target of the user's own: both numbers, within what a master can be
         const custom = action.target === 'Custom' && lufs !== null && ceilingDb !== null ? { name: 'Custom', lufs, ceilingDb } : null;
         const target = custom ?? targets.find((one) => one.name === action.target);
-        const whole = (value: unknown, least: number, most: number): number | undefined => (typeof value === 'number' && Number.isInteger(value) ? Math.max(least, Math.min(most, value)) : undefined);
-        const edits = whole(action.edits, 1, 200);
-        const turns = whole(action.turns, 5, 400);
         director.configure({
           ...(action.mode === 'staged' || action.mode === 'finish' ? { mode: action.mode } : {}),
           ...(action.arrangement === 'keep' || action.arrangement === 'improve' || action.arrangement === 'new' ? { arrangement: action.arrangement } : {}),
           ...(action.flair === 'none' || action.flair === 'little' || action.flair === 'plenty' ? { flair: action.flair } : {}),
           ...(target ? { target } : {}),
-          limits: { ...(edits !== undefined ? { edits } : {}), ...(turns !== undefined ? { turns } : {}) },
         });
         return;
       }

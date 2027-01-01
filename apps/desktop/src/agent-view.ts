@@ -143,7 +143,8 @@ export type AgentAction =
   | { do: 'runs-on'; use: 'claude-code' | 'api' }
   | { do: 'model'; model: ModelName }
   | { do: 'effort'; effort: EffortName }
+  | { do: 'limits'; edits?: number; turns?: number }
   | { do: 'api-key'; key: string }
   | { do: 'api-key-clear' }
-  | { do: 'configure'; mode?: 'staged' | 'finish'; arrangement?: 'keep' | 'improve' | 'new'; flair?: 'none' | 'little' | 'plenty'; target?: string; lufs?: number; ceilingDb?: number; edits?: number; turns?: number }
+  | { do: 'configure'; mode?: 'staged' | 'finish'; arrangement?: 'keep' | 'improve' | 'new'; flair?: 'none' | 'little' | 'plenty'; target?: string; lufs?: number; ceilingDb?: number }
   | { do: 'check-claude' };

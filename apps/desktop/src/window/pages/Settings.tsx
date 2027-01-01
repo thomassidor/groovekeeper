@@ -2,7 +2,7 @@
 // may use, what the AI runs on, and the door for an AI from outside. Drawn as "settings" in docs/identity.html.
 // Each of the four has a tab on the left, and the page shows the part of the tab that is chosen, and only that.
 import { useState } from 'react';
-import { Button, Field, KeyValue, Link, Note, Page, Progress, Segments, Space, Switch, Table, Tabs, Tag, type TableRow } from '../../../../../packages/design/src/index.ts';
+import { Button, Field, Input, KeyValue, Link, Note, Page, Progress, Segments, Space, Switch, Table, Tabs, Tag, type TableRow } from '../../../../../packages/design/src/index.ts';
 import { EFFORTS, MODELS, type EffortName, type ModelName } from '../../agent-view.ts';
 import type { PluginRow, Screen } from '../../flow-view.ts';
 import { theStore, useStore } from '../use-store.ts';
@@ -11,8 +11,8 @@ import { bufferTime, heardLine, keyLine, listenedLine, listeningLine, outsideLin
 
 // What each model is, in a few words, for the list of them
 const MODEL_WORDS: Record<ModelName, string> = {
-  fable: 'Fable \u00b7 the most able, and the dearest',
-  opus: 'Opus \u00b7 able, and what the app starts with',
+  fable: 'Fable \u00b7 the most able, and what the app starts with',
+  opus: 'Opus \u00b7 able, and cheaper',
   sonnet: 'Sonnet \u00b7 quicker and cheaper',
   haiku: 'Haiku \u00b7 the quickest and cheapest',
 };
@@ -44,6 +44,16 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
   const outside = useStore((view) => view.agent)?.outside ?? { on: false, address: null, file: null, stage: null };
   const runsOn = useStore((view) => view.agent)?.runsOn ?? { use: 'claude-code' as const, model: 'fable' as const, effort: 'high' as const, hasKey: false, canKeep: false, held: null };
   const aiBusy = useStore((view) => !!view.agent?.running);
+  // How many edits and turns a stage may use: typed here, and kept for every run to come as soon as it is a number
+  const limits = useStore((view) => view.agent)?.limits ?? { edits: 40, turns: 80 };
+  const [edits, setEdits] = useState(String(limits.edits));
+  const [turns, setTurns] = useState(String(limits.turns));
+  const whole = (text: string, least: number, most: number): number | undefined => (/^\d{1,3}$/.test(text.trim()) && Number(text) >= least && Number(text) <= most ? Number(text) : undefined);
+  const typeLimit = (which: 'edits' | 'turns', text: string): void => {
+    (which === 'edits' ? setEdits : setTurns)(text);
+    const value = which === 'edits' ? whole(text, 1, 200) : whole(text, 5, 400);
+    if (value !== undefined) theStore().agentAct({ do: 'limits', [which]: value });
+  };
   const claude = useStore((view) => view.agent?.claude.state);
   const [typedKey, setTypedKey] = useState('');
   const [on, setTab] = useState<string>(lastTab);
@@ -297,8 +307,16 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
             </Field>
           </div>
           <p className="mut small" data-gk="model-says">
-            {aiBusy ? 'The run under way keeps its model and effort. Choose when it has stopped.' : 'For the runs to come, on Claude Code and on an API key alike. More effort is slower and uses more.'}
+            {aiBusy ? 'The run under way keeps its model, effort and limits. Choose when it has stopped.' : 'For the runs to come, on Claude Code and on an API key alike. More effort is slower and uses more.'}
           </p>
+          <div className="w-pair" data-gk="limits">
+            <Field label="Edits per stage" help="The stage pauses after this many edits." error={whole(edits, 1, 200) === undefined ? 'A whole number, 1 to 200.' : undefined}>
+              <Input kind="num" value={edits} label="Edits per stage" error={whole(edits, 1, 200) === undefined} disabled={aiBusy} onChange={(text) => typeLimit('edits', text)} />
+            </Field>
+            <Field label="Turns per stage" help="A turn is one answer from the AI." error={whole(turns, 5, 400) === undefined ? 'A whole number, 5 to 400.' : undefined}>
+              <Input kind="num" value={turns} label="Turns per stage" error={whole(turns, 5, 400) === undefined} disabled={aiBusy} onChange={(text) => typeLimit('turns', text)} />
+            </Field>
+          </div>
           <div className="w-row">
             <span className={`c-in${typedKey ? '' : ' is-empty'}${runsOn.canKeep ? '' : ' is-disabled'}`}>
               <input className="c-in-v" type="password" autoComplete="off" spellCheck={false} disabled={!runsOn.canKeep} value={typedKey} placeholder="An Anthropic API key" aria-label="API key" onChange={(event) => setTypedKey(event.currentTarget.value)} />

@@ -20,8 +20,8 @@ The panel on the right is the AI's. Open the brief:
 - **The arrangement**: keep it, improve it, or build a new one. A project with nothing on the timeline starts out with a new one.
 - **Flair**: how much the AI adds in Arrange beyond putting the song in order. *None*: nothing. *A little*: up to three moments where the song changes most, and a section that comes back differs from the time before in one thing. *Plenty*: a moment at each change of section where one helps, and more of the rest. It starts at a little. With the arrangement kept it starts at none; pick it there and Arrange adds the moments and nothing else.
 - **Master for**: streaming, loud, dynamic, or your own loudness and ceiling.
-- **Limits**: how many edits and turns a stage may use.
-- **Leave as is**: tracks the AI must not touch.
+
+Which tracks the AI must leave alone is not chosen here but in the timeline, where you can see and hear them: the **As is** switch on each track's row. Do it before you write the brief, or at any time later. The brief page says which tracks are left as is.
 
 ## The stages
 
@@ -80,6 +80,8 @@ Settings, "What the AI runs on":
 - **Your API key**, billed by Anthropic for what is used. The key is saved encrypted by your computer's keychain and is not shown again.
 
 Below that, **Model** and **Effort**: which Claude model does the work, and how hard it thinks. Fable and "high" unless you choose otherwise. More effort is slower and uses more.
+
+Under them, the two **limits** of a stage: how many edits it may make and how many turns (answers from the AI) it may use before it pauses. 40 and 80 unless you choose otherwise.
 
 On Claude Code the app shows turns and tokens, and no money: a plan has no bill per run. On an API key it also says about what each stage has cost, worked out from Anthropic's list prices. Your bill from Anthropic is what counts.
 

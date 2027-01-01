@@ -4,7 +4,7 @@
 // It lies over the main window and is the window's own: the brief itself is the project's (project.setBrief),
 // the rest is told to the main process, which keeps it with the project's runs.
 import { useEffect, useRef, useState } from 'react';
-import { Button, Choice, Field, Input, Lab, Note, Page, Segments, Space, Switch, Tag } from '../../../../../packages/design/src/index.ts';
+import { Button, Choice, Field, Input, Lab, Note, Page, Segments, Space, Tag } from '../../../../../packages/design/src/index.ts';
 import type { AgentView } from '../../agent-view.ts';
 import { theStore, useStore } from '../use-store.ts';
 import { Pick } from './Pick.tsx';
@@ -40,8 +40,6 @@ export function Brief({ agent }: { agent: AgentView }) {
   const store = theStore();
   const project = useStore((view) => view.project);
   const [brief, setBrief] = useState(project?.brief ?? '');
-  const [edits, setEdits] = useState(String(agent.limits.edits));
-  const [turns, setTurns] = useState(String(agent.limits.turns));
   const [lufs, setLufs] = useState(String(agent.target.lufs));
   const [ceiling, setCeiling] = useState(String(agent.target.ceilingDb));
   const custom = agent.target.name === 'Custom';
@@ -54,19 +52,18 @@ export function Brief({ agent }: { agent: AgentView }) {
   }, [onClaude, agent.claude.state, store]);
 
   // A number as it was typed, if it is one that can be kept (the main process takes the same ranges)
-  const whole = (text: string, least: number, most: number): number | undefined => (/^\d{1,3}$/.test(text.trim()) && Number(text) >= least && Number(text) <= most ? Number(text) : undefined);
   const real = (text: string, least: number, most: number): number | undefined => {
     const value = /^[-\u2212]?\d+(\.\d+)?$/.test(text.trim()) ? Number(text.trim().replace('\u2212', '-')) : NaN;
     return value >= least && value <= most ? value : undefined;
   };
-  const typed = { edits: whole(edits, 1, 200), turns: whole(turns, 5, 400), lufs: real(lufs, -30, -5), ceilingDb: real(ceiling, -6, 0) };
-  const wrong = typed.edits === undefined || typed.turns === undefined || (custom && (typed.lufs === undefined || typed.ceilingDb === undefined));
+  const typed = { lufs: real(lufs, -30, -5), ceilingDb: real(ceiling, -6, 0) };
+  const wrong = custom && (typed.lufs === undefined || typed.ceilingDb === undefined);
 
   // What was typed is kept as it is left: the brief in the project, the numbers with the runs. A number that is
   // not one is not kept: its field says so. false: the engine did not take the brief, and says why.
   const keep = async (): Promise<boolean> => {
     if (project && brief.trim() !== project.brief && !(await store.command('project.setBrief', { brief: brief.trim() })).ok) return false;
-    store.agentAct({ do: 'configure', edits: typed.edits, turns: typed.turns, ...(custom ? { target: 'Custom', lufs: typed.lufs, ceilingDb: typed.ceilingDb } : {}) });
+    if (custom) store.agentAct({ do: 'configure', target: 'Custom', lufs: typed.lufs, ceilingDb: typed.ceilingDb });
     return true;
   };
   // One leaving at a time, and the page stays when the brief was not taken: what was typed is still there
@@ -103,7 +100,8 @@ export function Brief({ agent }: { agent: AgentView }) {
   const noClaude = onClaude && (agent.claude.state === 'missing' || agent.claude.state === 'signed-out');
   const notReady = noClaude || noKey;
   const first = agent.stages.find((one) => one.status !== 'skipped');
-  const tracks = project?.tracks.filter((track) => track.kind !== 'master') ?? [];
+  // The tracks the AI must leave as they are: chosen in the timeline, where they can be seen and heard
+  const asIs = project?.tracks.filter((track) => track.kind !== 'master' && track.locked).map((track) => track.name) ?? [];
   return (
     <Page
       kind="side"
@@ -200,23 +198,13 @@ export function Brief({ agent }: { agent: AgentView }) {
             </Field>
           </div>
         )}
-        <div className="w-pair">
-          <Field label="Edits per stage" help="The stage pauses after this many edits." error={typed.edits === undefined ? 'A whole number, 1 to 200.' : undefined}>
-            <Input kind="num" value={edits} label="Edits per stage" error={typed.edits === undefined} onChange={setEdits} />
+        {asIs.length > 0 && (
+          <Field label="Left as is" help={`The AI cannot change ${asIs.length === 1 ? 'this track' : 'these tracks'}. Switched on each track\u2019s row, in the timeline.`}>
+            <p className="w-asis" data-gk="as-is">
+              {asIs.join(', ')}
+            </p>
           </Field>
-          <Field label="Turns per stage" help="A turn is one answer from the AI." error={typed.turns === undefined ? 'A whole number, 5 to 400.' : undefined}>
-            <Input kind="num" value={turns} label="Turns per stage" error={typed.turns === undefined} onChange={setTurns} />
-          </Field>
-        </div>
-        <Field label="Leave as is" help="The AI cannot change these tracks. You can switch any track later, in the timeline.">
-          <div className="w-locks" data-gk="locks">
-            {tracks.map((track) => (
-              <Switch key={track.id} on={track.locked} onChange={(locked) => void store.command('track.setLocked', { trackId: track.id, locked })}>
-                {track.name}
-              </Switch>
-            ))}
-          </div>
-        </Field>
+        )}
         <Space />
         <Note icon="lock">{'Audio never leaves this computer. Only the brief, names, the project\u2019s structure and measurements go to the model, and pictures of a plugin\u2019s window, if you allow them in Settings. The project\u2019s runs folder shows exactly what was sent.'}</Note>
       </aside>

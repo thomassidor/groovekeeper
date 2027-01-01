@@ -216,8 +216,7 @@ export const brief = () =>
     </section>
     <aside class="w-side">
       ${field('Master for', input(`Streaming \u00b7 ${M}14 LUFS, ${M}1 dBTP`, { kind: 'select' }))}
-      <div class="w-pair">${field('Edits per stage', input('40', { kind: 'num' }))}${field('Turns per stage', input('80', { kind: 'num' }))}</div>
-      ${field('Leave as is', `<div class="w-locks">${toggle('Lead guitar', { on: true })}${toggle('Lead vocal')}${toggle('Reverb')}</div>`, { help: 'The AI cannot change these tracks. You can switch any track later, in the timeline.' })}
+      ${field('Left as is', '<p class="w-asis">Lead guitar</p>', { help: 'The AI cannot change this track. Switched on each track\u2019s row, in the timeline.' })}
       <span class="w-sp"></span>
       ${privacy()}
     </aside>`,
@@ -340,7 +339,7 @@ export const screensCss = tk(`
 .w-indent{padding-left:$sp6}
 .w-form{display:flex;flex-direction:column;gap:$sp5}
 .w-rowbox{display:flex;align-items:center;gap:$sp4;padding:$sp4;border:$thin solid $line;background:$panel}
-.w-locks{display:flex;flex-direction:column;gap:$sp3;padding:$sp2 0}
+.w-asis{margin:0}
 .w-two{display:flex;flex-direction:column;line-height:1.25;padding:5px 0;min-width:0}
 .w-seclist{display:grid;grid-template-columns:1fr 1fr;gap:1px $sp5;font-size:$s-small}
 .w-seclist span{display:flex;justify-content:space-between}

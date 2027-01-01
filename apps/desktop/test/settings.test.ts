@@ -267,6 +267,22 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await page.locator('select[data-gk="model"]').selectOption('fable');
     await page.locator('select[data-gk="effort"]').selectOption('high');
     await until('the model to be Fable again', () => picked('model'), (now) => now === 'fable');
+
+    // The two limits of a stage: what every run starts with. A number that cannot be used says so, and is not kept.
+    const kept = (): { edits?: number; turns?: number } => JSON.parse(readFileSync(join(folder, 'user', 'agent.json'), 'utf8'));
+    const edits = page.locator('input[aria-label="Edits per stage"]');
+    const turns = page.locator('input[aria-label="Turns per stage"]');
+    await expect(Promise.all([edits.inputValue(), turns.inputValue()])).resolves.toEqual(['40', '80']);
+    await expect(page.locator('[data-gk="limits"] .c-help').allInnerTexts()).resolves.toEqual(['The stage pauses after this many edits.', 'A turn is one answer from the AI.']);
+    await edits.fill('0');
+    await expect(page.locator('[data-gk="limits"] .c-help.is-error').innerText()).resolves.toBe('A whole number, 1 to 200.');
+    await edits.fill('25');
+    await turns.fill('120');
+    await expect(page.locator('[data-gk="limits"] .c-help.is-error').count()).resolves.toBe(0);
+    await until('the limits to be kept', async () => kept(), (now) => now.edits === 25 && now.turns === 120);
+    await edits.fill('40');
+    await turns.fill('80');
+    await until('the limits as they were', async () => kept(), (now) => now.edits === 40 && now.turns === 80);
     await tab('Plugins').click();
     await button('Close').click();
     await shown('welcome');

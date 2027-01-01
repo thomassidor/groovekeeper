@@ -138,7 +138,8 @@ describe('Claude Code that is not there', () => {
     expect(asked).toEqual(['project.getState']);
 
     // What the window may set, and what it may not: numbers are held within what a run can be
-    await host.act({ do: 'configure', mode: 'finish', target: 'Loud', edits: 100000, turns: 1 });
+    await host.act({ do: 'configure', mode: 'finish', target: 'Loud' });
+    await host.act({ do: 'limits', edits: 100000, turns: 1 });
     expect(host.view).toMatchObject({ mode: 'finish', target: { name: 'Loud', lufs: -9, ceilingDb: -1 }, limits: { edits: 200, turns: 5 } });
     // The arrangement: built anew, there is an Arrange stage; kept, there is none
     expect(host.view).toMatchObject({ arrangement: 'keep', arrangementOpen: true });
