@@ -131,9 +131,9 @@ export const repeatChanges: Record<Flair, number> = { none: 0, little: 1, plenty
 const momentWords: Record<Flair, string> = {
   none: '',
   little:
-    'Moments: once the sections stand, call `get_moments`. At up to three changes of section, the ones where the song changes most, make one move with `add_moment`: into a louder section a drop_out, a fill, a stutter, a throw or a lift; into a quieter one a tail, so that the loud section does not just stop. A change that works as it is needs none. The user keeps or drops each moment afterwards.',
+    'Moments: once the sections stand, call `get_moments`. At up to three changes of section, the ones where the song changes most, make one move with `add_moment`: into a louder section a drop_out, a fill, a stutter, a throw, a swell or a lift; into a quieter one a tail, so that the loud section does not just stop. A change that works as it is needs none. The user keeps or drops each moment afterwards.',
   plenty:
-    'Moments: once the sections stand, call `get_moments`. At each change of section where a move helps, make one with `add_moment`: into a louder section a drop_out, a fill, a stutter, a throw or a lift; into a quieter one a tail, so that the loud section does not just stop. Not the same move twice in a row, and a change that works as it is needs none. The user keeps or drops each moment afterwards.',
+    'Moments: once the sections stand, call `get_moments`. At each change of section where a move helps, make one with `add_moment`: into a louder section a drop_out, a fill, a stutter, a throw, a swell or a lift; into a quieter one a tail, so that the loud section does not just stop. Not the same move twice in a row, and a change that works as it is needs none. The user keeps or drops each moment afterwards.',
 };
 
 const flairWords: Record<Flair, string> = {

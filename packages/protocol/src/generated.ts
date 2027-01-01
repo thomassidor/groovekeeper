@@ -126,6 +126,8 @@ export interface Clip {
   fadeOutSeconds: number;
   /** null: the file plays at its own speed and pitch. */
   stretch: Stretch | null;
+  /** true: the clip plays its piece of the file from the end to the start. Left out of a clip that plays the right way round. */
+  reversed?: boolean;
 }
 
 /** This second of the file is on this beat of the audio's own count. */
@@ -1363,6 +1365,15 @@ export interface Commands {
       playedSeconds: number;
     };
   };
+  /** Turns a clip's audio round, so that it plays from the end of its piece of the file to the start, or puts it the right way round again. The clip keeps its place, its length and its stretch. Its fades are of what is heard: a fade in is at the start of the reversed sound. A reversed clip can't be cut or trimmed: put it the right way round first. The reversed audio is made once and kept in the project's cache folder; the clip is silent until it is there. */
+  "clip.setReversed": {
+    params: {
+      meta: Meta;
+      clipId: ClipId;
+      reversed: boolean;
+    };
+    result: Changed;
+  };
   /** Where a clip is. */
   "clip.find": {
     params: {
@@ -1832,6 +1843,7 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "clip.setGain": { changes: true },
   "clip.setFades": { changes: true },
   "clip.setStretch": { changes: true },
+  "clip.setReversed": { changes: true },
   "clip.find": { changes: false },
   "plugin.list": { changes: false },
   "plugin.scan": { changes: false },

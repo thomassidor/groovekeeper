@@ -192,8 +192,11 @@ export function songOf(project: Project, outlines: Outlines): Song {
         level: (fromBeat, toBeat) => {
           const peaks = outlines.of(clip.assetId);
           if (!peaks) return 0;
-          const from = Math.max(clip.offsetSeconds, span.sourceAt(fromBeat));
-          const to = Math.min(fileEnd, span.sourceAt(toBeat));
+          // (A reversed clip plays a later second of its file first: the stretch of the file is the same either way)
+          const a = span.sourceAt(fromBeat);
+          const b = span.sourceAt(toBeat);
+          const from = Math.max(clip.offsetSeconds, Math.min(a, b));
+          const to = Math.min(fileEnd, Math.max(a, b));
           return to <= from ? 0 : Math.min(1, peaks.between(from, to) * gain);
         },
       };

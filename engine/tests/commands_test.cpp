@@ -134,6 +134,7 @@ namespace
             { "clip.setStretch", { { "clipId", C1 }, { "stretch", { { "timeRatio", 1.5 } } } },
               { { "clipId", C1 }, { "stretch", { { "timeRatio", 1.5 }, { "markers", json::array ({ { { "seconds", 0 }, { "beats", 0 } }, { { "seconds", 1 }, { "beats", 2 } } }) } } } }, "/stretch", T1,
               "clip.setGain", gain },
+            { "clip.setReversed", { { "clipId", C1 }, { "reversed", true } }, { { "clipId", "clp_000000000000" }, { "reversed", true } }, "/clipId", T1, "clip.setGain", gain },
             { "plugin.insert", { { "trackId", T1 }, { "type", "eq" }, { "parameters", { { "band3.on", true }, { "band3.gainDb", -4 } } } },
               { { "trackId", T1 }, { "type", "eq" }, { "parameters", { { "band3.gainDb", 40 } } } }, "/parameters/band3.gainDb", T1, "track.setVolume", volume },
             { "plugin.remove", { { "pluginId", E1 } }, { { "pluginId", "plg_000000000000" } }, "/pluginId", T1, "plugin.setParameters", band },

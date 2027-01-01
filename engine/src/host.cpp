@@ -119,6 +119,20 @@ namespace
             holder = std::make_unique<EditorHolder> (p);
             setContentNonOwned (holder.get(), true);
             setResizable (false, false);
+            // Started by a test where somebody is working at the computer (GK_WINDOWS_AWAY=1): the window is
+            // there, and its picture can be taken, but behind every other window and never in front. Not beyond
+            // the edge of the screen, as the app's own window is then: the system does not have a window drawn
+            // that no screen shows, and the picture would be of what it showed when it opened. It is put behind
+            // everything before it is shown, so that it is never seen in front.
+            if (juce::SystemStats::getEnvironmentVariable ("GK_WINDOWS_AWAY", {}) == "1")
+            {
+                setTopLeftPosition (plugin.windowState->choosePositionForPluginWindow());
+                putWindowBehindAll (getWindowHandle());
+                setVisible (true);
+                putWindowBehindAll (getWindowHandle());
+                return;
+            }
+
             setTopLeftPosition (plugin.windowState->choosePositionForPluginWindow());
             setVisible (true);
             toFront (false);
@@ -714,6 +728,9 @@ struct Host::Impl : private juce::Timer
         std::unique_ptr<juce::AudioFormatReader> reader;
         juce::int64 first = 0;   // the frame of the source the clip begins at
         StretchStream job;       // without its two functions
+        // A reversed clip: its piece of the source is read from its end to its start. Without a stretch besides,
+        // the samples are only turned round, and do not go through the stretcher.
+        bool reversed = false, onlyReversed = false;
         // For work that is done beside everything else: where it counts the frames it has read and written, and
         // what tells it to give up
         std::atomic<std::uint64_t>* count = nullptr;
@@ -1986,13 +2003,17 @@ std::optional<Host::Impl::StretchWork> Host::Impl::planStretch (const juce::File
     const auto offset = clip.at ("offsetSeconds").get<double>();
     const auto first = std::min (static_cast<juce::int64> (std::llround (offset * rate)), reader->lengthInSamples - 1);
     const auto inFrames = std::min (static_cast<juce::int64> (std::llround (clip.at ("lengthSeconds").get<double>() * rate)), reader->lengthInSamples - first);
-    const auto outFrames = static_cast<juce::int64> (std::llround (time.played() * rate));
+    const auto reversed = clip.value ("reversed", false);
+    // Turned round and nothing else: every sample of the piece, once
+    const auto outFrames = reversed && ! time.stretched() ? inFrames : static_cast<juce::int64> (std::llround (time.played() * rate));
 
     if (inFrames < 2 || outFrames < 2 || inFrames > 0x7fffffff || outFrames > 0x7fffffff)
         return {};
 
     StretchWork work;
     work.first = first;
+    work.reversed = reversed;
+    work.onlyReversed = reversed && ! time.stretched();
     auto& job = work.job;
     job.sampleRate = rate;
     job.channels = reader->numChannels;
@@ -2013,6 +2034,19 @@ std::optional<Host::Impl::StretchWork> Host::Impl::planStretch (const juce::File
             job.keyFrames.emplace_back (static_cast<std::size_t> (in), static_cast<std::size_t> (out));
     }
 
+    // Reversed, the stretcher is given the piece from its end to its start: the places where the speed changes are
+    // then counted from the other end, and the last of them comes first
+    if (reversed)
+    {
+        for (auto& [in, out] : job.keyFrames)
+        {
+            in = job.inFrames - in;
+            out = job.outFrames - out;
+        }
+
+        std::reverse (job.keyFrames.begin(), job.keyFrames.end());
+    }
+
     // Everything the result depends on, as text, and two sums over it as the file's name
     std::string made = stretcherName() + "|" + source.getFileName().toStdString() + "|" + std::to_string (source.getSize()) + "|" + std::to_string (rate) + "|"
                        + std::to_string (reader->numChannels) + "|" + std::to_string (first) + "+" + std::to_string (inFrames) + ">" + std::to_string (outFrames) + "|"
@@ -2020,6 +2054,9 @@ std::optional<Host::Impl::StretchWork> Host::Impl::planStretch (const juce::File
 
     for (const auto& [in, out] : job.keyFrames)
         made += "|" + std::to_string (in) + ">" + std::to_string (out);
+
+    if (reversed)
+        made += work.onlyReversed ? "|only reversed" : "|reversed";
 
     const auto sum = [&made] (std::uint64_t seed)
     {
@@ -2087,7 +2124,22 @@ bool Host::Impl::makeStretch (StretchWork& work)
         };
         job.read = [&] (std::size_t from, std::size_t count, float* const* into)
         {
-            return goesOn (count) && work.reader->read (into, channels, work.first + static_cast<juce::int64> (from), static_cast<int> (count));
+            if (! work.reversed)
+                return goesOn (count) && work.reader->read (into, channels, work.first + static_cast<juce::int64> (from), static_cast<int> (count));
+
+            // From the other end: the frames that lie as far before the piece's end, turned round
+            if (from + count > job.inFrames)
+                return false;
+
+            const auto at = work.first + static_cast<juce::int64> (job.inFrames - from - count);
+
+            if (! goesOn (count) || ! work.reader->read (into, channels, at, static_cast<int> (count)))
+                return false;
+
+            for (int channel = 0; channel < channels; ++channel)
+                std::reverse (into[channel], into[channel] + count);
+
+            return true;
         };
         job.write = [&] (const float* const* from, std::size_t count)
         {
@@ -2096,8 +2148,29 @@ bool Host::Impl::makeStretch (StretchWork& work)
 
         try
         {
-            stretch (job);
-            whole = true;
+            if (work.onlyReversed)
+            {
+                // Nothing to stretch: the piece goes over as it is read, a stretch of it at a time
+                const std::size_t piece = 1 << 15;
+                std::vector<std::vector<float>> held (static_cast<std::size_t> (channels), std::vector<float> (piece));
+                std::vector<float*> into;
+
+                for (auto& one : held)
+                    into.push_back (one.data());
+
+                whole = true;
+
+                for (std::size_t from = 0; whole && from < job.inFrames; from += piece)
+                {
+                    const auto count = std::min (piece, job.inFrames - from);
+                    whole = job.read (from, count, into.data()) && job.write (into.data(), count);
+                }
+            }
+            else
+            {
+                stretch (job);
+                whole = true;
+            }
         }
         catch (const std::exception&)
         {
@@ -2632,7 +2705,7 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
 
                 const ClipTime time (clip, timeline);
 
-                if (! time.stretched())
+                if (! time.stretched() && ! clip.value ("reversed", false))
                     continue;
 
                 if (auto work = planStretch (*source, time, clip, fileOf (folder)); work && ! work->there && asked.insert (work->file.getFileName()).second)
@@ -2739,16 +2812,18 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
             te::ClipPosition position { { te::TimePosition::fromSeconds (time.start()), te::TimeDuration::fromSeconds (time.played()) },
                                         te::TimeDuration::fromSeconds (clip.at ("offsetSeconds").get<double>()) };
 
-            if (time.stretched())
+            // A reversed clip plays a made file too: its piece turned round, and stretched if it is stretched.
+            if (time.stretched() || clip.value ("reversed", false))
             {
                 auto waits = false;
+                const std::string what = time.stretched() ? "stretched" : "reversed";
                 source = stretched (source, time, clip, fileOf (folder), waits);
                 position.offset = {};
 
                 if (! source.existsAsFile())
                 {
                     problems.push_back ("The clip " + clip.at ("id").get<std::string>() + " of \"" + asset.at ("name").get<std::string>()
-                                        + (waits ? "\" is being stretched. It is silent until that is done." : "\" could not be stretched. It is silent."));
+                                        + (waits ? "\" is being " + what + ". It is silent until that is done." : "\" could not be " + what + ". It is silent."));
                     continue;
                 }
             }

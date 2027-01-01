@@ -2889,6 +2889,81 @@ TEST_CASE ("a stretch that moves nothing plays the file as it is, without the st
     CHECK (song.lastProblems.empty());
 }
 
+TEST_CASE ("a reversed clip plays its piece of the file from the end to the start, sample for sample")
+{
+    Song song;   // 120 beats a minute
+    const auto source = noise (2.0, 2);
+    // The piece from 0.25 to 0.75 seconds of the file, placed a second in
+    const auto clip = song.clip (song.track ("Noise"), song.asset ("noise", source), { { "seconds", 1 } }, { { "offsetSeconds", 0.25 }, { "lengthSeconds", 0.5 } });
+    const auto cache = song.project.folder() / "cache" / "stretched";
+    const auto made = [&] { return fs::exists (cache) ? static_cast<int> (std::distance (fs::directory_iterator (cache), fs::directory_iterator())) : 0; };
+
+    // The same piece turned round, as the clip should play it
+    auto turned = source;
+    for (long long frame = 0; frame < 24000; ++frame)
+        for (int channel = 0; channel < 2; ++channel)
+            turned.samples[static_cast<std::size_t> ((12000 + frame) * 2 + channel)] = source.samples[static_cast<std::size_t> ((12000 + 23999 - frame) * 2 + channel)];
+
+    const auto inProject = [&] { return song.project.state()["tracks"][0]["clips"][0]; };
+    song.run ("clip.setReversed", { { "clipId", clip }, { "reversed", true } });
+    CHECK (inProject()["reversed"] == true);
+    auto got = song.render();
+    CHECK (got.frames() == 48000 + 24000);
+    CHECK (worst (got, { { &turned, 48000, 12000, 24000 } }) < exact);
+    CHECK (made() == 1);
+    CHECK (song.lastProblems.empty());
+
+    // Made once: the same clip again plays the file that is there. A fade in is of what is heard.
+    song.run ("clip.setFades", { { "clipId", clip }, { "fadeInSeconds", 0.25 } });
+    got = song.render();
+    CHECK (made() == 1);
+    CHECK (std::abs (got.samples[static_cast<std::size_t> (48000 * 2)]) < 1.0e-4f);
+    CHECK (std::abs (got.samples[static_cast<std::size_t> ((48000 + 6000) * 2)] - 0.5f * turned.samples[static_cast<std::size_t> ((12000 + 6000) * 2)]) < 2.0e-3f);
+    song.run ("clip.setFades", { { "clipId", clip }, { "fadeInSeconds", 0 } });
+
+    // The right way round again: the file as it is, and the field is gone from the clip
+    song.run ("clip.setReversed", { { "clipId", clip }, { "reversed", false } });
+    CHECK_FALSE (inProject().contains ("reversed"));
+    CHECK (worst (song.render(), { { &source, 48000, 12000, 24000 } }) < exact);
+
+    // Undone and done again, it is as any other change
+    song.run ("clip.setReversed", { { "clipId", clip }, { "reversed", true } });
+    song.run ("history.undo", json::object());
+    CHECK (worst (song.render(), { { &source, 48000, 12000, 24000 } }) < exact);
+    song.run ("history.redo", json::object());
+    CHECK (worst (song.render(), { { &turned, 48000, 12000, 24000 } }) < exact);
+    CHECK (made() == 1);
+}
+
+TEST_CASE ("a reversed clip that is stretched too is the stretch of its piece, turned round")
+{
+    Song song;
+    // A tone that rises in level over its four seconds: turned round it falls
+    auto source = toneOf (4.0, 440.0);
+    for (std::size_t frame = 0; frame < source.samples.size() / static_cast<std::size_t> (source.channels); ++frame)
+        for (int channel = 0; channel < source.channels; ++channel)
+            source.samples[frame * static_cast<std::size_t> (source.channels) + static_cast<std::size_t> (channel)] *= static_cast<float> (frame) / 192000.0f;
+
+    const auto clip = song.clip (song.track ("Tone"), song.asset ("tone", source));
+    song.run ("clip.setStretch", { { "clipId", clip }, { "stretch", { { "timeRatio", 1.25 } } } });
+    const auto forward = song.render();
+    song.run ("clip.setReversed", { { "clipId", clip }, { "reversed", true } });
+    const auto got = song.render();
+    CHECK (got.frames() == 240000);   // 5 seconds, as without the turn
+    CHECK (hertzOf (got, 0.5, 4.5) == Approx (440.0).margin (0.5));
+    // Loud first and quiet last, where the stretch alone is quiet first: each end as loud as the other's other end
+    CHECK (rmsOf (got, 0.25, 1.25) == Approx (rmsOf (forward, 3.75, 4.75)).epsilon (0.05));
+    CHECK (rmsOf (got, 3.75, 4.75) == Approx (rmsOf (forward, 0.25, 1.25)).epsilon (0.05));
+    CHECK (rmsOf (got, 0.25, 1.25) > 2.0 * rmsOf (got, 3.75, 4.75));
+    CHECK (song.lastProblems.empty());
+
+    // A reversed clip is not cut or trimmed: which end would be taken is not counted yet, and it says so
+    const auto cut = refusal ([&] { song.run ("clip.split", { { "clipId", clip }, { "at", { { "seconds", 2 } } } }); });
+    CHECK (cut.code == "UNSUPPORTED");
+    CHECK (cut.message.find ("clip.setReversed") != std::string::npos);
+    CHECK (refusal ([&] { song.run ("clip.trim", { { "clipId", clip }, { "end", { { "seconds", 3 } } } }); }).code == "UNSUPPORTED");
+}
+
 TEST_CASE ("many clips are stretched at the same time, and each comes out as it does alone")
 {
     // Eight clips, three seconds apart, each of its own noise and with its own stretch: even rates and markers

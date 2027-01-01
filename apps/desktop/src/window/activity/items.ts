@@ -193,6 +193,8 @@ function tell({ command, params }: Asked, project: Project): Told {
     }
     case 'clip.setStretch':
       return onTrack(found.clipOn(params.clipId), 'stretch');
+    case 'clip.setReversed':
+      return onTrack(found.clipOn(params.clipId), params.reversed === true ? 'clip reversed' : 'clip the right way round');
     case 'plugin.insert': {
       const effect = effects.get(text(params.type) ?? '');
       // A third-party plugin is named by the project, where it is once it is in

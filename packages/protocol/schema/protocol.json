@@ -411,6 +411,10 @@
               "type": "null"
             }
           ]
+        },
+        "reversed": {
+          "type": "boolean",
+          "description": "true: the clip plays its piece of the file from the end to the start. Left out of a clip that plays the right way round."
         }
       }
     },
@@ -5629,6 +5633,33 @@
             "type": "number"
           }
         }
+      }
+    },
+    "clip.setReversed": {
+      "summary": "Turns a clip's audio round, so that it plays from the end of its piece of the file to the start, or puts it the right way round again. The clip keeps its place, its length and its stretch. Its fades are of what is heard: a fade in is at the start of the reversed sound. A reversed clip can't be cut or trimmed: put it the right way round first. The reversed audio is made once and kept in the project's cache folder; the clip is silent until it is there.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "clipId",
+          "reversed"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "clipId": {
+            "$ref": "#/definitions/ClipId"
+          },
+          "reversed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "result": {
+        "$ref": "#/definitions/Changed"
       }
     },
     "clip.find": {

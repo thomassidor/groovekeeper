@@ -86,6 +86,12 @@ bool takeWindowPixels (void* nativeHandle, WindowPixels& into, std::string& why)
     return taken;
 }
 
+void putWindowBehindAll (void* nativeHandle)
+{
+    if (const auto window = static_cast<HWND> (nativeHandle); window != nullptr && IsWindow (window))
+        SetWindowPos (window, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
 } // namespace gk
 
 #elif defined (__linux__)
@@ -211,6 +217,8 @@ bool takeWindowPixels (void* nativeHandle, WindowPixels& into, std::string& why)
     return taken;
 }
 
+void putWindowBehindAll (void*) {}
+
 } // namespace gk
 
 #else
@@ -224,6 +232,8 @@ bool takeWindowPixels (void*, WindowPixels& into, std::string& why)
     why = "Taking a picture of a plugin's window is not built for this system yet.";
     return false;
 }
+
+void putWindowBehindAll (void*) {}
 
 } // namespace gk
 

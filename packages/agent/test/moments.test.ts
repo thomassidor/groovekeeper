@@ -173,6 +173,39 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     expect(own(await project())).toEqual(own(before));
     expect(flair(await project(), flairTracks.dry)).toEqual([]);
 
+    // A swell: the first bar of the vocals in the chorus (beats 8 to 12, the first two seconds of the clip there),
+    // turned round, in the bar before it (beats 4 to 8), 3 dB under the sound itself and fading in
+    const swell = buildMove(await project(), { move: 'swell', section_id: sections[1]!, track_id: ids.Vocals! });
+    expect(swell.words).toBe('Swell: the first bar of "Vocals" in "Chorus", turned round, swells up to it.');
+    await client.command('batch.apply', { meta: user, commands: swell.apply });
+    now = await project();
+    expect(flair(now, flairTracks.dry)).toEqual([[4, 0, 2]]);
+    expect(now.tracks.find((track) => track.name === flairTracks.dry)!.clips[0]).toMatchObject({ reversed: true, gainDb: -3, fadeInSeconds: 1.6, fadeOutSeconds: 0.005 });
+    // The turned-round audio is made beside everything else, and a render waits for it: with it the bar before the
+    // chorus is measured, and nothing is said to be silent
+    for (;;) {
+      const busy = await client.command('analyze.mix', { meta: user }).then(async ({ job }) => {
+        let at = job;
+        while (at.stage === 'running') at = (await client.command('job.status', { meta: user, jobId: at.id })).job;
+        expect(at.stage).toBe('done');
+        return false;
+      }, (error: unknown) => {
+        if ((error as { reason?: string }).reason !== 'BUSY') throw error;
+        return true;
+      });
+      if (!busy) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    await client.command('batch.apply', { meta: user, commands: swell.undo });
+    expect(flair(await project(), flairTracks.dry)).toEqual([]);
+    expect(own(await project())).toEqual(own(before));
+    // Shorter, and in reverb: the first two beats, on the track with the reverb
+    const wet = buildMove(await project(), { move: 'swell', section_id: sections[2]!, track_id: ids.Bass!, length_beats: 2, effect: 'reverb' });
+    expect(wet.words).toBe('Swell: the first 2 beats of "Bass" in "Outro", turned round, swells up to it in reverb.');
+    expect(wet.apply.find((step) => step.command === 'clip.add')!.params).toMatchObject({ at: { beats: 14 }, offsetSeconds: 0, lengthSeconds: 1 });
+    // Into the first section nothing leads, and a track that is silent there has nothing to turn round
+    expect(() => buildMove(before, { move: 'swell', section_id: sections[0]!, track_id: ids.Vocals! })).toThrow('nothing leads into it');
+
     // Sixteenths over two beats: eight of them
     const fine = buildMove(await project(), { move: 'stutter', section_id: sections[2]!, track_id: ids.Bass!, slice: '1/16', length_beats: 2 });
     expect(fine.apply.filter((step) => step.command === 'clip.add')).toHaveLength(8);

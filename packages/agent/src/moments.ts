@@ -16,9 +16,9 @@ export interface Step {
   params: Record<string, unknown>;
 }
 
-export type Move = 'drop_out' | 'throw' | 'tail' | 'fill' | 'stutter' | 'lift';
-export const moves: Move[] = ['drop_out', 'throw', 'tail', 'fill', 'stutter', 'lift'];
-export const moveNames: Record<Move, string> = { drop_out: 'Drop-out', throw: 'Throw', tail: 'Tail', fill: 'Fill', stutter: 'Stutter', lift: 'Lift' };
+export type Move = 'drop_out' | 'throw' | 'tail' | 'fill' | 'stutter' | 'swell' | 'lift';
+export const moves: Move[] = ['drop_out', 'throw', 'tail', 'fill', 'stutter', 'swell', 'lift'];
+export const moveNames: Record<Move, string> = { drop_out: 'Drop-out', throw: 'Throw', tail: 'Tail', fill: 'Fill', stutter: 'Stutter', swell: 'Swell', lift: 'Lift' };
 
 /** What the model says of a move. Which of these a move reads is said in `moveHelp`. */
 export interface MoveSpec {
@@ -44,6 +44,7 @@ export const moveHelp: Record<Move, string> = {
   tail: 'tail: for a step down. The last beat or bar of one to four tracks rings out in a long reverb over the start of the quieter section, so that the loud one does not just stop. "track_ids"; "length": "bar" (usual) or "beat".',
   fill: 'fill: a recording that is used nowhere plays in the last bar or two before the section. "variant_id"; "bars": 1 (usual) or 2; "from_seconds": where in the recording it starts, 0 if left out.',
   stutter: 'stutter: one track repeats a short slice in the last beat or two before the section, in place of what it played there. "track_id"; "slice": "1/8" (usual) or "1/16"; "length_beats": 1 (usual) or 2.',
+  swell: 'swell: what one track plays first in the section is turned round and swells up to the section\'s first beat, pulling into its entry: a voice\'s first word, a hit, a chord. "track_id"; "length_beats" from 1 to 8 (one bar if left out); "effect": "reverb" lets it swell in a long reverb instead of dry.',
   lift: 'lift: one to four tracks play a little louder through the section. "track_ids"; "gain_db" from 0.5 to 3 (1.5 if left out).',
 };
 
@@ -182,6 +183,25 @@ class Build {
     const seconds = this.tempo.secondsAt(b) - this.tempo.secondsAt(a);
     const f = Math.min(fade, seconds / 4);
     this.apply.push({ command: 'clip.setFades', params: { clipId: id, fadeInSeconds: f, fadeOutSeconds: f } });
+    this.undo.unshift({ command: 'clip.delete', params: { clipId: id } });
+    return id;
+  }
+
+  /**
+   * What a clip plays from one beat to another, turned round, on another track: it ends at `until` as far before it
+   * as the piece began after `from`, so what sounded first sounds last. It fades in over most of its length.
+   */
+  turned(clip: Clip, toTrackId: string, from: number, to: number, until: number, gainDb: number): string {
+    const span = this.span(clip);
+    const a = Math.max(from, span.fromBeat);
+    const b = Math.min(to, span.toBeat);
+    const offset = span.sourceAt(a);
+    const id = this.id('clp');
+    const at = until - (b - from);
+    this.apply.push({ command: 'clip.add', params: { trackId: toTrackId, assetId: clip.assetId, at: { beats: round(at) }, offsetSeconds: round(offset), lengthSeconds: round(span.sourceAt(b) - offset), gainDb, id } });
+    if (clip.stretch) this.apply.push({ command: 'clip.setStretch', params: { clipId: id, stretch: clip.stretch } });
+    const seconds = this.tempo.secondsAt(at + b - a) - this.tempo.secondsAt(at);
+    this.apply.push({ command: 'clip.setReversed', params: { clipId: id, reversed: true } }, { command: 'clip.setFades', params: { clipId: id, fadeInSeconds: round(seconds * 0.8), fadeOutSeconds: Math.min(cutFade, seconds / 4) } });
     this.undo.unshift({ command: 'clip.delete', params: { clipId: id } });
     return id;
   }
@@ -332,6 +352,20 @@ export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string)
       for (let k = 0; k < beats / slice; k++) build.copy(source, to, from, from + slice, k * slice, 0.003);
       build.cut(track, from, at);
       return { apply: build.apply, undo: build.undo, words: `Stutter: "${track.name}" repeats ${slice === 0.5 ? 'an eighth' : 'a sixteenth'} through the last ${lengthWords(beats, per)} before ${into}.` };
+    }
+
+    case 'swell': {
+      const track = build.track(spec.track_id, 'A swell');
+      const beats = Math.min(8, Math.max(1, spec.length_beats ?? per));
+      if (at - beats < -eps) no(`There ${beats === 1 ? 'is not a beat' : `are not ${beats} beats`} before ${into} for a swell.`);
+      // What it plays first in the section: from its first sound there, as long as the swell is
+      const first = build.playing(track, at, at + beats).sort((a, b) => a.startBeats - b.startBeats);
+      if (!first.length) no(`"${track.name}" does not play in the first ${lengthWords(beats, per)} of ${into}: there is nothing to turn round.`);
+      const reverb = spec.effect === 'reverb';
+      const to = build.flair(reverb ? 'space' : 'dry');
+      // A little under the sound itself: it leads up to it, and is not it
+      for (const clip of first) build.turned(clip, to, at, at + beats, at, Math.round((clip.gainDb - 3) * 10) / 10);
+      return { apply: build.apply, undo: build.undo, words: `Swell: the first ${lengthWords(beats, per)} of "${track.name}" in ${into}, turned round, ${reverb ? 'swells up to it in reverb' : 'swells up to it'}.` };
     }
 
     case 'lift': {

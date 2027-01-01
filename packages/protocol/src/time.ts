@@ -34,9 +34,16 @@ export class Tempo {
 export interface ClipSpan {
   fromBeat: number;
   toBeat: number;
-  /** The second of the file that is heard at this beat of the timeline. Outside the clip it goes on as inside. */
+  /**
+   * The second of the file that is heard at this beat of the timeline. Outside the clip it goes on as inside.
+   * A reversed clip plays its piece from the end: a later beat is then an earlier second.
+   */
   sourceAt(beat: number): number;
 }
+
+/** A reversed clip plays its piece of the file from the end to the start: each place is as far from the other end. */
+const turned = (clip: Clip, span: ClipSpan): ClipSpan =>
+  clip.reversed ? { ...span, sourceAt: (beat) => 2 * clip.offsetSeconds + clip.lengthSeconds - span.sourceAt(beat) } : span;
 
 /**
  * Without a stretch a second of the file is a second on the timeline. With a time ratio it is that many seconds.
@@ -64,17 +71,17 @@ export function clipSpan(clip: Clip, tempo: Tempo): ClipSpan {
       return a.seconds + ((beat - a.beats) * (b.seconds - a.seconds)) / (b.beats - a.beats);
     };
     const beatAtOffset = audioBeatAt(clip.offsetSeconds);
-    return {
+    return turned(clip, {
       fromBeat: clip.startBeats,
       toBeat: clip.startBeats + audioBeatAt(end) - beatAtOffset,
       sourceAt: (beat) => sourceAtAudioBeat(beat - clip.startBeats + beatAtOffset),
-    };
+    });
   }
 
   const ratio = clip.stretch?.timeRatio ?? 1;
-  return {
+  return turned(clip, {
     fromBeat: clip.startBeats,
     toBeat: tempo.beatsAt(start + clip.lengthSeconds * ratio),
     sourceAt: (beat) => clip.offsetSeconds + (tempo.secondsAt(beat) - start) / ratio,
-  };
+  });
 }

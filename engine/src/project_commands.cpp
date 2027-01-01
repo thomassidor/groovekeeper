@@ -1311,6 +1311,15 @@ namespace
         return json::object();
     }
 
+    // Where a reversed clip is cut, which of its two ends a trim takes from: both would have to be counted from the
+    // other end of its piece. Until they are, a reversed clip is put the right way round first.
+    void refuseReversed (const json& clip, const char* what)
+    {
+        if (clip.value ("reversed", false))
+            refuse ("UNSUPPORTED", std::string ("A reversed clip can't be ") + what + ". Put it the right way round with clip.setReversed, " + (std::string (what) == "cut" ? "cut it" : "trim it")
+                                       + ", and reverse it again.", { { "at", "/clipId" } });
+    }
+
     json trimClip (json& state, Context& c)
     {
         if (! c.params.contains ("start") && ! c.params.contains ("end"))
@@ -1318,6 +1327,7 @@ namespace
 
         const auto found = clipToChange (state, c);
         auto& clip = found.clip();
+        refuseReversed (clip, "trimmed");
         const Timeline timeline (state);
         const auto whole = assetOf (state, clip["assetId"].get<std::string>())["lengthSeconds"].get<double>();
         const auto offset = clip["offsetSeconds"].get<double>(), length = clip["lengthSeconds"].get<double>();
@@ -1359,6 +1369,7 @@ namespace
         const auto found = clipToChange (state, c);
         const Timeline timeline (state);
         json left = found.clip();
+        refuseReversed (left, "cut");
         const ClipTime now (left, timeline);
         const auto start = now.start(), length = now.played();
         const auto atBeats = timeline.beatsOf (c.params["at"]);
@@ -1421,6 +1432,20 @@ namespace
 
         clip["fadeInSeconds"] = in;
         clip["fadeOutSeconds"] = std::min (out, length - in);
+        return json::object();
+    }
+
+    // Reversed, a clip plays its piece of the file from the end to the start. The piece, the place and the length
+    // stay; the fades are of what is heard, so a fade in is at the start of the reversed sound.
+    json setClipReversed (json& state, Context& c)
+    {
+        auto& clip = clipToChange (state, c).clip();
+
+        if (c.params["reversed"].get<bool>())
+            clip["reversed"] = true;
+        else
+            clip.erase ("reversed");
+
         return json::object();
     }
 
@@ -2067,6 +2092,7 @@ const std::map<std::string, Handler>& commandHandlers()
         { "clip.setGain", setClipGain },
         { "clip.setFades", setClipFades },
         { "clip.setStretch", setClipStretch },
+        { "clip.setReversed", setClipReversed },
         { "plugin.insert", insertPlugin },
         { "plugin.remove", removePlugin },
         { "plugin.reorder", reorderPlugin },

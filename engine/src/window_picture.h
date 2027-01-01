@@ -22,4 +22,9 @@ struct WindowPixels
 /// window id on Linux. The window has to be open. false, with why, when it can't be taken; on macOS always.
 bool takeWindowPixels (void* nativeHandle, WindowPixels& into, std::string& why);
 
+/// Puts a window behind every other window on the screen, without giving it the keys: for a window that a test
+/// opens on a computer somebody is working at. It stays on the screen, where the system keeps it drawn, so a picture
+/// of it can still be taken. On Windows only; elsewhere it does nothing.
+void putWindowBehindAll (void* nativeHandle);
+
 } // namespace gk

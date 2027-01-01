@@ -55,6 +55,7 @@ A moment is one small move where one section goes into the next, made from the s
 - **Tail**: into a quieter section, the last beat or bar rings out in reverb, so that the loud one does not just stop.
 - **Fill**: a recording that is used nowhere plays for a bar or two.
 - **Stutter**: one track repeats a short slice.
+- **Swell**: what a track plays first in the new section, a voice's first word or a hit, is turned round and swells up to its entry.
 - **Lift**: a few tracks play a little louder through the section.
 
 Each moment has a card in the panel and a small mark on the energy line. On the card:

@@ -429,6 +429,22 @@ describe.skipIf(!engineProgram)('the window\'s sums are the engine\'s', () => {
     expect(tempo.secondsAt(span.toBeat)).toBeCloseTo(transport.lengthSeconds, 6);
     expect(span.sourceAt(span.fromBeat)).toBeCloseTo(1.25, 6);
     expect(span.sourceAt(span.toBeat)).toBeCloseTo(1.25 + 8.5, 6);
+
+    // Reversed, the clip lies where it lay and is as long, and plays its piece of the file from the other end
+    await client.command('clip.setReversed', { meta: user, clipId: placed.id, reversed: true });
+    const turned = (await client.command('project.getState', { meta: user, detail: 'full' })).project!.tracks.find((one) => one.id === track.id)!.clips[0]!;
+    expect(turned.reversed).toBe(true);
+    const back = clipSpan(turned, tempo);
+    expect([back.fromBeat, back.toBeat]).toEqual([span.fromBeat, span.toBeat]);
+    expect(back.sourceAt(back.fromBeat)).toBeCloseTo(1.25 + 8.5, 6);
+    expect(back.sourceAt(back.toBeat)).toBeCloseTo(1.25, 6);
+    const middle = (span.fromBeat + span.toBeat) / 2;
+    expect(back.sourceAt(middle)).toBeCloseTo(2 * 1.25 + 8.5 - span.sourceAt(middle), 6);
+    // It can't be cut while it is: the engine says what to do instead
+    await expect(client.command('clip.split', { meta: user, clipId: placed.id, at: { beats: middle } })).rejects.toMatchObject({ reason: 'UNSUPPORTED' });
+    // The right way round again, the field is gone from the clip
+    await client.command('clip.setReversed', { meta: user, clipId: placed.id, reversed: false });
+    expect('reversed' in (await client.command('project.getState', { meta: user, detail: 'full' })).project!.tracks.find((one) => one.id === track.id)!.clips[0]!).toBe(false);
     await client.command('track.delete', { meta: user, trackId: track.id });
   });
 });
