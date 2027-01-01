@@ -585,10 +585,16 @@ struct Host::Impl : private juce::Timer
 
         const bool playing = transport.isPlaying();
 
-        if (playing || wasPlaying)   // one more after the stop, so the last level is not lost
+        // No sound went by since the last meter (a computer too busy to keep up): there is no new level to give,
+        // and what the meter would take now is silence in the middle of sound. The next one has it.
+        const double meterAt = transport.getPosition().inSeconds();
+        const bool nothingNew = playing && wasPlaying && meterAt == lastMeterAt;
+        lastMeterAt = meterAt;
+
+        if ((playing || wasPlaying) && ! nothingNew)   // one more after the stop, so the last level is not lost
         {
             Meter m;
-            m.seconds = transport.getPosition().inSeconds();
+            m.seconds = meterAt;
 
             // The meter is the last of the master's plugins, and Tracktion puts the master's own volume, pan and
             // mute after them all. What goes out is the measured level with those on top. (While the volume moves
@@ -626,6 +632,7 @@ struct Host::Impl : private juce::Timer
     te::LevelMeasurer::Client levels;
     std::function<void (const Meter&)> meterCallback;
     bool wasPlaying = false, shouldPlay = false;
+    double lastMeterAt = -1.0;   // where playback stood at the last meter
 
     // How to render what `edit` holds: a loaded file at its own rate and width, a project at the project's rate in stereo
     double renderRate = 0;
