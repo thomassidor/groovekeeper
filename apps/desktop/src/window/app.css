@@ -216,10 +216,14 @@ ol {
   overflow-wrap: anywhere;
 }
 
-/* The settings: the list of plugins says more than the sound output does, and gets the room */
+/* The settings: the tabs on the left, and beside them the part of the tab that is chosen, no wider than reads well */
 .pg .is-settings .w-body {
   /* The first column is as wide as the design has it */
-  grid-template-columns: calc(var(--gk-space-8) * 4 + var(--gk-space-3)) minmax(0, 0.72fr) minmax(0, 1.5fr);
+  grid-template-columns: calc(var(--gk-space-8) * 4 + var(--gk-space-3)) minmax(0, calc(var(--gk-space-8) * 19));
+}
+
+.pg .is-settings .w-set {
+  border-bottom: 0;
 }
 
 /* Around a field, to hear when it is left: as wide as the field would be without it */
@@ -297,9 +301,26 @@ ol {
   margin-top: var(--gk-space-2);
 }
 
+/* The AI's points: a list that is read down, each with its mark, and a little air between them */
 .c-say ul {
   margin: 0;
-  padding-left: var(--gk-space-5);
+  padding-left: 0;
+  gap: var(--gk-space-2);
+  list-style: none;
+}
+
+.w-agent .c-say li {
+  justify-content: flex-start;
+  line-height: var(--gk-font-line-text);
+}
+
+.w-agent .c-say li::before {
+  content: '';
+  flex: none;
+  width: var(--gk-space-2);
+  height: var(--gk-space-2);
+  margin-top: calc(var(--gk-space-3) - var(--gk-border-thin));
+  background: var(--gk-color-line-outline);
 }
 
 /* The brief: the tracks that are left as they are */
@@ -355,20 +376,129 @@ ol {
   inset: calc(-2.5 * var(--gk-space-1)) calc(-1.5 * var(--gk-space-1));
 }
 
-/* The timeline's corner: "Follow AI", and beside it the two buttons that show more or less of the song */
-.w-tl-tools {
+/* How much of the song is seen, and how tall its rows are: at the foot of the lanes, on the right, over no name
+   and no number */
+.w-tl-view {
+  position: absolute;
+  right: var(--gk-space-3);
+  bottom: var(--gk-space-3);
+  z-index: 1;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--gk-space-3);
+  gap: var(--gk-space-5);
+  padding: var(--gk-space-2) var(--gk-space-3);
+  background: var(--gk-color-ground-panel);
+  border: var(--gk-border-thin) solid var(--gk-color-line-divider);
 }
 
 .w-tl-zoom {
   display: flex;
+  align-items: center;
   gap: var(--gk-space-2);
 }
 
-.w-tl-zoom .c-btn.is-small {
-  width: var(--gk-size-control-small);
+.w-tl-zoom .lab {
+  margin-right: var(--gk-space-1);
+}
+
+/* The mark and the project's name are a button in the app: to the page where a project is opened */
+button.w-brand {
   padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+button.w-brand .w-proj {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+button.w-brand:hover .w-proj {
+  text-decoration: underline;
+  text-underline-offset: var(--gk-space-2);
+}
+
+/* A track's name while it is being changed */
+.c-tr-rename {
+  flex: 1;
+  min-width: 0;
+  height: var(--gk-size-control-small);
+  padding: 0 var(--gk-space-2);
+  font: inherit;
+  font-weight: var(--gk-font-weight-regular);
+  color: var(--gk-color-text-primary);
+  background: var(--gk-color-ground-sunken);
+  border: var(--gk-border-thin) solid var(--gk-color-accent-default);
+  outline: none;
+}
+
+.w-tl-zoom .c-btn.is-small {
+  min-width: var(--gk-size-control-small);
+  padding: 0 var(--gk-space-2);
+}
+
+/* A track's meter in the list of tracks: the drawn meter, stood upright. Low levels at its foot. */
+.c-tr .tr-level {
+  position: relative;
+  flex: none;
+  width: var(--gk-space-2);
+  height: var(--gk-space-6);
+  margin: 0 var(--gk-space-1);
+}
+
+.c-tr .tr-level .c-meter {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) rotate(-90deg);
+}
+
+/* A note for the AI at a place in the timeline: a line at the place, and beside it the box it is written in */
+.lanes .tl-note-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--gk-border-thin);
+  background: var(--gk-color-accent-default);
+  pointer-events: none;
+}
+
+.lanes .tl-note {
+  position: absolute;
+  width: calc(var(--gk-space-8) * 7);
+  display: grid;
+  gap: var(--gk-space-2);
+  padding: var(--gk-space-3);
+  background: var(--gk-color-ground-panel);
+  border: var(--gk-border-thin) solid var(--gk-color-accent-default);
+  text-align: left;
+}
+
+/* (The place can be long, with a section's and a track's name in it: it goes on to a second line, not out of sight) */
+.lanes .tl-note .lab {
+  line-height: var(--gk-font-line-text);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.lanes .tl-note-row {
+  display: flex;
+  gap: var(--gk-space-2);
+  align-items: center;
+}
+
+.lanes .tl-note-in {
+  flex: 1;
+  min-width: 0;
+  height: var(--gk-size-control-small);
+  padding: 0 var(--gk-space-3);
+  background: var(--gk-color-ground-sunken);
+  border: var(--gk-border-thin) solid var(--gk-color-line-divider);
+  color: var(--gk-color-text-primary);
+  font: inherit;
 }

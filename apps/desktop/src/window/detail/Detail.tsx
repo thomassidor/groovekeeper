@@ -72,7 +72,7 @@ function useOutsideRows(card: DeviceCard, revision: number): Row[] | null {
   return wanted && rows?.of === card.pluginId ? rows.rows : null;
 }
 
-function Device({ card, revision, wide }: { card: DeviceCard; revision: number; wide: boolean }) {
+function Device({ card, track, revision, wide }: { card: DeviceCard; track: Track; revision: number; wide: boolean }) {
   const store = theStore();
   const outside = useOutsideRows(card, revision);
   // The device the AI is changing this moment has the brackets round it, as its track has in the timeline
@@ -109,7 +109,7 @@ function Device({ card, revision, wide }: { card: DeviceCard; revision: number; 
     );
   }
   if (card.eq) {
-    const graph = <EqGraph width={wide ? 330 : 266} height={wide ? 150 : 104} curve={card.eq.curve} label={card.eq.label} />;
+    const graph = <LiveEq track={track} eq={card.eq} wide={wide} />;
     return (
       <Card {...about} fixed>
         {card.rows.length > 1 ? (
@@ -154,16 +154,15 @@ function Levels({ track, project, wide }: { track: Track; project: Project; wide
   const { after } = useMeasured(track);
   const playing = useStore((view) => !!view.transport?.playing);
   const meter = useStore((view) => view.meter);
-  const heard = playing && meter ? Math.max(meter.peakDb[0], meter.peakDb[1]) : -100;
-  let ofMix: ReactNode = null;
-  if (track.kind === 'master') {
-    ofMix = (
-      <>
-        <KeyValue name="Peak now" value={heard <= -100 ? 'no signal' : level(heard)} />
-        <Meter value={meterValue(heard)} width={wide ? 180 : 118} />
-      </>
-    );
-  }
+  // The master's is the level of what goes out, left and right; any other track's is its own, after its fader
+  const own = useStore((view) => view.levels?.peakDb[view.project?.tracks.findIndex((one) => one.id === track.id) ?? -1] ?? -100);
+  const heard = !playing ? -100 : track.kind === 'master' ? (meter ? Math.max(meter.peakDb[0], meter.peakDb[1]) : -100) : own;
+  const ofMix: ReactNode = (
+    <>
+      <KeyValue name="Peak now" value={heard <= -100 ? 'no signal' : level(heard)} />
+      <Meter value={meterValue(heard)} width={wide ? 180 : 118} clipped={heard >= 0} />
+    </>
+  );
   return (
     <Card title="Levels">
       <Rows rows={levelRows(track, project)} />
@@ -178,6 +177,21 @@ function Levels({ track, project, wide }: { track: Track; project: Project; wide
   );
 }
 
+// What the track sounds like this moment, on the scale of its graphs: undefined while the song stands. With what
+// was measured of it, it is on the same scale as those lines; without, as it comes.
+function useLive(track: Track): number[] | undefined {
+  const { after, before } = useMeasured(track);
+  const bands = useStore((view) => view.levels?.bandsDb[view.project?.tracks.findIndex((one) => one.id === track.id) ?? -1]);
+  if (!bands || bands.length === 0) return undefined;
+  const top = !after ? [-17] : before ? after.spectrum.map((db, band) => Math.max(db, before.spectrum[band] ?? db)) : after.spectrum;
+  return graphLevels(bands, top);
+}
+
+// An EQ's curve, and behind it what the track sounds like while the song plays
+function LiveEq({ track, eq, wide }: { track: Track; eq: NonNullable<DeviceCard['eq']>; wide: boolean }) {
+  return <EqGraph width={wide ? 330 : 266} height={wide ? 150 : 104} curve={eq.curve} label={eq.label} live={useLive(track)} />;
+}
+
 // What the engine measured: of the mix for the master, of the track alone for any other
 function useMeasured(track: Track): { after: Analysis | null; before: Analysis | null } {
   const mix = useStore((view) => view.measured.mix);
@@ -189,6 +203,7 @@ function useMeasured(track: Track): { after: Analysis | null; before: Analysis |
 function Measured({ track, wide }: { track: Track; wide: boolean }) {
   const { after, before } = useMeasured(track);
   const measuring = useStore((view) => view.measuring);
+  const live = useLive(track);
   const master = track.kind === 'master';
   // Which line is which stands beside the title, where there are two
   const note = master ? 'the whole mix' : before && after ? 'dashed before \u00b7 solid after' : 'this track alone';
@@ -210,7 +225,7 @@ function Measured({ track, wide }: { track: Track; wide: boolean }) {
   return (
     <Card title={title} note={note} wide>
       <div data-gk="measured">
-        <SpectrumGraph width={wide ? 330 : 234} height={wide ? 150 : 104} levels={graphLevels(after.spectrum, top)} before={before ? graphLevels(before.spectrum, top) : undefined} label={label} measured />
+        <SpectrumGraph width={wide ? 330 : 234} height={wide ? 150 : 104} levels={graphLevels(after.spectrum, top)} before={before ? graphLevels(before.spectrum, top) : undefined} label={label} live={live} measured />
       </div>
     </Card>
   );
@@ -272,7 +287,7 @@ export function TrackDetail() {
           </StateBlock>
         </Card>
       ) : (
-        cards.map((card) => <Device key={card.pluginId} card={card} revision={project.revision} wide={wide} />)
+        cards.map((card) => <Device key={card.pluginId} card={card} track={track} revision={project.revision} wide={wide} />)
       )}
     </Detail>
   );

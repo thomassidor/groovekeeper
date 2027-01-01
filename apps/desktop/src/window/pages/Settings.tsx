@@ -1,15 +1,28 @@
 // The settings: which sound output the engine plays on, which third-party plugins there are and which of them the AI
 // may use, what the AI runs on, and the door for an AI from outside. Drawn as "settings" in docs/identity.html.
-// Each of the four has a tab on the left, which brings its part into view: the two columns scroll by themselves.
+// Each of the four has a tab on the left, and the page shows the part of the tab that is chosen, and only that.
 import { useState } from 'react';
 import { Button, Field, KeyValue, Link, Note, Page, Progress, Segments, Space, Switch, Table, Tabs, Tag, type TableRow } from '../../../../../packages/design/src/index.ts';
+import { EFFORTS, MODELS, type EffortName, type ModelName } from '../../agent-view.ts';
 import type { PluginRow, Screen } from '../../flow-view.ts';
 import { theStore, useStore } from '../use-store.ts';
 import { Pick } from './Pick.tsx';
 import { bufferTime, heardLine, keyLine, listenedLine, listeningLine, outsideLine, rateWords, scanLine, settingsOf } from './words.ts';
 
-// The tabs, each with the part of the page it brings into view
-const SECTIONS = { Audio: 'set-audio', Plugins: 'set-plugins', AI: 'set-runs-on', 'From outside': 'set-outside' } as const;
+// What each model is, in a few words, for the list of them
+const MODEL_WORDS: Record<ModelName, string> = {
+  fable: 'Fable \u00b7 the most able, and the dearest',
+  opus: 'Opus \u00b7 able, and what the app starts with',
+  sonnet: 'Sonnet \u00b7 quicker and cheaper',
+  haiku: 'Haiku \u00b7 the quickest and cheapest',
+};
+const EFFORT_WORDS: Record<EffortName, string> = {
+  low: 'Low \u00b7 quick, for simple songs',
+  medium: 'Medium',
+  high: 'High \u00b7 what the app starts with',
+  xhigh: 'Extra high \u00b7 slower, thinks further',
+  max: 'Max \u00b7 the slowest, and uses the most',
+};
 const RUNS_ON = { 'claude-code': 'Claude Code', api: 'API key' } as const;
 
 // `whole`: what is under the name is a sentence, and is shown whole on as many lines as it takes
@@ -22,14 +35,22 @@ function two(name: string, under: string, whole = false) {
   );
 }
 
+// The tab that was last chosen: the page comes back to it from a plugin's own page, and when it is opened again
+let lastTab = 'Audio';
+
 export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' }> }) {
   const act = theStore().act;
   const engine = useStore((view) => view.engine);
   const outside = useStore((view) => view.agent)?.outside ?? { on: false, address: null, file: null, stage: null };
-  const runsOn = useStore((view) => view.agent)?.runsOn ?? { use: 'claude-code' as const, hasKey: false, canKeep: false, held: null };
+  const runsOn = useStore((view) => view.agent)?.runsOn ?? { use: 'claude-code' as const, model: 'opus' as const, effort: 'high' as const, hasKey: false, canKeep: false, held: null };
+  const aiBusy = useStore((view) => !!view.agent?.running);
   const claude = useStore((view) => view.agent?.claude.state);
   const [typedKey, setTypedKey] = useState('');
-  const [on, setOn] = useState<string>('Audio');
+  const [on, setTab] = useState<string>(lastTab);
+  const setOn = (name: string): void => {
+    lastTab = name;
+    setTab(name);
+  };
   const [instrumentsShown, setInstrumentsShown] = useState(false);
   const audio = screen.audio;
   const running = screen.scan.state === 'running';
@@ -125,10 +146,6 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
     };
   };
 
-  const go = (name: string): void => {
-    setOn(name);
-    document.querySelector(`[data-gk="${SECTIONS[name as keyof typeof SECTIONS]}"]`)?.scrollIntoView({ block: 'start' });
-  };
   // What the AI runs on is not there to run on: said on its tab, where it is seen without scrolling
   const aiNote = runsOn.use === 'api' ? (runsOn.hasKey ? undefined : <Tag kind="warn">No key</Tag>) : claude === 'signed-out' ? <Tag kind="warn">Signed out</Tag> : claude === 'missing' ? <Tag kind="warn">Not found</Tag> : undefined;
 
@@ -153,10 +170,11 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
             { name: 'From outside', icon: 'cpu', note: outside.on ? <Tag>On</Tag> : undefined },
           ]}
           on={on}
-          onChange={go}
+          onChange={setOn}
         />
       </nav>
       <section className="w-col pg-scroll">
+        {on === 'Audio' && (
         <div className="w-set" data-gk="set-audio">
           <h2 className="w-h2">Audio</h2>
           {audio.fixed ? (
@@ -194,8 +212,8 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
           )}
           {!audio.fixed && <p className="mut small">{'This choice is remembered. It does not affect export: files are written at the project\u2019s own rate.'}</p>}
         </div>
-      </section>
-      <section className="w-col pg-scroll">
+        )}
+        {on === 'Plugins' && (
         <div className="w-set" data-gk="set-plugins">
           <h2 className="w-h2">Plugins</h2>
           {effects.length ? (
@@ -260,6 +278,8 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
             </Note>
           )}
         </div>
+        )}
+        {on === 'AI' && (
         <div className="w-set" data-gk="set-runs-on">
           <h2 className="w-h2">What the AI runs on</h2>
           <div className="w-row" data-gk="runs-on-choice">
@@ -268,6 +288,17 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
               {runsOn.use === 'api' ? 'Your API key.' : 'Claude Code, with your Claude sign-in.'}
             </span>
           </div>
+          <div className="w-pair">
+            <Field label="Model">
+              <Pick label="Model" name="model" value={runsOn.model} choices={MODELS.map((one) => [one, MODEL_WORDS[one]])} disabled={aiBusy} onPick={(model) => theStore().agentAct({ do: 'model', model: model as ModelName })} />
+            </Field>
+            <Field label="Effort">
+              <Pick label="Effort" name="effort" value={runsOn.effort} choices={EFFORTS.map((one) => [one, EFFORT_WORDS[one]])} disabled={aiBusy} onPick={(effort) => theStore().agentAct({ do: 'effort', effort: effort as EffortName })} />
+            </Field>
+          </div>
+          <p className="mut small" data-gk="model-says">
+            {aiBusy ? 'The run under way keeps its model and effort. Choose when it has stopped.' : 'For the runs to come, on Claude Code and on an API key alike. More effort is slower and uses more.'}
+          </p>
           <div className="w-row">
             <span className={`c-in${typedKey ? '' : ' is-empty'}${runsOn.canKeep ? '' : ' is-disabled'}`}>
               <input className="c-in-v" type="password" autoComplete="off" spellCheck={false} disabled={!runsOn.canKeep} value={typedKey} placeholder="An Anthropic API key" aria-label="API key" onChange={(event) => setTypedKey(event.currentTarget.value)} />
@@ -290,6 +321,8 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
             {'Only this choice decides. With Claude Code, a run uses your Claude sign-in, and an API key set elsewhere on this computer is not used. With an API key, Anthropic bills what is used, separately from any Claude plan, and the AI\u2019s panel shows about what each stage has cost. The key stays on this computer, is never shown again, and goes only to Anthropic with the calls.'}
           </Note>
         </div>
+        )}
+        {on === 'From outside' && (
         <div className="w-set" data-gk="set-outside">
           <h2 className="w-h2">An AI from outside</h2>
           <div className="w-row">
@@ -302,6 +335,7 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
             {'Claude Code, or another MCP client on this computer, gets the same tools and rules as the AI in the app, and this window shows what it does. It is off each time the app starts. A new token is made each time and is only in the file: point your client at it.'}
           </Note>
         </div>
+        )}
       </section>
     </Page>
   );

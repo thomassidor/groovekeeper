@@ -172,7 +172,7 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
       const w = globalThis as unknown as Record<string, unknown>;
       return { require: typeof w.require, process: typeof w.process, gk: Object.keys(w.gk as object).sort() };
     });
-    expect(inPage).toEqual({ require: 'undefined', process: 'undefined', gk: ['act', 'agent', 'agentAct', 'command', 'dropped', 'engineState', 'flow', 'onAgent', 'onEngineState', 'onEvent', 'onFlow', 'onMeter', 'restartEngine'] });
+    expect(inPage).toEqual({ require: 'undefined', process: 'undefined', gk: ['act', 'agent', 'agentAct', 'command', 'dropped', 'engineState', 'flow', 'onAgent', 'onEngineState', 'onEvent', 'onFlow', 'onLevels', 'onMeter', 'restartEngine'] });
   });
 
   test('the page is refused what a browser asks leave for: it needs none of it', async () => {
@@ -203,7 +203,7 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     expect(await text('key')).toBe('key not set');
     expect(await trackNames()).toEqual(['Bass', 'Drums', 'Master']);
     expect(await page.locator('.w-tl-rows .c-tr-kind').allTextContents()).toEqual(['bus', 'master']);
-    expect(await page.locator('[data-gk="timeline"]').getAttribute('aria-label')).toBe('The timeline of Night Drive: 3 tracks, 0 sections. Click to move playback. With the keys: left and right move it a bar, up and down pick a track, plus and minus zoom, 0 shows the whole song.');
+    expect(await page.locator('[data-gk="timeline"]').getAttribute('aria-label')).toBe('The timeline of Night Drive: 3 tracks, 0 sections. Click to move playback. With the keys: left and right move it a bar, up and down pick a track, plus and minus zoom, 0 shows the whole song, C writes a note for the AI where playback stands.');
     // The one clip's waveform has come from the engine
     await until('the outline of the clip\'s audio', () => page.locator('[data-gk="timeline"]').getAttribute('data-outlines'), (count) => count === '1');
     expect(await text('bar')).toBe('1.1');

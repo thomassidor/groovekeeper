@@ -18,6 +18,7 @@ function made() {
   let onState: (state: EngineState) => void = () => {};
   let onEvent: (event: EngineEvent) => void = () => {};
   let onMeter: Parameters<Bridge['onMeter']>[0] = () => {};
+  let onLevels: Parameters<Bridge['onLevels']>[0] = () => {};
   let onFlow: Parameters<Bridge['onFlow']>[0] = () => {};
   const acted: unknown[] = [];
   // What the main process answers when it is asked which page is shown: held back until the test lets it go
@@ -80,6 +81,7 @@ function made() {
     onEngineState: (listener) => void (onState = listener),
     onEvent: (listener) => void (onEvent = listener),
     onMeter: (listener) => void (onMeter = listener),
+    onLevels: (listener) => void (onLevels = listener),
     flow: () => new Promise<FlowView>((resolve) => void (flowAsked = resolve)),
     act: (action) => {
       acted.push(action);
@@ -102,6 +104,7 @@ function made() {
     flowAnswer: (flow: FlowView) => flowAsked(flow),
     event: (event: EngineEvent) => onEvent(event),
     meter: (seconds: number, peakDb: [number, number] = [-20, -20]) => onMeter({ seconds, peakDb }),
+    levels: (peakDb: number[], bandsDb: number[][] = peakDb.map(() => [])) => onLevels({ peakDb, bandsDb }),
     async release() {
       while (held.length) held.shift()!();
       await tick();
@@ -113,7 +116,7 @@ describe('the window\'s store', () => {
   test('it starts with what the engine has', async () => {
     const m = made();
     const store = follow(m.bridge);
-    expect(store.get()).toEqual({ engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null, agent: null, briefing: false, historyCut: false, measured: { mix: null, track: null }, measuring: false });
+    expect(store.get()).toEqual({ engine: null, project: null, transport: null, meter: null, levels: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null, agent: null, briefing: false, note: null, historyCut: false, measured: { mix: null, track: null }, measuring: false });
     await tick();
     expect(store.get().engine).toMatchObject({ phase: 'ready', pid: 100 });
     expect(store.get().project).toMatchObject({ name: 'Song', revision: 1 });
@@ -163,6 +166,39 @@ describe('the window\'s store', () => {
     m.event({ name: 'transport.changed', params: { transport: standing(false, 1.3) } });
     expect(store.get().meter).toBeNull();
     expect(store.get().transport!.seconds).toBe(1.3);
+  });
+
+  test('each track\'s level follows the engine while it plays, is let down a little a frame, and is forgotten at the stop', async () => {
+    const m = made();
+    const store = follow(m.bridge);
+    await tick();
+    // Nothing plays: a frame that comes late is not shown
+    m.levels([-10, -20]);
+    expect(store.get().levels).toBeNull();
+
+    m.event({ name: 'transport.changed', params: { transport: standing(true) } });
+    m.levels([-10, -20], [[-30, -40], [-50, -60]]);
+    expect(store.get().levels).toEqual({ peakDb: [-10, -20], bandsDb: [[-30, -40], [-50, -60]] });
+    // Up at once; down 3 dB a frame at most, and a band 2 dB
+    m.levels([-4, -100], [[-100, -35], [-50, -100]]);
+    expect(store.get().levels).toEqual({ peakDb: [-4, -23], bandsDb: [[-32, -35], [-50, -62]] });
+    // Another number of tracks is another project's frame: as it comes
+    m.levels([-100]);
+    expect(store.get().levels).toEqual({ peakDb: [-100], bandsDb: [[]] });
+
+    m.event({ name: 'transport.changed', params: { transport: standing(false, 1) } });
+    expect(store.get().levels).toBeNull();
+  });
+
+  test('a note for the AI is handed on with a count: the same words twice are two notes', async () => {
+    const m = made();
+    const store = follow(m.bridge);
+    await tick();
+    expect(store.get().note).toBeNull();
+    store.note('At bar 3 (0:04): louder');
+    expect(store.get().note).toEqual({ n: 1, words: 'At bar 3 (0:04): louder' });
+    store.note('At bar 3 (0:04): louder');
+    expect(store.get().note).toEqual({ n: 2, words: 'At bar 3 (0:04): louder' });
   });
 
   test('the highest level is kept from the start of playback until the next start', async () => {

@@ -14,19 +14,21 @@ export interface PickProps {
   /** Shown when the value is none of the choices. */
   placeholder?: string;
   error?: boolean;
+  /** Not to be chosen from now. */
+  disabled?: boolean;
   onPick: (value: string) => void;
 }
 
-export function Pick({ label, name, value, choices, placeholder = '', error, onPick }: PickProps) {
+export function Pick({ label, name, value, choices, placeholder = '', error, disabled, onPick }: PickProps) {
   const [focused, setFocused] = useState(false);
   const words = choices.find(([one]) => one === value)?.[1] ?? '';
   return (
     <span className="cmp-pick">
       {/* The drawn field is for the eye: the list over it is the one a screen reader is told of */}
       <span className="cmp-drawn" aria-hidden="true">
-        <Input kind="select" value={words} placeholder={placeholder} error={error || undefined} shown={focused ? 'focus' : undefined} />
+        <Input kind="select" value={words} placeholder={placeholder} error={error || undefined} disabled={disabled || undefined} shown={focused ? 'focus' : undefined} />
       </span>
-      <select aria-label={label} data-gk={name} value={words ? value : ''} onChange={(event) => onPick(event.currentTarget.value)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}>
+      <select aria-label={label} data-gk={name} disabled={disabled} value={words ? value : ''} onChange={(event) => onPick(event.currentTarget.value)} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}>
         {!words && (
           <option value="" disabled>
             {placeholder}

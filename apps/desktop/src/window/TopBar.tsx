@@ -82,6 +82,7 @@ export function TopBar() {
       meterLabel="Level"
       hints
       onSettings={() => store.act({ do: 'settings' })}
+      onHome={() => store.act({ do: 'welcome' })}
     />
   );
 }

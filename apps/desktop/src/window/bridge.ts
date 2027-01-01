@@ -1,5 +1,5 @@
 // What the page can ask of the main process, and what it is told. The other side is preload.cjs and main.ts.
-import type { EngineEvent, Meter } from '../../../../packages/protocol/src/client.ts';
+import type { EngineEvent, Levels, Meter } from '../../../../packages/protocol/src/client.ts';
 import type { Commands } from '../../../../packages/protocol/src/generated.ts';
 import type { AgentAction, AgentView } from '../agent-view.ts';
 import type { EngineState } from '../engine-state.ts';
@@ -25,6 +25,8 @@ export interface Bridge {
   onEngineState(listener: (state: EngineState) => void): void;
   onEvent(listener: (event: EngineEvent) => void): void;
   onMeter(listener: (meter: Meter) => void): void;
+  /** With each meter while a project plays: what each of its tracks gives, in the project's order. */
+  onLevels(listener: (levels: Levels) => void): void;
   /** Which page is shown, and what it holds. */
   flow(): Promise<FlowView>;
   /** Something the user pressed on a page that is not the main window. */
@@ -45,4 +47,4 @@ declare global {
   }
 }
 
-export type { AgentAction, AgentView, EngineEvent, EngineState, FlowAction, FlowView, Meter };
+export type { AgentAction, AgentView, EngineEvent, EngineState, FlowAction, FlowView, Levels, Meter };

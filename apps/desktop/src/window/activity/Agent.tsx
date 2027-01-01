@@ -8,7 +8,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Activity, Agent, Banner, Button, Dialog, Input, Message, Say } from '../../../../../packages/design/src/index.ts';
 import type { AgentView, ChatView, StageView } from '../../agent-view.ts';
-import { approveWords, currentStage, inputAsks, levelsShown, measuredLine, stageNoun, statusLine } from '../agent/words.ts';
+import { approveWords, currentStage, inputAsks, levelsShown, measuredLine, pointsOf, stageNoun, statusLine } from '../agent/words.ts';
 import type { EngineState } from '../bridge.ts';
 import { theStore, useStore } from '../use-store.ts';
 import { count } from '../words.ts';
@@ -88,7 +88,6 @@ function useFallen(): { pluginId: string; name: string; track: string } | null {
 function Line({ line, agent, lastOfStage, onBack }: { line: ChatView; agent: AgentView; lastOfStage: boolean; onBack: (stage: StageView) => void }) {
   const store = theStore();
   const stage = agent.stages.find((one) => one.stage === line.stage) ?? null;
-  const paragraphs = line.words.split(/\n{2,}/).filter(Boolean);
   if (line.from === 'user') return <Message>{line.words}</Message>;
   if (line.kind === 'summary') {
     // Where the stage ended: how many edits, what the app measured of it, and the way back to before it
@@ -107,11 +106,19 @@ function Line({ line, agent, lastOfStage, onBack }: { line: ChatView; agent: Age
           </div>
         )}
         <Say>
-          {paragraphs.map((text, index) => (
-            <p key={index} data-gk="summary">
-              {text}
-            </p>
-          ))}
+          {pointsOf(line.words).map((block, index) =>
+            block.list ? (
+              <ul key={index} data-gk="summary">
+                {block.lines.map((point, at) => (
+                  <li key={at}>{point}</li>
+                ))}
+              </ul>
+            ) : (
+              <p key={index} data-gk="summary">
+                {block.lines[0]}
+              </p>
+            ),
+          )}
           {line.problems.length > 0 && (
             <ul data-gk="problems">
               {line.problems.map((problem, index) => (
@@ -304,6 +311,20 @@ export function AgentPanel() {
     sent.current = null;
     setWords((now) => (now === last.words ? '' : now));
   }, [saidSoFar]);
+  // A note that was written at a place in the timeline is put in the field, under what stands there, and the
+  // field is gone to: it is read, finished and sent from here
+  const note = useStore((view) => view.note);
+  const noted = useRef(note?.n ?? 0);
+  const sayField = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!note || note.n === noted.current) return;
+    noted.current = note.n;
+    setWords((now) => (now.trim() ? `${now.replace(/\s+$/, '')}\n${note.words}` : note.words));
+    const field = sayField.current?.querySelector('textarea');
+    field?.focus();
+    // After what was put there, when it has been drawn
+    requestAnimationFrame(() => field?.setSelectionRange(field.value.length, field.value.length));
+  }, [note]);
   // Enter sends, Shift+Enter begins a new line
   const sendByKey = (event: KeyboardEvent): void => {
     if (event.key !== 'Enter' || event.shiftKey) return;
@@ -431,7 +452,7 @@ export function AgentPanel() {
         }
         input={
           asks !== null ? (
-            <div className="ag-say" data-gk="say" onKeyDown={sendByKey}>
+            <div ref={sayField} className="ag-say" data-gk="say" onKeyDown={sendByKey}>
               <Input kind="area" value={words} placeholder={asks} label="Write to the AI" onChange={setWords} />
               <Button small disabled={!words.trim()} title="Send to the AI (Enter). Shift+Enter begins a new line." onPress={send}>
                 Send

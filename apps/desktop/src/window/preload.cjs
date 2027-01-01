@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('gk', {
   onEngineState: listen('gk:engine'),
   onEvent: listen('gk:event'),
   onMeter: listen('gk:meter'),
+  onLevels: listen('gk:levels'),
   // The pages that are not the main window: which one is shown and what it holds, and what the user pressed there
   flow: () => ipcRenderer.invoke('gk:flow-state'),
   act: (action) => ipcRenderer.invoke('gk:flow-act', action),

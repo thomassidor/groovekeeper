@@ -203,11 +203,21 @@ export function songOf(project: Project, outlines: Outlines): Song {
   const rows = project.tracks.map((track, i): TimelineRow => {
     const clips = clipsOf(track, i);
     const lane = shownLane(track);
+    // A quiet recording is a flat line at its true height. Its waveform is drawn taller, so that its loudest place
+    // is nearly as tall as the row: the shape is what is looked for here, and the levels are read in the detail.
+    // Never more than 40 dB taller, which would make a shape of the hiss of an empty track. Worked out when the
+    // row is painted: an outline is asked for when its clip first comes into sight, and not before.
+    const waveGain = (): number => {
+      let loudest = 0;
+      for (const clip of clips) loudest = Math.max(loudest, clip.level(clip.fromBeat, clip.toBeat));
+      return loudest > 0 && loudest < 0.9 ? Math.min(100, 0.9 / loudest) : 1;
+    };
     return {
       colour: colours.get(track.id) ?? 'neutral',
       bus: track.kind !== 'audio',
       locked: track.locked,
       clips,
+      ...(track.kind === 'audio' ? { waveGain } : {}),
       automation: lane ? curveOf(lane, lengthBeats) : null,
     };
   });

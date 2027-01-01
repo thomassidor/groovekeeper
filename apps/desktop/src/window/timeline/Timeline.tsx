@@ -3,6 +3,8 @@
 // with Ctrl it zooms about the pointer; solo and mute are for listening only, "as is" keeps the AI off a track.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import {
+  Button,
+  Meter,
   TimelineCanvas,
   TrackArea,
   TrackHeader,
@@ -15,7 +17,9 @@ import {
 import type { Listening } from '../../../../../packages/protocol/src/generated.ts';
 import { trackColours } from '../colours.ts';
 import { theStore, useStore } from '../use-store.ts';
-import { count } from '../words.ts';
+import { inputAsks } from '../agent/words.ts';
+import { meterValue } from '../transport.ts';
+import { count, duration } from '../words.ts';
 import { PeakStore } from './peaks.ts';
 import { songOf } from './scene.ts';
 
@@ -25,6 +29,21 @@ const mostPxPerBeat = 96;
 const leaveAloneMs = 2500;
 // Between two frames of the engine's meter (20 a second) the playhead goes on by itself, but never far
 const mostGuessedSeconds = 0.1;
+// How tall a row can be made, in pixels. Between them it goes in steps of about a third.
+const lowestRow = 24;
+const tallestRow = 160;
+const rowSteps = [24, 33, 44, 58, 76, 100, 130, 160];
+/** How tall the rows are: the layout's own height, a height that was chosen, or what lets all tracks fill the panel. */
+type Rows = null | number | 'fit';
+const rowsKey = 'gk.rows';
+function rowsKept(): Rows {
+  try {
+    const kept = JSON.parse(localStorage.getItem(rowsKey) ?? 'null') as unknown;
+    return kept === 'fit' || (typeof kept === 'number' && kept >= lowestRow && kept <= tallestRow) ? kept : null;
+  } catch {
+    return null; // nothing kept, or nowhere to keep it
+  }
+}
 
 interface Looking {
   /** Pixels a beat. null: the whole song fits the panel. */
@@ -51,7 +70,8 @@ export function Timeline({ children }: { children?: ReactNode }) {
     const element = lanes.current?.parentElement;
     if (!element) return;
     const measure = (): void => {
-      const style = getComputedStyle(element);
+      // (the layout's own row height: read outside the panel, which may be given another one)
+      const style = getComputedStyle(element.closest('.w-tl')?.parentElement ?? element);
       const next = { width: Math.floor(element.clientWidth), height: Math.floor(element.clientHeight), ruler: parseFloat(style.getPropertyValue('--ruler')), row: parseFloat(style.getPropertyValue('--row')) };
       setSize((before) => (before.width === next.width && before.height === next.height && before.ruler === next.ruler && before.row === next.row ? before : next));
     };
@@ -89,7 +109,26 @@ export function Timeline({ children }: { children?: ReactNode }) {
   const [looking, setLooking] = useState<Looking>({ pxPerBeat: null, scrollX: 0, scrollY: 0 });
   const fit = song && size.width > 0 ? size.width / song.lengthBeats : 1;
   const pxPerBeat = Math.max(fit, looking.pxPerBeat ?? fit);
-  const frame = { width: size.width, height: size.height, rulerHeight: size.ruler, rowHeight: size.row, pxPerBeat, lengthBeats: song?.lengthBeats ?? 0, rows: song?.rows ?? [] };
+  // ---- how tall the rows are: the user's choice, kept from one time the app runs to the next
+  const [rows, setRows] = useState<Rows>(rowsKept);
+  const chooseRows = (next: Rows): void => {
+    setRows(next);
+    try {
+      localStorage.setItem(rowsKey, JSON.stringify(next));
+    } catch {
+      // not kept, then: it holds while the window is open
+    }
+  };
+  const rowCount = song?.rows.length ?? 0;
+  // All tracks in the panel: what is left under the ruler, shared out, and never lower or taller than a row may be
+  const fitRow = rowCount > 0 && size.height > size.ruler ? Math.max(lowestRow, Math.min(tallestRow, Math.floor((size.height - size.ruler) / rowCount))) : size.row;
+  const rowHeight = rows === 'fit' ? fitRow : (rows ?? size.row);
+  const stepRows = (step: 1 | -1 | 'fit'): void => {
+    if (step === 'fit') return chooseRows(rows === 'fit' ? null : 'fit');
+    const next = step > 0 ? rowSteps.find((one) => one > rowHeight) : [...rowSteps].reverse().find((one) => one < rowHeight);
+    if (next) chooseRows(next);
+  };
+  const frame = { width: size.width, height: size.height, rulerHeight: size.ruler, rowHeight, pxPerBeat, lengthBeats: song?.lengthBeats ?? 0, rows: song?.rows ?? [] };
   const limits = scrollLimits(frame);
   const scrollX = Math.min(limits.x, looking.scrollX);
   const scrollY = Math.min(limits.y, looking.scrollY);
@@ -180,6 +219,38 @@ export function Timeline({ children }: { children?: ReactNode }) {
     seek(beatAtX({ pxPerBeat, scrollX }, event.clientX - event.currentTarget.getBoundingClientRect().left));
   };
 
+  // ---- a note for the AI at a place in the song: a bar, and a track if the place is on one. It is written in a
+  // small box at the place, and goes to the field where the AI is written to, with the place said in front of it.
+  const [noteAt, setNoteAt] = useState<{ beat: number; trackId: string | null } | null>(null);
+  const [noteWords, setNoteWords] = useState('');
+  const openNote = (beat: number, trackId: string | null): void => {
+    if (!song) return;
+    setNoteAt({ beat: Math.max(0, Math.min(song.lengthBeats, beat)), trackId });
+    setNoteWords('');
+  };
+  const onContextMenu = (event: MouseEvent<HTMLCanvasElement>): void => {
+    if (!song || !project) return;
+    event.preventDefault();
+    const box = event.currentTarget.getBoundingClientRect();
+    const y = event.clientY - box.top;
+    const row = Math.floor((y - size.ruler + scrollY) / rowHeight);
+    // On the ruler it is a note on the song at that bar, on a row a note on that track there
+    openNote(beatAtX({ pxPerBeat, scrollX }, event.clientX - box.left), y < size.ruler ? null : (project.tracks[row]?.id ?? null));
+  };
+  const notePlace = (): string => {
+    if (!noteAt || !song || !project) return '';
+    const bar = Math.floor(noteAt.beat / song.beatsPerBar + 1e-9) + 1;
+    const section = song.sections.find((one) => noteAt.beat >= one.startBeat - 1e-9 && noteAt.beat < one.startBeat + one.lengthBeats - 1e-9);
+    const track = project.tracks.find((one) => one.id === noteAt.trackId);
+    return `bar ${bar} (${duration(song.tempo.secondsAt(noteAt.beat))}${section ? `, ${section.name}` : ''})${track ? `, on "${track.name}"` : ''}`;
+  };
+  const addNote = (): void => {
+    const words = noteWords.trim();
+    if (!words) return;
+    store.note(`At ${notePlace()}: ${words}`);
+    setNoteAt(null);
+  };
+
   // The track above or below the picked one, brought into the picture if it is outside it. With none picked: the
   // first going down, the last going up.
   const pickBy = (step: number): void => {
@@ -230,6 +301,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
       '=': () => zoomBy(1.25, about),
       '-': () => zoomBy(0.8, about),
       '0': () => setLooking((before) => ({ ...before, pxPerBeat: null, scrollX: 0 })),
+      c: () => openNote(sentTo.current ?? playheadBeat, selected),
     };
     const what = does[event.key];
     if (!what) return;
@@ -303,6 +375,8 @@ export function Timeline({ children }: { children?: ReactNode }) {
   // The tracks the AI is changing this moment: named by the edit, or holding an effect or a clip it names
   const working = useStore((view) => view.agent?.working ?? null);
   const aiRuns = useStore((view) => !!view.agent?.running);
+  // Whether there is a field to write to the AI in: before its first start there is none, and a note waits
+  const aiHears = useStore((view) => !!view.agent && inputAsks(view.agent) !== null);
   const atWork = useMemo(() => {
     if (!working || !tracks) return [];
     return tracks
@@ -318,9 +392,10 @@ export function Timeline({ children }: { children?: ReactNode }) {
   }, [follow, first, store]);
   const headers = useMemo(
     () =>
-      tracks?.map((track) => (
+      tracks?.map((track, index) => (
         <TrackHeader
           key={track.id}
+          meter={<TrackLevel index={index} />}
           name={track.name}
           kind={track.kind}
           colour={colours?.get(track.id) ?? 'neutral'}
@@ -336,16 +411,25 @@ export function Timeline({ children }: { children?: ReactNode }) {
           onMute={can && shown ? () => listen('mute', track.id) : undefined}
           onLock={can ? (locked) => void store.command('track.setLocked', { trackId: track.id, locked }) : undefined}
           onSelect={() => store.select(track.id === selected ? null : track.id)}
+          // The master is the master: it keeps its name
+          onRename={can && track.kind !== 'master' ? (name) => void store.command('track.update', { trackId: track.id, name }) : undefined}
         />
       )) ?? null,
     // (`listen` reads what is wanted and the store when it is pressed)
     [tracks, colours, shown, selected, can, store, atWork],
   );
 
+  // A track's level over the song is a line across its row. One on every row is a picture full of lines, so it
+  // is drawn on the picked track and on those the AI is changing, and the waveforms are left clear on the rest.
+  const lined = useMemo(
+    () => (song && tracks ? song.rows.map((row, i) => (row.automation && tracks[i]?.id !== selected && !atWork.includes(tracks[i]?.id ?? '') ? { ...row, automation: null } : row)) : []),
+    [song, tracks, selected, atWork],
+  );
   const scene: TimelineScene | null =
     song && size.width > 0 && size.height > 0
       ? {
           ...frame,
+          rows: lined,
           scrollX,
           scrollY,
           beatsPerBar: song.beatsPerBar,
@@ -373,14 +457,19 @@ export function Timeline({ children }: { children?: ReactNode }) {
       scrollY={scrollY}
       onZoom={(step) => zoomBy(step > 0 ? 1.25 : 0.8, zoomAt)}
       zoomEnds={{ out: !song || pxPerBeat <= fit, in: !song || pxPerBeat >= Math.max(fit, mostPxPerBeat) }}
+      onNote={song ? () => openNote(sentTo.current ?? playheadBeat, selected) : undefined}
+      onRows={stepRows}
+      rowsEnds={{ lower: rowHeight <= lowestRow, taller: rowHeight >= tallestRow, fit: rows === 'fit' }}
+      rowHeight={rows === null ? undefined : rowHeight}
     >
       <div ref={lanes} className="lanes">
         {scene && project ? (
           <TimelineCanvas
             scene={scene}
-            label={`The timeline of ${project.name}: ${count(project.tracks.length, 'track')}, ${count(project.sections.length, 'section')}. Click to move playback. With the keys: left and right move it a bar, up and down pick a track, plus and minus zoom, 0 shows the whole song.`}
+            label={`The timeline of ${project.name}: ${count(project.tracks.length, 'track')}, ${count(project.sections.length, 'section')}. Click to move playback. With the keys: left and right move it a bar, up and down pick a track, plus and minus zoom, 0 shows the whole song, C writes a note for the AI where playback stands.`}
             tabIndex={0}
             onClick={onClick}
+            onContextMenu={onContextMenu}
             onKeyDown={onKeyDown}
             data-gk="timeline"
             data-px-per-beat={pxPerBeat.toFixed(4)}
@@ -396,8 +485,58 @@ export function Timeline({ children }: { children?: ReactNode }) {
             </p>
           )
         )}
+        {noteAt && scene && project && (
+          <>
+            <i className="tl-note-line" style={{ left: xOfBeat({ pxPerBeat, scrollX }, noteAt.beat) }} />
+            <div
+              className="tl-note"
+              data-gk="note"
+              style={{
+                left: Math.max(8, Math.min(size.width - 344, xOfBeat({ pxPerBeat, scrollX }, noteAt.beat) + 8)),
+                top: Math.max(size.ruler + 4, Math.min(size.height - (aiHears ? 96 : 136), noteAt.trackId ? size.ruler + (project.tracks.findIndex((one) => one.id === noteAt.trackId) + 1) * rowHeight - scrollY + 4 : size.ruler + 4)),
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') setNoteAt(null);
+                if (event.key === 'Enter') {
+                  // (Not also a new line in the field the note goes to, which has the keys from here on)
+                  event.preventDefault();
+                  addNote();
+                }
+                event.stopPropagation();
+              }}
+            >
+              <span className="lab" data-gk="note-place">
+                Note for the AI {'\u00b7'} {notePlace()}
+              </span>
+              <span className="tl-note-row">
+                <input className="tl-note-in" type="text" autoFocus maxLength={400} value={noteWords} placeholder="What should be different here?" aria-label={`A note for the AI at ${notePlace()}`} onChange={(event) => setNoteWords(event.currentTarget.value)} />
+                <Button small disabled={!noteWords.trim()} title="Puts the note in the field where the AI is written to (Enter). It is sent from there." onPress={addNote}>
+                  Add
+                </Button>
+                <Button small icon="x" title="No note (Escape)" onPress={() => setNoteAt(null)} />
+              </span>
+              {!aiHears && (
+                <span className="mut small" data-gk="note-waits">
+                  The AI has not been started. The note is kept, and stands in its field once it has.
+                </span>
+              )}
+            </div>
+          </>
+        )}
       </div>
       {children}
     </TrackArea>
+  );
+}
+
+// A track's meter in the list of tracks: what the track gives this moment, and nothing while the song stands.
+// Each reads its own level, so that twenty levels a second redraw twenty small meters and not the list.
+function TrackLevel({ index }: { index: number }) {
+  const db = useStore((view) => view.levels?.peakDb[index] ?? -100);
+  // Upright, between the name and the buttons: it takes a few pixels of the name's room, not forty
+  return (
+    <span className="tr-level">
+      <Meter value={meterValue(db)} width={24} height={4} clipped={db >= 0} className="c-tr-meter" />
+    </span>
   );
 }

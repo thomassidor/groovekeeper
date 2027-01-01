@@ -96,12 +96,12 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     // On an API key the page says so, and asks nothing of Claude Code. Without a key there is no start, and the
     // page says where a key is entered.
     const real = await told();
-    await tell({ ...real, scripted: false, runsOn: { use: 'api', hasKey: false, canKeep: true, held: null } });
+    await tell({ ...real, scripted: false, runsOn: { use: 'api', model: 'opus', effort: 'high', hasKey: false, canKeep: true, held: null } });
     await until('the tag of the key', tag, (words) => words === `API key${dot}none saved`);
     await expect(page.locator('[data-gk="no-key"]').innerText()).resolves.toBe('The AI is set to run on an API key, but none is saved. Add one in Settings, or switch to Claude Code.');
     await expect(start.getAttribute('aria-disabled')).resolves.toBe('true');
     await looksAsKept(page, 'brief-no-key', '[data-gk="page"]');
-    await tell({ ...real, scripted: false, runsOn: { use: 'api', hasKey: true, canKeep: true, held: null } });
+    await tell({ ...real, scripted: false, runsOn: { use: 'api', model: 'opus', effort: 'high', hasKey: true, canKeep: true, held: null } });
     await until('the tag of the key', tag, (words) => words === `API key${dot}saved`);
     await expect(start.getAttribute('aria-disabled')).resolves.toBeNull();
     await expect(page.locator('[data-gk="page"] .w-foot .mut').innerText()).resolves.toBe('Uses your API key. Anthropic bills what is used.');
@@ -178,6 +178,28 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     const send = page.locator('[data-gk="say"] .c-btn');
     await expect(say.getAttribute('placeholder')).resolves.toBe('Say what to change');
     await expect(send.getAttribute('aria-disabled')).resolves.toBe('true');
+
+    // A note written at a place in the timeline is put in this field, with the place before it, and the field
+    // is gone to: it is finished and sent from here. A second one goes under the first.
+    const lanes = (await page.locator('[data-gk="timeline"]').boundingBox())!;
+    await page.mouse.click(lanes.x + 40, lanes.y + 8, { button: 'right' });
+    const box = page.locator('[data-gk="note"]');
+    await expect(box.locator('[data-gk="note-waits"]').count()).resolves.toBe(0);
+    await page.keyboard.type('the guitar covers the voice');
+    await page.keyboard.press('Enter');
+    const first = await until('the note in the field', () => say.inputValue(), (words) => words !== '');
+    // (In the ruler: a place in the song, with its section, on no track)
+    expect(first).toMatch(/^At bar \d+ \(0:\d\d, [^)]+\): the guitar covers the voice$/);
+    await expect(page.evaluate('document.activeElement === document.querySelector(\'[data-gk="say"] textarea\')')).resolves.toBe(true);
+    await expect(send.getAttribute('aria-disabled')).resolves.toBeNull();
+    await page.mouse.click(lanes.x + 40, lanes.y + 8, { button: 'right' });
+    await page.keyboard.type('and the bass too');
+    await box.getByRole('button', { name: /^Puts the note in the field/ }).click();
+    await until('both notes in the field', () => say.inputValue(), (words) => words === `${first}\n${first.replace('the guitar covers the voice', 'and the bass too')}`);
+    // Nothing was sent by it
+    await expect(page.locator('.c-msg').count()).resolves.toBe(0);
+    await say.fill('');
+
     await say.fill('The bass is');
     await say.press('Shift+Enter');
     await expect(say.inputValue()).resolves.toBe('The bass is\n');

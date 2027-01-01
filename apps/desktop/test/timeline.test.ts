@@ -225,7 +225,7 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     expect(names.slice(0, 10)).toEqual(['Kick', 'Snare', 'Hat', 'Tom', 'Overheads L', 'Overheads R', 'Room', 'Clap', 'Drums', 'Bass DI']);
     expect(names.slice(-2)).toEqual(['Reverb', 'Master']);
     expect(clips).toBeGreaterThan(200);
-    expect(await canvas().getAttribute('aria-label')).toBe('The timeline of Harbour Lights: 32 tracks, 8 sections. Click to move playback. With the keys: left and right move it a bar, up and down pick a track, plus and minus zoom, 0 shows the whole song.');
+    expect(await canvas().getAttribute('aria-label')).toBe('The timeline of Harbour Lights: 32 tracks, 8 sections. Click to move playback. With the keys: left and right move it a bar, up and down pick a track, plus and minus zoom, 0 shows the whole song, C writes a note for the AI where playback stands.');
 
     // The whole song fits the lanes; the picture has their size, pixel for pixel
     const lanes = await box();
@@ -602,6 +602,103 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     await done('transport.seek', { at: { beats: 0 } });
     await page.keyboard.press('0');
     await until('the whole song', () => number('scroll-x'), (x) => x === 0);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('the rows are made taller and lower, or all fitted in the panel, and the names stay beside their rows', async () => {
+    const tools = page.getByRole('group', { name: 'Track height' });
+    const tall = async (): Promise<number> => Math.round((await header('Kick').boundingBox())!.height);
+    const own = await tall();
+    await tools.getByRole('button', { name: 'Taller rows' }).click();
+    const taller = await until('taller rows', tall, (height) => height > own);
+    // The lanes are as tall as the names: the second track's waveform begins where its name does
+    const second = (await header('Snare').boundingBox())!.y - (await header('Kick').boundingBox())!.y;
+    expect(second).toBe(taller);
+    await looksAsKept('timeline-tall', '.w-tl');
+
+    // All 32 in the panel would be lower than a row can be: the lowest there is, and the button says it is on
+    const fit = tools.getByRole('button', { name: 'All tracks fill the panel' });
+    await fit.click();
+    await until('the lowest rows', tall, (height) => height === 24);
+    expect(await fit.getAttribute('aria-pressed')).toBe('true');
+    expect(await tools.getByRole('button', { name: 'Lower rows' }).isDisabled()).toBe(true);
+    // It is kept for the next time the window opens
+    expect(await page.evaluate('localStorage.getItem("gk.rows")')).toBe('"fit"');
+
+    // And back, a step at a time
+    while ((await tall()) < own) await tools.getByRole('button', { name: 'Taller rows' }).click();
+    expect(await tall()).toBe(own);
+    expect(await fit.getAttribute('aria-pressed')).toBe('false');
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('a track is given another name where its name stands: a double click, the name, Enter; Escape leaves it', async () => {
+    await page.mouse.wheel(0, -4000);
+    await header('Snare').locator('.c-tr-name').dblclick();
+    const field = page.getByRole('textbox', { name: 'The name of Snare' });
+    expect(await field.inputValue()).toBe('Snare');
+    // The keys are the field's own: Space is a space in the name, not playback
+    await field.fill('Snare top');
+    await field.press('Space');
+    expect((await transport()).playing).toBe(false);
+    await field.press('Enter');
+    await until('the name in the project', async () => (await done('project.getState', { detail: 'full' })).project!.tracks[1]!.name, (name) => name === 'Snare top');
+    await header('Snare top').waitFor();
+    // It is a change like any other: undone with the rest
+    await done('history.undo');
+    await header('Snare').waitFor();
+
+    await header('Snare').locator('.c-tr-name').dblclick();
+    await page.getByRole('textbox', { name: 'The name of Snare' }).fill('Something else');
+    await page.keyboard.press('Escape');
+    await header('Snare').waitFor();
+    expect((await done('project.getState', { detail: 'full' })).project!.tracks[1]!.name).toBe('Snare');
+    // The master keeps its name
+    expect(await page.locator('.w-tl-rows .c-tr-name', { hasText: /^Master$/ }).getAttribute('title')).toBe('Master');
+    // (The two clicks of a double click pick the row and let it go again)
+    await header('Snare').locator('.c-tr-name').click();
+    await until('the row picked', () => header('Snare').evaluate((element) => element.classList.contains('is-selected')), (picked) => picked);
+    await header('Snare').locator('.c-tr-name').click();
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('a note for the AI is written at a place: a right click there, or C at the playhead, and it says which bar and track', async () => {
+    const at = await box();
+    const perBeat = await number('px-per-beat');
+    // Bar 9 begins 32 beats in; the row is the kick's, beside its name
+    const kick = (await header('Kick').boundingBox())!;
+    await page.mouse.click(at.x + 32.5 * perBeat, kick.y + kick.height / 2, { button: 'right' });
+    const note = page.locator('[data-gk="note"]');
+    await note.waitFor();
+    expect(await note.locator('[data-gk="note-place"]').textContent()).toMatch(/^Note for the AI \u00b7 bar 9 \(0:\d\d, [^)]+\), on "Kick"$/);
+    // The AI has not been started here, and there is no field of its to put the note in: said, not left to be found out
+    expect(await note.locator('[data-gk="note-waits"]').textContent()).toBe('The AI has not been started. The note is kept, and stands in its field once it has.');
+    const add = note.getByRole('button', { name: /^Puts the note in the field/ });
+    expect(await add.textContent()).toBe('Add');
+    expect(await add.isDisabled()).toBe(true);
+    await looksAsKept('timeline-note', '.w-tl');
+    // Escape: no note
+    await page.keyboard.press('Escape');
+    expect(await note.count()).toBe(0);
+
+    // In the ruler it is a place in the song, on no track
+    await page.mouse.click(at.x + 32.5 * perBeat, at.y + 8, { button: 'right' });
+    expect(await note.locator('[data-gk="note-place"]').textContent()).toMatch(/^Note for the AI \u00b7 bar 9 \(0:\d\d, [^)]+\)$/);
+    await page.keyboard.press('Escape');
+
+    // C, with the timeline in focus: where playback stands, on the picked track
+    await done('transport.seek', { at: { beats: 64 } });
+    await until('playback there', () => number('playhead-beat'), (beat) => beat === 64);
+    await canvas().focus();
+    await page.keyboard.press('c');
+    expect(await note.locator('[data-gk="note-place"]').textContent()).toMatch(/^Note for the AI \u00b7 bar 17 \(/);
+    await page.keyboard.type('too busy here');
+    expect(await add.isDisabled()).toBe(false);
+    await page.keyboard.press('Enter');
+    expect(await note.count()).toBe(0);
+    // Nothing of it is in the project, and playback did not move by the letters
+    expect((await transport()).playing).toBe(false);
+    await done('transport.seek', { at: { beats: 0 } });
     expect(pageErrors).toEqual([]);
   });
 

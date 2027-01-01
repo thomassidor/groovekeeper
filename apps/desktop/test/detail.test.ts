@@ -226,7 +226,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     expect(shown[0]!.graph).toBe(`EQ curve: high-pass, 90 Hz, 12 dB/oct; cut at 3.1 kHz, ${minus}3.0 dB, Q 1.4; high shelf at 9.0 kHz, 2.0 dB, Q 0.71.`);
     expect(shown[1]!.rows).toEqual([`Threshold: ${minus}16.0 dB`, 'Ratio: 2.5 : 1', 'Knee: 6.0 dB', 'Attack: 30 ms', 'Release: 120 ms', 'Make-up gain: 0.0 dB', 'Mix: 100 %', 'Sidechain: Kick']);
     expect(shown[2]!.rows).toEqual(['Frequency: 6.5 kHz', `Threshold: ${minus}30.0 dB`, 'Most it takes away: 8.0 dB']);
-    expect(shown[3]!.rows).toEqual([`Volume: ${minus}6.5 dB`, 'Pan: centre', `To Reverb: ${minus}18.0 dB`]);
+    expect(shown[3]!.rows).toEqual([`Volume: ${minus}6.5 dB`, 'Pan: centre', `To Reverb: ${minus}18.0 dB`, 'Peak now: no signal']);
     // As they stand in the panel: the levels and what was measured first, where they are seen without moving
     // along the row, then the devices
     await until('the cards in their order', () => detail().locator('.dt-body > .c-card .c-card-title').allTextContents(), (titles) => titles.join() === 'Levels,Spectrum,EQ,Compressor,De-esser');
@@ -307,8 +307,8 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
         expect([shown[i]!.n, shown[i]!.title], `${track.name}, card ${i + 1}`).toEqual([card.n, card.title]);
         // A third-party plugin's values are the plugin's own words, read further down
         if (plugin?.type === 'vst3') continue;
-        // The master's levels have the level of the mix under them
-        expect(track.kind === 'master' && card.title === 'Levels' ? shown[i]!.rows.slice(0, -1) : shown[i]!.rows, `${track.name}: ${card.title}`).toEqual(card.rows);
+        // The levels have the level of this moment under them
+        expect(card.title === 'Levels' ? shown[i]!.rows.slice(0, -1) : shown[i]!.rows, `${track.name}: ${card.title}`).toEqual(card.rows);
         if (plugin && !plugin.bypass) seen.add(plugin.type);
       }
     }
@@ -322,7 +322,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     const eq = shownDevices().first();
     expect(await eq.evaluate((card) => [...card.children].map((child) => child.className.baseVal ?? child.className))).toEqual(['c-card-head', 'c-graph', 'c-kv']);
     expect((await cards())[0]!.rows).toEqual([`Cut at 400 Hz: ${minus}2.5 dB, Q 1`]);
-    expect((await cards()).at(-1)!.rows).toEqual(['Volume: 0.0 dB', 'Pan: 30 L']);
+    expect((await cards()).at(-1)!.rows).toEqual(['Volume: 0.0 dB', 'Pan: 30 L', 'Peak now: no signal']);
   });
 
   test('a bus: what plays into it, a bypassed effect without its values, and a level that a lane moves', async () => {
@@ -332,7 +332,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     expect(shown.map((card) => card.title)).toEqual(['Bus compressor', 'Stereo width', 'EQ', 'Levels']);
     expect(shown[1]!.rows).toEqual(['Width: 120 %', 'Mono below: 150 Hz']);
     expect(shown[2]).toMatchObject({ labs: ['Bypassed'], rows: [], words: ['Bypassed. Its settings are kept.'], graph: null });
-    expect(shown[3]!.rows).toEqual([`Volume: ${minus}4.0 to ${minus}1.5 dB`, 'Pan: centre']);
+    expect(shown[3]!.rows).toEqual([`Volume: ${minus}4.0 to ${minus}1.5 dB`, 'Pan: centre', 'Peak now: no signal']);
     await looksAsKept(page, 'detail-bus', '.w-detail');
 
     await pick('Reverb');
@@ -369,7 +369,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     await until('and gone again', async () => (await cards()).length, (count) => count === 4);
 
     await done(page, 'track.setMute', { trackId: ids['Lead vocal']!, mute: true });
-    await until('the mute in the mix', async () => (await cards()).at(-1)!.rows.at(-1), (row) => row === 'Mix mute: on');
+    await until('the mute in the mix', async () => (await cards()).at(-1)!.rows.at(-2), (row) => row === 'Mix mute: on');
     await done(page, 'track.setMute', { trackId: ids['Lead vocal']!, mute: false });
     expect(running.pageErrors).toEqual([]);
   });
@@ -388,10 +388,20 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     await until('no signal again', async () => (await cards())[1]!.rows.at(-1), (row) => row === 'Peak now: no signal');
     expect(await lit()).toBe(0);
 
-    // Another track has no level of its own yet: the engine measures the mix
+    // Any other track shows its own level, after its fader: in the panel, and as a small meter in the list of tracks
     await pick('Kick');
-    expect((await cards()).at(-1)!.rows.join()).not.toContain('Peak now');
-    expect(await detail().locator('.c-meter').count()).toBe(0);
+    expect((await cards()).at(-1)!.rows.at(-1)).toBe('Peak now: no signal');
+    const inList = (): Promise<number> => page.locator('.w-tl-rows .tr-level .m-level, .w-tl-rows .tr-level .m-hot').count();
+    expect(await inList()).toBe(0);
+    await done(page, 'transport.play', { at: { seconds: 0 } });
+    await until('the kick\'s own level', async () => (await cards()).at(-1)!.rows.at(-1)!, (row) => /^Peak now: \u2212\d+\.\d dB$/.test(row));
+    await until('meters in the list of tracks', inList, (count) => count > 0);
+    // What sounds this moment is filled in behind the lines of the track's graphs
+    await until('the sound behind a graph', () => detail().locator('.c-graph .g-live').count(), (count) => count > 0);
+    await done(page, 'transport.stop');
+    await until('no signal again', async () => (await cards()).at(-1)!.rows.at(-1), (row) => row === 'Peak now: no signal');
+    expect(await inList()).toBe(0);
+    expect(await detail().locator('.c-graph .g-live').count()).toBe(0);
   });
 
   test('a third-party plugin: who made it, what it shows for its values, and its own window', async () => {

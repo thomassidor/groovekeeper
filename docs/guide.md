@@ -38,8 +38,16 @@ You can:
 - **Go back** to before a stage.
 - **Compare A/B**: the project as it was before a stage against now, at matched loudness.
 - **Undo** a single step from the list.
+- **Write a note at a place in the song**: right-click the place in the timeline (or press C where playback stands, or the "Note" button). The note is put in the field where you write to the AI, with its bar, time and track in front, and is sent from there.
 
 The AI never plays, exports, undoes history or unlocks a track. Those are yours.
+
+## Looking and listening
+
+- **Play** with Space. While the song plays, every track has a small meter beside its name, and the graphs of the picked track fill in with what sounds this moment.
+- **Rows** at the foot of the timeline makes the tracks lower or taller; **Fit** makes them all fill the panel. **Time** zooms.
+- **A track's name** is changed with a double-click on it, or F2.
+- **The menu** (File, Edit and the rest) shows when you press Alt. Ctrl+O opens a project, Ctrl+E exports, Ctrl+, opens Settings.
 
 ## What the AI runs on
 
@@ -47,6 +55,8 @@ Settings, "What the AI runs on":
 
 - **Claude Code**, with your Claude sign-in. The app starts the `claude` you installed. It never sees your sign-in.
 - **Your API key**, billed by Anthropic for what is used. The key is saved encrypted by your computer's keychain and is not shown again.
+
+Below that, **Model** and **Effort**: which Claude model does the work, and how hard it thinks. Opus and "high" unless you choose otherwise. More effort is slower and uses more.
 
 On Claude Code the app shows turns and tokens, and no money: a plan has no bill per run. On an API key it also says about what each stage has cost, worked out from Anthropic's list prices. Your bill from Anthropic is what counts.
 

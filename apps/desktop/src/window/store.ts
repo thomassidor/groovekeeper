@@ -8,7 +8,7 @@ import type { LogEntry, Project, Transport } from '../../../../packages/protocol
 import { ProjectMirror, type ProjectSource } from '../../../../packages/protocol/src/mirror.ts';
 import type { Commands } from '../../../../packages/protocol/src/generated.ts';
 import type { Job } from '../../../../packages/protocol/src/generated.ts';
-import type { AgentAction, AgentView, Answer, Bridge, EngineEvent, EngineState, FlowAction, FlowView, FromPage, Meter } from './bridge.ts';
+import type { AgentAction, AgentView, Answer, Bridge, EngineEvent, EngineState, FlowAction, FlowView, FromPage, Levels, Meter } from './bridge.ts';
 import { nothingMeasured, wantKey, wanted, withMeasured, type Measured } from './measured.ts';
 
 export interface View {
@@ -17,6 +17,11 @@ export interface View {
   transport: Transport | null;
   /** The last meter frame while something plays: where playback is, and how loud. */
   meter: Meter | null;
+  /**
+   * What each track gives while something plays, in the project's order. A level that drops is let down over a
+   * few frames, as a meter's needle is: what is shown is read by eye, and a number that jumps about cannot be.
+   */
+  levels: Levels | null;
   /** The highest level of either side since playback last started, in dBFS. null: nothing has played. */
   peakDb: number | null;
   /** Why the last thing the user asked for did not happen, in the engine's words, until it is put away. */
@@ -37,6 +42,11 @@ export interface View {
   agent: AgentView | null;
   /** The page of the brief is open over the main window. Only the window knows it. */
   briefing: boolean;
+  /**
+   * Words for the AI that were written somewhere else in the window (a note at a place in the timeline): the
+   * field where the AI is written to takes them up, to be read and sent from there. `n` counts them.
+   */
+  note: { n: number; words: string } | null;
   /** More steps were done than the window keeps to show: the oldest are not in `history`. */
   historyCut: boolean;
 }
@@ -77,13 +87,15 @@ export interface Store {
   agentAct(action: AgentAction): void;
   /** Opens the page of the brief, or closes it. */
   brief(open: boolean): void;
+  /** Hands words to the field where the AI is written to. Nothing is sent. */
+  note(words: string): void;
   /** Starts the engine again, after it was given up on. What comes of it is told as `engine`. */
   restartEngine(): void;
 }
 
 /** Starts following the engine through the bridge. */
 export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
-  let view: View = { engine: null, project: null, transport: null, meter: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null, agent: null, briefing: false, historyCut: false, measured: nothingMeasured, measuring: false };
+  let view: View = { engine: null, project: null, transport: null, meter: null, levels: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null, agent: null, briefing: false, note: null, historyCut: false, measured: nothingMeasured, measuring: false };
   const listeners = new Set<() => void>();
   const eventListeners: Array<(event: EngineEvent) => void> = [];
 
@@ -248,7 +260,7 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
     shownProject = id;
     measuredProject = id;
     givenUp.clear();
-    return { peakDb: null, meter: null, measured: nothingMeasured };
+    return { peakDb: null, meter: null, levels: null, measured: nothingMeasured };
   };
 
   // A new engine is another process, with the project opened anew: everything is fetched from it. While the engine
@@ -257,7 +269,7 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
     set({ engine });
     if (engine.phase !== 'ready' || engine.pid === enginePid) return;
     enginePid = engine.pid;
-    set({ meter: null });
+    set({ meter: null, levels: null });
 
     if (mirror) {
       await mirror.refresh();
@@ -282,7 +294,7 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
       transportNews++;
       // A new start is a new count of the highest level; after a stop, the last count stays to be read
       const started = event.params.transport.playing && !view.transport?.playing;
-      set({ transport: event.params.transport, ...(event.params.transport.playing ? {} : { meter: null }), ...(started ? { peakDb: null } : {}) });
+      set({ transport: event.params.transport, ...(event.params.transport.playing ? {} : { meter: null, levels: null }), ...(started ? { peakDb: null } : {}) });
     }
     if (event.name === 'job.progress' && event.params.job.kind === 'compare') set({ compareProgress: event.params.job.stage === 'running' ? event.params.job.progress : null });
     if (event.name === 'job.progress' && event.params.job.kind === 'analyze' && event.params.job.stage !== 'running') {
@@ -296,6 +308,19 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
     if (event.name === 'project.opened' || event.name === 'project.changed') void readTransport();
   });
   bridge.onMeter((meter) => set({ meter, peakDb: Math.max(view.peakDb ?? -Infinity, meter.peakDb[0], meter.peakDb[1]) }));
+  // A frame that comes after the stop is not shown: nothing plays. A level falls 3 dB a frame at most (60 dB a
+  // second), a band 2 dB.
+  bridge.onLevels((levels) => {
+    if (!view.transport?.playing) return;
+    const had = view.levels;
+    const same = had && had.peakDb.length === levels.peakDb.length;
+    set({
+      levels: {
+        peakDb: levels.peakDb.map((db, i) => (same ? Math.max(db, had.peakDb[i]! - 3) : db)),
+        bandsDb: levels.bandsDb.map((bands, i) => (same && had.bandsDb[i]?.length === bands.length ? bands.map((db, b) => Math.max(db, had.bandsDb[i]![b]! - 2)) : bands)),
+      },
+    });
+  });
   void bridge.engineState().then(engineChanged);
 
   // What is told goes before what was asked for: an answer that news overtook is old
@@ -352,6 +377,7 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
     dropped: (files) => void bridge.dropped(files).catch(said),
     agentAct: (action) => void bridge.agentAct(action).catch(said),
     brief: (open) => set({ briefing: open }),
+    note: (words) => set({ note: { n: (view.note?.n ?? 0) + 1, words } }),
     restartEngine: () => void bridge.restartEngine().catch(said),
     async undoTo(seq) {
       // One at a time, and the next only once the list shows what this one did: a second press on a list that is

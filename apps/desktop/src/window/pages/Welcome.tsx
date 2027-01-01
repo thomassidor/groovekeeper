@@ -49,6 +49,9 @@ export function Welcome({ flow, over }: { flow: FlowView; over: boolean }) {
               // (the last cell: a row opens its project when it is pressed, and looks it)
               cells: [<b>{one.name}</b>, one.from ? FROM[one.from] : '', <Num>{opened(one.opened)}</Num>, <Icon name="chevron-right" size={14} />],
               onPress: () => act({ do: 'open-recent', index }),
+              // A long name is cut where its column ends: whole here. (Where the project is on the disk is not the
+              // page's to know.)
+              title: one.name,
             }))}
           />
         ) : (
