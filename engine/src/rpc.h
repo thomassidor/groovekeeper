@@ -64,6 +64,10 @@ public:
 
     /// A meter as a binary frame, little-endian: "GKM1", seconds as float64, left and right peak in dBFS as float32.
     static std::vector<std::uint8_t> meterFrame (const Meter&);
+    /// The levels of the tracks as a binary frame, little-endian: "GKL1", how many tracks and how many bands as
+    /// uint32, each track's peak in dBFS as float32, then each track's bands in dB as float32. Empty when the
+    /// meter has no tracks.
+    static std::vector<std::uint8_t> levelsFrame (const Meter&);
 
 private:
     Host& host;

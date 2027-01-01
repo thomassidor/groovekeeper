@@ -3,7 +3,7 @@
 // was open and says so. Nothing in here needs Electron: the tests run it under Node.
 import { join } from 'node:path';
 import {
-  EngineClient, EngineError, pluginMarksFile, readPluginMarks, startEngine, type Commands, type EngineEvent, type Meter, type RunningEngine,
+  EngineClient, EngineError, pluginMarksFile, readPluginMarks, startEngine, type Commands, type EngineEvent, type Levels, type Meter, type RunningEngine,
 } from '../../../packages/protocol/src/index.ts';
 import type { EnginePhase, EngineState, FellPlugin } from './engine-state.ts';
 
@@ -16,6 +16,8 @@ export interface SupervisorOptions {
   settings?: string;
   onState?: (state: EngineState) => void;
   onMeter?: (meter: Meter) => void;
+  /** With each meter while a project plays: what each of its tracks gives. */
+  onLevels?: (levels: Levels) => void;
   /** What the engine says without being asked: the project changed, another one is open, playback moved, a job went on. */
   onEvent?: (event: EngineEvent) => void;
   /** Give up when the engine has gone away this often within a minute. Default 5. */
@@ -164,6 +166,9 @@ export class EngineSupervisor {
       });
       client.onMeter((meter) => {
         if (this.client === client) this.options.onMeter?.(meter);
+      });
+      client.onLevels((levels) => {
+        if (this.client === client) this.options.onLevels?.(levels);
       });
       hello = await client.call<Hello>('engine.hello');
     } catch (error) {

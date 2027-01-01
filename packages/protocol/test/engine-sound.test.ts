@@ -5,7 +5,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, wri
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { EngineClient, EngineError, startEngine, type EngineEvent, type Job, type Meta, type Meter, type RunningEngine } from '../src/index.ts';
+import { EngineClient, EngineError, startEngine, type EngineEvent, type Job, type Levels, type Meta, type Meter, type RunningEngine } from '../src/index.ts';
 import { engineProgram } from './find-engine.ts';
 import { writeTone } from './tone.ts';
 
@@ -82,6 +82,7 @@ describe.skipIf(!engineProgram)('sound from a project, over the WebSocket', () =
   const events: EngineEvent[] = [];
   const seenByOther: EngineEvent[] = [];
   const meters: Meter[] = [];
+  const levels: Levels[] = [];
 
   const jobEvents = (id: string): Job[] => events.flatMap((event) => (event.name === 'job.progress' && event.params.job.id === id ? [event.params.job] : []));
   const lastOf = (id: string): Job | undefined => jobEvents(id).at(-1);
@@ -95,6 +96,7 @@ describe.skipIf(!engineProgram)('sound from a project, over the WebSocket', () =
     client.onEvent((event) => events.push(event));
     other.onEvent((event) => seenByOther.push(event));
     client.onMeter((meter) => meters.push(meter));
+    client.onLevels((one) => levels.push(one));
   });
 
   afterAll(async () => {
@@ -157,6 +159,15 @@ describe.skipIf(!engineProgram)('sound from a project, over the WebSocket', () =
     expect(seenByOther.map((event) => event.name)).toEqual(['transport.changed']);
 
     await until('the tone to show on the meter', () => meters.some((meter) => meter.peakDb[0] > -6.6 && meter.peakDb[0] < -5.5));
+
+    // With each meter come the levels of the tracks, in the project's order: the tone's track, then the master.
+    // A track's level is its louder side, and of the bands of its sound the one that holds 440 Hz is the fullest.
+    const ofTheTone = (one: Levels): boolean => one.peakDb.length === 2 && one.peakDb[0]! > -6.6 && one.peakDb[0]! < -5.5;
+    await until('the tone to show on its track', () => levels.some(ofTheTone));
+    const heard = levels.find(ofTheTone)!;
+    expect(heard.peakDb[1]).toBeCloseTo(heard.peakDb[0]!, 0);
+    expect(heard.bandsDb.map((bands) => bands.length)).toEqual([30, 30]);
+    expect(heard.bandsDb[0]!.indexOf(Math.max(...heard.bandsDb[0]!))).toBe(12); // 400 Hz, which reaches to 447
 
     // A change while it plays: a level is changed on the song as it stands, and playback goes on
     await until('playback to have moved on', () => meters.some((meter) => meter.seconds > 1.7));

@@ -13,8 +13,11 @@
 
 #include <tracktion_engine/tracktion_engine.h>
 
+#include <array>
 #include <atomic>
 #include <limits>
+#include <memory>
+#include <vector>
 
 namespace gk
 {
@@ -173,6 +176,52 @@ private:
     unsigned char says = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MarkPlugin)
+};
+
+//==============================================================================
+/// Hears what goes by and leaves it as it is: the highest level since it was last asked, and the last twelfth of
+/// a second or so of the sound, for a picture of what is in it this moment. One stands last on every track of
+/// the song that is shown, and none on a song that is rendered. On the audio thread it stores numbers, and
+/// nothing else.
+class TapPlugin : public tracktion::Plugin
+{
+public:
+    static const char* getPluginName() { return "Groovekeeper tap"; }
+    static const char* xmlTypeName;
+    static constexpr int order = 12, kept = 1 << order;   // 4096 samples
+
+    explicit TapPlugin (tracktion::PluginCreationInfo);
+    ~TapPlugin() override;
+
+    /// The highest level since this was last asked, 1 being full scale. On the engine's thread.
+    float takePeak()                                            { return peak.exchange (0.0f, std::memory_order_relaxed); }
+    /// The level in each of analysis.h's bands of what went by last, in dB on the scale of bandsOverTime, left
+    /// and right taken together; -120 where there is nothing. On the engine's thread.
+    void bands (std::vector<float>& into);
+
+    juce::String getName() const override                       { return getPluginName(); }
+    juce::String getPluginType() override                       { return xmlTypeName; }
+    juce::String getVendor() override                           { return "Groovekeeper"; }
+    juce::String getSelectableDescription() override            { return getPluginName(); }
+
+    void initialise (const tracktion::PluginInitialisationInfo& info) override { rate.store (info.sampleRate, std::memory_order_relaxed); }
+    void deinitialise() override                                {}
+    void applyToBuffer (const tracktion::PluginRenderContext&) override;
+
+private:
+    std::atomic<float> peak { 0.0f };
+    std::atomic<double> rate { 0.0 };
+    std::atomic<std::uint32_t> written { 0 };
+    std::array<std::atomic<float>, kept> ring {};
+    std::uint32_t lastRead = 0;
+
+    // For the engine's thread alone
+    std::unique_ptr<juce::dsp::FFT> transform;
+    std::vector<float> window, work;
+    std::vector<int> bandOf;
+    double bandsFor = 0;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TapPlugin)
 };
 
 //==============================================================================

@@ -10,6 +10,14 @@ export interface Meter {
   peakDb: [number, number];
 }
 
+/** What each track of the open project gives this moment, in the project's order (the master among them). */
+export interface Levels {
+  /** Each track's highest level since the last frame, after its effects and fader, in dBFS. -100 stands for silence. */
+  peakDb: number[];
+  /** What is in each track's sound: the level of each band of a third of an octave (those of analysis.*), in dB. */
+  bandsDb: number[][];
+}
+
 export class EngineError extends Error {
   /** The JSON-RPC number. For a refused command, `reason` says more. */
   readonly code: number;
@@ -44,11 +52,26 @@ export function readMeterFrame(frame: ArrayBuffer): Meter | null {
   return { seconds: view.getFloat64(4, true), peakDb: [view.getFloat32(12, true), view.getFloat32(16, true)] };
 }
 
+/** A levels frame, little-endian: "GKL1", how many tracks and bands as uint32, each track's peak as float32, then each track's bands. */
+export function readLevelsFrame(frame: ArrayBuffer): Levels | null {
+  if (frame.byteLength < 12) return null;
+  const view = new DataView(frame);
+  if (view.getUint32(0, false) !== 0x474b4c31) return null; // "GKL1"
+  const tracks = view.getUint32(4, true);
+  const bands = view.getUint32(8, true);
+  if (frame.byteLength !== 12 + 4 * (tracks + tracks * bands)) return null;
+  const peakDb = Array.from({ length: tracks }, (_, i) => view.getFloat32(12 + 4 * i, true));
+  const from = 12 + 4 * tracks;
+  const bandsDb = Array.from({ length: tracks }, (_, t) => Array.from({ length: bands }, (_, b) => view.getFloat32(from + 4 * (t * bands + b), true)));
+  return { peakDb, bandsDb };
+}
+
 export class EngineClient {
   private readonly socket: WebSocket;
   private readonly waiting = new Map<number, Waiting>();
   private nextId = 1;
   private meterListeners: Array<(meter: Meter) => void> = [];
+  private levelsListeners: Array<(levels: Levels) => void> = [];
   private eventListeners: Array<(event: EngineEvent) => void> = [];
   private closeListeners: Array<() => void> = [];
   private readonly port: number;
@@ -135,6 +158,11 @@ export class EngineClient {
     this.meterListeners.push(listener);
   }
 
+  /** With each meter while a project plays: what each of its tracks gives. */
+  onLevels(listener: (levels: Levels) => void): void {
+    this.levelsListeners.push(listener);
+  }
+
   /** Called once when the connection ends, whoever ended it. */
   onClose(listener: () => void): void {
     this.closeListeners.push(listener);
@@ -152,6 +180,8 @@ export class EngineClient {
     if (data instanceof ArrayBuffer) {
       const meter = readMeterFrame(data);
       if (meter) for (const listener of this.meterListeners) listener(meter);
+      const levels = meter ? null : readLevelsFrame(data);
+      if (levels) for (const listener of this.levelsListeners) listener(levels);
       return;
     }
     if (typeof data !== 'string') return;

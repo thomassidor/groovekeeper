@@ -36,6 +36,10 @@ struct BandsOverTime
 
 BandsOverTime bandsOverTime (const Sound&, double secondsEach = 0.5);
 
+/// Which band each place of a spectrum of `size` samples belongs to, up to half the rate: the index of a centre,
+/// or -1 below the lowest band and above the highest.
+std::vector<int> bandOfPlaces (std::size_t size, double rate);
+
 /// The mean level in each band of rows `first` to `first + count`: the spectrum of that stretch, in dB.
 std::vector<double> spectrumOf (const BandsOverTime&, std::size_t first = 0, std::size_t count = static_cast<std::size_t> (-1));
 

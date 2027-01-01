@@ -2260,4 +2260,23 @@ std::vector<std::uint8_t> Rpc::meterFrame (const Meter& meter)
     return frame;
 }
 
+std::vector<std::uint8_t> Rpc::levelsFrame (const Meter& meter)
+{
+    if (meter.trackPeakDb.empty())
+        return {};
+
+    const auto tracks = static_cast<std::uint32_t> (meter.trackPeakDb.size());
+    const auto bands = meter.trackBandsDb.size() == meter.trackPeakDb.size() * static_cast<std::size_t> (std::max (0, meter.bands)) ? static_cast<std::uint32_t> (meter.bands) : 0u;
+    std::vector<std::uint8_t> frame (12 + sizeof (float) * (tracks + static_cast<std::size_t> (tracks) * bands));
+    std::memcpy (frame.data(), "GKL1", 4);
+    std::memcpy (frame.data() + 4, &tracks, 4);
+    std::memcpy (frame.data() + 8, &bands, 4);
+    std::memcpy (frame.data() + 12, meter.trackPeakDb.data(), sizeof (float) * tracks);
+
+    if (bands > 0)
+        std::memcpy (frame.data() + 12 + sizeof (float) * tracks, meter.trackBandsDb.data(), sizeof (float) * tracks * bands);
+
+    return frame;
+}
+
 } // namespace gk

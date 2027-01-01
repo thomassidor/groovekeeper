@@ -19,8 +19,9 @@ namespace gk
 
 namespace
 {
-    // The kept file: "GKO1", how many levels a second, how many levels, and the levels
-    constexpr char magic[4] = { 'G', 'K', 'O', '1' };
+    // The kept file: "GKO2", how many levels a second, how many levels, and the levels. ("GKO1" had the levels
+    // on a straight scale: such a file is not read, and is made anew.)
+    constexpr char magic[4] = { 'G', 'K', 'O', '2' };
     constexpr std::size_t headerBytes = 12;
 
     juce::File fileOf (const std::filesystem::path& path)
@@ -113,9 +114,7 @@ namespace
                     level = std::max (level, std::abs (buffer.getSample (1, f)));
 
                 const auto index = std::min (levels.size() - 1, static_cast<std::size_t> (static_cast<double> (at + f) / perLevel));
-                // Rounded up, so that only silence is 0
-                const auto byte = static_cast<std::uint8_t> (std::min (255.0f, std::ceil (level * 255.0f)));
-                levels[index] = std::max (levels[index], byte);
+                levels[index] = std::max (levels[index], Outlines::byteOf (level));
             }
         }
 
@@ -192,6 +191,16 @@ struct Outlines::Impl
     std::atomic<bool> giveUp { false };
     std::thread thread;   // last: it uses the others
 };
+
+// Rounded up, so that only silence is 0
+std::uint8_t Outlines::byteOf (float level)
+{
+    if (! (level > 0.0f))
+        return 0;
+
+    const auto steps = std::ceil (255.0 + 20.0 * std::log10 (static_cast<double> (level)) * 255.0 / rangeDb);
+    return static_cast<std::uint8_t> (std::clamp (steps, 1.0, 255.0));
+}
 
 Outlines::Outlines() : impl (std::make_unique<Impl>()) {}
 Outlines::~Outlines() = default;

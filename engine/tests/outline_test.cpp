@@ -92,13 +92,14 @@ TEST_CASE ("the outline of an audio file: the highest level of every fiftieth of
     {
         CAPTURE (i);
 
-        // A level is rounded up to the next of 255 steps: a quarter is 64, a half is 128
+        // A level is a byte on a scale of decibels, 72 dB over 255 steps, rounded up: a quarter (12.04 dB down) is
+        // 213, a half (6.02 dB down) is 234
         if (i < 50)
-            CHECK (static_cast<int> (outline.levels[i]) == 64);
+            CHECK (static_cast<int> (outline.levels[i]) == 213);
         else if (i < 100)
             CHECK (static_cast<int> (outline.levels[i]) == 0);
         else if (i < 150)
-            CHECK (static_cast<int> (outline.levels[i]) == 128);   // the louder side counts
+            CHECK (static_cast<int> (outline.levels[i]) == 234);   // the louder side counts
         else
             CHECK (static_cast<int> (outline.levels[i]) == 0);
     }
@@ -172,7 +173,7 @@ TEST_CASE ("the outline of an audio file: the highest level of every fiftieth of
         const auto done = outlines.of (big, keptBig);
         REQUIRE (done.ready);
         CHECK (done.levels.size() == 30000);
-        CHECK (static_cast<int> (done.levels[12345]) == 32);
+        CHECK (static_cast<int> (done.levels[12345]) == 192);   // an eighth: 18.06 dB down
         std::cout << "the outline of 10 minutes at 96 kHz: asked for in " << asking << " ms, made in " << making << " ms" << std::endl;
         CHECK (asking < 50);
     }
@@ -221,9 +222,9 @@ TEST_CASE ("asset.getPeaks hands the outline out, and says when it is not there 
     CHECK (answer["result"]["perSecond"] == 50);
     const auto levels = fromBase64 (answer["result"]["peaks"].get<std::string>());
     REQUIRE (levels.size() == 151);
-    CHECK (static_cast<int> (levels[0]) == 64);
+    CHECK (static_cast<int> (levels[0]) == 213);
     CHECK (static_cast<int> (levels[75]) == 0);
-    CHECK (static_cast<int> (levels[149]) == 128);
+    CHECK (static_cast<int> (levels[149]) == 234);
 
     // It is kept in the project's cache folder, and asking changes nothing in the project
     CHECK (fs::exists (scratch.path / "song" / "cache" / "peaks" / (asset + ".gko")));

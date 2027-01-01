@@ -1,5 +1,6 @@
 // Sound from a project: what the command layer holds is built into Tracktion's edit and rendered, and the render is
 // held against audio worked out here, sample by sample.
+#include "analysis.h"
 #include "effects/effect.h"
 #include "host.h"
 #include "project.h"
@@ -2041,6 +2042,64 @@ TEST_CASE ("a project plays: the transport moves and the master's meter shows it
     CHECK (loudest == Approx (-6.02).margin (0.5));
     REQUIRE (host.stop().ok);
     CHECK_FALSE (host.transport().playing);
+
+    SECTION ("each track has a level of its own, after its fader, and a picture of what is in its sound")
+    {
+        // A second track: a tone of 1 kHz at a quarter of full scale, 6 dB down on its fader
+        const auto sine = scratch.path / "sine.wav";
+        REQUIRE (host.writeWav (sine, tone (1000.0, 3.0, 0.25)).ok);
+        const auto sineAsset = project.execute ("asset.import", with ({ { "path", text (sine) } }, user)).result["asset"]["id"];
+        const auto second = project.execute ("track.create", with ({ { "kind", "audio" }, { "name", "Sine" } }, user)).result["track"]["id"];
+        project.execute ("clip.add", with ({ { "trackId", second }, { "assetId", sineAsset }, { "at", { { "seconds", 1 } } } }, user));
+        project.execute ("track.setVolume", with ({ { "trackId", second }, { "volumeDb", -6 } }, user));
+        REQUIRE (host.showProject (project.state(), project.folder(), problems).ok);
+
+        gk::Meter last;
+        host.onMeter ([&] (const gk::Meter& meter) { last = meter; });
+        REQUIRE (host.play (1.5).ok);
+
+        for (int i = 0; i < 100 && host.transport().seconds < 2.0; ++i)
+            host.pump (20);
+
+        REQUIRE (host.stop().ok);
+
+        // In the project's order: the two tracks, and the master last
+        const auto& tracks = project.state()["tracks"];
+        REQUIRE (tracks.size() == 3);
+        REQUIRE (last.trackPeakDb.size() == 3);
+        std::size_t toneAt = 0, sineAt = 0, masterAt = 0;
+
+        for (std::size_t i = 0; i < tracks.size(); ++i)
+            (tracks[i]["id"] == track ? toneAt : tracks[i]["id"] == second ? sineAt : masterAt) = i;
+
+        CHECK (last.trackPeakDb[toneAt] == Approx (-6.02).margin (0.1));
+        CHECK (last.trackPeakDb[sineAt] == Approx (-18.06).margin (0.2));   // a quarter, and 6 dB less
+        CHECK (last.trackPeakDb[masterAt] == Approx (-4.08).margin (0.3));  // a half and an eighth
+
+        // The bands of each: the tone's band is the fullest of its track, at about what a sine of that level reads
+        const auto& centres = gk::bandCentres();
+        REQUIRE (last.bands == static_cast<int> (centres.size()));
+        REQUIRE (last.trackBandsDb.size() == 3 * centres.size());
+        const auto* of = last.trackBandsDb.data() + sineAt * centres.size();
+        const auto fullest = static_cast<std::size_t> (std::max_element (of, of + centres.size()) - of);
+        CHECK (centres[fullest] == 1000.0);
+        // (On the scale of bandsOverTime, where a tone on both sides reads 3 dB more than on one)
+        CHECK (of[fullest] == Approx (-15.05).margin (1.0));
+        CHECK (of[fullest - 6] < of[fullest] - 40.0f);   // two octaves down there is nothing of it
+
+        // Nothing goes by once the song stands: the next time it plays, a track that is silent reads silence
+        project.execute ("track.setMute", with ({ { "trackId", second }, { "mute", true } }, user));
+        REQUIRE (host.showProject (project.state(), project.folder(), problems).ok);
+        REQUIRE (host.play (0.2).ok);
+
+        for (int i = 0; i < 100 && host.transport().seconds < 0.7; ++i)
+            host.pump (20);
+
+        REQUIRE (host.stop().ok);
+        REQUIRE (last.trackPeakDb.size() == 3);
+        CHECK (last.trackPeakDb[toneAt] == Approx (-100.0f));   // before its clip begins
+        CHECK (last.trackPeakDb[masterAt] == Approx (-100.0f));
+    }
 
     SECTION ("the meter shows what goes out: with the master's own volume, pan and mute")
     {

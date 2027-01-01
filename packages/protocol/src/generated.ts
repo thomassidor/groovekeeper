@@ -1032,7 +1032,7 @@ export interface Commands {
       ready: boolean;
       /** How many levels there are for a second of the file. */
       perSecond: number;
-      /** One byte for each level, as base64. 0 is silence, 255 is full scale or more; a level that is not silence is at least 1. */
+      /** One byte for each level, as base64, on a scale of decibels: 0 is silence, 255 is full scale or more, and each step below 255 is 72/255 dB quieter, so that a quiet recording has as many steps to its shape as a loud one. A level that is not silence is at least 1. */
       peaks: string;
     };
   };

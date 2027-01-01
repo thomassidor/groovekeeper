@@ -296,6 +296,11 @@ namespace
     }
 }
 
+std::vector<int> bandOfPlaces (std::size_t size, double rate)
+{
+    return bandOfEach (size, rate);
+}
+
 BandsOverTime bandsOverTime (const Sound& sound, double secondsEach)
 {
     return spectralPass (sound, secondsEach).bands;

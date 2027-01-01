@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { EngineClient, startEngine, type Clip, type Meta, type Project } from '../../../packages/protocol/src/index.ts';
 import { writeTone } from '../../../packages/protocol/test/tone.ts';
 import type { Answer } from '../src/window/bridge.ts';
-import { fromBase64, Peaks, PeakStore } from '../src/window/timeline/peaks.ts';
+import { fromBase64, levelOf, Peaks, PeakStore } from '../src/window/timeline/peaks.ts';
 import { songOf } from '../src/window/timeline/scene.ts';
 import { clipSpan, Tempo } from '../src/window/timeline/time.ts';
 import { engineProgram } from './find-engine.ts';
@@ -92,7 +92,7 @@ describe('the outline of an audio file', () => {
     const plain = (from: number, to: number): number => {
       let most = 0;
       for (let i = from; i < to; i++) most = Math.max(most, levels[i]!);
-      return most / 255;
+      return levelOf(most);
     };
     for (const [from, to] of [[0, 1], [0, 1000], [3, 4], [100, 437], [100, 438], [438, 999], [437, 438], [255, 257], [0, 512], [1, 513], [999, 1000]] as const) {
       expect(peaks.between(from / 50, to / 50), `${from} to ${to}`).toBe(plain(from, to));
@@ -102,8 +102,13 @@ describe('the outline of an audio file', () => {
 
   test('a stretch shorter than one level is that level; one outside the file is silence or its nearest end', () => {
     expect(peaks.between(8.741, 8.742)).toBe(1); // inside level 437
-    expect(peaks.between(8.76, 8.761)).toBe(38 / 255);
-    expect(peaks.between(-5, -4)).toBe(0 / 255);
+    expect(peaks.between(8.76, 8.761)).toBe(levelOf(38));
+    expect(peaks.between(-5, -4)).toBe(0);
+    // The bytes are on a scale of decibels: 72 dB over 255 steps, so 21 steps are about 6 dB, a half
+    expect(levelOf(255)).toBe(1);
+    expect(levelOf(234)).toBeCloseTo(0.5, 1);
+    expect(levelOf(1)).toBeCloseTo(10 ** (-71.7 / 20), 5);
+    expect(levelOf(0)).toBe(0);
     expect(peaks.between(25, 26)).toBe(0);
     expect(new Peaks(new Uint8Array(0), 50).between(0, 10)).toBe(0);
   });
@@ -113,7 +118,7 @@ describe('the outline of an audio file', () => {
     const before = performance.now();
     for (let i = 0; i < 20000; i++) long.between(i * 0.01, i * 0.01 + 1200);
     expect(performance.now() - before).toBeLessThan(250);
-    expect(long.between(3, 1500)).toBe(7 / 255);
+    expect(long.between(3, 1500)).toBe(levelOf(7));
   });
 
   test('bytes come out of base64 as they went in', () => {
@@ -242,7 +247,7 @@ describe('a project as the timeline shows it', () => {
     expect(wave.toBeat).toBe(11);
     // It begins 2 seconds into the file: one more loud second (2 beats), then 2 seconds at half, then silence
     expect(wave.level(3, 3.1)).toBeCloseTo(0.5, 3); // full scale, 6 dB down
-    expect(wave.level(5.2, 5.3)).toBeCloseTo((128 / 255) * 0.5, 3);
+    expect(wave.level(5.2, 5.3)).toBeCloseTo(levelOf(128) * 0.5, 3);
     expect(wave.level(9.5, 9.6)).toBe(0);
     // Nothing of the file before the clip's start or after its end is shown at its edges
     expect(wave.level(2, 3)).toBe(0);
@@ -252,7 +257,9 @@ describe('a project as the timeline shows it', () => {
 
   test('a bus, a return and the master show the sum of what plays into them, by power, with each track\'s volume', () => {
     const track = (id: string, kind: string, more: object = {}): object => ({ id, kind, name: id, colour: null, locked: false, mute: false, volumeDb: 0, outputTrackId: null, sends: [], clips: [], automation: [], ...more });
-    const flat = (level: number): Peaks => new Peaks(new Uint8Array(1000).fill(Math.round(level * 255)), 50);
+    // (Files that are as loud all through as the sums below are worked out with, to the last digit: an outline's
+    // own levels are in steps of a quarter of a dB)
+    const flat = (level: number): Peaks => ({ seconds: 20, between: () => level }) as unknown as Peaks;
     const files: Record<string, Peaks> = { ast_a: flat(0.6), ast_b: flat(0.8), ast_c: flat(1) };
     const song = (tracks: object[]) => songOf(project({ tracks: tracks as never }), { of: (id) => files[id] ?? null, arrived: 3 });
     const one = (assetId: string, startBeats = 0) => [clip({ assetId, startBeats, offsetSeconds: 0, lengthSeconds: 4 })];

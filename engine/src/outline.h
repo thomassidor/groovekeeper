@@ -30,6 +30,12 @@ class Outlines
 public:
     static constexpr int perSecond = 50;
 
+    /// A level is kept as one byte on a scale of decibels, so that a quiet recording has as many steps to its
+    /// shape as a loud one: 0 is silence, 255 is full scale or more, and each step below 255 is rangeDb / 255 dB
+    /// quieter. What is quieter than the scale reaches, and not silence, is 1.
+    static constexpr double rangeDb = 72.0;
+    static std::uint8_t byteOf (float level);
+
     Outlines();
     ~Outlines();
 

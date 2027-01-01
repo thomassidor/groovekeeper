@@ -113,6 +113,25 @@ TEST_CASE ("a meter frame is 20 bytes: a tag, the time, two levels")
     CHECK (seconds == 1.5);
     CHECK (left == -6.0f);
     CHECK (right == -12.5f);
+
+    // The tracks' levels are a frame of their own, and there is none while no project is shown
+    CHECK (gk::Rpc::levelsFrame (meter).empty());
+    meter.trackPeakDb = { -3.0f, -40.0f };
+    meter.bands = 2;
+    meter.trackBandsDb = { -10.0f, -20.0f, -30.0f, -120.0f };
+    const auto levels = gk::Rpc::levelsFrame (meter);
+    REQUIRE (levels.size() == 12 + 4 * (2 + 4));
+    CHECK (std::memcmp (levels.data(), "GKL1", 4) == 0);
+    std::uint32_t tracks = 0, bands = 0;
+    std::memcpy (&tracks, levels.data() + 4, 4);
+    std::memcpy (&bands, levels.data() + 8, 4);
+    CHECK (tracks == 2);
+    CHECK (bands == 2);
+    float numbers[6];
+    std::memcpy (numbers, levels.data() + 12, sizeof (numbers));
+    CHECK (numbers[1] == -40.0f);
+    CHECK (numbers[2] == -10.0f);
+    CHECK (numbers[5] == -120.0f);
 }
 
 TEST_CASE ("only a long token of plain characters is a token")

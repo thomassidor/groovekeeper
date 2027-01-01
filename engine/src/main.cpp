@@ -113,7 +113,13 @@ namespace
             return 1;
         }
 
-        host.onMeter ([&server] (const gk::Meter& meter) { server.broadcast (gk::Rpc::meterFrame (meter)); });
+        host.onMeter ([&server] (const gk::Meter& meter)
+        {
+            server.broadcast (gk::Rpc::meterFrame (meter));
+
+            if (auto levels = gk::Rpc::levelsFrame (meter); ! levels.empty())
+                server.broadcast (std::move (levels));
+        });
         rpc.onEvent ([&server] (std::string event) { server.broadcastText (std::move (event)); });
         std::cout << "{\"ready\":true,\"port\":" << server.port() << ",\"protocol\":" << rpc.protocolVersion() << "}" << std::endl;
 

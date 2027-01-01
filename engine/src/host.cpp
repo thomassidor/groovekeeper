@@ -1,4 +1,5 @@
 #include "host.h"
+#include "analysis.h"
 #include "effect_plugin.h"
 #include "exact_timers.h"
 #include "loudness.h"
@@ -505,6 +506,7 @@ struct Host::Impl : private juce::Timer
         engine.getPluginManager().createBuiltInType<EffectPlugin>();
         engine.getPluginManager().createBuiltInType<RidePlugin>();
         engine.getPluginManager().createBuiltInType<MarkPlugin>();
+        engine.getPluginManager().createBuiltInType<TapPlugin>();
 
         if (device == Device::clock)
             clock = std::make_unique<Clock> (engine);
@@ -608,6 +610,42 @@ struct Host::Impl : private juce::Timer
 
             for (int c = 0; c < 2; ++c)
                 m.peakDb[c] = juce::jlimit (-100.0f, 100.0f, levels.getAndClearAudioLevel (c).dB + juce::Decibels::gainToDecibels (gain[c], -200.0f));
+
+            // Each track of the project that is shown, in the project's order. The master is heard before its
+            // own volume, as its meter is: that is put on top here too.
+            if (live.project.is_object() && live.project.contains ("tracks"))
+            {
+                m.bands = static_cast<int> (bandCentres().size());
+
+                for (const auto& track : live.project.at ("tracks"))
+                {
+                    const auto found = live.tracks.find (track.at ("id").get<std::string>());
+                    auto* tap = found != live.tracks.end() ? found->second.tap : nullptr;
+                    const auto after = track.at ("kind") == "master" ? juce::Decibels::gainToDecibels (std::max (gain[0], gain[1]), -200.0f) : 0.0f;
+                    const auto from = m.trackBandsDb.size();
+
+                    // A track that is muted (or silenced by another one's solo) gives nothing, whatever goes by
+                    // inside it: what hears it stands before the mute
+                    if (tap != nullptr && found->second.track != nullptr && found->second.track->isMuted (false))
+                    {
+                        tap->takePeak();
+                        tap = nullptr;
+                    }
+
+                    if (tap == nullptr)
+                    {
+                        m.trackPeakDb.push_back (-100.0f);
+                        m.trackBandsDb.insert (m.trackBandsDb.end(), static_cast<std::size_t> (m.bands), -120.0f);
+                        continue;
+                    }
+
+                    m.trackPeakDb.push_back (juce::jlimit (-100.0f, 100.0f, juce::Decibels::gainToDecibels (tap->takePeak(), -200.0f) + after));
+                    tap->bands (m.trackBandsDb);
+
+                    for (auto b = from; b < m.trackBandsDb.size(); ++b)
+                        m.trackBandsDb[b] = juce::jlimit (-120.0f, 100.0f, m.trackBandsDb[b] + after);
+                }
+            }
 
             if (meterCallback)
                 meterCallback (m);
@@ -742,6 +780,7 @@ struct Host::Impl : private juce::Timer
         {
             te::AudioTrack* track = nullptr;                    // nullptr for the master
             RidePlugin* ride = nullptr;                         // plays volume and pan when one of them has a lane
+            TapPlugin* tap = nullptr;                           // hears what the track gives, for its meter
             std::map<std::string, EffectPlugin*> effects;       // by the plugin's id
             std::map<std::string, te::AuxSendPlugin*> sends;    // by the track a send goes to: the ones with a plain level
             std::map<std::string, RidePlugin*> sendRides;       // and the ones whose level has a lane
@@ -2664,6 +2703,14 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
         if (ride != nullptr)
             track->pluginList.insertPlugin (ride, juce::jmax (0, track->pluginList.indexOf (track->getVolumePlugin())), nullptr);
 
+        // Last on a track of the song that is shown: what hears its level, after its fader
+        if (into != nullptr)
+            if (auto tap = built->getPluginCache().createNewPlugin (TapPlugin::xmlTypeName, {}))
+            {
+                track->pluginList.insertPlugin (tap, -1, nullptr);
+                here.tap = dynamic_cast<TapPlugin*> (tap.get());
+            }
+
         for (const auto& clip : model.at ("clips"))
         {
             const auto found = assets.find (clip.at ("assetId").get<std::string>());
@@ -2819,6 +2866,14 @@ std::unique_ptr<te::Edit> Host::Impl::build (const nlohmann::json& project, cons
 
         if (ride != nullptr)
             built->getMasterPluginList().insertPlugin (ride, -1, nullptr);
+
+        // And what hears the whole mix, before the master's own volume, which Tracktion plays after all of these
+        if (into != nullptr)
+            if (auto tap = built->getPluginCache().createNewPlugin (TapPlugin::xmlTypeName, {}))
+            {
+                built->getMasterPluginList().insertPlugin (tap, -1, nullptr);
+                here.tap = dynamic_cast<TapPlugin*> (tap.get());
+            }
 
         if (auto master = built->getMasterVolumePlugin())
         {

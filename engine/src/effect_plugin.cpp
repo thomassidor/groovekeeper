@@ -1,5 +1,10 @@
 #include "effect_plugin.h"
 
+#include "analysis.h"
+
+#include <algorithm>
+#include <cmath>
+
 namespace gk
 {
 
@@ -261,6 +266,112 @@ MarkPlugin::MarkPlugin (tracktion::PluginCreationInfo info) : Plugin (info) {}
 MarkPlugin::~MarkPlugin()
 {
     notifyListenersOfDeletion();
+}
+
+//==============================================================================
+const char* TapPlugin::xmlTypeName = "gkTap";
+
+TapPlugin::TapPlugin (tracktion::PluginCreationInfo info) : Plugin (info) {}
+
+TapPlugin::~TapPlugin()
+{
+    notifyListenersOfDeletion();
+}
+
+void TapPlugin::applyToBuffer (const tracktion::PluginRenderContext& context)
+{
+    if (context.destBuffer == nullptr || context.bufferNumSamples <= 0 || context.destBuffer->getNumChannels() <= 0)
+        return;
+
+    const auto& buffer = *context.destBuffer;
+    const auto* left = buffer.getReadPointer (0, context.bufferStartSample);
+    const auto* right = buffer.getNumChannels() > 1 ? buffer.getReadPointer (1, context.bufferStartSample) : left;
+    auto at = written.load (std::memory_order_relaxed);
+    float most = 0.0f;
+
+    for (int i = 0; i < context.bufferNumSamples; ++i)
+    {
+        most = std::max (most, std::max (std::abs (left[i]), std::abs (right[i])));
+        ring[at++ & static_cast<std::uint32_t> (kept - 1)].store (0.5f * (left[i] + right[i]), std::memory_order_relaxed);
+    }
+
+    written.store (at, std::memory_order_relaxed);
+
+    if (most > peak.load (std::memory_order_relaxed))
+        peak.store (most, std::memory_order_relaxed);
+}
+
+void TapPlugin::bands (std::vector<float>& into)
+{
+    const auto& centres = bandCentres();
+    const auto count = centres.size();
+    const auto floor = -120.0f;
+    const auto sampleRate = rate.load (std::memory_order_relaxed);
+    const auto end = written.load (std::memory_order_relaxed);
+
+    // Nothing went by since the last look (the track is not played, or the song stands): there is nothing in it
+    if (sampleRate <= 0 || end == lastRead)
+    {
+        into.insert (into.end(), count, floor);
+        return;
+    }
+
+    lastRead = end;
+
+    if (transform == nullptr)
+    {
+        transform = std::make_unique<juce::dsp::FFT> (order);
+        window.resize (kept);
+        work.resize (2 * kept);
+
+        for (int i = 0; i < kept; ++i)
+            window[static_cast<std::size_t> (i)] = 0.5f - 0.5f * std::cos (2.0f * juce::MathConstants<float>::pi * static_cast<float> (i) / static_cast<float> (kept));
+    }
+
+    if (bandsFor != sampleRate)
+    {
+        bandOf = bandOfPlaces (kept, sampleRate);
+        bandsFor = sampleRate;
+    }
+
+    double windowPower = 0;
+
+    for (int i = 0; i < kept; ++i)
+    {
+        const auto w = window[static_cast<std::size_t> (i)];
+        windowPower += static_cast<double> (w) * w;
+        work[static_cast<std::size_t> (i)] = w * ring[(end - static_cast<std::uint32_t> (kept) + static_cast<std::uint32_t> (i)) & static_cast<std::uint32_t> (kept - 1)].load (std::memory_order_relaxed);
+    }
+
+    std::fill (work.begin() + kept, work.end(), 0.0f);
+    transform->performFrequencyOnlyForwardTransform (work.data(), true);
+
+    // As bandsOverTime counts: the mean square of each part of the sound, twice it so that a full-scale sine reads
+    // 0 dB, and twice that again, since left and right were taken together here and are counted one by one there
+    const auto scale = static_cast<double> (kept) * windowPower / 2.0;
+    std::vector<double> power (count, 0.0);
+    std::vector<int> places (count, 0);
+
+    for (std::size_t k = 1; k < bandOf.size(); ++k)
+        if (bandOf[k] >= 0)
+        {
+            power[static_cast<std::size_t> (bandOf[k])] += static_cast<double> (work[k]) * work[k] / scale;
+            ++places[static_cast<std::size_t> (bandOf[k])];
+        }
+
+    for (std::size_t b = 0; b < count; ++b)
+    {
+        // A band narrower than the places of so short a spectrum are apart: as much of the nearest place as the band is wide
+        if (places[b] == 0)
+        {
+            const auto place = std::clamp<std::size_t> (static_cast<std::size_t> (std::llround (centres[b] * kept / sampleRate)), 1, static_cast<std::size_t> (kept / 2));
+            const auto wide = centres[b] * (std::pow (2.0, 1.0 / 6.0) - std::pow (2.0, -1.0 / 6.0)) * kept / sampleRate;
+            power[b] = static_cast<double> (work[place]) * work[place] / scale * std::min (1.0, wide);
+        }
+
+        const auto all = 4.0 * power[b];
+        into.push_back (all > 1.0e-12 ? std::max (floor, static_cast<float> (10.0 * std::log10 (all))) : floor);
+    }
 }
 
 //==============================================================================

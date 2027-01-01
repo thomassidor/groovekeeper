@@ -93,6 +93,15 @@ struct Meter
 {
     double seconds = 0;
     float peakDb[2] = { -100.0f, -100.0f };
+
+    /// Of the song that is shown, for each of the project's tracks in the project's order (the master among them):
+    /// the highest level since the last meter, left and right taken together, after the track's effects and its
+    /// fader and before its mute, in dBFS, -100 and below being silence. Empty when no project is shown.
+    std::vector<float> trackPeakDb;
+    /// And what is in each track's sound this moment: for each track in the same order, the level of each of
+    /// analysis.h's bands, in dB on the scale of bandsOverTime. `bands` numbers for a track.
+    std::vector<float> trackBandsDb;
+    int bands = 0;
 };
 
 struct PluginInfo

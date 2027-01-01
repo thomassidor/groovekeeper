@@ -37,8 +37,16 @@ export class Peaks {
       most = Math.max(most, this.halved[k]![from >> k]!);
       from += 1 << k;
     }
-    return most / 255;
+    return levelOf(most);
   }
+}
+
+/** How many decibels the engine's scale of levels spans, from its quietest step to full scale. */
+export const rangeDb = 72;
+
+/** The level a byte of an outline stands for, from 0 (silence) to 1 (full scale): the bytes are on a scale of decibels. */
+export function levelOf(byte: number): number {
+  return byte <= 0 ? 0 : 10 ** (((Math.min(255, byte) - 255) * rangeDb) / 255 / 20);
 }
 
 /** Bytes from the text JSON carries them in. */
