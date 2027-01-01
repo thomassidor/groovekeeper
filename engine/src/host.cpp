@@ -301,6 +301,7 @@ struct Clock
                 block.clear();
                 output.processBlock (block, midi);
                 lastPeak.store (block.getMagnitude (0, blockSize));
+                blocks.fetch_add (1);
 
                 // The biggest step from one sample to the next, on the left side
                 auto biggest = 0.0f;
@@ -342,6 +343,7 @@ struct Clock
     te::HostedAudioDeviceInterface& output;
     std::atomic<bool> stopping { false };
     std::atomic<float> lastPeak { 0.0f };   // of the block that was played last: what a sound card would have been given
+    std::atomic<std::uint64_t> blocks { 0 };   // how many blocks were played
     std::atomic<float> biggestStep { 0.0f };   // between two samples that followed each other, since it was last asked for
     float lastSample = 0.0f;
     juce::SpinLock keptLock;
@@ -4051,14 +4053,23 @@ Result Host::setPluginValues (const std::string& pluginId, const nlohmann::json&
         // A parameter that only shows where it stands is moved to be read, and some plugins then only show the
         // new text after their next block of sound. That is waited for: until the text changes, and for 30 ms at
         // most, in which two blocks of most devices fit, for a place that reads the same as the one before.
+        // On the clock the blocks themselves are counted, since a machine that is busy gives them late: two whole
+        // ones, and half a second at most.
         const bool moved = showsOnlyWhereItStands (*parameter);
         const auto to = [&]
         {
             const PutBack putBack (*parameter);
             auto last = parameter->getText (parameter->getValue(), 100);
-            const auto afterMove = [parameter, last] () mutable
+            const auto* clock = impl->clock.get();
+            const auto afterMove = [parameter, last, clock] () mutable
             {
-                for (int waited = 0; waited < 30; waited += 2)
+                const auto blocksAtMove = clock != nullptr ? clock->blocks.load() : 0;
+                const auto enough = [&] (int waited)
+                {
+                    return clock != nullptr ? waited >= 500 || clock->blocks.load() >= blocksAtMove + 2 : waited >= 30;
+                };
+
+                for (int waited = 0; ! enough (waited); waited += 2)
                 {
                     juce::Thread::sleep (2);
 
