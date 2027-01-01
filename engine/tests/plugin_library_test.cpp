@@ -274,7 +274,9 @@ TEST_CASE ("the plugin library: what was found, what is blocked, and what a file
             CHECK (unknown == "p9");
             REQUIRE (again.save (problem));
             CHECK (filesIn (folder) == 2);
-            CHECK (fs::last_write_time (folder / fs::directory_iterator (folder)->path().filename()) == before);
+            // (compared first: the test library cannot print a file's time on macOS)
+            const bool untouched = fs::last_write_time (folder / fs::directory_iterator (folder)->path().filename()) == before;
+            CHECK (untouched);
         }
 
         // A copy made while nothing has been read yet reads for itself
