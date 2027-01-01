@@ -194,4 +194,34 @@ describe.skipIf(!engineProgram)('plain files into a project, with the real engin
     expect(lines.at(-1)!.command).toBe('project.setImportReport');
     expect(lines.every((line) => line.params.meta.source === 'import')).toBe(true);
   });
+
+  test('asked to stop on the way, the import sends nothing more and ends; asked before it began, it sends nothing at all', async () => {
+    const stopper = new AbortController();
+    const sent: string[] = [];
+    // The engine as ever, but for this: the moment the first files are sent to it, the import is asked to stop
+    const watched = {
+      command: ((name: never, params: never) => {
+        sent.push(name);
+        if (name === 'batch.apply') stopper.abort();
+        return client.command(name, params);
+      }) as EngineClient['command'],
+    };
+    const proposal = propose(['Audio 1.wav', 'drums/take 1/kick.wav', 'drums/take 1/snare.wav']);
+    const told: Array<[number, number]> = [];
+    const stopped = runFileImport(watched, proposal, { root: source, projectFolder: join(scratch, 'Stopped'), name: 'Stopped' }, (done, of) => told.push([done, of]), undefined, stopper.signal);
+    await expect(stopped).rejects.toMatchObject({ name: 'AbortError' });
+    // What the engine was doing it finished: the files are in. Nothing was made of them, and no report was kept.
+    expect(sent).toEqual(['project.create', 'batch.apply']);
+    const project = await projectNow();
+    expect(project.name).toBe('Stopped');
+    expect(project.assets).toHaveLength(3);
+    expect(project.parts).toEqual([]);
+    expect(project.importReport).toBeNull();
+
+    sent.length = 0;
+    await expect(runFileImport(watched, proposal, { root: source, projectFolder: join(scratch, 'Never'), name: 'Never' }, () => {}, undefined, stopper.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(sent).toEqual([]);
+    expect(existsSync(join(scratch, 'Never'))).toBe(false);
+    expect((await projectNow()).name).toBe('Stopped');
+  });
 });

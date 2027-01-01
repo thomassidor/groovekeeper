@@ -156,4 +156,33 @@ describe.skipIf(!engineProgram)('a made-up Live Set into a project, with the rea
     await client.command('history.redo', { meta: user });
     expect((await projectNow()).importReport).toEqual(result.report);
   });
+
+  test('asked to stop on the way, the import sends nothing more and ends; asked before it began, it sends nothing at all', async () => {
+    const summary = await readLiveSet(join(scratch, 'Made-up Project', 'made-up.als'));
+    const stopper = new AbortController();
+    const sent: string[] = [];
+    // The engine as ever, but for this: the moment the first files are sent to it, the import is asked to stop
+    const watched = {
+      command: ((name: never, params: never) => {
+        sent.push(name);
+        if (name === 'batch.apply') stopper.abort();
+        return client.command(name, params);
+      }) as EngineClient['command'],
+    };
+    await expect(runLiveSetImport(watched, summary, { projectFolder: join(scratch, 'Stopped'), name: 'Stopped' }, undefined, stopper.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    // The batch that was on its way is the last thing sent. It was refused as a whole for the file that is no
+    // audio, and no file was tried by itself after that: the project is there, with nothing in it.
+    expect(sent).toEqual(['project.create', 'batch.apply']);
+    const project = await projectNow();
+    expect(project.name).toBe('Stopped');
+    expect(project.assets).toEqual([]);
+    expect(project.tracks.map((one) => one.kind)).toEqual(['master']);
+    expect(project.importReport).toBeNull();
+
+    sent.length = 0;
+    await expect(runLiveSetImport(watched, summary, { projectFolder: join(scratch, 'Never'), name: 'Never' }, undefined, stopper.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(sent).toEqual([]);
+    expect(existsSync(join(scratch, 'Never'))).toBe(false);
+    expect((await projectNow()).name).toBe('Stopped');
+  });
 });

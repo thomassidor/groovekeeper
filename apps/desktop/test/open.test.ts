@@ -10,6 +10,7 @@ import { bursts, writeWav } from '../../../packages/ableton-import/test/audio.ts
 import { audioClip, liveSet, mainTrack, midiClip, track } from '../../../packages/ableton-import/test/made-up.ts';
 import { engineProgram } from '../../../packages/protocol/test/find-engine.ts';
 import { appFolder, done, launch, looksAsKept, menu, pickNext, stillPaths, stillTimes, until, writeTone, type Running } from './in-app.ts';
+import type { FlowView, Screen } from '../src/flow-view.ts';
 
 const built = existsSync(join(appFolder, 'dist', 'window', 'index.html'));
 
@@ -234,6 +235,53 @@ describe.skipIf(!engineProgram || !built)('open, import, import report and expor
     await frame().waitFor();
     await until('the project', () => page.locator('.w-proj').textContent(), (name) => name === 'Tin Roof');
     await until('the tracks', trackNames, (names) => names.length === 7);
+    expect(running.pageErrors).toEqual([]);
+  }, 60000);
+
+  // Last: from here on the app's flow no longer hears what is pressed. An import of a few made-up files is through
+  // before it can be pressed on, so the window is told of a made-up one that stands still, and what the page asks
+  // for is listened to in the flow's place.
+  test('an import that runs has a Cancel, which says that it was pressed until the import has ended', async () => {
+    const { page, app } = running;
+    const real = (await page.evaluate(() => (globalThis as unknown as { gk: { flow(): Promise<unknown> } }).gk.flow())) as FlowView;
+    const tell = (screen: Partial<Extract<Screen, { at: 'working' }>>): Promise<void> => {
+      const working: Screen = {
+        at: 'working', name: 'Tin Roof', from: 'D:\\Music\\Tin Roof', stopping: false, failed: null,
+        tasks: [{ state: 'doing', title: 'Copying the audio', note: '3 of 9 files', done: 3, of: 9 }, { state: 'todo', title: 'Making parts and tracks', note: '' }],
+        ...screen,
+      };
+      return app.evaluate(({ BrowserWindow }, given) => BrowserWindow.getAllWindows()[0]!.webContents.send('gk:flow', given), { ...real, screen: working } as never);
+    };
+    const asked = (): Promise<unknown[]> => app.evaluate(() => (globalThis as unknown as { gkAsked: unknown[] }).gkAsked);
+    await app.evaluate(({ ipcMain }) => {
+      const kept = globalThis as unknown as { gkAsked: unknown[] };
+      kept.gkAsked = [];
+      ipcMain.removeHandler('gk:flow-act');
+      ipcMain.handle('gk:flow-act', (_event, action: unknown) => void kept.gkAsked.push(action));
+    });
+
+    await tell({});
+    await shown('working');
+    await expect(page.locator('.w-h1').textContent()).resolves.toBe('Importing Tin Roof');
+    await button('Cancel').click();
+    await expect(until('the page to ask for the stop', asked, (all) => all.length > 0)).resolves.toEqual([{ do: 'import-cancel' }]);
+
+    // Pressed: the button says so, and can't be pressed again
+    await tell({ stopping: true });
+    await button('Stopping').waitFor();
+    await expect(button('Stopping').getAttribute('aria-disabled')).resolves.toBe('true');
+    await expect(button('Cancel').count()).resolves.toBe(0);
+    await button('Stopping').click({ force: true });
+    await expect(asked()).resolves.toHaveLength(1);
+
+    // Ended: the page says why it stopped and where what was made is, and the way on is back
+    await tell({ tasks: [{ state: 'failed', title: 'Copying the audio', note: '3 of 9 files', done: 3, of: 9 }, { state: 'todo', title: 'Making parts and tracks', note: '' }], failed: 'The import was cancelled. What was made up to then is in D:\\Music\\Groovekeeper\\Tin Roof.' });
+    await page.locator('[data-gk="failed"]').waitFor();
+    await expect(page.locator('[data-gk="failed"]').textContent()).resolves.toBe('The import was cancelled. What was made up to then is in D:\\Music\\Groovekeeper\\Tin Roof.');
+    await expect(button('Stopping').count()).resolves.toBe(0);
+    await expect(button('Cancel').count()).resolves.toBe(0);
+    await button('Back').click();
+    await expect(until('the page to ask to go back', asked, (all) => all.length > 1)).resolves.toEqual([{ do: 'import-cancel' }, { do: 'back' }]);
     expect(running.pageErrors).toEqual([]);
   }, 60000);
 });

@@ -188,7 +188,16 @@ export type Screen =
       notFound: Array<{ name: string; why: string }>;
       notFoundCount: number;
     }
-  | { at: 'working'; name: string; from: string; tasks: TaskView[]; failed: string | null }
+  | {
+      at: 'working';
+      name: string;
+      from: string;
+      tasks: TaskView[];
+      /** Cancel was pressed: the import ends as soon as the engine has done what it was at. */
+      stopping: boolean;
+      /** Why it stopped on the way, and where what it made up to then is. null: it runs. */
+      failed: string | null;
+    }
   | { at: 'report'; name: string; about: string; report: ImportReport; fresh: boolean }
   | { at: 'project' }
   | {
@@ -230,6 +239,8 @@ export type FlowAction =
   | { do: 'role'; row: number; role: string }
   | { do: 'tempo'; bpm: number }
   | { do: 'import' }
+  /** Stops the import that runs. */
+  | { do: 'import-cancel' }
   | { do: 'back' }
   | { do: 'continue' }
   | { do: 'welcome' }

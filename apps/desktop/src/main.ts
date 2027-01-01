@@ -11,6 +11,7 @@ import type { AgentView } from './agent-view.ts';
 import { EngineSupervisor, type EngineState } from './engine-supervisor.ts';
 import { findEngine, noEngineMessage, pageFile, preloadFile } from './where.ts';
 import { Flow } from './flow.ts';
+import { keepsSecrets, notTaken } from './guards.ts';
 import { PluginLearner } from './plugin-learner.ts';
 import type { FlowView } from './flow-view.ts';
 
@@ -32,7 +33,18 @@ const noEngine: EngineState = {
   message: noEngineMessage,
 };
 
-const program = findEngine();
+// One running copy of the app. Two would share the app's own folder (the list of projects, the API key, what the
+// engine knows of the plugins) and could open one project with two engines, which both write to it. A second start
+// ends at once, before it has started anything, and the copy that runs comes to the front.
+const first = app.requestSingleInstanceLock();
+app.on('second-instance', () => {
+  if (!window || window.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+});
+
+const program = first ? findEngine() : null;
 const supervisor = program
   ? new EngineSupervisor({
       program,
@@ -76,7 +88,7 @@ const agent: AgentHost | null = supervisor
       changed: (view) => send('gk:agent', view),
       userData: app.getPath('userData'),
       version: app.getVersion(),
-      secrets: { available: () => safeStorage.isEncryptionAvailable(), encrypt: (text) => safeStorage.encryptString(text), decrypt: (data) => safeStorage.decryptString(data) },
+      secrets: { available: () => keepsSecrets(safeStorage), encrypt: (text) => safeStorage.encryptString(text), decrypt: (data) => safeStorage.decryptString(data) },
       scripted: () => (globalThis as { gkAgentScript?: (stage: Stage, run: number) => FakeScript }).gkAgentScript ?? null,
     })
   : null;
@@ -117,16 +129,19 @@ function refusalOf(error: unknown): Refusal {
   return { message: error instanceof Error ? error.message : String(error), reason: null, data: {} };
 }
 
-// Commands that name a place on the disk. The page does not choose places: where a project, an audio file or an
-// export is comes from a dialog of the system, asked for by this process.
-const namesAPlace = new Set<string>(['project.create', 'project.open', 'asset.import']);
-// A scan for plugins searches the system's usual folders. Other folders are a place on the disk too.
-const placeIn: Record<string, string> = { 'render.export': 'path', 'plugin.scan': 'folders' };
+// The page does not choose places on the disk: where a project, an audio file or an export is comes from a dialog
+// of the system, asked for by this process. Which commands name a place, by themselves or inside a batch, is in
+// guards.ts.
+function heldBack(name: string, params: object, who: string): void {
+  const why = notTaken(name, params);
+  if (why === 'place') throw new Error(`The ${who} does not choose places on the disk.`);
+  if (why) throw new Error('That is not a command.');
+}
 
 async function commandFromPage(name: unknown, params: unknown): Promise<unknown> {
   if (typeof name !== 'string' || !Object.hasOwn(COMMANDS, name)) throw new Error('That is not a command.');
   if (typeof params !== 'object' || params === null || Array.isArray(params)) throw new Error('A command takes its values by name.');
-  if (namesAPlace.has(name) || (Object.hasOwn(placeIn, name) && placeIn[name]! in params)) throw new Error('The window does not choose places on the disk.');
+  heldBack(name, params, 'window');
   if (!supervisor) throw new Error(noEngine.message!);
 
   // What comes from the window is the user's own hand, whatever the page says it is
@@ -206,7 +221,7 @@ if (process.env.GK_TEST_DOOR === '1') {
     try {
       if (typeof name !== 'string' || !Object.hasOwn(COMMANDS, name)) throw new Error('That is not a command.');
       if (typeof params !== 'object' || params === null || Array.isArray(params)) throw new Error('A command takes its values by name.');
-      if (namesAPlace.has(name) || (Object.hasOwn(placeIn, name) && placeIn[name]! in params)) throw new Error('The door does not choose places on the disk.');
+      heldBack(name, params, 'door');
       if (!supervisor) throw new Error(noEngine.message!);
       const command = name as keyof Commands;
       const entry = { name: command as string, at: Date.now(), ms: null as number | null };
@@ -315,7 +330,8 @@ app.on('window-all-closed', () => app.quit());
 
 let quitting = false;
 app.on('before-quit', (event) => {
-  if (quitting) return;
+  // A second copy has started nothing, and has nothing to stop
+  if (quitting || !first) return;
   quitting = true;
   event.preventDefault();
   void (agent?.shutdown() ?? Promise.resolve())
@@ -327,13 +343,11 @@ app.on('before-quit', (event) => {
     .finally(() => app.quit());
 });
 
-// Not "await app.whenReady()" out here: Electron holds the ready event back until this module has finished
-// loading, so waiting for it at the top level waits for ever (measured with Electron 45.8.2).
-void app.whenReady().then(async () => {
+const begin = async (): Promise<void> => {
   // A screen 768 pixels high has no room for a page of 800 under the taskbar, the window's title and its menu:
-  // the window starts as high as there is room for. It can be made as low as 660, which every page still holds
+  // the window starts as high as there is room for. It can be made as low as 720, which every page still holds
   // at (what is too long for it scrolls); it is not made narrower than the design is drawn for.
-  const leastHeight = 660;
+  const leastHeight = 720;
   const roomHigh = screen.getPrimaryDisplay().workAreaSize.height - 60;
   window = new BrowserWindow({
     // The page itself gets the size the design is drawn for, whatever the system puts around it
@@ -352,7 +366,17 @@ void app.whenReady().then(async () => {
       webSecurity: true,
     },
   });
+  // The page needs nothing a browser asks leave for: no microphone, no camera, no clipboard read, no notices.
+  // Left alone, Electron says yes to every such request. Here each one is refused, asked or only looked up.
+  const session = window.webContents.session;
+  session.setPermissionRequestHandler((_contents, _permission, answer) => answer(false));
+  session.setPermissionCheckHandler(() => false);
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu()));
   await window.loadFile(page);
   void startEngine();
-});
+};
+
+// Not "await app.whenReady()" out here: Electron holds the ready event back until this module has finished
+// loading, so waiting for it at the top level waits for ever (measured with Electron 45.8.2).
+if (first) void app.whenReady().then(begin);
+else app.quit();

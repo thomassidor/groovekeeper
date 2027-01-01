@@ -240,6 +240,10 @@ export function Working({ screen }: { screen: At<'working'> }) {
           </>
         ) : (
           <>
+            {/* Nothing more is sent to the engine. What it is at it ends: until then the button says that it was pressed */}
+            <Button disabled={screen.stopping} onPress={() => act({ do: 'import-cancel' })}>
+              {screen.stopping ? 'Stopping' : 'Cancel'}
+            </Button>
             <Space />
             <span className="mut small">A large project takes a while</span>
           </>

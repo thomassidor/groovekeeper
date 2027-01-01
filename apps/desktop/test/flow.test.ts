@@ -46,9 +46,21 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
   const listened: LearnAction[] = [];
   // The files the flow asked to have shown in their folder
   const shown: string[] = [];
+  // What the flow sent to the engine, by name, and what each command was last answered
+  const sent: string[] = [];
+  const answered: Record<string, unknown> = {};
+  // A test puts something here to be done just before a command goes to the engine: to press something at that
+  // moment, to hold the command back, or to throw as a lost engine would
+  let meddle: ((name: string) => void | Promise<void>) | null = null;
   const newFlow = (): Flow =>
     new Flow({
-      command: (name, params) => client.command(name, params),
+      command: async (name, params) => {
+        await meddle?.(name);
+        sent.push(name);
+        const answer = await client.command(name, params);
+        answered[name] = answer;
+        return answer;
+      },
       pickFolder: async (title) => {
         asked.push(title);
         return picks.shift() ?? null;
@@ -275,6 +287,33 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
 
     await flow.act({ do: 'export-cancel' });
     screen('project');
+
+    // Close pressed while an export is starting: the engine is being asked, and has not said yet that it renders.
+    // The page is left, nothing goes wrong on it, and the export that nobody would follow is stopped.
+    await flow.act({ do: 'export' });
+    sent.length = 0;
+    meddle = async (name) => {
+      if (name !== 'render.export') return;
+      meddle = null;
+      await flow.act({ do: 'export-cancel' });
+    };
+    await flow.act({ do: 'export-run' });
+    expect(flow.view.screen).toEqual({ at: 'project' });
+    expect(flow.view.problem).toBeNull();
+    expect(sent).toEqual(['render.export', 'job.cancel']);
+    const { job } = answered['render.export'] as { job: { id: `job_${string}` } };
+    let stage = 'running';
+    for (let waited = 0; stage === 'running' && waited < 30000; waited += 20) {
+      await sleep(20);
+      stage = (await client.command('job.status', { meta: user, jobId: job.id })).job.stage;
+    }
+    // (an engine that was done before it was told to stop has written its file: that is no fault)
+    expect(['cancelled', 'done']).toContain(stage);
+    // The next export is taken: none is running unseen
+    await flow.act({ do: 'export' });
+    expect((await run()).state).toBe('done');
+    await flow.act({ do: 'export-cancel' });
+    screen('project');
   });
 
   test('an Ableton project: the Set saved last is read, what needs audio is said, stems are matched by name, and it becomes a project that plays', async () => {
@@ -363,6 +402,113 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     expect(existsSync(join(scratch, 'projects', 'Paper Kite 2', 'project.json'))).toBe(true);
     await flow.act({ do: 'continue' });
     expect(flow.view.recent.map((one) => one.name)).toEqual(['Paper Kite', 'Paper Kite', 'Tin Roof']);
+  });
+
+  test('an import can be cancelled: nothing more is sent to the engine, the page says where what was made is, and the project that was open is open again', async () => {
+    expect(flow.view.open).toBe('Paper Kite');
+    const before = await projectNow();
+    // Cancel where no import runs is nothing
+    await flow.act({ do: 'import-cancel' });
+    screen('project');
+
+    // 1. A folder of recordings. Cancel is pressed the moment the files are sent to the engine.
+    await flow.act({ do: 'welcome' });
+    picks = [join(scratch, 'Tin Roof')];
+    await flow.act({ do: 'pick-files' });
+    await flow.act({ do: 'role', row: 0, role: 'keys' });
+    await flow.act({ do: 'role', row: 5, role: LEFT_OUT });
+    sent.length = 0;
+    views = [];
+    meddle = async (name) => {
+      if (name !== 'batch.apply') return;
+      meddle = null;
+      await flow.act({ do: 'import-cancel' });
+      // Pressed again, it is the same one stop
+      await flow.act({ do: 'import-cancel' });
+    };
+    await flow.act({ do: 'import' });
+    const half = join(scratch, 'projects', 'Tin Roof 2');
+    expect(screen('working')).toMatchObject({ stopping: false, failed: `The import was cancelled. What was made up to then is in ${half}.` });
+    // The page said that it was stopping, from the press until the import had ended
+    const shownOnTheWay = views.map((view) => view.screen).filter((one): one is At<'working'> => one.at === 'working');
+    expect(shownOnTheWay.map((one) => one.stopping)).toEqual([false, true, false]);
+    // What was on its way to the engine still went (the files, all at once: refused as a whole for the one that is
+    // no audio), and that was the last of the import: no file was tried by itself after it. Then the project that
+    // was open.
+    expect(sent).toEqual(['project.create', 'batch.apply', 'project.open']);
+    expect(existsSync(join(half, 'project.json'))).toBe(true);
+    expect(await projectNow()).toEqual(before);
+    expect(flow.view.open).toBe('Paper Kite');
+    expect(flow.view.recent.map((one) => one.name)).toEqual(['Paper Kite', 'Paper Kite', 'Tin Roof']);
+    await flow.act({ do: 'back' });
+    screen('welcome');
+
+    // 2. An Ableton project. Cancel is pressed the moment the project is made.
+    picks = [join(scratch, 'Paper Kite Project')];
+    await flow.act({ do: 'pick-set' });
+    await flow.act({ do: 'stems', with: false });
+    sent.length = 0;
+    meddle = async (name) => {
+      if (name !== 'project.create') return;
+      meddle = null;
+      await flow.act({ do: 'import-cancel' });
+    };
+    await flow.act({ do: 'import' });
+    expect(screen('working').failed).toBe(`The import was cancelled. What was made up to then is in ${join(scratch, 'projects', 'Paper Kite 3')}.`);
+    expect(sent).toEqual(['project.create', 'project.open']);
+    expect(await projectNow()).toEqual(before);
+    await flow.act({ do: 'back' });
+    screen('welcome');
+    await flow.act({ do: 'back' });
+    screen('project');
+    expect(flow.view.problem).toBeNull();
+  });
+
+  test('an import that stops on the way does not leave the engine on its half-made project: the project that was open is open again', async () => {
+    expect(flow.view.open).toBe('Paper Kite');
+    const before = await projectNow();
+    const bringIn = async (): Promise<void> => {
+      await flow.act({ do: 'welcome' });
+      picks = [join(scratch, 'Tin Roof')];
+      await flow.act({ do: 'pick-files' });
+      await flow.act({ do: 'role', row: 0, role: 'keys' });
+      await flow.act({ do: 'role', row: 5, role: LEFT_OUT });
+      await flow.act({ do: 'import' });
+    };
+
+    // Made up: the import ends at its last step, as when the engine is lost there
+    meddle = (name) => {
+      if (name === 'project.setImportReport') throw new Error('Made up: the engine did not answer.');
+    };
+    await bringIn();
+    meddle = null;
+    const stopped = screen('working');
+    expect(stopped.failed).toBe(`Made up: the engine did not answer. What was made up to then is in ${join(scratch, 'projects', 'Tin Roof 3')}.`);
+    expect(stopped.tasks.map((task) => task.state)).toEqual(['done', 'failed']);
+    expect(existsSync(join(scratch, 'projects', 'Tin Roof 3', 'project.json'))).toBe(true);
+    // The engine holds the project that was open, as it was, and the page says the same
+    expect(await projectNow()).toEqual(before);
+    expect(flow.view.open).toBe('Paper Kite');
+    expect(flow.view.recent.map((one) => one.name)).toEqual(['Paper Kite', 'Paper Kite', 'Tin Roof']);
+    await flow.act({ do: 'back' });
+    screen('welcome');
+    await flow.act({ do: 'back' });
+    screen('project');
+
+    // Where the project that was open can't be opened again either, none counts as open: there is no way back to
+    // a page that would show one project over an engine that holds another
+    meddle = (name) => {
+      if (name === 'project.setImportReport' || name === 'project.open') throw new Error('Made up: the engine did not answer.');
+    };
+    await bringIn();
+    meddle = null;
+    expect(screen('working').failed).toContain('Made up: the engine did not answer.');
+    expect(flow.view.open).toBeNull();
+    await flow.act({ do: 'back' });
+    screen('welcome');
+    await flow.act({ do: 'back' });
+    screen('welcome');
+    expect(flow.view.problem).toBeNull();
   });
 
   test('the list of projects that were open is kept, a project opens from it, and one that is gone is taken off', async () => {
@@ -523,6 +669,28 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     await client.command('plugin.setProfile', { meta: user, plugin: gainId, learned: null });
     await flow.learning({ running: false, items: [] });
     expect(screen('settings').plugins[0]!.listening).toBeNull();
+    // The listening ends while the rows are read anew (here: the settings are opened, and the engine is still being
+    // asked what the open project uses). The new rows do not say "listening" for good.
+    await flow.learning({ running: true, items: [{ plugin: gainId, name: 'GK Test Gain', state: 'listening', done: 5, of: 6, parameter: 'Drive', problem: null }] });
+    expect(screen('settings').plugins[0]!.listening).toMatchObject({ state: 'listening', done: 5 });
+    expect(flow.view.open).not.toBeNull();
+    await flow.act({ do: 'settings-close' });
+    let reached = (): void => {};
+    let release = (): void => {};
+    const asking = new Promise<void>((done) => (reached = done));
+    const held = new Promise<void>((done) => (release = done));
+    meddle = (name) => {
+      if (name !== 'project.getState') return;
+      meddle = null;
+      reached();
+      return held;
+    };
+    const opening = flow.act({ do: 'settings' });
+    await asking;
+    await flow.learning({ running: false, items: [{ plugin: gainId, name: 'GK Test Gain', state: 'done', done: 6, of: 6, parameter: '', problem: null }] });
+    release();
+    await opening;
+    expect(screen('settings')).toMatchObject({ listens: false, plugins: [{ name: 'GK Test Gain', listening: null }, { listening: null }] });
     // The plugin's own page, opened from its row: every setting the AI is shown, with from where to where it goes
     await flow.act({ do: 'plugin-open', row: 1 });
     await flow.act({ do: 'plugin-open', row: 7 });

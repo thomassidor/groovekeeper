@@ -175,6 +175,23 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     expect(inPage).toEqual({ require: 'undefined', process: 'undefined', gk: ['act', 'agent', 'agentAct', 'command', 'dropped', 'engineState', 'flow', 'onAgent', 'onEngineState', 'onEvent', 'onFlow', 'onMeter', 'restartEngine'] });
   });
 
+  test('the page is refused what a browser asks leave for: it needs none of it', async () => {
+    // Page code, written as text: this file is checked as Node code, which knows no navigator
+    const asked = await page.evaluate(`(async () => {
+      const states = {};
+      for (const name of ['microphone', 'camera', 'geolocation', 'notifications', 'clipboard-read']) {
+        states[name] = await navigator.permissions.query({ name }).then((status) => status.state, () => 'not known');
+      }
+      // What is on the clipboard is not looked at here: only whether the page would get it
+      const clipboard = await navigator.clipboard.readText().then(() => 'read', (error) => error.name);
+      return { states, clipboard };
+    })()`);
+    expect(asked).toEqual({
+      states: { microphone: 'denied', camera: 'denied', geolocation: 'denied', notifications: 'denied', 'clipboard-read': 'denied' },
+      clipboard: 'NotAllowedError',
+    });
+  });
+
   test('API keys in the environment are gone before anything starts', async () => {
     const keys = await app.evaluate(() => [process.env.ANTHROPIC_API_KEY ?? null, process.env.ANTHROPIC_AUTH_TOKEN ?? null]);
     expect(keys).toEqual([null, null]);
@@ -286,15 +303,23 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     const log = await done('history.list');
     expect(log.entries[0]).toMatchObject({ command: 'track.setVolume', source: 'user' }); // the newest comes first
 
+    const before = { assets: (await done('asset.list')).assets.length, tracks: await trackNames() };
     for (const [name, params] of [
       ['project.open', { folder: project }],
       ['project.create', { folder: join(folder, 'Other'), name: 'Other' }],
       ['asset.import', { path: join(folder, 'tone.wav') }],
       ['render.export', { path: join(folder, 'out.wav') }],
+      // Nor inside a batch, where the engine would take a file by its path as from anyone: alone, behind a command
+      // that is allowed, or with a path on another computer that the engine would go and ask
+      ['batch.apply', { commands: [{ command: 'asset.import', params: { path: join(folder, 'tone.wav') } }] }],
+      ['batch.apply', { commands: [{ command: 'track.create', params: { kind: 'audio', name: 'Decoy' } }, { command: 'asset.import', params: { path: '\\\\made-up-host\\share\\x.wav' } }] }],
+      ['batch.apply', { commands: [{ command: 'project.open', params: { folder: project } }] }],
     ] as const) {
       const answer = await command(name, params as never);
       expect(answer, name).toMatchObject({ ok: false, refusal: { message: 'The window does not choose places on the disk.' } });
     }
+    // Refused before the engine saw any of it: no file came in, and the command that stood before it did nothing
+    expect({ assets: (await done('asset.list')).assets.length, tracks: await trackNames() }).toEqual(before);
 
     const unknown = await page.evaluate(() => (globalThis as unknown as { gk: { command(name: string, params: unknown): Promise<unknown> } }).gk.command('probe.load', { path: 'x' }));
     expect(unknown).toMatchObject({ ok: false, refusal: { message: 'That is not a command.' } });

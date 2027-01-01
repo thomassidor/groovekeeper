@@ -3,7 +3,7 @@
 // was open and says so. Nothing in here needs Electron: the tests run it under Node.
 import { join } from 'node:path';
 import {
-  EngineClient, pluginMarksFile, readPluginMarks, startEngine, type Commands, type EngineEvent, type Meter, type RunningEngine,
+  EngineClient, EngineError, pluginMarksFile, readPluginMarks, startEngine, type Commands, type EngineEvent, type Meter, type RunningEngine,
 } from '../../../packages/protocol/src/index.ts';
 import type { EnginePhase, EngineState, FellPlugin } from './engine-state.ts';
 
@@ -20,6 +20,8 @@ export interface SupervisorOptions {
   onEvent?: (event: EngineEvent) => void;
   /** Give up when the engine has gone away this often within a minute. Default 5. */
   maxOutagesPerMinute?: number;
+  /** How an engine is started and connected to. Only the tests put their own here, to take one away at a moment they choose. */
+  parts?: { startEngine?: typeof startEngine; connect?: typeof EngineClient.connect };
 }
 
 interface Hello {
@@ -28,6 +30,8 @@ interface Hello {
 }
 
 const pauses = [0, 250, 1000, 2000, 4000]; // before each new try to start, in milliseconds
+/** A project that has taken this many new engines away in a row, as they opened it, is not opened again by itself. */
+const MOST_FALLS_AT_OPENING = 2;
 
 export class EngineSupervisor {
   private readonly options: SupervisorOptions;
@@ -37,6 +41,8 @@ export class EngineSupervisor {
   private stopping = false;
   private outages: number[] = [];
   private fellIds: string[] = []; // the plugins the engine that went away was inside, for the next one to switch off
+  private fellOpening = 0; // how many new engines in a row went away while they opened the project again
+  private fellOpeningWhy = '';
   private current: EngineState = {
     phase: 'stopped', pid: null, device: null, deviceProblem: null, restarts: 0, lastOutageMs: null, projectFolder: null, fell: [], message: null,
   };
@@ -71,7 +77,10 @@ export class EngineSupervisor {
     }
     const result = await this.client.command(name, params);
     // Which project is open is remembered here, to open it again should the engine go away
-    if (name === 'project.open' || name === 'project.create') this.set({ projectFolder: (params as Commands['project.open']['params']).folder });
+    if (name === 'project.open' || name === 'project.create') {
+      this.fellOpening = 0;
+      this.set({ projectFolder: (params as Commands['project.open']['params']).folder });
+    }
     return result;
   }
 
@@ -100,7 +109,7 @@ export class EngineSupervisor {
 
   private async bringUp(): Promise<void> {
     const generation = ++this.generation;
-    const engine = await startEngine({ program: this.options.program, device: this.options.device, settings: this.options.settings });
+    const engine = await (this.options.parts?.startEngine ?? startEngine)({ program: this.options.program, device: this.options.device, settings: this.options.settings });
     if (this.stopping || generation !== this.generation) {
       await engine.stop();
       return;
@@ -109,8 +118,16 @@ export class EngineSupervisor {
     let client: EngineClient;
     let hello: Hello;
     let notOpened: string | null = null;
+    // The connection can end at any moment from here on, also before this engine is the one in use. Whoever
+    // listens only later is not told of an end that has been: so it is listened for from the start, and kept.
+    let lost = false;
+    let whenLost: (() => void) | null = null;
     try {
-      client = await EngineClient.connect(engine.port, engine.token);
+      client = await (this.options.parts?.connect ?? EngineClient.connect)(engine.port, engine.token);
+      client.onClose(() => {
+        lost = true;
+        whenLost?.();
+      });
       // Passed on only once this engine is the one in use. What happens while it is brought up (the project opening
       // again) is covered by the state turning "ready": whoever follows the project fetches it then.
       client.onEvent((event) => {
@@ -133,7 +150,11 @@ export class EngineSupervisor {
     // it opens the project, before any sound is asked of it.
     const fellIds = this.fellIds;
     const fell: FellPlugin[] = [];
-    if (this.current.projectFolder) {
+    if (this.current.projectFolder && this.fellOpening >= MOST_FALLS_AT_OPENING) {
+      // Opening it took the last engines away, one after the other. This one stays, without the project.
+      notOpened = `The project could not be opened again. ${this.fellOpeningWhy}`;
+      this.fellOpening = 0;
+    } else if (this.current.projectFolder) {
       try {
         if (fellIds.length) await client.call('engine.fell', { plugins: fellIds });
         await client.command('project.open', { meta: { source: 'user' }, folder: this.current.projectFolder });
@@ -145,8 +166,23 @@ export class EngineSupervisor {
             }
           }
         }
+        this.fellOpening = 0;
       } catch (error) {
-        notOpened = `The project could not be opened again. ${reason(error)}`;
+        if (error instanceof EngineError) {
+          // The engine is there and says no: the project is gone, or can't be read
+          notOpened = `The project could not be opened again. ${reason(error)}`;
+        } else {
+          // No refusal: this engine went away while it opened the project. That says nothing against the project
+          // yet. The project stays remembered, and whoever brought this engine up tries with another one. What
+          // this one was inside when it went is told to the next, as after any fall.
+          const marks = await this.marksOf(engine);
+          engine.process.kill();
+          if (this.stopping || generation !== this.generation) return;
+          this.fellIds = [...new Set([...fellIds, ...marks])];
+          this.fellOpening++;
+          this.fellOpeningWhy = reason(error);
+          throw error;
+        }
       }
     }
 
@@ -154,6 +190,10 @@ export class EngineSupervisor {
       client.close();
       await engine.stop();
       return;
+    }
+    if (lost) {
+      engine.process.kill();
+      throw new Error('The connection to the engine was lost.');
     }
 
     this.engine = engine;
@@ -164,7 +204,7 @@ export class EngineSupervisor {
       if (generation === this.generation && !this.stopping) void this.recover();
     };
     void engine.exited.then(gone);
-    client.onClose(gone);
+    whenLost = gone;
 
     this.fellIds = [];
     this.set({
@@ -186,14 +226,7 @@ export class EngineSupervisor {
     this.client = null;
     this.engine = null;
 
-    // Did the program end by itself? Then what it left behind says which third-party plugins it was inside. If only
-    // the connection went, the program is still running, and its marks mean nothing: they come and go with every
-    // block of sound.
-    this.fellIds = [];
-    if (old && this.options.settings) {
-      const ended = await Promise.race([old.exited.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 500))]);
-      if (ended) this.fellIds = readPluginMarks(join(this.options.settings, pluginMarksFile));
-    }
+    this.fellIds = old ? await this.marksOf(old) : [];
     old?.process.kill(); // if only the connection went, the process may still be there
     if (this.stopping) return;
 
@@ -219,6 +252,17 @@ export class EngineSupervisor {
       }
     }
     this.set({ phase: 'failed', pid: null, message: `The engine could not be started again. ${reason(last)}` });
+  }
+
+  /**
+   * The third-party plugins an engine was inside when it went. Did the program end by itself? Then what it left
+   * behind says which. If only the connection went, the program is still running, and its marks mean nothing: they
+   * come and go with every block of sound.
+   */
+  private async marksOf(engine: RunningEngine): Promise<string[]> {
+    if (!this.options.settings) return [];
+    const ended = await Promise.race([engine.exited.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 500))]);
+    return ended ? readPluginMarks(join(this.options.settings, pluginMarksFile)) : [];
   }
 
   private set(change: Partial<EngineState>): void {

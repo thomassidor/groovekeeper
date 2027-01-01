@@ -1,6 +1,6 @@
 // The AI's work in words, without a window: the status line, the stages of the top bar, what an edit measured,
 // and that Claude Code which is not there is said, and stops a start.
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
@@ -159,6 +159,28 @@ describe('Claude Code that is not there', () => {
     await host.act({ do: 'run', command: 'project.create' });
     // The engine was asked what the project holds, and nothing else: no run began
     expect(asked).toEqual(['project.getState']);
+  });
+
+  test('a start whose project was left while Claude Code was looked for begins nothing: not on the project that was left, not on the one that is open', async () => {
+    // A stand-in for the `claude` command that says it is signed in. Made up: nobody is asked.
+    const said = '{"loggedIn":true,"email":"someone@example.com"}';
+    const claude = join(folder, process.platform === 'win32' ? 'claude-stand-in.cmd' : 'claude-stand-in');
+    writeFileSync(claude, process.platform === 'win32' ? `@echo ${said}\r\n` : `#!/bin/sh\necho '${said}'\n`, { mode: 0o755 });
+    process.env.GK_CLAUDE_COMMAND = claude;
+    const asked: string[] = [];
+    const host = new AgentHost({ engine: { command: async (name) => void asked.push(name) as never }, changed: () => undefined });
+    host.project(join(folder, 'First song'));
+    // Start is pressed, and while the command is asked who is signed in, another project is opened
+    const starting = host.act({ do: 'start' });
+    expect(host.view.claude.state).toBe('checking');
+    host.project(join(folder, 'Second song'));
+    await starting;
+    expect(host.view.claude).toMatchObject({ state: 'ready', who: 'someone@example.com' });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // The engine was asked what each project holds, and nothing else: no run began on either
+    expect(asked).toEqual(['project.getState', 'project.getState']);
+    expect(host.view).toMatchObject({ open: true, started: false, running: null });
+    await host.shutdown();
   });
 
   test('the door for an AI from outside is closed until the user opens it, and its token is in the file only', async () => {

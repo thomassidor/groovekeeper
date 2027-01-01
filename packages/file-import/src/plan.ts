@@ -101,10 +101,16 @@ export interface FileImportResult {
  * Makes the project from a proposal, and goes on when the engine can't take a file: the files are brought in first,
  * one that can't be read as audio is left out and listed, and the parts are made from the files that are in. A part
  * none of whose files could be read is left out as a whole. `said` is told how far the files are.
+ *
+ * `signal` stops it on the way: once it is aborted no further command is sent, and the import ends by throwing the
+ * signal's reason. What the engine was doing at that moment it finishes, and what was made up to then stays: the
+ * project is there, half made, and open in the engine.
  */
 export async function runFileImport(
   client: Pick<EngineClient, 'command'>, proposal: Proposal, options: PlanOptions, said: (done: number, of: number) => void = () => {}, meta: Meta = { source: 'import', reason: 'Files brought in' },
+  signal?: AbortSignal,
 ): Promise<FileImportResult> {
+  signal?.throwIfAborted();
   const newId = options.newId ?? randomId;
   const create: ImportPlan['create'] = { folder: options.projectFolder, name: options.name, source: 'files' };
   if (options.sampleRate) create.sampleRate = options.sampleRate;
@@ -116,6 +122,8 @@ export async function runFileImport(
   const imported = new Map<string, string>();
   const unread = new Map<string, string>();
   const bring = async (some: string[]): Promise<void> => {
+    // Asked to stop: nothing more is sent. (What it throws is no refusal, so it ends the import.)
+    signal?.throwIfAborted();
     const ids = some.map(() => newId('ast'));
     await client.command('batch.apply', { meta, commands: some.map((path, i) => ({ command: 'asset.import', params: { path: resolve(options.root, path), id: ids[i]! } })) });
     some.forEach((path, i) => imported.set(path, ids[i]!));
@@ -150,7 +158,10 @@ export async function runFileImport(
   };
   const plan = planFileImport(kept, { ...options, imported, newId });
   let revision = 0;
-  for (const commands of plan.batches) revision = (await client.command('batch.apply', { meta, commands })).revision;
+  for (const commands of plan.batches) {
+    signal?.throwIfAborted();
+    revision = (await client.command('batch.apply', { meta, commands })).revision;
+  }
 
   // 3. The report, kept with the project
   const carriedOver = kept.parts.map((part) => reportItem('part', part.name, `${part.role === 'unknown' ? 'No role' : part.role}, ${part.variants.length === 1 ? 'one recording' : `${part.variants.length} recordings, the first one is heard`}`));
@@ -162,6 +173,7 @@ export async function runFileImport(
     ...proposal.skipped.map((file) => reportItem('file', file.path, file.why)),
   ];
   const report: ImportReport = { carriedOver, changed: [], leftOut: leftOut.slice(0, 5000) };
+  signal?.throwIfAborted();
   revision = (await client.command('project.setImportReport', { meta, report })).revision;
   return { revision, report };
 }

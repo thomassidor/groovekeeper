@@ -297,6 +297,9 @@ export class AgentHost {
       } else {
         if (this.claude.state !== 'ready') await this.checkClaude();
         if (this.claude.state !== 'ready') return;
+        // The look can take seconds, and another project may have been opened meanwhile. What was pressed was
+        // pressed for the project that was open then: its work is stopped, and the engine holds another project now.
+        if (this.director !== director) return;
       }
     }
     switch (action.do) {

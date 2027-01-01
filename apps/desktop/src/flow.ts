@@ -9,7 +9,7 @@ import { basename, dirname, extname, join, relative, resolve, sep } from 'node:p
 import { listStems, matchStems, planLiveSetImport, readLiveSet, runLiveSetImport, type LiveSetSummary } from '../../../packages/ableton-import/src/index.ts';
 import { AUDIO_ENDINGS, ROLE_NAMES, listFiles, propose, runFileImport, type Proposal } from '../../../packages/file-import/src/index.ts';
 import type { AudioDevices, Commands, EngineClient, PluginProfile } from '../../../packages/protocol/src/index.ts';
-import type { AudioView, FilesRow, FlowAction, FlowView, LearnedView, NeedsAudio, PluginRow, RecentView, ScanView, Screen, TaskView } from './flow-view.ts';
+import type { AudioView, FilesRow, FlowAction, FlowView, LearnedView, ListeningView, NeedsAudio, PluginRow, RecentView, ScanView, Screen, TaskView } from './flow-view.ts';
 import type { LearnAction, LearnView } from './learn-view.ts';
 
 export interface FlowDeps {
@@ -62,6 +62,8 @@ export const ROLES: readonly string[] = [...ROLE_NAMES, 'other'];
 const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
 const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 const words = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+/** Why an import ended: because it was asked to, said in the app's own words, or as the error says. */
+const stoppedBy = (stopper: AbortController, error: unknown): unknown => (stopper.signal.aborted && error === stopper.signal.reason ? new Error('The import was cancelled.') : error);
 
 /** A name that can be a folder or a file on every system. */
 export function safeName(name: string): string {
@@ -137,10 +139,14 @@ export class Flow {
   private open: { folder: string; name: string } | null = null;
   private files: PendingFiles | null = null;
   private set: PendingSet | null = null;
+  /** The import that runs, for the one who wants it stopped. */
+  private importing: AbortController | null = null;
   private exporting: Exporting | null = null;
   /** The rows of the settings' list of plugins, each with what the engine calls it. */
   private plugins: KnownPlugin[] = [];
   private listens = false;
+  /** Where the listening to plugins stands, as it was last told. What a row says of it is taken from here, whenever the rows are made. */
+  private learn: LearnView = { running: false, items: [] };
   /** The plugin whose own page is open: what the engine calls it, its profile as last read, and which of its settings the page shows. */
   private pluginOpen: { id: string; profile: PluginProfile; shown: Set<string> } | null = null;
   /** The user's words on a plugin, as they are being kept: one after the other, and before anything else is taken. */
@@ -168,8 +174,9 @@ export class Flow {
   async act(action: unknown): Promise<void> {
     if (typeof action !== 'object' || action === null) return;
     const asked = action as FlowAction;
-    // These two are for while something runs
+    // These are for while something runs
     if (asked.do === 'dismiss') return this.show({ problem: null });
+    if (asked.do === 'import-cancel') return this.cancelImport();
     if (asked.do === 'export-cancel') return this.cancelExport();
     if (asked.do === 'scan-stop') return this.stopScan();
     // Typed words are kept whatever else is going on, in the order they came: the press that leaves the page comes
@@ -354,7 +361,9 @@ export class Flow {
       case 'settings': {
         if (at !== 'welcome' && at !== 'project') return;
         this.settingsFrom = at;
-        [this.audio, this.plugins] = [(await this.deps.command('audio.getDevices', { meta: user })).audio, await this.readPlugins()];
+        const [audio, plugins] = [(await this.deps.command('audio.getDevices', { meta: user })).audio, await this.readPlugins()];
+        this.audio = audio;
+        this.keep(plugins);
         return this.show({ screen: this.settingsScreen(), problem: null });
       }
       case 'settings-close': {
@@ -427,7 +436,7 @@ export class Flow {
         if (at !== 'plugin') return;
         this.pluginOpen = null;
         // A scan may have ended meanwhile
-        this.plugins = await this.readPlugins();
+        this.keep(await this.readPlugins());
         return this.show({ screen: this.settingsScreen(), problem: null });
       }
       case 'plugin-more': {
@@ -465,20 +474,37 @@ export class Flow {
 
   /** Where the listening to plugins stands, told by the one who does it. What was learned is read from the engine. */
   async learning(view: LearnView): Promise<void> {
+    const before = this.learn;
+    this.learn = view;
     this.listens = view.running;
-    for (const row of this.plugins) {
-      const item = view.items.find((one) => one.plugin === row.id);
-      if (!item) {
-        row.listening = null;
-      } else if (item.state === 'done') {
-        // Read once, when it has just ended
-        if (row.listening && row.id) this.read(row, (await this.deps.command('plugin.getProfile', { meta: user, plugin: row.id })).profile);
-        row.listening = null;
-      } else {
-        row.listening = { state: item.state, done: item.done, of: item.of, setting: item.parameter, problem: item.problem };
-      }
+    for (const row of this.plugins) row.listening = this.listeningOf(row.id);
+    for (const item of view.items) {
+      // Read once, when it has just ended
+      const was = before.items.find((one) => one.plugin === item.plugin);
+      if (item.state !== 'done' || !was || was.state === 'done' || !this.plugins.some((row) => row.id === item.plugin)) continue;
+      const { profile } = await this.deps.command('plugin.getProfile', { meta: user, plugin: item.plugin });
+      // Into the row as it is now: the rows may have been read anew while the engine was asked
+      const row = this.plugins.find((one) => one.id === item.plugin);
+      if (row) this.read(row, profile);
     }
     if (this.screen.at === 'settings' || this.screen.at === 'plugin') this.show({ screen: this.pluginsScreen() });
+  }
+
+  /** What a plugin's row says of the listening to it: while it waits or is listened to, and after that went wrong or was stopped. */
+  private listeningOf(id: string | null): ListeningView | null {
+    const item = id === null ? undefined : this.learn.items.find((one) => one.plugin === id);
+    if (!item || item.state === 'done') return null;
+    return { state: item.state, done: item.done, of: item.of, setting: item.parameter, problem: item.problem };
+  }
+
+  /**
+   * Rows that were just read from the engine become the list. Reading them takes a while, and the one who listens
+   * may have said something meanwhile, its last word among it: so what a row says of the listening is not carried
+   * over from the row before it, but taken from what was last told, here, in the same breath as the rows are kept.
+   */
+  private keep(rows: KnownPlugin[]): void {
+    for (const row of rows) row.listening = this.listeningOf(row.id);
+    this.plugins = rows;
   }
 
   /** What the engine says of a plugin now, taken into its row and, if its own page is open, into that. */
@@ -540,19 +566,23 @@ export class Flow {
       { state: 'doing', title: 'Copying the audio', note: `0 of ${plural(count, 'file')}`, done: 0, of: count },
       { state: 'todo', title: 'Making parts and tracks', note: '' },
     ];
-    const working = (failed: string | null = null): Screen => ({ at: 'working', name: files.name, from: files.root, tasks: tasks.map((task) => ({ ...task })), failed });
+    const stopper = (this.importing = new AbortController());
+    const working = (failed: string | null = null): Screen => ({ at: 'working', name: files.name, from: files.root, tasks: tasks.map((task) => ({ ...task })), stopping: failed === null && stopper.signal.aborted, failed });
     this.show({ screen: working(), problem: null });
     try {
-      const { report } = await runFileImport(this.deps, proposal, { root: files.root, projectFolder: folder, name: files.name, bpm: files.bpm }, (done, of) => {
+      const said = (done: number, of: number): void => {
         tasks[0] = { ...tasks[0]!, state: done === of ? 'done' : 'doing', note: `${done} of ${plural(of, 'file')}`, done, of };
         if (done === of) tasks[1] = { ...tasks[1]!, state: 'doing' };
         this.show({ screen: working() });
-      });
+      };
+      const { report } = await runFileImport(this.deps, proposal, { root: files.root, projectFolder: folder, name: files.name, bpm: files.bpm }, said, undefined, stopper.signal);
       this.files = null;
       this.opened(folder, files.name, 'files');
       this.show({ screen: { at: 'report', name: files.name, about: `${plural(count, 'audio file')} from "${basename(files.root)}". The files there were not changed.`, report, fresh: true } });
     } catch (error) {
-      this.failed(tasks, working, error, folder);
+      await this.failed(tasks, working, stoppedBy(stopper, error), folder);
+    } finally {
+      this.importing = null;
     }
   }
 
@@ -624,7 +654,8 @@ export class Flow {
       { state: 'doing', title: 'Copying the audio', note: `0 of ${plural(count, 'file')}`, done: 0, of: count },
       { state: 'todo', title: 'Building the project', note: '' },
     ];
-    const working = (failed: string | null = null): Screen => ({ at: 'working', name, from: file, tasks: tasks.map((task) => ({ ...task })), failed });
+    const stopper = (this.importing = new AbortController());
+    const working = (failed: string | null = null): Screen => ({ at: 'working', name, from: file, tasks: tasks.map((task) => ({ ...task })), stopping: failed === null && stopper.signal.aborted, failed });
     this.show({ screen: working(), problem: null });
 
     // The import sends ordinary commands. Counting the files as they go through says how far it is.
@@ -650,21 +681,49 @@ export class Flow {
     };
 
     try {
-      const { report } = await runLiveSetImport(counting, set.summary, options);
+      const { report } = await runLiveSetImport(counting, set.summary, options, undefined, stopper.signal);
       this.set = null;
       this.opened(folder, name, 'ableton');
       const live = set.summary.version.live;
       this.show({ screen: { at: 'report', name, about: `${basename(file)}${live ? ` \u00b7 Live ${live.major}.${live.minor}` : ''} \u00b7 the original project was not changed`, report, fresh: true } });
     } catch (error) {
-      this.failed(tasks, working, error, folder);
+      await this.failed(tasks, working, stoppedBy(stopper, error), folder);
+    } finally {
+      this.importing = null;
     }
   }
 
-  /** An import that stopped on the way: the task it was at is marked, and where its half-made project is, is said. */
-  private failed(tasks: TaskView[], working: (failed: string | null) => Screen, error: unknown, folder: string): void {
+  /**
+   * Cancel, pressed while an import runs. Nothing more is sent to the engine; the import ends when the engine has
+   * done what it was at, and then as one that stopped on the way does (see `failed`).
+   */
+  private cancelImport(): void {
+    const stopper = this.importing;
+    if (this.screen.at !== 'working' || !stopper || stopper.signal.aborted) return;
+    stopper.abort();
+    this.show({ screen: { ...this.screen, stopping: true } });
+  }
+
+  /**
+   * An import that stopped on the way: the task it was at is marked, and where its half-made project is, is said.
+   *
+   * The engine went over to the new project when it made it, and is there still. The project that was open before
+   * is opened in it again: "Back to" that project would else show its page over an engine that holds the half-made
+   * one. If it can't be opened (the engine may be gone), no project counts as open.
+   */
+  private async failed(tasks: TaskView[], working: (failed: string | null) => Screen, error: unknown, folder: string): Promise<void> {
     const at = tasks.findIndex((task) => task.state === 'doing');
     if (at >= 0) tasks[at] = { ...tasks[at]!, state: 'failed' };
-    this.show({ screen: working(`${words(error)}${existsSync(folder) ? ` What was made up to then is in ${folder}.` : ''}`) });
+    // The folder is new with this import: it is there only if the engine made the project
+    const made = existsSync(folder);
+    if (made && this.open) {
+      try {
+        await this.deps.command('project.open', { meta: user, folder: this.open.folder });
+      } catch {
+        this.open = null;
+      }
+    }
+    this.show({ screen: working(`${words(error)}${made ? ` What was made up to then is in ${folder}.` : ''}`) });
   }
 
   //============================================================================
@@ -678,7 +737,19 @@ export class Flow {
   private async runExport(exporting: Exporting): Promise<void> {
     // A file of the user's is never written over: the name gets a number instead
     const path = exporting.folder ? free(join(exporting.folder, `${safeName(this.open?.name ?? 'Song')} - master`), '.wav') : null;
-    const { job } = await this.deps.command('render.export', { meta: user, bitDepth: exporting.bitDepth, ...(path ? { path } : {}) });
+    const started = await this.deps.command('render.export', { meta: user, bitDepth: exporting.bitDepth, ...(path ? { path } : {}) }).catch((error: unknown) => {
+      // Refused after the page was left (see below): there is no page to say it on
+      if (this.exporting === exporting) throw error;
+      return null;
+    });
+    if (!started) return;
+    const { job } = started;
+    // Close was pressed while the engine was asked, and the page is left. Nobody would follow this export, and the
+    // next one would be refused while it runs: it is stopped.
+    if (this.exporting !== exporting) {
+      await this.deps.command('job.cancel', { meta: user, jobId: job.id }).catch(() => {});
+      return;
+    }
     Object.assign(exporting, { state: 'running', progress: 0, jobId: job.id, file: null, message: null });
     this.show({ screen: this.exportScreen(), problem: null });
 
@@ -788,8 +859,8 @@ export class Flow {
       // there can be a hundred plugins. Which of them matter only says something for a plugin the AI may use.
       const profile = plugin.aiMayUse || plugin.listened ? (await this.deps.command('plugin.getProfile', { meta: user, plugin: plugin.id })).profile : null;
       const shown = plugin.aiMayUse && profile ? profile.parameters.filter((one) => one.matters).length : null;
-      const listening = this.plugins.find((row) => row.id === plugin.id)?.listening ?? null;
-      ready.push({ id: plugin.id, file: plugin.file, name: plugin.name, maker: plugin.maker, kind: plugin.kind, category: plugin.category ?? null, state: 'ready', reason: null, aiMayUse: plugin.aiMayUse, aiMayLook: plugin.aiMayLook, settings: plugin.parameters, shown, learned: profile ? learnedOf(profile) : null, listening });
+      // (what is said of the listening to it comes when the rows are kept: see keep)
+      ready.push({ id: plugin.id, file: plugin.file, name: plugin.name, maker: plugin.maker, kind: plugin.kind, category: plugin.category ?? null, state: 'ready', reason: null, aiMayUse: plugin.aiMayUse, aiMayLook: plugin.aiMayLook, settings: plugin.parameters, shown, learned: profile ? learnedOf(profile) : null, listening: null });
     }
     const blocked: KnownPlugin[] = listed.blocked.map((one) => ({
       id: null, file: one.file, name: basename(one.file).replace(/\.vst3$/i, ''), maker: '', kind: null, category: null, state: 'blocked', reason: one.reason, aiMayUse: false, aiMayLook: false, settings: 0, shown: null, learned: null, listening: null,
@@ -838,7 +909,7 @@ export class Flow {
       scan.jobId = null;
       if (this.screen.at !== 'settings') return;
       try {
-        this.plugins = await this.readPlugins();
+        this.keep(await this.readPlugins());
       } catch (error) {
         scan.message = words(error);
       }

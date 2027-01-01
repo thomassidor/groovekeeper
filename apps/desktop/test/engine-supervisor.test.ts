@@ -3,11 +3,11 @@ import { cpSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeAll, afterAll, describe, expect, test } from 'vitest';
-import type { EngineEvent, Meta } from '../../../packages/protocol/src/index.ts';
-import { readPluginMarks, pluginMarksFile } from '../../../packages/protocol/src/index.ts';
+import type { EngineEvent, Meta, RunningEngine } from '../../../packages/protocol/src/index.ts';
+import { EngineClient, readPluginMarks, pluginMarksFile, startEngine } from '../../../packages/protocol/src/index.ts';
 import { testPluginFolder } from '../../../packages/protocol/test/find-engine.ts';
 import { writeTone } from '../../../packages/protocol/test/tone.ts';
-import { EngineSupervisor, type EngineState } from '../src/engine-supervisor.ts';
+import { EngineSupervisor, type EngineState, type SupervisorOptions } from '../src/engine-supervisor.ts';
 import { engineProgram } from './find-engine.ts';
 
 const user: Meta = { source: 'user' };
@@ -50,7 +50,7 @@ describe.skipIf(!engineProgram)('the engine supervisor', () => {
     return { folder: made, trackId: track.id };
   };
 
-  const make = (options: { maxOutagesPerMinute?: number; settings?: string } = {}): EngineSupervisor => {
+  const make = (options: Partial<SupervisorOptions> = {}): EngineSupervisor => {
     states = [];
     events = [];
     onState = null;
@@ -158,6 +158,79 @@ describe.skipIf(!engineProgram)('the engine supervisor', () => {
     expect(s.state.projectFolder).toBeNull();
     expect(s.state.message).toContain('could not be opened again');
     await expect(s.command('project.getState', { meta: user })).rejects.toMatchObject({ reason: 'NO_PROJECT' });
+  });
+
+  // An engine that is started and connected to as ever, but for this: each of the first `falls` engines that come
+  // after the first one is taken away at the moment it is asked to open the project again. "program": it ends, as
+  // in a crash at that point. "connection": only its connection ends, and the program runs on.
+  const falling = (falls: number, what: 'program' | 'connection'): { parts: NonNullable<SupervisorOptions['parts']>; started: RunningEngine[] } => {
+    const started: RunningEngine[] = [];
+    let left = falls;
+    return {
+      started,
+      parts: {
+        startEngine: async (options) => {
+          const engine = await startEngine(options);
+          started.push(engine);
+          return engine;
+        },
+        connect: async (port, token) => {
+          const client = await EngineClient.connect(port, token);
+          const engine = started.find((one) => one.port === port)!;
+          const command = client.command.bind(client);
+          client.command = ((name: never, params: never) => {
+            if (name === 'project.open' && engine !== started[0] && left > 0) {
+              left--;
+              if (what === 'program') engine.process.kill();
+              else client.close();
+            }
+            return command(name, params);
+          }) as typeof client.command;
+          return client;
+        },
+      },
+    };
+  };
+
+  test.each(['program', 'connection'] as const)('a new engine whose %s ends while it opens the project again is followed by another, and the project is open as it was', async (what) => {
+    const { parts, started } = falling(1, what);
+    const s = make({ parts });
+    await s.start();
+    const { folder: made, trackId } = await song(s);
+    await s.command('track.setVolume', { meta: user, trackId, volumeDb: -5 });
+    const before = (await s.command('project.getState', { meta: user, detail: 'full' })).project!;
+
+    const first = s.state.pid!;
+    process.kill(first);
+    await until('an engine with the project', () => s.state.phase === 'ready' && s.state.pid !== first);
+    // Three engines: the one that was killed, the one that went as it opened the project, and the one that stays
+    expect(started.map((engine) => engine.process.pid)).toHaveLength(3);
+    expect(s.state.pid).toBe(started[2]!.process.pid);
+    await until('the second engine to be gone', () => !alive(started[1]!.process.pid!), 5000);
+    expect(s.state).toMatchObject({ restarts: 1, projectFolder: made, message: null });
+    expect((await s.command('project.getState', { meta: user, detail: 'full' })).project).toEqual(before);
+    // It is not told "ready" with an engine that is gone, and an end of this one is noticed as ever
+    expect([...new Set(states.filter((state) => state.phase === 'ready').map((state) => state.pid))]).toEqual([first, started[2]!.process.pid]);
+    const third = s.state.pid!;
+    process.kill(third);
+    await until('a fourth engine', () => s.state.phase === 'ready' && s.state.pid !== third);
+    expect(s.state).toMatchObject({ restarts: 2, projectFolder: made });
+  });
+
+  test('a project that takes every new engine away as it is opened is given up on after two: the engine is there without it, and says why', async () => {
+    const { parts, started } = falling(99, 'program');
+    const s = make({ parts });
+    await s.start();
+    await song(s);
+    const first = s.state.pid!;
+    process.kill(first);
+    await until('an engine that stays', () => s.state.phase === 'ready' && s.state.pid !== first);
+    expect(started).toHaveLength(4);
+    expect(s.state.projectFolder).toBeNull();
+    expect(s.state.message).toContain('could not be opened again');
+    expect(s.state.message).toContain('went away');
+    await expect(s.command('project.getState', { meta: user })).rejects.toMatchObject({ reason: 'NO_PROJECT' });
+    expect(s.state.restarts).toBe(1);
   });
 
   test('it comes back a second time too', async () => {

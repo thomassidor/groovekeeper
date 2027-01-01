@@ -28,6 +28,16 @@
 - **What the user said to a run that did not finish** is told to the run that follows it, also after the app was closed.
 - **`runs/progress.json`** and the run files are written to a `.part` file and then renamed. A `progress.json` that cannot be read is set aside under the name `progress unreadable <time>.json`, and the stages start again; the project is not changed.
 
+## The app around the engine
+
+- **One running copy.** A second start of the app opens nothing and brings the first window to the front. Two copies would each run an engine on the same settings and could open the same project.
+- **A batch is held to the rule on places.** The window does not choose places on the disk. A `batch.apply` from the window that carries a command naming one (`asset.import`, `project.open`, `project.create`, `render.export`, `plugin.scan` with folders) is refused before the engine sees it.
+- **After a failed or cancelled import** the engine is put back on the project that was open before. Where none was, the engine still holds the half-made one until the next project is opened: the engine has no command to close a project.
+- **A running import can be cancelled.** No further command is sent once Cancel is pressed. What was made up to then stays in its folder.
+- **A project that ends the engine twice in a row while it is opened again** is left closed, and the app says why, so that the app is not left without an engine.
+- **A Linux computer without a keyring** counts as one that cannot keep an API key. Electron would otherwise keep it with a fixed password, which protects nothing.
+- **The window is refused every browser permission**, and cannot be made lower than 720 pixels.
+
 ## The importers
 
 A Live Set that holds more than 5,000 tracks, 500,000 clips or 100,000 samples is refused as too large. Names taken from files and folders are cut to the 200 characters the engine takes. A tempo map with more than 2,000 changes is cut there and the report says so.

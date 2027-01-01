@@ -1,0 +1,75 @@
+// One running copy of the app. Two would share the app's own folder and could open one project with two engines.
+// A second start, on the same folder of the app's own, ends by itself, and the copy that runs is told and comes to
+// the front. Both are the real app; the engine is on the clock, so nothing sounds.
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { engineProgram } from '../../../packages/protocol/test/find-engine.ts';
+import { appFolder, launch, until, type Running } from './in-app.ts';
+
+const built = existsSync(join(appFolder, 'dist', 'window', 'index.html'));
+const electronProgram = (): string => createRequire(import.meta.url)('electron') as unknown as string;
+
+describe.skipIf(!engineProgram || !built)('one running copy of the app', () => {
+  let folder: string;
+  let running: Running;
+
+  beforeAll(async () => {
+    folder = mkdtempSync(join(tmpdir(), 'gk-one-copy-'));
+    running = await launch({ userData: join(folder, 'user'), engine: engineProgram! });
+    await running.page.locator('[data-gk="page"][data-at="welcome"]').waitFor({ timeout: 30000 });
+  }, 120000);
+
+  afterAll(async () => {
+    await running?.app.close();
+    rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+  });
+
+  test('a second start ends by itself, and the first window comes to the front', async () => {
+    const { app } = running;
+    // The first copy counts how often it is told of another start, and its window is put away: so that it shows
+    // whether it is brought back. (Where the system puts no window away, as on a build machine without a desktop,
+    // only the telling is looked at.)
+    const away = await app.evaluate(async ({ app: first, BrowserWindow }) => {
+      const kept = globalThis as unknown as { gkOtherStarts: number };
+      kept.gkOtherStarts = 0;
+      first.on('second-instance', () => void kept.gkOtherStarts++);
+      const window = BrowserWindow.getAllWindows()[0]!;
+      window.minimize();
+      for (let waited = 0; waited < 2000 && !window.isMinimized(); waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
+      return window.isMinimized();
+    });
+
+    // The second copy: the same program on the same folder of the app's own, started as anyone starts it
+    const second = spawn(electronProgram(), [appFolder, `--user-data-dir=${join(folder, 'user')}`], {
+      stdio: 'ignore',
+      env: {
+        ...(process.env as Record<string, string>), GK_ENGINE: engineProgram!, GK_ENGINE_DEVICE: 'clock', GK_OPEN_PROJECT: '',
+        GK_PROJECTS_DIR: join(folder, 'user', 'projects'), GK_PLUGIN_FOLDERS: join(folder, 'user', 'no plugins'),
+      },
+    });
+    const ended = await new Promise<number | string | null>((resolve) => {
+      const late = setTimeout(() => resolve('it was still running after 30 seconds'), 30000);
+      second.once('exit', (code) => {
+        clearTimeout(late);
+        resolve(code);
+      });
+      second.once('error', (error) => {
+        clearTimeout(late);
+        resolve(`it could not be started: ${error.message}`);
+      });
+    });
+    if (typeof ended === 'string') second.kill();
+    expect(ended).toBe(0);
+
+    await until('the first copy to be told', () => app.evaluate(() => (globalThis as unknown as { gkOtherStarts: number }).gkOtherStarts), (told) => told === 1);
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
+    if (away) await until('the window to be back', () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isMinimized()), (minimised) => !minimised);
+    // The first copy goes on as it was
+    await running.page.locator('[data-gk="page"][data-at="welcome"]').waitFor({ timeout: 10000 });
+    expect(running.pageErrors).toEqual([]);
+  }, 90000);
+});
