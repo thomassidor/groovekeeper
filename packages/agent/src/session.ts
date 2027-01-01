@@ -840,7 +840,7 @@ export class Session {
           const found = plugins.find((plugin) => plugin.id === input.plugin && plugin.aiMayUse);
           if (!found) return refuse(`There is no plugin "${input.plugin}" that the user lets you use. The ones you may use: ${plugins.filter((plugin) => plugin.aiMayUse).map((plugin) => `"${plugin.name}" (${plugin.id})`).join('; ') || 'none'}.`);
           const { profile } = await this.engine.command('plugin.getProfile', { meta: this.meta, plugin: found.id });
-          return `"${profile.name}" by ${profile.maker}, a plugin of the user's (plugin.insert with type "vst3" and "plugin": "${found.id}"; it starts as it comes and takes no parameters there). Once it is on a track its parameters are set by what the plugin shows, as text, with plugin.setParameters in an edit that holds nothing else.\n${pluginText(profile)}`;
+          return `"${profile.name}" by ${profile.maker}, a plugin of the user's (plugin.insert with type "vst3" and "plugin": "${found.id}"; it starts as it comes and takes no parameters there). Once it is on a track its parameters are set by what the plugin shows, as text, with plugin.setParameters in an edit that holds nothing else. So putting it in is an edit of its own, judged on the plugin's own starting settings, before you have set anything: give that edit a goal the plugin should hold as it comes, such as the track's loudness staying where it is, and give the edit that sets it the goal you are after. If it does not hold even that, it is taken back, and the plugin is not the tool for this place.\n${pluginText(profile)}`;
         }
         if (input.type) {
           if (mine && !mine.includes(input.type)) return refuse(`The ${stageNames[stage]} stage has these effects: ${mine.join(', ') || 'none'}.`);
