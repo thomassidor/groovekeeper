@@ -84,13 +84,19 @@ export interface Progress {
   startCheckpointId: string | null;
 }
 
+/** How hard the model thinks about each step: more is slower and uses more of a plan, or costs more on a key. */
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
 export interface DirectorOptions {
   engine: AgentEngine;
   /** What the model runs on. A function is asked when a run begins: the user may have changed it in Settings. */
   backend: Backend | (() => Backend);
   /** api: makes the client for a run, with the user's key. Asked when a run begins, and the client is not kept. */
   client?(): unknown | Promise<unknown>;
-  model?: string;
+  /** Which model a run is given. A function is asked when a run begins, as for what it runs on. */
+  model?: string | (() => string);
+  /** How hard the model thinks. A function is asked when a run begins. Without it: high. */
+  effort?: Effort | (() => Effort);
   /** claude-code: where the `claude` command is. */
   command?: string;
   /** fake: the model's answers for a run of a stage. `run` counts that stage's runs from 1. */
@@ -498,7 +504,8 @@ export class Director {
         stage: stage.stage,
         backend,
         ...(backend === 'api' ? { client: await this.options.client?.() } : {}),
-        model: this.options.model,
+        model: typeof this.options.model === 'function' ? this.options.model() : this.options.model,
+        effort: typeof this.options.effort === 'function' ? this.options.effort() : this.options.effort,
         command: this.options.command,
         script: this.options.script?.(stage.stage, stage.runs),
         limits: this.state.limits,

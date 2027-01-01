@@ -93,7 +93,7 @@ export const mixHeadroomDb = -3;
 
 //======================================================================================================================
 /** The version of the prompts in use. A change to what the model is told is a new folder, so a run can say what it ran on. */
-export const promptVersion = 'v1';
+export const promptVersion = 'v2';
 
 const promptFile = (name: string): string => readFileSync(new URL(`../prompts/${promptVersion}/${name}.md`, import.meta.url), 'utf8').replace(/\r\n/g, '\n').trim();
 

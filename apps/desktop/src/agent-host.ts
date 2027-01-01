@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Director, presets, stageNames, startMcpServer, type AgentEngine, type McpServer, type Progress, type Stage } from '../../../packages/agent/src/index.ts';
-import type { ActionView, AgentAction, AgentView, ClaudeView, TargetView } from './agent-view.ts';
+import { EFFORTS, MODELS, type ActionView, type AgentAction, type AgentView, type ClaudeView, type EffortName, type ModelName, type TargetView } from './agent-view.ts';
 
 export interface AgentHostDeps {
   engine: AgentEngine;
@@ -55,12 +55,21 @@ export class AgentHost {
 
   /** What the AI runs on: the user's Claude Code, or their API key. */
   private use: 'claude-code' | 'api' = 'claude-code';
+  /** Which model a run is given. Opus until the user chooses another. */
+  private model: ModelName = 'opus';
+  /** How hard it thinks. High until the user chooses otherwise. */
+  private effort: EffortName = 'high';
   private held: string | null = null;
 
   constructor(deps: AgentHostDeps) {
     this.deps = deps;
     try {
-      if (deps.userData && (JSON.parse(readFileSync(join(deps.userData, 'agent.json'), 'utf8')) as { use?: unknown }).use === 'api') this.use = 'api';
+      if (deps.userData) {
+        const kept = JSON.parse(readFileSync(join(deps.userData, 'agent.json'), 'utf8')) as { use?: unknown; model?: unknown; effort?: unknown };
+        if (kept.use === 'api') this.use = 'api';
+        if (MODELS.includes(kept.model as ModelName)) this.model = kept.model as ModelName;
+        if (EFFORTS.includes(kept.effort as EffortName)) this.effort = kept.effort as EffortName;
+      }
     } catch {
       // No file yet, or one that cannot be read: Claude Code, as at first
     }
@@ -93,8 +102,25 @@ export class AgentHost {
     if ((use !== 'claude-code' && use !== 'api') || !this.deps.userData || this.director?.busy) return;
     this.use = use;
     this.held = null;
-    mkdirSync(this.deps.userData, { recursive: true });
-    writeFileSync(join(this.deps.userData, 'agent.json'), `${JSON.stringify({ use })}\n`);
+    this.keep();
+  }
+
+  /** The model of the runs to come. Not changed while a run is under way: that run has its model. */
+  private setModel(model: unknown): void {
+    if (!MODELS.includes(model as ModelName) || !this.deps.userData || this.director?.busy) return;
+    this.model = model as ModelName;
+    this.keep();
+  }
+
+  private setEffort(effort: unknown): void {
+    if (!EFFORTS.includes(effort as EffortName) || !this.deps.userData || this.director?.busy) return;
+    this.effort = effort as EffortName;
+    this.keep();
+  }
+
+  private keep(): void {
+    mkdirSync(this.deps.userData!, { recursive: true });
+    writeFileSync(join(this.deps.userData!, 'agent.json'), `${JSON.stringify({ use: this.use, model: this.model, effort: this.effort })}\n`);
   }
 
   private async client(): Promise<unknown> {
@@ -115,6 +141,8 @@ export class AgentHost {
     this.director = new Director({
       engine: this.deps.engine,
       backend: script ? 'fake' : () => this.use,
+      model: () => this.model,
+      effort: () => this.effort,
       client: () => this.client(),
       ...(script ? { script } : {}),
       ...(this.command ? { command: this.command } : {}),
@@ -183,7 +211,7 @@ export class AgentHost {
       ],
       claude: this.scripted ? { state: 'ready', who: null, hint: null } : this.claude,
       scripted: this.scripted,
-      runsOn: { use: this.use, hasKey: this.hasKey, canKeep: !!this.deps.secrets?.available() && !!this.deps.userData, held: this.held },
+      runsOn: { use: this.use, model: this.model, effort: this.effort, hasKey: this.hasKey, canKeep: !!this.deps.secrets?.available() && !!this.deps.userData, held: this.held },
       outside: { on: !!this.outside, address: this.outside?.url ?? null, file: this.outside ? this.outsideFile : null, stage: this.outsideStage },
     };
   }
@@ -291,8 +319,10 @@ export class AgentHost {
     const action = asked as AgentAction;
     if (action.do === 'check-claude') return this.checkClaude();
     if (action.do === 'outside') return this.setOutside(action.on === true);
-    if (action.do === 'runs-on' || action.do === 'api-key' || action.do === 'api-key-clear') {
+    if (action.do === 'runs-on' || action.do === 'model' || action.do === 'effort' || action.do === 'api-key' || action.do === 'api-key-clear') {
       if (action.do === 'runs-on') this.setUse(action.use);
+      else if (action.do === 'model') this.setModel(action.model);
+      else if (action.do === 'effort') this.setEffort(action.effort);
       else if (action.do === 'api-key') this.setKey(action.key);
       else if (this.keyFile) rmSync(this.keyFile, { force: true });
       return this.tell();

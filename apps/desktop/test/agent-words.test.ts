@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { AgentHost, findClaude } from '../src/agent-host.ts';
 import type { AgentView, StageView } from '../src/agent-view.ts';
-import { approveWords, currentStage, inputAsks, levelsShown, measuredLine, stagesFor, statusLine } from '../src/window/agent/words.ts';
+import { approveWords, currentStage, inputAsks, levelsShown, measuredLine, pointsOf, stagesFor, statusLine } from '../src/window/agent/words.ts';
 
 const dot = ' \u00b7 ';
 const stage = (name: StageView['stage'], status: StageView['status'], more: Partial<StageView> = {}): StageView => ({
@@ -14,7 +14,7 @@ const stage = (name: StageView['stage'], status: StageView['status'], more: Part
 });
 const view = (stages: StageView[], more: Partial<AgentView> = {}): AgentView => ({
   open: true, started: true, mode: 'staged', arrangement: 'keep', arrangementOpen: true, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages,
-  running: stages.find((one) => one.status === 'running')?.stage ?? null, working: null, since: null, turn: 0, chat: [], actions: [], claude: { state: 'ready', who: null, hint: null }, scripted: false, runsOn: { use: 'claude-code', hasKey: false, canKeep: false, held: null }, outside: { on: false, address: null, file: null, stage: null }, ...more,
+  running: stages.find((one) => one.status === 'running')?.stage ?? null, working: null, since: null, turn: 0, chat: [], actions: [], claude: { state: 'ready', who: null, hint: null }, scripted: false, runsOn: { use: 'claude-code', model: 'opus', effort: 'high', hasKey: false, canKeep: false, held: null }, outside: { on: false, address: null, file: null, stage: null }, ...more,
 });
 const notes = (agent: AgentView | null): string[] => stagesFor(agent).map((one) => `${one.name} ${one.state} ${one.note}`);
 
@@ -247,7 +247,7 @@ describe('Claude Code that is not there', () => {
       });
     const host = make();
     host.project(join(folder, 'Keyed song'));
-    expect(host.view.runsOn).toEqual({ use: 'claude-code', hasKey: false, canKeep: true, held: null });
+    expect(host.view.runsOn).toEqual({ use: 'claude-code', model: 'opus', effort: 'high', hasKey: false, canKeep: true, held: null });
 
     // The API key is chosen and none is kept: a start is held, and says why
     await host.act({ do: 'runs-on', use: 'api' });
@@ -295,4 +295,31 @@ describe('Claude Code that is not there', () => {
     expect(existsSync(join(folder, 'bare', 'api-key'))).toBe(false);
   });
 
+});
+
+describe('what the AI wrote, as the panel shows it', () => {
+  test('lines that begin with a mark are a list; the lines of a paragraph are one paragraph', () => {
+    expect(pointsOf('- The bass is 2 dB down.\n- The voice has a high-pass at 90 Hz.\n* Nothing else.')).toEqual([{ list: true, lines: ['The bass is 2 dB down.', 'The voice has a high-pass at 90 Hz.', 'Nothing else.'] }]);
+    expect(pointsOf('Two things:\n1. the bass\n2) the voice\n\nThe rest is\nas it was.')).toEqual([
+      { list: false, lines: ['Two things:'] },
+      { list: true, lines: ['the bass', 'the voice'] },
+      { list: false, lines: ['The rest is as it was.'] },
+    ]);
+    expect(pointsOf('The bass was turned down 2 dB. There is room left for the master.')).toEqual([{ list: false, lines: ['The bass was turned down 2 dB. There is room left for the master.'] }]);
+    expect(pointsOf('  \n')).toEqual([]);
+  });
+
+  test('a long paragraph of an older run is taken apart into its sentences, and a number with a point in it is not', () => {
+    const long = 'The bass was turned down by 2.5 dB so that the kick is heard under it. The voice got a high-pass at 90 Hz, which takes the rumble of the room away. "Pad" was left as it is, as you asked. Nothing else was changed in this stage, and there is room left for the master.';
+    expect(long.length).toBeGreaterThan(220);
+    expect(pointsOf(long)).toEqual([
+      {
+        list: true,
+        lines: ['The bass was turned down by 2.5 dB so that the kick is heard under it.', 'The voice got a high-pass at 90 Hz, which takes the rumble of the room away.', '"Pad" was left as it is, as you asked.', 'Nothing else was changed in this stage, and there is room left for the master.'],
+      },
+    ]);
+    // Long, but two sentences: it stays a paragraph
+    const two = `${'The bass and the kick and the voice and the pad and the guitar were all left where they were, '.repeat(3)}as asked. Nothing changed.`;
+    expect(pointsOf(two)).toEqual([{ list: false, lines: [two] }]);
+  });
 });

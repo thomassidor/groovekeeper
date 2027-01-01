@@ -30,7 +30,7 @@ export interface RunOptions {
   client?: unknown;
   /** A name the backend takes. claude-code: "opus". */
   model?: string;
-  effort?: 'low' | 'medium' | 'high';
+  effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
   limits?: Partial<Limits>;
   target?: MasterTarget;
   /** Arrange: whether the arrangement that is there is improved or a new one is built. */

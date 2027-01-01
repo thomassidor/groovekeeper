@@ -91,10 +91,17 @@ export interface AgentView {
   /** true: the AI is a script, as in the app's own tests. */
   scripted: boolean;
   /** What the AI runs on. The key itself is never part of this. held: why a start did not begin. */
-  runsOn: { use: 'claude-code' | 'api'; hasKey: boolean; canKeep: boolean; held: string | null };
+  runsOn: { use: 'claude-code' | 'api'; model: ModelName; effort: EffortName; hasKey: boolean; canKeep: boolean; held: string | null };
   /** The door for an AI from outside (MCP). The token is never part of this: it is in the file only. */
   outside: { on: boolean; address: string | null; file: string | null; stage: string | null };
 }
+
+/** The Claude models a run can be given, by the short names Claude Code and KeeperKit take. */
+export const MODELS = ['fable', 'opus', 'sonnet', 'haiku'] as const;
+export type ModelName = (typeof MODELS)[number];
+/** How hard the model thinks about each step. */
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type EffortName = (typeof EFFORTS)[number];
 
 export type AgentAction =
   | { do: 'start' }
@@ -105,6 +112,8 @@ export type AgentAction =
   | { do: 'back'; stage: StageName }
   | { do: 'outside'; on: boolean }
   | { do: 'runs-on'; use: 'claude-code' | 'api' }
+  | { do: 'model'; model: ModelName }
+  | { do: 'effort'; effort: EffortName }
   | { do: 'api-key'; key: string }
   | { do: 'api-key-clear' }
   | { do: 'configure'; mode?: 'staged' | 'finish'; arrangement?: 'keep' | 'improve' | 'new'; target?: string; lufs?: number; ceilingDb?: number; edits?: number; turns?: number }

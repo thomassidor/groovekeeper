@@ -1056,7 +1056,7 @@ export class Session {
         ].join('\n'),
         object(
           {
-            reason: { type: 'string', minLength: 8, maxLength: 300, description: 'One plain line for the person watching: what this changes and why.' },
+            reason: { type: 'string', minLength: 8, maxLength: 200, description: 'One plain line of at most about 100 characters for the person watching: what this changes and why.' },
             goal,
             commands: {
               type: 'array',
@@ -1087,15 +1087,15 @@ export class Session {
       `Ends the ${stageNames[stage]} stage. The app measures what the stage has to have reached; if that is not met, it says what is off and the stage is not finished, unless "unfinished" says what could not be done and why.`,
       object(
         {
-          summary: { type: 'string', minLength: 20, maxLength: 1200, description: 'For the user, in plain words: what you did and what the numbers are now. Not how it sounds: you have not heard it.' },
-          needs_ear: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', maxLength: 200 }, description: 'What a person has to listen to before trusting this.' },
+          summary: { type: 'string', minLength: 20, maxLength: 700, description: 'For the user: at most five bullets, one to a line, each beginning with "- " and no longer than about 90 characters. What you changed and what the numbers are now. Not how it sounds: you have not heard it.' },
+          needs_ear: { type: 'array', minItems: 1, maxItems: 5, items: { type: 'string', maxLength: 160 }, description: 'What a person has to listen to before trusting this: at most four, each one short question with its place.' },
           problems: {
             type: 'array',
             maxItems: 30,
-            description: 'Problems found in the recordings or the mix, each with whether it is fixed.',
-            items: object({ what: { type: 'string', maxLength: 300 }, fixed: { type: 'boolean' }, todo: { type: 'string', maxLength: 300, description: 'What the user should do about it, if it is not fixed.' } }, ['what', 'fixed']),
+            description: 'Problems found in the recordings or the mix, each in a few words (what and where), with whether it is fixed.',
+            items: object({ what: { type: 'string', maxLength: 200 }, fixed: { type: 'boolean' }, todo: { type: 'string', maxLength: 200, description: 'What the user should do about it, if it is not fixed.' } }, ['what', 'fixed']),
           },
-          unfinished: { type: 'string', maxLength: 600, description: 'Only if a goal of the stage could not be reached: which, and why.' },
+          unfinished: { type: 'string', maxLength: 400, description: 'Only if a goal of the stage could not be reached: which, and why.' },
         },
         ['summary', 'needs_ear'],
       ),

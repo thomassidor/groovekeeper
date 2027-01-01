@@ -162,3 +162,31 @@ export function inputAsks(agent: AgentView): string | null {
       return lastDone(agent) ? `Say what to change in the ${stageNoun[lastDone(agent)!.stage]}` : null;
   }
 }
+
+// What the AI wrote at the end of a stage, as it is read fastest: its points as a list. It is asked to write
+// them as lines that begin with "- ". Words that came as one long paragraph (from before it was asked to, or from
+// a model that did not) are taken apart at their sentences, since a wall of words in a narrow panel is not read.
+export function pointsOf(words: string): Array<{ list: boolean; lines: string[] }> {
+  const blocks: Array<{ list: boolean; lines: string[] }> = [];
+  for (const raw of words.split('\n')) {
+    const line = raw.trim();
+    if (!line) {
+      blocks.push({ list: false, lines: [] });
+      continue;
+    }
+    const point = /^(?:[-*\u2022\u2013]|\d+[.)])\s+(.*)$/.exec(line);
+    const last = blocks[blocks.length - 1];
+    if (point) {
+      if (last?.list) last.lines.push(point[1]!);
+      else blocks.push({ list: true, lines: [point[1]!] });
+    } else if (last && !last.list && last.lines.length > 0) last.lines[0] += ` ${line}`;
+    else if (last && !last.list) last.lines.push(line);
+    else blocks.push({ list: false, lines: [line] });
+  }
+  return blocks
+    .filter((block) => block.lines.length > 0)
+    .map((block) => {
+      const sentences = block.list ? [] : block.lines[0]!.split(/(?<=[.!?])\s+(?=[A-Z"\u201c(])/);
+      return !block.list && block.lines[0]!.length > 220 && sentences.length > 2 ? { list: true, lines: sentences } : block;
+    });
+}

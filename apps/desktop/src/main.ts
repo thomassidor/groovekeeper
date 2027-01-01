@@ -55,6 +55,7 @@ const supervisor = program
         agent?.project(state.projectFolder);
       },
       onMeter: (meter) => send('gk:meter', meter),
+      onLevels: (levels) => send('gk:levels', levels),
       onEvent: (event) => send('gk:event', event),
     })
   : null;
@@ -108,7 +109,7 @@ const learner: PluginLearner | null = supervisor && program
 
 const noAgent: AgentView = {
   open: false, started: false, mode: 'staged', arrangement: 'keep', arrangementOpen: false, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages: [], running: null, working: null,
-  since: null, turn: 0, chat: [], actions: [], claude: { state: 'unknown', who: null, hint: null }, scripted: false, runsOn: { use: 'claude-code', hasKey: false, canKeep: false, held: null }, outside: { on: false, address: null, file: null, stage: null },
+  since: null, turn: 0, chat: [], actions: [], claude: { state: 'unknown', who: null, hint: null }, scripted: false, runsOn: { use: 'claude-code', model: 'opus', effort: 'high', hasKey: false, canKeep: false, held: null }, outside: { on: false, address: null, file: null, stage: null },
 };
 
 const noFlow: FlowView = { screen: { at: 'welcome' }, recent: [], problem: noEngine.message, roles: [], open: null };
@@ -358,6 +359,9 @@ const begin = async (): Promise<void> => {
     minWidth: 1280,
     minHeight: leastHeight,
     title: 'Groovekeeper',
+    // No row of menus under the title bar: the window has its own bar, and two bars above it were one too many.
+    // The menu is still there for its keys (Ctrl+O, Ctrl+E, Ctrl+,), and Alt shows it.
+    autoHideMenuBar: true,
     backgroundColor: '#0E0F11', // the ground colour of the design, so the window is not white before the page is there
     webPreferences: {
       preload: preloadFile,
