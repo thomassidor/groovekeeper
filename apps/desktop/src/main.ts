@@ -34,12 +34,27 @@ const noEngine: EngineState = {
   message: noEngineMessage,
 };
 
+// Started where somebody is working at the computer, by a test that says so with GK_WINDOWS_AWAY=1: the window is
+// there as the test needs it (drawn, sized, pressed through the debugger), but beyond the edge of the screen, never
+// in front, never with the keys, and without a button in the taskbar. The engine puts a plugin's window away the
+// same way. Nobody who uses the app sets this.
+const away = process.env.GK_WINDOWS_AWAY === '1';
+const awayAt = { x: -16000, y: -16000 };
+if (away) {
+  // A window nobody can see is drawn all the same: Chromium would else stop drawing one that no screen shows
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+  app.commandLine.appendSwitch('disable-renderer-backgrounding');
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+}
+
 // One running copy of the app. Two would share the app's own folder (the list of projects, the API key, what the
 // engine knows of the plugins) and could open one project with two engines, which both write to it. A second start
 // ends at once, before it has started anything, and the copy that runs comes to the front.
 const first = app.requestSingleInstanceLock();
 app.on('second-instance', () => {
   if (!window || window.isDestroyed()) return;
+  // (Put away for a test, it comes back to where it was, and not in front of what the person is working in)
+  if (away) return window.showInactive();
   if (window.isMinimized()) window.restore();
   window.show();
   window.focus();
@@ -398,14 +413,18 @@ const begin = async (): Promise<void> => {
     // On a Mac the three buttons stand on the left, at the middle of the bar's height
     trafficLightPosition: { x: 16, y: 18 },
     backgroundColor: '#0E0F11', // the ground colour of the design, so the window is not white before the page is there
+    ...(away ? { show: false, skipTaskbar: true, ...awayAt } : {}),
     webPreferences: {
       preload: preloadFile,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
+      // (Put away, it is still drawn at the screen's pace: the tests measure that)
+      ...(away ? { backgroundThrottling: false } : {}),
     },
   });
+  if (away) window.showInactive();
   // The page needs nothing a browser asks leave for: no microphone, no camera, no clipboard read, no notices.
   // Left alone, Electron says yes to every such request. Here each one is refused, asked or only looked up.
   const session = window.webContents.session;

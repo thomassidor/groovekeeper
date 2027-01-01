@@ -50,6 +50,8 @@ npm run typecheck
 npm test
 ```
 
+The tests open the app many times. Its windows are put beyond the edge of the screen and never come in front, so the computer can be used for other things meanwhile. `GK_WINDOWS_AWAY=0 npm test` shows them, to watch a test.
+
 ## Running it
 
 The engine needs CMake 3.22 or later and a C++20 compiler. Its first build compiles JUCE and Tracktion Engine, which takes a while. On Linux, JUCE needs some system packages first: the workflow in [.github/workflows/ci.yml](.github/workflows/ci.yml) lists them.

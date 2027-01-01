@@ -317,6 +317,24 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     expect(pageErrors).toEqual([]);
   });
 
+  test('started by a test, the window is out of the way of whoever works at the computer, and drawn all the same', async () => {
+    // (GK_WINDOWS_AWAY=0 shows the windows, to watch a test: then there is nothing to hold here)
+    if (process.env.GK_WINDOWS_AWAY !== '1') return;
+    const at = await app.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0]!;
+      return { ...window.getBounds(), visible: window.isVisible(), focused: window.isFocused(), minimised: window.isMinimized() };
+    });
+    // Beyond the edge of any screen, shown (so that it is drawn as it is for a person), and not the window with the keys
+    expect(at.x + at.width).toBeLessThan(-5000);
+    expect(at.y + at.height).toBeLessThan(-5000);
+    expect(at).toMatchObject({ visible: true, focused: false, minimised: false });
+    // To the page it is in sight and in focus, so it draws and takes keys as it does for a person
+    expect(await page.evaluate('document.visibilityState + " " + document.hasFocus()')).toBe('visible true');
+    // It is drawn at the screen's pace: a second of frames is far more than the handful a window that is put away gets
+    const frames = (await page.evaluate(`new Promise((resolve) => { let n = 0; const began = performance.now(); const next = () => { n++; performance.now() - began < 1000 ? requestAnimationFrame(next) : resolve(n); }; requestAnimationFrame(next); })`)) as number;
+    expect(frames).toBeGreaterThan(30);
+  });
+
   test('the pointer says what is under it: a hand on what is pressed, an arrow on what is only shown', async () => {
     const pointer = (selector: string): Promise<string> =>
       page.evaluate(`(() => { const one = document.querySelector(${JSON.stringify(selector)}); return one ? getComputedStyle(one).cursor + ' ' + getComputedStyle(one).userSelect : 'none there'; })()`) as Promise<string>;
