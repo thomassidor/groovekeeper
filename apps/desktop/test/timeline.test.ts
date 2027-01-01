@@ -435,7 +435,8 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     expect(await header('Master').getByRole('switch').count()).toBe(0);
     const masterSolo = header('Master').getByRole('button', { name: 'The master is everything: it has no solo' });
     expect(await masterSolo.getAttribute('tabindex')).toBeNull();
-    expect(await header('Master').getByRole('button', { name: 'Mute Master, for listening only' }).getAttribute('tabindex')).toBe('0');
+    // (its M can be pressed; Tab passes it by while another row is the list's stop, see below)
+    expect(await header('Master').getByRole('button', { name: 'Mute Master, for listening only' }).getAttribute('tabindex')).toBe('-1');
     // (shown as "not now", and says why)
     expect(await masterSolo.getAttribute('aria-disabled')).toBe('true');
     await masterSolo.click({ force: true });
@@ -457,6 +458,58 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     expect(await picked('Organ')).toBe(false);
     await header('Piano').locator('.c-tr-name').click();
     await until('none picked', () => picked('Piano'), (is) => !is);
+  });
+
+  test('Tab stops at one row of the track list, the picked one or else the first; Up and Down go from row to row there', async () => {
+    const stops = (): Promise<string[]> =>
+      page.locator('.w-tl-rows .c-tr').evaluateAll((rows) => rows.filter((row) => row.querySelector('[tabindex="0"]')).map((row) => row.querySelector('.c-tr-name')!.textContent ?? ''));
+    const inFocus = (): Promise<string | null> => page.evaluate<string | null>('document.activeElement?.getAttribute("aria-label") ?? null');
+    const names = await page.locator('.w-tl-rows .c-tr .c-tr-name').allTextContents();
+    expect(names.at(-1)).toBe('Master');
+
+    // None picked: the first row. With one picked: that one, and no other
+    expect(await stops()).toEqual([names[0]]);
+    await header('Piano').locator('.c-tr-name').click();
+    await until('the picked row to be the stop', stops, (rows) => rows.join() === 'Piano');
+
+    // From a row's mute, Down goes to the mute of the row below and picks that track; Up goes back
+    const below = names[names.indexOf('Piano') + 1]!;
+    await header('Piano').getByRole('button', { name: 'Mute Piano, for listening only' }).focus();
+    await page.keyboard.press('ArrowDown');
+    await until('the row below to be picked', stops, (rows) => rows.join() === below);
+    expect(await inFocus()).toBe(`Mute ${below}, for listening only`);
+    await page.keyboard.press('ArrowUp');
+    await until('the row above to be picked again', stops, (rows) => rows.join() === 'Piano');
+    expect(await inFocus()).toBe('Mute Piano, for listening only');
+    // Nothing was pressed on the way
+    expect((await transport()).listening).toEqual({ solo: [], mute: [] });
+
+    // The master has no switch: from the switch of the row above it, Down lands on the nearest it has. At the
+    // last row, Down stays
+    const last = names.at(-2)!;
+    const scrolledByBrowser = await page.locator('.w-tl-head').evaluate((element) => element.scrollTop);
+    await header('Piano').getByRole('switch').focus();
+    for (let row = names.indexOf('Piano'); row < names.length - 2; row++) await page.keyboard.press('ArrowDown');
+    await until('the last row before the master to be picked', stops, (rows) => rows.join() === last);
+    expect(await inFocus()).toBe(`Leave ${last} as is`);
+    await page.keyboard.press('ArrowDown');
+    await until('the master to be picked', stops, (rows) => rows.join() === 'Master');
+    expect(await inFocus()).toBe('Mute Master, for listening only');
+    await page.keyboard.press('ArrowDown');
+    expect(await inFocus()).toBe('Mute Master, for listening only');
+
+    // The keys took the picture along, by the app's own scrolling and not the browser's: the names stand beside
+    // their lanes as they did
+    expect(await page.locator('.w-tl-head').evaluate((element) => element.scrollTop)).toBe(scrolledByBrowser);
+    expect(await number('scroll-y')).toBeGreaterThan(0);
+
+    // As it was: none picked
+    await canvas().focus();
+    await page.keyboard.press('Escape');
+    await until('none picked', stops, (rows) => rows.join() === names[0]);
+    // (What this test's own presses on rows outside the picture had the browser scroll is put back)
+    await page.locator('.w-tl-head').evaluate((element) => void (element.scrollTop = 0));
+    expect(pageErrors).toEqual([]);
   });
 
   test('with the timeline in focus, Up and Down pick the track above or below and bring it into the picture; Escape picks none', async () => {

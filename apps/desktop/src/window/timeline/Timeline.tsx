@@ -1,7 +1,7 @@
 // The timeline's panel with what the engine has: the track names with their switches, and beside them the lanes,
 // painted on a canvas (packages/design). It is read-only. A click moves playback there; the wheel scrolls, and
 // with Ctrl it zooms about the pointer; solo and mute are for listening only, "as is" keeps the AI off a track.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import {
   TimelineCanvas,
   TrackArea,
@@ -192,15 +192,24 @@ export function Timeline({ children }: { children?: ReactNode }) {
   // The picked track is brought into the picture if it is outside it, however it was picked: by a key here, by
   // "Show" in the list, or by following the AI
   const pickedRow = selected ? (project?.tracks.findIndex((track) => track.id === selected) ?? -1) : -1;
-  useEffect(() => {
-    if (pickedRow < 0) return;
+  const intoView = (row: number): void => {
+    if (row < 0) return;
     const { frame: f, limits: l, scrollY: y } = now.current;
     if (f.height <= 0 || f.rowHeight <= 0) return;
-    const top = pickedRow * f.rowHeight;
+    const top = row * f.rowHeight;
     const shown = f.height - f.rulerHeight;
     if (top < y) setLooking((before) => ({ ...before, scrollY: top }));
     else if (top + f.rowHeight > y + shown) setLooking((before) => ({ ...before, scrollY: Math.min(l.y, top + f.rowHeight - shown) }));
-  }, [pickedRow]);
+  };
+  useEffect(() => intoView(pickedRow), [pickedRow]);
+  // A row whose button or switch takes the focus above the picture, as with Tab, is brought into it. (The browser
+  // can't do that: the rows there are moved out, not scrolled out.)
+  const onRowsFocus = (event: FocusEvent<HTMLDivElement>): void => {
+    const row = (event.target as Element).closest('.c-tr');
+    const { frame: f, scrollY: y } = now.current;
+    const top = row ? [...event.currentTarget.children].indexOf(row) * f.rowHeight : -1;
+    if (top >= 0 && f.rowHeight > 0 && top < y) setLooking((before) => ({ ...before, scrollY: top }));
+  };
 
   // With the timeline in focus: Left and Right move playback a bar, Home and End to the song's ends; Up and Down
   // pick the track above or below, Escape none; + and − zoom about the playhead, 0 shows the whole song
@@ -227,6 +236,26 @@ export function Timeline({ children }: { children?: ReactNode }) {
     if (!what) return;
     event.preventDefault();
     what();
+  };
+
+  // In the list of tracks Tab stops at one row only: the picked one, or the first while none is picked. From a
+  // button or the switch of a row, Up and Down go to the same one in the row above or below, and pick that track.
+  // (A row's S or switch may not be there to go to, as on the master: then the nearest that is.)
+  const onRowsKey = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if ((event.key !== 'ArrowDown' && event.key !== 'ArrowUp') || event.ctrlKey || event.metaKey || event.altKey) return;
+    const controls = (row: Element | undefined): HTMLElement[] => [...(row?.querySelectorAll<HTMLElement>('[role="button"], [role="switch"]') ?? [])];
+    const row = (event.target as Element).closest('.c-tr');
+    const all = project?.tracks ?? [];
+    if (!row || all.length === 0) return;
+    event.preventDefault();
+    const rows = [...event.currentTarget.children];
+    const next = Math.max(0, Math.min(all.length - 1, rows.indexOf(row) + (event.key === 'ArrowDown' ? 1 : -1)));
+    const at = controls(row).indexOf(event.target as HTMLElement);
+    const there = controls(rows[next]);
+    const reached = (one: HTMLElement | undefined): boolean => !!one?.hasAttribute('tabindex');
+    const to = reached(there[at]) ? there[at] : (there.slice(0, Math.max(0, at)).reverse().find(reached) ?? there.find(reached));
+    to?.focus({ preventScroll: true });
+    store.select(all[next]!.id);
   };
 
   // ---- the track names and their switches
@@ -301,6 +330,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
           selected={track.id === selected}
           state={atWork.includes(track.id) ? 'now' : undefined}
           hints
+          tabStop={track.id === (selected ?? tracks[0]?.id)}
           // The master is everything: there is nothing to hear it apart from
           onSolo={can && shown && track.kind !== 'master' ? () => listen('solo', track.id) : undefined}
           onMute={can && shown ? () => listen('mute', track.id) : undefined}
@@ -338,6 +368,8 @@ export function Timeline({ children }: { children?: ReactNode }) {
       followAi={aiRuns ? follow : null}
       onFollowAi={setFollow}
       headers={headers}
+      onRowsKey={onRowsKey}
+      onRowsFocus={onRowsFocus}
       scrollY={scrollY}
       onZoom={(step) => zoomBy(step > 0 ? 1.25 : 0.8, zoomAt)}
       zoomEnds={{ out: !song || pxPerBeat <= fit, in: !song || pxPerBeat >= Math.max(fit, mostPxPerBeat) }}

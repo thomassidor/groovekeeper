@@ -18,10 +18,11 @@ export type Shown = 'hover' | 'focus';
 
 // What makes an element do something when pressed. Nothing at all without something to do. What is pressed is
 // the part itself, not also what it sits in: solo on a track does not select the track.
-function pressable(onPress: (() => void) | undefined): { tabIndex?: number; onClick?: (event: MouseEvent) => void; onKeyDown?: (event: KeyboardEvent) => void } {
+function pressable(onPress: (() => void) | undefined, tabStop = true): { tabIndex?: number; onClick?: (event: MouseEvent) => void; onKeyDown?: (event: KeyboardEvent) => void } {
   if (!onPress) return {};
   return {
-    tabIndex: 0,
+    // Not a stop for Tab: still pressed by the pointer and the keys, and reached by whatever moves the focus to it
+    tabIndex: tabStop ? 0 : -1,
     onClick: (event) => {
       event.stopPropagation();
       onPress();
@@ -103,10 +104,12 @@ export interface ButtonProps {
   /** Not now: dashed, and does nothing. */
   disabled?: boolean;
   shown?: Shown;
+  /** false: Tab passes it by. For one of many alike in a list, where the list has one stop and its own keys to move in it. */
+  tabStop?: boolean;
   onPress?: () => void;
 }
 
-export function Button({ children, kind, icon, small, title, on, disabled, shown, onPress }: ButtonProps) {
+export function Button({ children, kind, icon, small, title, on, disabled, shown, tabStop, onPress }: ButtonProps) {
   return (
     <span
       className={cx('c-btn', kind && `is-${kind}`, on && 'is-on', disabled && 'is-disabled', shown && `is-${shown}`, small && 'is-small', !children && 'is-icon')}
@@ -115,7 +118,7 @@ export function Button({ children, kind, icon, small, title, on, disabled, shown
       aria-pressed={on === undefined ? undefined : on}
       aria-label={title}
       title={title}
-      {...pressable(disabled ? undefined : onPress)}
+      {...pressable(disabled ? undefined : onPress, tabStop)}
     >
       {icon && <Icon name={icon} size={small ? 12 : 14} />}
       {children}
@@ -140,11 +143,13 @@ export interface SwitchProps {
   title?: string;
   /** What it is for, said when it is pointed at: for a switch without words that is not known by its look. */
   hint?: string;
+  /** false: Tab passes it by, as for a Button. */
+  tabStop?: boolean;
   onChange?: (on: boolean) => void;
 }
 
 /** For something that is on or off at once, with no "apply". */
-export function Switch({ children, on = false, disabled, shown, title, hint, onChange }: SwitchProps) {
+export function Switch({ children, on = false, disabled, shown, title, hint, tabStop, onChange }: SwitchProps) {
   return (
     <span
       className={cx('c-sw', on && 'is-on', disabled && 'is-disabled', shown && `is-${shown}`)}
@@ -153,7 +158,7 @@ export function Switch({ children, on = false, disabled, shown, title, hint, onC
       aria-disabled={disabled ? 'true' : undefined}
       aria-label={title}
       title={hint}
-      {...pressable(disabled || !onChange ? undefined : () => onChange(!on))}
+      {...pressable(disabled || !onChange ? undefined : () => onChange(!on), tabStop)}
     >
       <i />
       {children && <span>{children}</span>}
@@ -498,6 +503,11 @@ export interface TrackHeaderProps {
    * is everything and has no solo, shows its S as "not now".
    */
   hints?: boolean;
+  /**
+   * false: Tab passes the row's buttons and its switch by. In a list of many tracks one row is the stop (the picked
+   * one), and the list's own keys go from row to row.
+   */
+  tabStop?: boolean;
   onSolo?: () => void;
   onMute?: () => void;
   onLock?: (locked: boolean) => void;
@@ -505,7 +515,7 @@ export interface TrackHeaderProps {
 }
 
 /** A track's name on the left of its lane. Solo and mute are for listening only; "as is" locks it against the AI. */
-export function TrackHeader({ name, kind, colour, state, locked, solo, muted, selected, level, withMeter, hints, onSolo, onMute, onLock, onSelect }: TrackHeaderProps) {
+export function TrackHeader({ name, kind, colour, state, locked, solo, muted, selected, level, withMeter, hints, tabStop, onSolo, onMute, onLock, onSelect }: TrackHeaderProps) {
   const noSolo = hints && kind === 'master';
   // A press on one of the row's buttons or on its switch is never a press on the row, also when that one can't
   // be pressed now: the master's S does not pick the master
@@ -528,16 +538,16 @@ export function TrackHeader({ name, kind, colour, state, locked, solo, muted, se
       )}
       <span className="c-tr-sp" />
       {withMeter && <Meter value={level ?? 0.5} width={40} height={4} className="c-tr-meter" />}
-      <Button small on={noSolo ? undefined : !!solo} disabled={noSolo} title={noSolo ? 'The master is everything: it has no solo' : hints ? `Solo ${name}, for listening only` : 'Solo, for listening only'} onPress={onSolo}>
+      <Button small on={noSolo ? undefined : !!solo} disabled={noSolo} title={noSolo ? 'The master is everything: it has no solo' : hints ? `Solo ${name}, for listening only` : 'Solo, for listening only'} tabStop={tabStop} onPress={onSolo}>
         S
       </Button>
-      <Button small on={!!muted} title={hints ? `Mute ${name}, for listening only` : 'Mute, for listening only'} onPress={onMute}>
+      <Button small on={!!muted} title={hints ? `Mute ${name}, for listening only` : 'Mute, for listening only'} tabStop={tabStop} onPress={onMute}>
         M
       </Button>
       {kind === 'master' ? (
         <span className="c-tr-nolock" />
       ) : (
-        <Switch on={!!locked} title={`Leave ${name} as is`} hint={hints ? `Leave ${name} as is: the AI does not change it` : undefined} onChange={onLock} />
+        <Switch on={!!locked} title={`Leave ${name} as is`} hint={hints ? `Leave ${name} as is: the AI does not change it` : undefined} tabStop={tabStop} onChange={onLock} />
       )}
     </div>
   );

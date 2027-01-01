@@ -2,7 +2,7 @@
 // of its drawing in docs/identity.html (scripts/identity/main.mjs) and takes its looks from the same styles; the
 // tests hold them against each other. They show what they are given and say what was pressed: where it comes from
 // and what a press does is the app's business (apps/desktop/src/window).
-import type { ReactNode, Ref } from 'react';
+import type { FocusEvent, KeyboardEvent, ReactNode, Ref } from 'react';
 import { Button, Lab, Meter, Num, Sign, Stages, Switch, type Stage } from './components.tsx';
 import { mark, stateWords } from './icons.ts';
 
@@ -107,10 +107,14 @@ export interface TrackAreaProps {
   onZoom?: (step: 1 | -1) => void;
   /** Which of the two cannot go further: "in", "out" or both. */
   zoomEnds?: { in: boolean; out: boolean };
+  /** A key pressed with the focus somewhere in the track headers: for the app's own keys that go from row to row. */
+  onRowsKey?: (event: KeyboardEvent<HTMLDivElement>) => void;
+  /** Something in the track headers took the focus: for the app to bring its row into the picture. */
+  onRowsFocus?: (event: FocusEvent<HTMLDivElement>) => void;
 }
 
 /** The timeline's panel: the track names with their switches on the left, the lanes on the right. */
-export function TrackArea({ followAi, onFollowAi, headers, scrollY = 0, children, onZoom, zoomEnds }: TrackAreaProps) {
+export function TrackArea({ followAi, onFollowAi, headers, scrollY = 0, children, onZoom, zoomEnds, onRowsKey, onRowsFocus }: TrackAreaProps) {
   const follow = (
     <Switch on={followAi ?? false} disabled={followAi === null} onChange={onFollowAi}>
       Follow AI
@@ -136,7 +140,7 @@ export function TrackArea({ followAi, onFollowAi, headers, scrollY = 0, children
             <span>as is</span>
           </span>
         </div>
-        <div className="w-tl-rows" style={scrollY ? { transform: `translateY(${-scrollY}px)` } : undefined}>
+        <div className="w-tl-rows" style={scrollY ? { transform: `translateY(${-scrollY}px)` } : undefined} onKeyDown={onRowsKey} onFocus={onRowsFocus}>
           {headers}
         </div>
       </div>
