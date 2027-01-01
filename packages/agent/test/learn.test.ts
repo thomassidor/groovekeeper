@@ -198,25 +198,32 @@ describe.skipIf(!engineProgram || !testPluginFolder)('learning a third-party plu
     expect(unopened).toBe('The window of "GK Test Gain" is not open.');
     await client.command('plugin.setProfile', { meta: user, plugin: found.id, aiMayLook: true });
     expect(await asText({ plugin_id: device.id })).toContain('look_at_plugin shows its window.');
-    const looked = await look();
-    expect(looked.isError).toBe(false);
-    expect(looked.text).toMatch(/^The window of "GK Test Gain" \(plg_\w+ on trk_\w+\) as it is drawn now, \d+ by \d+ pixels\. Its window is open on the user's screen\.$/);
-    expect(looked.image?.mediaType).toBe('image/png');
-    const png = Buffer.from(looked.image!.data, 'base64');
-    expect([...png.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
-    // The record of the call says that there was a picture and how big, and does not keep it
-    const record = session.calls.at(-1)!;
-    expect(record).toMatchObject({ tool: 'look_at_plugin', isError: false, picture: { width: png.readUInt32BE(16), height: png.readUInt32BE(20) } });
-    expect(JSON.stringify(record).length).toBeLessThan(600);
-    // After a value changed, what it sees is another picture
-    await client.command('plugin.setParameters', { meta: user, pluginId: device.id, parameters: { [by('Drive').id]: '19.2 dB' } });
-    const moved = await look();
-    expect(moved.image!.data).not.toBe(looked.image!.data);
-    // Nothing changed: the same picture comes only after one more try, for a window that might not have drawn again yet
-    const started = Date.now();
-    const still = await look();
-    if (still.image!.data === moved.image!.data) expect(Date.now() - started).toBeGreaterThan(1400);
-    await client.command('history.undo', { meta: user });
+    // (On macOS no picture of a plugin's window can be taken yet: the engine says so, and the tool hands that on)
+    if (process.platform === 'darwin') {
+      const refused = await look();
+      expect(refused.isError).toBe(true);
+      expect(refused.image).toBeUndefined();
+    } else {
+      const looked = await look();
+      expect(looked.isError).toBe(false);
+      expect(looked.text).toMatch(/^The window of "GK Test Gain" \(plg_\w+ on trk_\w+\) as it is drawn now, \d+ by \d+ pixels\. Its window is open on the user's screen\.$/);
+      expect(looked.image?.mediaType).toBe('image/png');
+      const png = Buffer.from(looked.image!.data, 'base64');
+      expect([...png.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+      // The record of the call says that there was a picture and how big, and does not keep it
+      const record = session.calls.at(-1)!;
+      expect(record).toMatchObject({ tool: 'look_at_plugin', isError: false, picture: { width: png.readUInt32BE(16), height: png.readUInt32BE(20) } });
+      expect(JSON.stringify(record).length).toBeLessThan(600);
+      // After a value changed, what it sees is another picture
+      await client.command('plugin.setParameters', { meta: user, pluginId: device.id, parameters: { [by('Drive').id]: '19.2 dB' } });
+      const moved = await look();
+      expect(moved.image!.data).not.toBe(looked.image!.data);
+      // Nothing changed: the same picture comes only after one more try, for a window that might not have drawn again yet
+      const started = Date.now();
+      const still = await look();
+      if (still.image!.data === moved.image!.data) expect(Date.now() - started).toBeGreaterThan(1400);
+      await client.command('history.undo', { meta: user });
+    }
     await client.command('plugin.openWindow', { meta: user, pluginId: device.id, open: false });
     // The stages that put none of the user's plugins on a track have no such tool
     expect(new Session({ engine: client, stage: 'prepare', runId: newRunId() }).tools().map((tool) => tool.name)).not.toContain('look_at_plugin');
@@ -359,14 +366,17 @@ describe.skipIf(!engineProgram || !testPluginFolder)('learning a third-party plu
     expect(run.file).toBeTruthy();
     const kept = JSON.parse(readFileSync(run.file!, 'utf8')) as { calls: Array<{ tool: string; isError: boolean; picture?: { width: number; height: number; file?: string } }> };
     const lookedIn = kept.calls.find((one) => one.tool === 'look_at_plugin')!;
-    expect(lookedIn.isError).toBe(false);
-    expect(lookedIn.picture!.file).toBe(`${basename(run.file!, '.json')} picture 1.png`);
-    const onDisk = readFileSync(join(runsFolder, lookedIn.picture!.file!));
-    expect([...onDisk.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
-    expect([onDisk.readUInt32BE(16), onDisk.readUInt32BE(20)]).toEqual([lookedIn.picture!.width, lookedIn.picture!.height]);
-    expect(readdirSync(runsFolder).filter((name) => name.endsWith('.png'))).toHaveLength(1);
-    // The run's own file holds no picture: it stays something to read
-    expect(readFileSync(run.file!, 'utf8')).not.toContain(onDisk.toString('base64').slice(0, 200));
+    if (process.platform === 'darwin') expect(lookedIn.isError).toBe(true);
+    else {
+      expect(lookedIn.isError).toBe(false);
+      expect(lookedIn.picture!.file).toBe(`${basename(run.file!, '.json')} picture 1.png`);
+      const onDisk = readFileSync(join(runsFolder, lookedIn.picture!.file!));
+      expect([...onDisk.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+      expect([onDisk.readUInt32BE(16), onDisk.readUInt32BE(20)]).toEqual([lookedIn.picture!.width, lookedIn.picture!.height]);
+      expect(readdirSync(runsFolder).filter((name) => name.endsWith('.png'))).toHaveLength(1);
+      // The run's own file holds no picture: it stays something to read
+      expect(readFileSync(run.file!, 'utf8')).not.toContain(onDisk.toString('base64').slice(0, 200));
+    }
     await client.command('plugin.openWindow', { meta: user, pluginId: device.id, open: false });
 
     // The user's own words, on the plugin and on a parameter of it. Only the user's to say. The AI is told them

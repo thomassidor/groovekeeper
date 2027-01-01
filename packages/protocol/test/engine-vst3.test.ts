@@ -196,7 +196,8 @@ describe.skipIf(!engineProgram || !testPluginFolder)('third-party plugins in a p
     expect(await run.renderedLevel()).toBeCloseTo(plain - 6.02, 1);
   });
 
-  test('a picture of its window: the user gets it as it is, an agent only with the user\'s say, and it shows a value that changed', async () => {
+  // Not on macOS: taking a picture of a plugin's window is not built there yet (engine/src/window_picture.cpp)
+  test.skipIf(process.platform === 'darwin')('a picture of its window: the user gets it as it is, an agent only with the user\'s say, and it shows a value that changed', async () => {
     const agent: Meta = { source: 'agent', runId: 'run_0123456789ab', reason: 'Looking at the plugin.' };
     const picture = (meta: Meta) => run.client.command('plugin.picture', { meta, pluginId });
     const refusal = (meta: Meta) => picture(meta).then(() => null, (error: unknown) => error as EngineError);

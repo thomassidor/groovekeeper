@@ -241,6 +241,18 @@ namespace
     }
 }
 
+// A plugin takes a change with its next block of sound, and a slow machine gives it that late (GitHub's macOS
+// machines): asks until what was changed by hand has been written and told, for two seconds at most.
+template <typename Mix, typename Saved>
+static void saveWhenTaken (Mix& mix, const Saved& saved, std::size_t want)
+{
+    for (int tries = 0; tries < 40 && saved.size() < want; ++tries)
+    {
+        mix.host.pump (50);
+        mix.host.savePluginStates();
+    }
+}
+
 TEST_CASE ("a scan beside everything else: the good plugin is found, the one that dies and the one that hangs end on the blocklist, and the scan finishes")
 {
     Scratch scratch;
@@ -474,6 +486,15 @@ TEST_CASE ("a third-party plugin on a track is heard, switched off it is not, an
         gk::PluginPicture first;
         const auto taken = mix.host.picturePluginWindow (plugin, first);
         INFO (taken.error);
+
+       #if defined (__APPLE__)
+        // Not built for macOS yet (window_picture.cpp): the engine says so, and gives no picture
+        CHECK_FALSE (taken.ok);
+        CHECK (taken.error.find ("is not built for this system yet") != std::string::npos);
+        CHECK (first.png.empty());
+        return;
+       #endif
+
         REQUIRE (taken.ok);
         REQUIRE (first.png.size() > 200);
         const std::vector<std::uint8_t> signature { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
@@ -523,8 +544,7 @@ TEST_CASE ("a third-party plugin on a track is heard, switched off it is not, an
         CHECK (saved.empty());
 
         REQUIRE (mix.host.pokePlugin (plugin, 0, 0.25).ok);
-        mix.host.pump (50);
-        mix.host.savePluginStates();
+        saveWhenTaken (mix, saved, 1);
         REQUIRE (saved.size() == 1);
         CHECK (saved[0].id == plugin);
         CHECK (std::regex_match (saved[0].file, std::regex ("plugin-state/" + plugin + "-[0-9a-f]{16}\\.bin")));
@@ -572,7 +592,7 @@ TEST_CASE ("a third-party plugin on a track is heard, switched off it is not, an
         // The same value again by hand is the same settings: the file is there, and it is told as a change from
         // what the project holds only if it is one
         REQUIRE (mix.host.pokePlugin (plugin, 0, 0.75).ok);
-        mix.host.pump (50);
+        mix.host.pump (400);   // the plugin takes the change with its next block of sound, which a slow machine gives it late
         REQUIRE (mix.host.showPluginWindow (plugin, false, window).ok);   // closing the window saves what was changed in it
         CHECK_FALSE (window.showing);
         REQUIRE (saved.size() == 2);
@@ -590,8 +610,7 @@ TEST_CASE ("a third-party plugin on a track is heard, switched off it is not, an
         gk::PluginWindow window;
         REQUIRE (mix.host.showPluginWindow (plugin, true, window).ok);
         REQUIRE (mix.host.pokePlugin (plugin, 0, 0.25).ok);
-        mix.host.pump (50);
-        mix.host.savePluginStates();
+        saveWhenTaken (mix, saved, 1);
         REQUIRE (saved.size() == 1);
         mix.run ("plugin.setState", { { "pluginId", plugin }, { "state", { { "file", saved[0].file }, { "bytes", saved[0].bytes } } } });
 
@@ -639,8 +658,7 @@ TEST_CASE ("a third-party plugin on a track is heard, switched off it is not, an
         gk::PluginWindow window;
         REQUIRE (mix.host.showPluginWindow (second, true, window).ok);
         REQUIRE (mix.host.pokePlugin (second, 0, 1.0).ok);
-        mix.host.pump (50);
-        mix.host.savePluginStates();
+        saveWhenTaken (mix, saved, 1);
         REQUIRE (saved.size() == 1);
         CHECK (saved[0].id == second);
         mix.run ("plugin.setState", { { "pluginId", second }, { "state", { { "file", saved[0].file }, { "bytes", saved[0].bytes } } } });
