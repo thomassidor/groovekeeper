@@ -3,6 +3,7 @@
 #include "exact_timers.h"
 #include "loudness.h"
 #include "plugin_library.h"
+#include "plugin_values.h"
 
 #include "project_commands.h"
 #include "stretch.h"
@@ -200,6 +201,21 @@ namespace
             ClipDefaults defaults;
             defaults.useProxyFile = false;
             return defaults;
+        }
+
+        // Tracktion's own limits are 16 plugins on a track and 4 on the master, and a plugin past them is left out
+        // without a word. How many effects a track may have is the command layer's to say (16, the master too),
+        // and the engine adds plugins of its own to each list: the ride, the meter, the marks round a third-party
+        // plugin. So nothing is limited here.
+        te::EditLimits getEditLimits() override
+        {
+            te::EditLimits limits;
+            limits.maxNumTracks = 100000;
+            limits.maxClipsInTrack = 1000000;
+            limits.maxPluginsOnClip = 1024;
+            limits.maxPluginsOnTrack = 1024;
+            limits.maxNumMasterPlugins = 1024;
+            return limits;
         }
     };
 
@@ -3204,24 +3220,54 @@ namespace
         return parameter.isDiscrete() ? juce::jmax (0, parameter.getNumSteps()) : 0;
     }
 
-    bool startsWithNumber (const juce::String& text)
+    // Some plugins answer "what do you show at this value" with what they show now, whatever the value. Four places
+    // well apart that all read the same give such a parameter away. (One that really shows the same all the way
+    // reads the same either way.)
+    bool showsOnlyWhereItStands (const juce::AudioProcessorParameter& parameter)
     {
-        const auto t = text.trimStart();
-        const auto digit = [&] (int at) { return at < t.length() && juce::CharacterFunctions::isDigit (t[at]); };
-        const int from = t.startsWithChar ('-') || t.startsWithChar ('+') ? 1 : 0;
-        return digit (from) || (from < t.length() && t[from] == '.' && digit (from + 1));
+        const auto at = [&] (float value) { return parameter.getText (value, 100); };
+        const auto first = at (0.2f);
+        return stepsOf (parameter) == 0 && first == at (0.4f) && first == at (0.6f) && first == at (0.8f);
     }
 
-    // What follows the number a text starts with: its unit
-    juce::String afterNumber (const juce::String& text)
+    // Puts a parameter back where it stood, when what it shows had to be read by moving it
+    struct PutBack
     {
-        const auto t = text.trimStart();
-        int at = t.startsWithChar ('-') || t.startsWithChar ('+') ? 1 : 0;
+        explicit PutBack (juce::AudioProcessorParameter& p) : parameter (p), stood (p.getValue()) {}
+        ~PutBack()
+        {
+            if (parameter.getValue() != stood)
+                parameter.setValue (stood);
+        }
 
-        while (at < t.length() && (juce::CharacterFunctions::isDigit (t[at]) || t[at] == '.'))
-            ++at;
+        juce::AudioProcessorParameter& parameter;
+        const float stood;
+    };
 
-        return t.substring (at).trim();
+    // What the way from a text back to a value needs to know of a parameter (plugin_values.h). A parameter that
+    // only shows where it stands is moved to each value that is asked about: hold a PutBack while this is used.
+    ShownParameter shownOf (juce::AudioProcessorParameter& parameter)
+    {
+        ShownParameter shown;
+        shown.name = parameter.getName (200).trim().toStdString();
+        shown.steps = stepsOf (parameter);
+        shown.defaultValue = parameter.getDefaultValue();
+        const bool moved = showsOnlyWhereItStands (parameter);
+
+        const auto goTo = [&parameter, moved] (double value)
+        {
+            const auto there = static_cast<float> (juce::jlimit (0.0, 1.0, value));
+
+            if (moved && parameter.getValue() != there)
+                parameter.setValue (there);
+
+            return there;
+        };
+
+        shown.shownAt = [&parameter, goTo] (double value) { return shownAt (parameter, goTo (value)).toStdString(); };
+        shown.bareAt = [&parameter, goTo] (double value) { return parameter.getText (goTo (value), 100).trim().toStdString(); };
+        shown.valueForText = [&parameter] (const std::string& text) { return std::optional<double> (parameter.getValueForText (juce::String::fromUTF8 (text.c_str()))); };
+        return shown;
     }
 
     // The protocol's ProfileParameter of each parameter, with a first guess at which of them matter
@@ -3239,148 +3285,21 @@ namespace
             if (name.startsWith ("MIDI CC ") || all.size() >= 4000)
                 continue;
 
-            const auto steps = stepsOf (*parameter);
-            const std::string kind = steps == 2 ? "toggle" : steps > 2 && steps <= 64 ? "choice" : "number";
-            const int places = kind == "number" ? 11 : steps;
-            auto texts = json::array();
+            const PutBack putBack (*parameter);
+            auto read = readValues (shownOf (*parameter));
 
-            for (int i = 0; i < places; ++i)
-            {
-                const auto value = i / (places - 1.0);
-                texts.push_back ({ { "value", value }, { "text", shownAt (*parameter, value).toStdString() } });
-            }
-
-            // The guess: what a hand could automate, and not more of them than can be read at a glance
-            const bool matters = parameter->isAutomatable() && name.isNotEmpty() && ! name.containsIgnoreCase ("bypass") && mattering < 32;
+            // The guess: what a hand could automate, has a name and shows more than one thing, and not more of them
+            // than can be read at a glance
+            const bool named = name.containsAnyOf ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
+            const bool matters = parameter->isAutomatable() && named && read.tells && ! name.containsIgnoreCase ("bypass") && mattering < 32;
             mattering += matters ? 1 : 0;
 
             all.push_back ({ { "id", profileIdOf (*parameter) }, { "name", name.toStdString() }, { "unit", parameter->getLabel().trim().substring (0, 40).toStdString() },
-                             { "kind", kind }, { "steps", steps }, { "default", juce::jlimit (0.0, 1.0, static_cast<double> (parameter->getDefaultValue())) },
-                             { "texts", std::move (texts) }, { "matters", matters } });
+                             { "kind", read.kind }, { "steps", read.steps }, { "default", juce::jlimit (0.0, 1.0, static_cast<double> (parameter->getDefaultValue())) },
+                             { "texts", std::move (read.texts) }, { "matters", matters } });
         }
 
         return all;
-    }
-
-    struct WantedValue
-    {
-        bool ok = false;
-        double value = 0;
-        std::string problem;
-        nlohmann::json data = nlohmann::json::object();
-    };
-
-    // Where a parameter has to stand for what is asked: a number from 0 to 1, true or false for a switch, or the
-    // text the plugin shows for the value that is wanted
-    WantedValue valueFor (const juce::AudioProcessorParameter& parameter, const nlohmann::json& wanted)
-    {
-        const auto steps = stepsOf (parameter);
-        const auto name = parameter.getName (200).trim();
-        const auto no = [] (const juce::String& why, nlohmann::json data = nlohmann::json::object()) { return WantedValue { false, 0, why.toStdString(), std::move (data) }; };
-        const auto yes = [] (double value) { return WantedValue { true, juce::jlimit (0.0, 1.0, value), {}, {} }; };
-        const auto example = shownAt (parameter, parameter.getDefaultValue());
-
-        if (wanted.is_boolean())
-            return steps == 2 ? yes (wanted.get<bool>() ? 1.0 : 0.0)
-                              : no ("\"" + name + "\" is not a switch. Give a number from 0 to 1, or the text the plugin shows for the value that is wanted, such as \"" + example + "\".");
-
-        if (wanted.is_number())
-        {
-            const auto value = wanted.get<double>();
-
-            if (! (value >= 0.0 && value <= 1.0))
-                return no ("A third-party plugin's parameter goes from 0 to 1. For a value in its own unit, give the text the plugin shows for it, such as \"" + example + "\".",
-                           { { "min", 0 }, { "max", 1 } });
-
-            return yes (steps >= 2 ? std::round (value * (steps - 1)) / (steps - 1) : value);
-        }
-
-        if (! wanted.is_string())
-            return no ("\"" + name + "\" takes a number from 0 to 1, or the text the plugin shows for the value that is wanted, such as \"" + example + "\".");
-
-        const auto text = juce::String::fromUTF8 (wanted.get<std::string>().c_str()).trim();
-
-        // One of a few places: the one the plugin shows this text for
-        if (steps >= 2 && steps <= 64)
-        {
-            auto options = nlohmann::json::array();
-
-            for (int i = 0; i < steps; ++i)
-            {
-                const auto value = i / (steps - 1.0);
-                const auto shown = shownAt (parameter, value);
-
-                if (shown.equalsIgnoreCase (text) || parameter.getText (static_cast<float> (value), 100).trim().equalsIgnoreCase (text))
-                    return yes (value);
-
-                options.push_back (shown.toStdString());
-            }
-
-            return no ("\"" + name + "\" has no \"" + text + "\".", { { "options", options } });
-        }
-
-        const auto lowest = shownAt (parameter, 0.0), highest = shownAt (parameter, 1.0);
-        const auto notThere = [&] { return no ("The plugin has no place for \"" + name + "\" that it shows as \"" + text + "\". It shows \"" + lowest + "\" at 0 and \"" + highest + "\" at 1.",
-                                               { { "lowest", lowest.toStdString() }, { "highest", highest.toStdString() } }); };
-
-        if (! startsWithNumber (text))
-            return notThere();
-
-        const auto target = text.getDoubleValue();
-        const auto unit = afterNumber (text);
-        const bool ends = startsWithNumber (lowest) && startsWithNumber (highest);
-        const auto low = lowest.getDoubleValue(), high = highest.getDoubleValue();
-        const auto tolerance = std::max ({ 0.01 * std::abs (target), ends ? 0.005 * std::abs (high - low) : 0.0, 1.0e-9 });
-
-        const auto fits = [&] (double value)
-        {
-            if (! (value >= 0.0 && value <= 1.0))
-                return false;
-
-            const auto shown = shownAt (parameter, value);
-            return startsWithNumber (shown) && std::abs (shown.getDoubleValue() - target) <= tolerance && (unit.isEmpty() || afterNumber (shown).equalsIgnoreCase (unit));
-        };
-
-        // The plugin's own answer first: with the unit, and without
-        for (const auto& asked : { text, text.dropLastCharacters (unit.length()).trim() })
-            if (const auto value = static_cast<double> (parameter.getValueForText (asked)); fits (value))
-                return yes (value);
-
-        // Otherwise it is looked for, which finds it where what the plugin shows rises or falls all the way
-        if (ends && target >= std::min (low, high) - tolerance && target <= std::max (low, high) + tolerance)
-        {
-            const bool rising = high >= low;
-            const auto numberAt = [&] (double value) { return shownAt (parameter, value).getDoubleValue(); };
-
-            const auto firstWhere = [] (const std::function<bool (double)>& reached)
-            {
-                if (reached (0.0))
-                    return 0.0;
-
-                if (! reached (1.0))
-                    return 1.0;
-
-                double before = 0.0, at = 1.0;
-
-                for (int i = 0; i < 40; ++i)
-                {
-                    const auto middle = (before + at) / 2.0;
-                    (reached (middle) ? at : before) = middle;
-                }
-
-                return at;
-            };
-
-            // The stretch over which the plugin shows this number, and its middle
-            const auto from = firstWhere ([&] (double value) { return rising ? numberAt (value) >= target : numberAt (value) <= target; });
-            const auto to = firstWhere ([&] (double value) { return rising ? numberAt (value) > target : numberAt (value) < target; });
-
-            for (const auto value : { (from + to) / 2.0, from, to })
-                if (fits (value))
-                    return yes (value);
-        }
-
-        return notThere();
     }
 }
 
@@ -3927,7 +3846,11 @@ Result Host::setPluginValues (const std::string& pluginId, const nlohmann::json&
         if (parameter == nullptr)
             return refused ("NOT_FOUND", "/parameters/" + id, "\"" + one.name + "\" has no parameter " + id + ". plugin.getParameters gives the ones it has.");
 
-        const auto to = valueFor (*parameter, value);
+        const auto to = [&]
+        {
+            const PutBack putBack (*parameter);
+            return valueFor (shownOf (*parameter), value);
+        }();
 
         if (! to.ok)
         {
@@ -3972,10 +3895,28 @@ Result Host::setPluginValues (const std::string& pluginId, const nlohmann::json&
 
     if (hash == was)
     {
+        // What the plugin shows the same for, before and after, it holds to be the same: a knob with a few places
+        // asked for the place it is at. That is no change, and nothing is refused.
+        // Read while each stands at its place: some plugins only show where a parameter stands.
+        juce::StringArray there, back;
+
+        for (const auto& each : moves)
+            there.add (shownAt (*each.parameter, each.to));
+
         move (true);
         one.touched = false;
+
+        for (const auto& each : moves)
+            back.add (shownAt (*each.parameter, each.from));
+
+        const bool sameShown = there == back;
+
+        if (sameShown)
+            return {};
+
         return refused ("UNSUPPORTED", "/parameters", "\"" + one.name + "\" did not take the change into its settings within half a second, so it could not be saved, and its parameters "
-                                                      "were put back. A plugin takes a change with its next block of sound: is an audio device running?");
+                                                      "were put back. A plugin takes a change with its next block of sound, and it gets none while it is bypassed, while its track is muted "
+                                                      "or silenced by another track's solo, or with no audio device running.");
     }
 
     juce::Thread::sleep (60);

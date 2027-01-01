@@ -13,6 +13,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Analysis, Meta, PluginLearned, PluginProfile, ProfileParameter } from '../../protocol/src/generated.ts';
+import { EngineError } from '../../protocol/src/client.ts';
 import { measureTrack, type AgentEngine } from './measure.ts';
 
 const meta: Meta = { source: 'user' };
@@ -176,6 +177,9 @@ export async function hear(engine: AgentEngine, bench: Bench): Promise<Heard> {
     if (!section) throw new Error(`The measurement has no section "${parts[part].name}".`);
     return section.spectrum;
   };
+  // How alike the sides are is taken of the loud noise alone. The whole test sound has a tone in it that is the same
+  // on both sides, so a cut at the tone's place would read as a change of width.
+  const loud: Analysis = await measureTrack(engine, meta, bench.trackId, 'output', { from: { seconds: parts.loud.measured[0] }, to: { seconds: parts.loud.measured[1] } });
   const tone = of('tone');
   // The band the tone is in and the one on each side of it are the tone; the rest is what was added to it
   const toneBand = analysis.bandsHz.reduce((best, hz, index) => (Math.abs(Math.log(hz / toneHz)) < Math.abs(Math.log(analysis.bandsHz[best]! / toneHz)) ? index : best), 0);
@@ -187,7 +191,7 @@ export async function hear(engine: AgentEngine, bench: Bench): Promise<Heard> {
     afterDb: powerOf(of('after')),
     loudBands: of('loud'),
     besideToneDb: powerOf(tone.filter((_db, index) => !near(index))) - powerOf(tone.filter((_db, index) => near(index))),
-    correlation: analysis.stereo.correlation,
+    correlation: loud.stereo.correlation,
     peakDb: analysis.peaks.trueDb,
     bandsHz: analysis.bandsHz,
   };
@@ -248,7 +252,7 @@ export function placeOf(text: string, reference: Heard, heard: Heard): Place {
     silent: false,
     levelDb: one(heard.loudDb - reference.loudDb),
     tone,
-    loudOverQuietDb: heard.quietDb < silenceDb && reference.quietDb < silenceDb ? 0 : one(heard.loudDb - reference.loudDb - (heard.quietDb - reference.quietDb)),
+    loudOverQuietDb: heard.quietDb < silenceDb || reference.quietDb < silenceDb ? 0 : one(heard.loudDb - reference.loudDb - (heard.quietDb - reference.quietDb)),
     besideToneDb: one(heard.besideToneDb),
     tailBelowHitDb: heard.afterDb < silenceDb ? null : one(heard.afterDb - heard.hitDb),
     correlation: heard.correlation === null ? null : Math.round(heard.correlation * 100) / 100,
@@ -273,6 +277,7 @@ function whereText(tone: NonNullable<Place['tone']>, bandsHz: number[]): string 
 export function describe(reference: Heard, places: Place[]): { heard: Heardness[]; does: string } {
   const heard: Heardness[] = [];
   const lines: string[] = [];
+  if (!places.length) return { heard: [], does: 'The plugin did not take a change of it from outside its own window, so it was not listened to.' };
   const each = (say: (place: Place) => string): string => places.map((place) => `${place.silent ? 'silence' : say(place)} at "${place.text}"`).join(', ');
   const referenceTail = reference.afterDb < silenceDb ? null : reference.afterDb - reference.hitDb;
   // A place where nothing comes out says something of the level only
@@ -316,17 +321,30 @@ export interface Setting {
   parameters: Record<string, number | string | boolean>;
 }
 
-/** Sets each of the settings in turn on the device, and hears the test sound through it. The device stays at the last. */
+/**
+ * Sets each of the settings in turn on the device, and hears the test sound through it. The device stays at the
+ * last. A setting the engine refuses is left out: some plugins take no change of a parameter from outside, and that
+ * is no reason to learn nothing of the others.
+ */
 export async function sweep(engine: AgentEngine, bench: Bench, pluginId: string, reference: Heard, settings: Setting[]): Promise<Place[]> {
   const places: Place[] = [];
   for (const setting of settings) {
-    await engine.command('plugin.setParameters', { meta, pluginId, parameters: setting.parameters });
+    try {
+      await engine.command('plugin.setParameters', { meta, pluginId, parameters: setting.parameters });
+    } catch (error) {
+      if (error instanceof EngineError) continue;
+      throw error;
+    }
     places.push(placeOf(setting.text, reference, await hear(engine, bench)));
   }
   return places;
 }
 
-/** The places of a third-party plugin's parameter that are tried: both ends and three between for a number, every step of a choice up to eight, off and on. */
+/**
+ * The places of a third-party plugin's parameter that are tried: both ends and three between for a number, every
+ * step of a choice up to eight, off and on. Each is set by the value the scan read its text at, and called by the
+ * text. None for a parameter that shows the same at every place: there is nothing to tell its places apart by.
+ */
 export function settingsOf(parameter: ProfileParameter): Setting[] {
   const texts = parameter.texts;
   if (!texts.length) return [];
@@ -334,7 +352,8 @@ export function settingsOf(parameter: ProfileParameter): Setting[] {
   if (parameter.kind === 'number' && texts.length > 5) picked = [0, 0.25, 0.5, 0.75, 1].map((at) => texts[Math.round(at * (texts.length - 1))]!);
   else if (texts.length > 8) picked = Array.from({ length: 8 }, (_unused, index) => texts[Math.round((index * (texts.length - 1)) / 7)]!);
   const seen = new Set<string>();
-  return picked.filter((one) => !seen.has(one.text) && seen.add(one.text)).map((one) => ({ text: one.text, parameters: { [parameter.id]: one.text } }));
+  const settings = picked.filter((one) => !seen.has(one.text) && seen.add(one.text)).map((one) => ({ text: one.text, parameters: { [parameter.id]: one.value } }));
+  return settings.length > 1 ? settings : [];
 }
 
 export interface LearnedParameter {
@@ -386,7 +405,7 @@ export async function learnPlugin(engine: AgentEngine, options: LearnOptions): P
   const reference = await hear(engine, bench);
   const { checkpoint } = await engine.command('history.checkpoint', { meta, name: 'At its defaults' });
 
-  const asked = profile.parameters.filter((parameter) => (options.all || parameter.matters) && parameter.texts.length > 1);
+  const asked = profile.parameters.filter((parameter) => (options.all || parameter.matters) && settingsOf(parameter).length > 1);
   const tried = asked.slice(0, options.limit ?? 40);
   const parameters: LearnedParameter[] = [];
   for (const [index, parameter] of tried.entries()) {
@@ -435,10 +454,18 @@ export function toKeep(learned: Learned): PluginLearned {
 /** One place of a parameter as it is kept. */
 export type KeptPlace = PluginLearned['parameters'][number]['places'][number];
 
-/** The number a text begins with, and what follows it: "7.2 dB" is 7.2 and "db". */
+/**
+ * The number a text begins with, and what follows it: "7.2 dB" is 7.2 and "db". Thousands and thousandths are
+ * brought to the unit itself, as the engine does: "2.00 kHz" is 2000 and "hz", "15 ms" is 0.015 and "s".
+ */
 const numberOf = (text: string): { number: number; unit: string } | null => {
   const found = /^\s*([+\u2212-]?\d+(?:\.\d+)?)\s*(.*?)\s*$/.exec(text);
-  return found ? { number: Number(found[1]!.replace('\u2212', '-')), unit: found[2]!.toLowerCase() } : null;
+  if (!found) return null;
+  const number = Number(found[1]!.replace('\u2212', '-'));
+  const unit = found[2]!.toLowerCase();
+  if (unit === 'khz') return { number: number * 1000, unit: 'hz' };
+  if (unit === 'ms' || unit === 'msec') return { number: number / 1000, unit: 's' };
+  return { number, unit: unit === 'sec' ? 's' : unit };
 };
 
 /**

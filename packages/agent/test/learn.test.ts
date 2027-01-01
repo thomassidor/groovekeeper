@@ -45,9 +45,9 @@ describe.skipIf(!engineProgram)('learning an effect by listening', () => {
     expect(dry.besideToneDb).toBeLessThan(-50);
     expect(dry.afterDb).toBeLessThan(-150);
     expect(dry.hitDb).toBeGreaterThan(-84);
-    expect(dry.correlation!).toBeGreaterThan(0.5);
-    // (Of the whole sound, the tone with it, which is the same on both sides)
-    expect(dry.correlation!).toBeLessThan(0.95);
+    // Of the loud noise alone, which is made to be 0.64 alike on its two sides
+    expect(dry.correlation!).toBeGreaterThan(0.58);
+    expect(dry.correlation!).toBeLessThan(0.7);
     // Noise with something in every band
     expect(Math.max(...dry.loudBands) - Math.min(...dry.loudBands)).toBeLessThan(12);
   });
