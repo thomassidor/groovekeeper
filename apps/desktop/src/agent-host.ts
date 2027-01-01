@@ -20,6 +20,8 @@ export interface AgentHostDeps {
   secrets?: { available(): boolean; encrypt(text: string): Buffer; decrypt(data: Buffer): string };
   /** Makes the API client from the key. Tests put a stand-in here. */
   makeClient?(apiKey: string): unknown | Promise<unknown>;
+  /** Looks whether Claude Code is there and signed in. Tests put a stand-in here. */
+  lookForClaude?(): Promise<ClaudeView>;
 }
 
 const noKey = 'The AI is set to run on an API key, but none is saved. Add one in Settings, or switch to Claude Code.';
@@ -49,6 +51,7 @@ export class AgentHost {
   private folder: string | null = null;
   private claude: ClaudeView = { state: 'unknown', who: null, hint: null };
   private command: string | null = null;
+  private looking: Promise<void> | null = null;
 
   /** What the AI runs on: the user's Claude Code, or their API key. */
   private use: 'claude-code' | 'api' = 'claude-code';
@@ -251,24 +254,35 @@ export class AgentHost {
   }
 
   /** Looks whether Claude Code is there and signed in. It asks the user's own `claude`; nothing of it is kept. */
-  async checkClaude(): Promise<void> {
-    if (this.scripted || this.claude.state === 'checking') return;
-    this.claude = { state: 'checking', who: this.claude.who, hint: null };
-    this.tell();
+  checkClaude(): Promise<void> {
+    if (this.scripted) return Promise.resolve();
+    // One look at a time. Whoever asks while one is on its way waits for that one: a Start pressed while the page
+    // of the brief is still looking must not come back as if Claude Code were not there.
+    this.looking ??= (async () => {
+      try {
+        this.claude = { state: 'checking', who: this.claude.who, hint: null };
+        this.tell();
+        this.claude = await (this.deps.lookForClaude ?? (() => this.lookForClaude()))();
+      } catch (error) {
+        this.claude = { state: 'signed-out', who: null, hint: error instanceof Error ? error.message : String(error) };
+      } finally {
+        this.looking = null;
+        this.tell();
+      }
+    })();
+    return this.looking;
+  }
+
+  private async lookForClaude(): Promise<ClaudeView> {
     this.command = findClaude();
-    if (!this.command) {
-      this.claude = { state: 'missing', who: null, hint: 'Install Claude Code (claude.com/claude-code), then check again.' };
-      this.tell();
-      return;
-    }
+    if (!this.command) return { state: 'missing', who: null, hint: 'Install Claude Code (claude.com/claude-code), then check again.' };
     const llm = createLlm({ backend: 'claude-code', command: this.command, ignoreApiKeys: true });
     try {
       const status = await llm.status();
-      this.claude = status?.loggedIn ? { state: 'ready', who: status.who, hint: null } : { state: 'signed-out', who: null, hint: llm.signInHint() };
+      return status?.loggedIn ? { state: 'ready', who: status.who, hint: null } : { state: 'signed-out', who: null, hint: llm.signInHint() };
     } catch (error) {
-      this.claude = { state: 'signed-out', who: null, hint: error instanceof Error ? error.message : llm.signInHint() };
+      return { state: 'signed-out', who: null, hint: error instanceof Error ? error.message : llm.signInHint() };
     }
-    this.tell();
   }
 
   /** What the user pressed or wrote. Anything that is not one of the known actions does nothing. */
