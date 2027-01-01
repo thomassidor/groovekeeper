@@ -67,6 +67,8 @@ describe.skipIf(!packaged)('the app as it is installed', () => {
       { calls: [{ name: 'finish_stage', input: { summary: 'The bass was turned down 2 dB.', needs_ear: ['Whether the bass still carries the song.'] } }] },
     ];
     await app.evaluate((_electron, given) => (globalThis as unknown as { gkScriptAgent: (scripts: unknown) => void }).gkScriptAgent(given), { prepare: [prepare] });
+    // Without a brief the panel offers to write one. With one, the stage can be started from the panel.
+    await done(page, 'project.setBrief', { brief: 'Bring the bass in line with the others.' });
     await page.locator('.ag-btns .c-btn', { hasText: 'Start with Prepare' }).click();
     await until('Prepare to finish', () => page.locator('.ag-status').innerText(), (line) => /^Prepare \u00b7 finished in 3 turns/.test(line), 90000);
     const project = (await done(page, 'project.getState', { detail: 'full' })).project!;
