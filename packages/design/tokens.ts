@@ -80,6 +80,7 @@ export const tokens = {
     busWave: 0.8,
     measure: 0.07,
     band: 0.16,
+    live: 0.34,
     scrim: 0.72,
   },
   font: {

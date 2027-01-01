@@ -15,6 +15,20 @@ const mark = (size, working) => smallMarkSvg(size, { line: v('text'), point: v(w
 const AXIS = [[100, '100'], [1000, '1k'], [10000, '10k']];
 const fx = (hz, w) => (Math.log10(hz / 20) / 3) * w;
 
+// A line through points that bends where it turns. (The same sums as the component's: packages/design/src/graphs.tsx)
+function smooth(points, foot) {
+  const low = (y) => f(Math.max(0, Math.min(foot, y)));
+  let d = `M${f(points[0][0])} ${low(points[0][1])}`;
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[Math.max(0, i - 1)];
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const p3 = points[Math.min(points.length - 1, i + 2)];
+    d += `C${f(p1[0] + (p2[0] - p0[0]) / 6)} ${low(p1[1] + (p2[1] - p0[1]) / 6)} ${f(p2[0] - (p3[0] - p1[0]) / 6)} ${low(p2[1] - (p3[1] - p1[1]) / 6)} ${f(p2[0])} ${low(p2[1])}`;
+  }
+  return d;
+}
+
 // mode: now (the AI is changing it), done (a finished change), plain (no change to show)
 export function eqGraph(w, h, { mode = 'now', cut = true, hp = 80 } = {}) {
   const y = (db) => f(h / 2 - (db / 12) * (h / 2 - 6));
@@ -35,7 +49,7 @@ export function spectrumGraph(w, h, { mode = 'now', band = '11', both = true, se
   const bands = spectrumHz;
   const { before, after } = spectrumDemo(seed);
   const y = (db) => f(8 + ((-14 - db) / 34) * (h - 24));
-  const path = (vals) => vals.map((db, i) => (i ? `H${f(fx(bands[i], w))}V${y(db)}` : `M0 ${y(db)}`)).join('') + `H${w}`;
+  const path = (vals) => smooth(vals.map((db, i) => [fx(bands[i], w), y(db)]), h);
   let o = '';
   if (band) {
     const x0 = f(fx(2000, w));
@@ -44,6 +58,7 @@ export function spectrumGraph(w, h, { mode = 'now', band = '11', both = true, se
   }
   for (const [hz, label] of AXIS) o += `<path class="g-tick" d="M${f(fx(hz, w))} ${h - 12}V${h}"/><text x="${f(fx(hz, w) + 4)}" y="${h - 4}">${label}</text>`;
   o += `<text x="4" y="${h - 4}">Hz</text>`;
+  o += `<path class="${mode === 'now' ? 'g-fill is-now' : 'g-fill'}" d="${path(both ? after : before)}V${h}H0Z"/>`;
   if (both) o += `<path class="g-before" d="${path(before)}"/>`;
   o += `<path class="${mode === 'now' ? 'g-now' : 'g-after'}" d="${path(both ? after : before)}"/>`;
   return `<svg class="c-graph" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="Spectrum${both ? ' before (dashed) and after' : ''}${band ? ', with the lead vocal\u2019s band from 2 to 4 kHz marked' : ''}.">${o}</svg>`;
@@ -294,7 +309,10 @@ export const scenes = {
 
 export const mainCss = tk(`
 .w-main{width:100%;height:100%;display:grid;grid-template-columns:minmax(0,1fr) var(--agent);grid-template-rows:var(--top) minmax(0,1fr) var(--detail);background:$bg;overflow:hidden}
-.w-top{grid-column:1/3;display:flex;align-items:center;gap:20px;padding:0 14px 0 12px;background:$panel;border-bottom:$thin solid $line;min-width:0}
+.w-top{grid-column:1/3;display:flex;align-items:center;gap:16px;padding:0 14px 0 12px;background:$panel;border-bottom:$thin solid $line;min-width:0}
+.w-transport+.w-pos,.w-pos+.w-pos+.w-pos,.w-loud{align-self:stretch;border-left:$thin solid $line;padding-left:16px}
+.w-transport+.w-pos,.w-pos+.w-pos+.w-pos{justify-content:center}
+.w-loud{align-content:center}
 .w-brand{display:flex;align-items:center;gap:9px;width:calc(var(--head) - 32px);flex:none}
 .w-proj{font-size:$s-title;font-weight:$w-strong;line-height:1;white-space:nowrap}
 .w-transport{display:flex;gap:$sp2}

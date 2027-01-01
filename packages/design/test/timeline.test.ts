@@ -185,19 +185,23 @@ describe('what the painter puts in the picture', () => {
     expect(asked.filter((one) => one.what === 'stroke' && one.stroke === 'signal' && one.width === 2).map((one) => one.args.length / 6)).toEqual([2, 4]);
   });
 
-  test('a waveform is columns 2 pixels wide whose heights go in steps of 2 pixels, never none', () => {
+  test('a waveform is a shape about the middle of its row: a point to each pixel above and the same one below, never none', () => {
     const { asked } = painted(clipScene('gl'));
     const wave = asked.find((one) => one.what === 'fill')!.args;
-    const upper = wave.slice(2, 2 + 4 * 109);
-    for (let i = 0; i < upper.length; i += 4) {
-      expect(upper[i + 2]! - upper[i]!).toBe(2); // a column: from its left edge to its right one
-      expect(upper[i + 1]).toBe(upper[i + 3]); // at one height
-      const height = 20 - upper[i + 1]!;
-      expect(height === 1 || (height >= 2 && height % 2 === 0)).toBe(true);
+    // 220 pixels of clip: a point for each pixel between its edges, along the top and back along the foot
+    const points = wave.length / 4;
+    expect([218, 219]).toContain(points);
+    const upper = wave.slice(0, 2 * points);
+    const lower = wave.slice(2 * points);
+    for (let i = 0; i < points; i++) {
+      const height = 20 - upper[2 * i + 1]!;
+      expect(height).toBeGreaterThanOrEqual(0.5); // where the clip is, something is seen
       expect(height).toBeLessThanOrEqual(16);
+      if (i > 0) expect(upper[2 * i]! - upper[2 * i - 2]!).toBe(1);
+      // The same place under the middle, going back
+      expect(lower[2 * (points - 1 - i)]).toBe(upper[2 * i]);
+      expect(lower[2 * (points - 1 - i) + 1]! - 20).toBeCloseTo(height, 9);
     }
-    // 220 pixels of clip: 109 columns between its edges
-    expect(wave).toHaveLength(2 + 2 * 4 * 109);
   });
 
   test('only what is in view is painted: zoomed far in on a song of 32 tracks, a picture costs no more than zoomed out', () => {

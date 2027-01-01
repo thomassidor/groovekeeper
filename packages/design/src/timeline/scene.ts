@@ -17,6 +17,11 @@ export interface TimelineRow {
   /** Left as is: its clips have a dashed edge. */
   locked: boolean;
   clips: readonly TimelineClip[];
+  /**
+   * How many times taller its waveform is drawn than its levels say: for a quiet recording, which would be a flat
+   * line. As a function it is asked when the row is painted, and not for a row that is out of sight.
+   */
+  waveGain?: number | (() => number);
   /** A curve over the row, values from 0 (the foot of the row) to 1, or null. */
   automation: ReadonlyArray<{ beat: number; value: number }> | null;
   /** The AI is writing this curve. */

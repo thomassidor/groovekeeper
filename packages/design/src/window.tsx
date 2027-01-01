@@ -2,7 +2,7 @@
 // of its drawing in docs/identity.html (scripts/identity/main.mjs) and takes its looks from the same styles; the
 // tests hold them against each other. They show what they are given and say what was pressed: where it comes from
 // and what a press does is the app's business (apps/desktop/src/window).
-import type { FocusEvent, KeyboardEvent, ReactNode, Ref } from 'react';
+import type { CSSProperties, FocusEvent, KeyboardEvent, ReactNode, Ref } from 'react';
 import { Button, Lab, Meter, Num, Sign, Stages, Switch, type Stage } from './components.tsx';
 import { mark, stateWords } from './icons.ts';
 
@@ -52,18 +52,29 @@ export interface TopBarProps {
   hints?: boolean;
   /** With it, the bar ends in a button that opens the settings. */
   onSettings?: () => void;
+  /** With it, the mark and the project's name are a button: to the page where a project is opened or made. */
+  onHome?: () => void;
 }
 
 const notMeasured = '\u2013';
 
 /** The top of the window: the project, transport, where playback stands, how loud it is, and the four stages. */
-export function TopBar({ name, working, playing = false, looping = false, bar, time, length, tempo, musicalKey, level, target, clipped, loudness, peak, peakMeans, stages, onPlay, onStop, onLoop, meterLabel = 'Loudness', hints, onSettings }: TopBarProps) {
+export function TopBar({ name, working, playing = false, looping = false, bar, time, length, tempo, musicalKey, level, target, clipped, loudness, peak, peakMeans, stages, onPlay, onStop, onLoop, meterLabel = 'Loudness', hints, onSettings, onHome }: TopBarProps) {
+  const brand = (
+    <>
+      <Mark working={working} />
+      <span className="w-proj" data-gk="project-name" title={hints && !onHome ? name : undefined}>{name}</span>
+    </>
+  );
   return (
     <header className="w-top">
-      <div className="w-brand">
-        <Mark working={working} />
-        <span className="w-proj" data-gk="project-name" title={hints ? name : undefined}>{name}</span>
-      </div>
+      {onHome ? (
+        <button type="button" className="w-brand" title={`${name}. To the page where a project is opened or imported (Ctrl+O)`} onClick={onHome}>
+          {brand}
+        </button>
+      ) : (
+        <div className="w-brand">{brand}</div>
+      )}
       <div className="w-transport" role="group" aria-label="Transport">
         <Button icon="play" on={playing} title="Play" disabled={!onPlay} onPress={onPlay} />
         <Button icon="square" title="Stop" disabled={!onStop} onPress={onStop} />
@@ -103,10 +114,18 @@ export interface TrackAreaProps {
   scrollY?: number;
   /** The lanes: the timeline, and what is said over it. */
   children?: ReactNode;
-  /** With it, two small buttons beside "Follow AI" show more or less of the song: +1 is in, −1 is out. */
+  /** With it, two small buttons at the foot of the lanes show more or less of the song: +1 is in, −1 is out. */
   onZoom?: (step: 1 | -1) => void;
+  /** In the app: writes a note for the AI at the place where playback stands. */
+  onNote?: () => void;
   /** Which of the two cannot go further: "in", "out" or both. */
   zoomEnds?: { in: boolean; out: boolean };
+  /** With it, buttons beside those make the rows lower or taller, or as tall as lets all of them fill the panel. */
+  onRows?: (step: 1 | -1 | 'fit') => void;
+  /** Which of lower and taller cannot go further, and whether the rows fill the panel now. */
+  rowsEnds?: { lower: boolean; taller: boolean; fit: boolean };
+  /** How tall a row is, in pixels, where it is not the layout's own height. */
+  rowHeight?: number;
   /** A key pressed with the focus somewhere in the track headers: for the app's own keys that go from row to row. */
   onRowsKey?: (event: KeyboardEvent<HTMLDivElement>) => void;
   /** Something in the track headers took the focus: for the app to bring its row into the picture. */
@@ -114,27 +133,17 @@ export interface TrackAreaProps {
 }
 
 /** The timeline's panel: the track names with their switches on the left, the lanes on the right. */
-export function TrackArea({ followAi, onFollowAi, headers, scrollY = 0, children, onZoom, zoomEnds, onRowsKey, onRowsFocus }: TrackAreaProps) {
+export function TrackArea({ followAi, onFollowAi, headers, scrollY = 0, children, onZoom, onNote, zoomEnds, onRows, rowsEnds, rowHeight, onRowsKey, onRowsFocus }: TrackAreaProps) {
   const follow = (
     <Switch on={followAi ?? false} disabled={followAi === null} onChange={onFollowAi}>
       Follow AI
     </Switch>
   );
   return (
-    <section className="w-tl" aria-label="Timeline">
+    <section className="w-tl" aria-label="Timeline" style={rowHeight ? ({ '--row': `${rowHeight}px` } as CSSProperties) : undefined}>
       <div className="w-tl-head">
         <div className="w-tl-corner">
-          {onZoom ? (
-            <div className="w-tl-tools">
-              {follow}
-              <span className="w-tl-zoom" role="group" aria-label="Zoom">
-                <Button small icon="minus" title={'Zoom out \u2212'} disabled={zoomEnds?.out} onPress={() => onZoom(-1)} />
-                <Button small icon="plus" title="Zoom in +" disabled={zoomEnds?.in} onPress={() => onZoom(1)} />
-              </span>
-            </div>
-          ) : (
-            follow
-          )}
+          {follow}
           <span className="w-cols">
             <span>listen</span>
             <span>as is</span>
@@ -144,7 +153,38 @@ export function TrackArea({ followAi, onFollowAi, headers, scrollY = 0, children
           {headers}
         </div>
       </div>
-      <div className="w-tl-lanes">{children}</div>
+      <div className="w-tl-lanes">
+        {children}
+        {(onZoom || onRows || onNote) && (
+          // How much is seen: at the foot of the lanes, where it is over no name and no number
+          <div className="w-tl-view">
+            {onNote && (
+              <span className="w-tl-zoom" role="group" aria-label="Note for the AI">
+                <Button small icon="message-square" title="Write a note for the AI at the playhead (C). Or right-click a place in the timeline." onPress={onNote}>
+                  Note
+                </Button>
+              </span>
+            )}
+            {onRows && (
+              <span className="w-tl-zoom" role="group" aria-label="Track height">
+                <Lab>Rows</Lab>
+                <Button small icon="minus" title="Lower rows" disabled={rowsEnds?.lower} onPress={() => onRows(-1)} />
+                <Button small icon="plus" title="Taller rows" disabled={rowsEnds?.taller} onPress={() => onRows(1)} />
+                <Button small on={!!rowsEnds?.fit} title="All tracks fill the panel" onPress={() => onRows('fit')}>
+                  Fit
+                </Button>
+              </span>
+            )}
+            {onZoom && (
+              <span className="w-tl-zoom" role="group" aria-label="Zoom">
+                <Lab>Time</Lab>
+                <Button small icon="minus" title={'Zoom out \u2212'} disabled={zoomEnds?.out} onPress={() => onZoom(-1)} />
+                <Button small icon="plus" title="Zoom in +" disabled={zoomEnds?.in} onPress={() => onZoom(1)} />
+              </span>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

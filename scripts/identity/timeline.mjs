@@ -16,7 +16,7 @@ const geometry = (L) => {
   return { ppb, x: (bar) => f((bar - 1) * ppb), rowTop: (i) => L.rulerH + i * L.rowH };
 };
 
-// A clip's body and its waveform in steps: 2 px wide, heights in steps of 2 px.
+// A clip's body and its waveform: a shape about the middle of the row, a point to each pixel.
 export function clipShapes(t, x0, x1, top, rowH, ppb, { locked = false } = {}) {
   const mid = top + rowH / 2;
   const hh = rowH / 2 - 4;
@@ -25,10 +25,10 @@ export function clipShapes(t, x0, x1, top, rowH, ppb, { locked = false } = {}) {
   if (!bus) o += `<rect class="c-clip tk-${t.colour}${locked ? ' is-locked' : ''}" x="${f(x0)}" y="${top + 3}" width="${f(x1 - x0)}" height="${rowH - 6}"/>`;
   let up = '';
   let down = '';
-  for (let px = x0 + 1; px <= x1 - 1; px += 2) {
-    const a = Math.max(1, Math.round((levelAt(t, 1 + px / ppb) * hh * (bus ? 0.62 : 1)) / 2) * 2);
-    up += `${up ? '' : `M${f(px)} ${mid}`}V${f(mid - a)}H${f(px + 2)}`;
-    down = `V${f(mid + a)}H${f(px)}${down}`;
+  for (let px = x0 + 1; px <= x1 - 1; px += 1) {
+    const a = Math.max(0.5, levelAt(t, 1 + px / ppb) * hh * (bus ? 0.62 : 1));
+    up += `${up ? 'L' : 'M'}${f(px)} ${f(mid - a)}`;
+    down = `L${f(px)} ${f(mid + a)}${down}`;
   }
   if (up) o += `<path class="c-wave tk-${t.colour}${bus ? ' is-bus' : ''}" d="${up}${down}Z"/>`;
   return o;

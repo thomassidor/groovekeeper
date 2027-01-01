@@ -174,18 +174,28 @@ describe('what the top bar adds to its drawing', () => {
 // The detail panel of each drawn scene, put together from the components as the app does it: a track that is
 // picked, and in the scene "ab" the comparison of two versions.
 describe('a spectrum that was measured', () => {
-  test('each band is drawn from its lower edge, and a band with nothing in it ends at the foot of the scale', () => {
+  test('the line goes through each band where its frequency stands, and a band with nothing in it ends at the foot of the scale', () => {
     const levels = spectrumDemo().before.map((db: number, i: number) => (i === 10 ? -120 : db));
-    const d = (markup: string): string => /class="g-after" d="([^"]*)"/.exec(markup)![1]!;
-    const drawn = d(renderToStaticMarkup(<SpectrumGraph width={234} height={104} levels={levels} label="Spectrum." />));
+    const d = (markup: string, of = 'g-after'): string => new RegExp(`class="${of}" d="([^"]*)"`).exec(markup)![1]!;
+    const drawnMarkup = renderToStaticMarkup(<SpectrumGraph width={234} height={104} levels={levels} label="Spectrum." />);
+    const drawn = d(drawnMarkup);
     const measured = d(renderToStaticMarkup(<SpectrumGraph width={234} height={104} levels={levels} label="Spectrum." measured />));
-    const steps = (path: string): Array<[number, number]> => [...path.matchAll(/H([\d.]+)V([\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
-    // A sixth of an octave is half a band: every step begins half a band's width further left
-    const bandWide = steps(drawn)[1]![0] - steps(drawn)[0]![0];
-    expect(steps(drawn)[4]![0] - steps(measured)[4]![0]).toBeCloseTo(bandWide / 2, 0);
-    // The empty band: through the foot as drawn, at the foot when measured (12 px of axis, and 4 above it)
-    expect(steps(drawn)[9]![1]).toBeGreaterThan(104);
-    expect(steps(measured)[9]![1]).toBe(104 - 16);
+    // Where the line is at each band: its start, and the end of each bend after it
+    const points = (path: string): Array<[number, number]> => [...path.matchAll(/(?:M|C[\d.]+ [\d.]+ [\d.]+ [\d.]+ )([\d.]+) ([\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    expect(points(drawn)).toHaveLength(31);
+    expect(points(drawn)[0]![0]).toBe(0); // 20 Hz at the left edge
+    expect(points(drawn)[10]![0]).toBeCloseTo(234 / 3, 0); // ten bands on: ten times the frequency, a third of the width
+    // The empty band: at the foot of the picture as drawn, above the words of the axis when measured (12 px of
+    // axis, and 4 above it)
+    expect(points(drawn)[10]![1]).toBe(104);
+    expect(points(measured)[10]![1]).toBe(104 - 16);
+    // What is under the line is filled faintly: the same line, closed along the foot
+    expect(d(drawnMarkup, 'g-fill')).toBe(`${drawn}V104H0Z`);
+    // While the song plays, what sounds this moment is filled in, in place of that
+    const playing = renderToStaticMarkup(<SpectrumGraph width={234} height={104} levels={levels} live={levels.map((db: number) => db - 6)} label="Spectrum." />);
+    expect(playing).toContain('class="g-live"');
+    expect(playing).not.toContain('class="g-fill"');
+    expect(d(playing)).toBe(drawn);
   });
 });
 

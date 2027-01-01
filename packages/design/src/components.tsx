@@ -7,7 +7,7 @@
 //
 // What these add to the drawings: they can be pressed, by mouse and by keyboard. A part that is given something to
 // do can be reached with Tab, and Enter or Space does it. A part that is "not now" can't be reached and does nothing.
-import type { CSSProperties, KeyboardEvent, MouseEvent, ReactNode } from 'react';
+import { useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { icons, signs, stateWords, type AiState, type IconName } from './icons.ts';
 
 type ClassName = string | false | null | undefined;
@@ -497,6 +497,8 @@ export interface TrackHeaderProps {
   /** With a meter, as on a large screen: its level from 0 to 1. */
   level?: number;
   withMeter?: boolean;
+  /** In the app: the meter itself, which follows the track's level while the song plays. In place of `withMeter`. */
+  meter?: ReactNode;
   /**
    * In the app, where the row is one of many and is worked: a name that is cut says itself in full when pointed
    * at, solo, mute and the switch each say which track they are of and what they are for, and the master, which
@@ -512,11 +514,20 @@ export interface TrackHeaderProps {
   onMute?: () => void;
   onLock?: (locked: boolean) => void;
   onSelect?: () => void;
+  /** With it, the name can be changed where it stands: a double click on it, or F2 on the row, then Enter. */
+  onRename?: (name: string) => void;
 }
 
 /** A track's name on the left of its lane. Solo and mute are for listening only; "as is" locks it against the AI. */
-export function TrackHeader({ name, kind, colour, state, locked, solo, muted, selected, level, withMeter, hints, tabStop, onSolo, onMute, onLock, onSelect }: TrackHeaderProps) {
+export function TrackHeader({ name, kind, colour, state, locked, solo, muted, selected, level, withMeter, meter, hints, tabStop, onSolo, onMute, onLock, onSelect, onRename }: TrackHeaderProps) {
   const noSolo = hints && kind === 'master';
+  // The name as it is being typed, while it is being changed
+  const [typed, setTyped] = useState<string | null>(null);
+  const rename = (keep: boolean): void => {
+    const next = typed?.trim();
+    setTyped(null);
+    if (keep && next && next !== name) onRename?.(next);
+  };
   // A press on one of the row's buttons or on its switch is never a press on the row, also when that one can't
   // be pressed now: the master's S does not pick the master
   const select = onSelect
@@ -532,11 +543,40 @@ export function TrackHeader({ name, kind, colour, state, locked, solo, muted, se
       aria-label={kind === 'audio' ? name : `${name}, ${kind}`}
       aria-current={selected ? 'true' : undefined}
       onClick={select}
+      onKeyDown={
+        onRename
+          ? (event) => {
+              if (event.key !== 'F2' || typed !== null) return;
+              event.preventDefault();
+              setTyped(name);
+            }
+          : undefined
+      }
     >
       <i className={cx('c-tr-sw', kind !== 'audio' && 'is-hollow', `tk-${colour}`)} />
-      <span className="c-tr-name" title={hints ? name : undefined}>
-        {name}
-      </span>
+      {typed !== null ? (
+        <input
+          className="c-tr-rename"
+          aria-label={`The name of ${name}`}
+          value={typed}
+          maxLength={80}
+          autoFocus
+          onFocus={(event) => event.currentTarget.select()}
+          onChange={(event) => setTyped(event.currentTarget.value)}
+          onClick={(event) => event.stopPropagation()}
+          // The keys are the field's own while it is there: none of them moves playback or goes to another row
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === 'Enter') rename(true);
+            if (event.key === 'Escape') rename(false);
+          }}
+          onBlur={() => rename(true)}
+        />
+      ) : (
+        <span className="c-tr-name" title={hints ? (onRename ? `${name}. Double-click to rename (F2)` : name) : undefined} onDoubleClick={onRename ? () => setTyped(name) : undefined}>
+          {name}
+        </span>
+      )}
       {kind !== 'audio' && <Lab className="c-tr-kind">{kind}</Lab>}
       {state && (
         <span className="c-tr-state" title={stateWords[state]}>
@@ -544,7 +584,7 @@ export function TrackHeader({ name, kind, colour, state, locked, solo, muted, se
         </span>
       )}
       <span className="c-tr-sp" />
-      {withMeter && <Meter value={level ?? 0.5} width={40} height={4} className="c-tr-meter" />}
+      {meter ?? (withMeter && <Meter value={level ?? 0.5} width={40} height={4} className="c-tr-meter" />)}
       <Button small on={noSolo ? undefined : !!solo} disabled={noSolo} title={noSolo ? 'The master is everything: it has no solo' : hints ? `Solo ${name}, for listening only` : 'Solo, for listening only'} tabStop={tabStop} onPress={onSolo}>
         S
       </Button>
@@ -675,6 +715,8 @@ export interface TableRow {
   state?: 'selected' | 'off';
   /** A row that opens something when it is pressed. */
   onPress?: () => void;
+  /** Said when the row is pointed at: what a cell had no room for. */
+  title?: string;
 }
 
 /** Rows with the same things in the same places. `columns` is the widths, as CSS grid has them. */
@@ -690,7 +732,7 @@ export function Table({ head, rows, columns }: { head: readonly string[]; rows: 
         ))}
       </div>
       {rows.map((row, i) => (
-        <div key={i} className={cx('c-table-row', row.state && `is-${row.state}`, row.onPress && 'is-press')} role="row" style={style} {...pressable(row.onPress)}>
+        <div key={i} className={cx('c-table-row', row.state && `is-${row.state}`, row.onPress && 'is-press')} role="row" style={style} title={row.title} {...pressable(row.onPress)}>
           {row.cells.map((cell, j) => (
             <span key={j} role="cell">
               {cell}

@@ -1,6 +1,6 @@
 // Paints a timeline on a canvas. Shape for shape this is the drawing of docs/identity.html (scripts/identity/
 // timeline.mjs, which draws it as SVG): section boxes and bar numbers in the ruler, a faint line under each row,
-// a clip as a body with its waveform in steps of 2 pixels, automation as a line over it, the grid as dotted lines,
+// a clip as a body with its waveform as a shape about the middle of the row, automation as a line over it, the grid as dotted lines,
 // and over it all the loop, what the AI is at, and the playhead. packages/design/test holds the two pictures
 // against each other.
 //
@@ -73,7 +73,8 @@ function line(brush: Brush, x0: number, y0: number, x1: number, y1: number): voi
   brush.stroke();
 }
 
-// A clip: its body, and its waveform as columns 2 pixels wide whose heights go in steps of 2 pixels
+// A clip: its body, and its waveform as audio programs draw one: a shape about the middle of the row, a column to
+// each pixel, as tall as the sound is loud there
 function paintClip(brush: Brush, scene: TimelineScene, paint: TimelinePaint, row: TimelineRow, clip: TimelineClip, top: number): void {
   const x0 = xOfBeat(scene, clip.fromBeat) + 0.5;
   const x1 = xOfBeat(scene, clip.toBeat) - 0.5;
@@ -93,28 +94,25 @@ function paintClip(brush: Brush, scene: TimelineScene, paint: TimelinePaint, row
 
   const mid = top + scene.rowHeight / 2;
   const half = scene.rowHeight / 2 - 4;
-  const scale = half * (row.bus ? 0.62 : 1);
+  // A quiet recording is drawn taller than it is loud, by as much as its row says, and never past the row
+  const scale = half * (row.bus ? 0.62 : 1) * (typeof row.waveGain === 'function' ? row.waveGain() : (row.waveGain ?? 1));
+  const most = half * (row.bus ? 0.62 : 1);
   // Columns count from the clip's own edge, so they stay the same columns when the picture is scrolled
-  const first = Math.max(0, Math.floor((-2 - (x0 + 1)) / 2));
+  const first = Math.max(0, Math.floor(-1 - (x0 + 1)));
   const heights: number[] = [];
-  let px = x0 + 1 + first * 2;
+  let px = x0 + 1 + first;
   const from = px;
-  for (; px <= x1 - 1 && px < scene.width + 2; px += 2) {
+  for (; px <= x1 - 1 && px < scene.width + 1; px += 1) {
     const beat = (px + scene.scrollX) / scene.pxPerBeat;
-    heights.push(Math.max(1, Math.round((clip.level(beat, beat + 2 / scene.pxPerBeat) * scale) / 2) * 2));
+    // Never less than a thin line: where the clip is, something is seen
+    heights.push(Math.max(0.5, Math.min(most, clip.level(beat, beat + 1 / scene.pxPerBeat) * scale)));
   }
   if (heights.length === 0) return;
 
   brush.beginPath();
-  brush.moveTo(from, mid);
-  for (let i = 0; i < heights.length; i++) {
-    brush.lineTo(from + i * 2, mid - heights[i]!);
-    brush.lineTo(from + i * 2 + 2, mid - heights[i]!);
-  }
-  for (let i = heights.length - 1; i >= 0; i--) {
-    brush.lineTo(from + i * 2 + 2, mid + heights[i]!);
-    brush.lineTo(from + i * 2, mid + heights[i]!);
-  }
+  brush.moveTo(from, mid - heights[0]!);
+  for (let i = 1; i < heights.length; i++) brush.lineTo(from + i, mid - heights[i]!);
+  for (let i = heights.length - 1; i >= 0; i--) brush.lineTo(from + i, mid + heights[i]!);
   brush.closePath();
   brush.fillStyle = paint.track[row.colour] ?? paint.track.neutral!;
   if (row.bus) brush.globalAlpha = paint.busWave;
