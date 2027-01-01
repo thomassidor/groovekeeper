@@ -9,10 +9,20 @@
 
 #include <cstring>
 
+#ifndef _WIN32
+ #include <csignal>
+#endif
+
 using json = nlohmann::json;
 
 namespace
 {
+   #ifndef _WIN32
+    // As in the engine's own program (main.cpp): writing to something whose other end is gone is an error to be
+    // read off the write, not a signal that ends the tests. This program ended so once in CI on Linux.
+    [[maybe_unused]] const auto closedPipesAreErrors = std::signal (SIGPIPE, SIG_IGN);
+   #endif
+
     json ask (gk::Rpc& rpc, const std::string& message)
     {
         const auto answer = rpc.handle (message);
