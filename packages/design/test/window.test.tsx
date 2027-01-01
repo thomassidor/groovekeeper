@@ -8,6 +8,7 @@ import { SONG, levelAt, tracks } from '../../../scripts/identity/song.mjs';
 import { layout } from '../../../scripts/identity/timeline.mjs';
 import {
   Activity,
+  Fold,
   Agent,
   Banner,
   Button,
@@ -29,7 +30,6 @@ import {
   SpectrumGraph,
   StateBlock,
   Tag,
-  Tooltip,
   TopBar,
   TrackArea,
   TrackHeader,
@@ -411,6 +411,7 @@ describe('the detail panel is its drawing', () => {
 describe('the agent panel is its drawing', () => {
   const links = [{ label: 'Show' }, { label: 'Undo' }];
   const acts = {
+    prep: <Fold name="Prepare" words="3 edits kept" />,
     gain: <Activity state="kept" what={'All tracks \u00b7 gain'} reason={`Clip gain set so peaks sit near ${minus}12 dB, leaving room for the mix.`} measured={`Highest peak ${minus}2.1 to ${minus}11.6 dB`} time="13:41" links={links} />,
     align: <Activity state="kept" what={'Bass \u00b7 timing'} reason="Moved 4 ms earlier, so it lines up with the kick." measured="Correlation with kick 0.71 to 0.88" time="13:43" links={links} />,
     fades: <Activity state="kept" what={'Lead vocal \u00b7 fades'} reason="14 short fades at clip edges, so the cuts do not click." measured="Clicks found 6 to 0" time="13:44" links={links} />,
@@ -441,7 +442,7 @@ describe('the agent panel is its drawing', () => {
   const waitingStream = (L: Layout): ReactNode =>
     stream(
       L,
-      ['bass', 'vox', 'oh'],
+      ['prep', 'bass', 'vox', 'oh'],
       ['gtrsDone', 'verb'],
       <>
         <Activity state="waiting" what={'Mix \u00b7 23 edits'} reason="19 kept, 4 reverted. Measured against the start of the stage, at matched loudness:" measured={`Loudness ${minus}19.8 to ${minus}16.1 LUFS \u00b7 vocal overlap in choruses 0.62 to 0.41`} time="14:52" />
@@ -472,21 +473,20 @@ describe('the agent panel is its drawing', () => {
         brief={brief}
         status={'Ready \u00b7 Prepare took 9 turns \u00b7 14,300 tokens'}
         input={write()}
-        buttons={
-          <>
-            <Button>Change brief</Button>
-            <Button kind="primary">Start mix</Button>
-          </>
+        now="Prepare is approved. Mix is next."
+        main={
+          <Button kind="primary" icon="play">
+            Start mix
+          </Button>
         }
+        buttons={<Button icon="headphones">Compare A/B</Button>}
       >
         {stream(
           L,
-          ['gain'],
-          ['align', 'fades'],
+          [],
+          ['prep'],
           <Say>
-            <p>
-              Prepare is approved. Arrange was skipped, because you chose to keep the arrangement. <b>Mix is next.</b>
-            </p>
+            <p>Arrange was skipped, because you chose to keep the arrangement.</p>
           </Say>,
         )}
       </Agent>
@@ -496,18 +496,16 @@ describe('the agent panel is its drawing', () => {
         brief={brief}
         status={'Mix \u00b7 turn 23 of 80 \u00b7 41,200 tokens'}
         input={write()}
-        buttons={
-          <>
-            <Button kind="primary" icon="square">
-              Stop
-            </Button>
-            <Button disabled>Approve mix</Button>
-          </>
+        now="Mix is under way. Its edits are listed as they are made."
+        main={
+          <Button kind="primary" icon="square">
+            Stop
+          </Button>
         }
       >
         {stream(
           L,
-          ['gain', 'align', 'bass'],
+          ['prep', 'bass'],
           ['vox', 'oh'],
           <>
             <Message context={['Chorus 1 \u00b7 bars 25\u201332']}>The guitars bury the vocal here.</Message>
@@ -521,12 +519,9 @@ describe('the agent panel is its drawing', () => {
         brief={brief}
         status={'Mix \u00b7 finished in 61 turns \u00b7 118,900 tokens'}
         input={write('Say what to change')}
-        buttons={
-          <>
-            <Button icon="headphones">Compare A/B</Button>
-            {approve}
-          </>
-        }
+        now="Mix is done. Listen, then approve."
+        main={approve}
+        buttons={<Button icon="headphones">Compare A/B</Button>}
       >
         {waitingStream(L)}
       </Agent>
@@ -536,13 +531,12 @@ describe('the agent panel is its drawing', () => {
         brief={brief}
         status={'Mix \u00b7 finished in 61 turns \u00b7 118,900 tokens'}
         input={write('Say what to change')}
+        now="Mix is done. Listen, then approve."
+        main={approve}
         buttons={
-          <>
-            <Button icon="headphones" on>
-              Compare A/B
-            </Button>
-            {approve}
-          </>
+          <Button icon="headphones" on>
+            Compare A/B
+          </Button>
         }
       >
         {waitingStream(L)}
@@ -567,18 +561,17 @@ describe('the agent panel is its drawing', () => {
         }
         status={'Mix \u00b7 paused at edit 6 of 40 \u00b7 41,200 tokens'}
         input={write()}
-        buttons={
-          <>
-            <Button>Stop here</Button>
-            <Button kind="primary" icon="play">
-              Resume mix
-            </Button>
-          </>
+        now="Mix is paused at edit 6 of 40."
+        main={
+          <Button kind="primary" icon="play">
+            Resume mix
+          </Button>
         }
+        buttons={<Button icon="headphones">Compare A/B</Button>}
       >
         {stream(
           L,
-          ['gain', 'align'],
+          ['prep'],
           ['bass', 'vox'],
           <Activity state="failed" what={'Guitars \u00b7 EQ'} reason="The cut at 3.1 kHz was not finished when the plugin stopped. It has been put back, so nothing is half done." measured={'Edit 6 of 40 \u00b7 not counted'} time="14:31" />,
         )}
@@ -597,17 +590,15 @@ describe('the agent panel is its drawing', () => {
         }
         status={'Mix \u00b7 paused \u00b7 turn 52 of 80 \u00b7 96,400 tokens'}
         input={write()}
-        buttons={
-          <>
-            <Button disabled>Approve mix</Button>
-            <Button kind="primary" icon="play">
-              Resume mix
-            </Button>
-          </>
+        now="Mix is paused: your plan reached its limit."
+        main={
+          <Button kind="primary" icon="play">
+            Resume mix
+          </Button>
         }
-        tip={<Tooltip>The mix has to finish before it can be approved</Tooltip>}
+        buttons={<Button icon="headphones">Compare A/B</Button>}
       >
-        {stream(L, ['bass', 'vox'], ['gtrsDone', 'drums'], <Activity state="paused" what={'Mix \u00b7 edit 18'} reason="Not started. When you resume, the AI gets the project as it is now and the list of what was done." time="14:58" />)}
+        {stream(L, ['prep', 'bass', 'vox'], ['gtrsDone', 'drums'], <Activity state="paused" what={'Mix \u00b7 edit 18'} reason="Not started. When you resume, the AI gets the project as it is now and the list of what was done." time="14:58" />)}
       </Agent>
     ),
   };

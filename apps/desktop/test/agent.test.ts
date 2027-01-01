@@ -31,8 +31,12 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     running.app.evaluate((_electron, given) => (globalThis as unknown as { gkScriptAgent: (scripts: unknown) => void }).gkScriptAgent(given), scripts);
   const status = (): Promise<string> => page.locator('.ag-status').innerText();
   const stages = (): Promise<string[]> => page.locator('.c-stage').evaluateAll((all) => all.map((one) => `${one.querySelector('.c-stage-name')!.textContent} ${one.querySelector('.c-stage-note')!.textContent}`));
-  const buttons = (): Promise<string[]> => page.locator('.ag-btns .c-btn').evaluateAll((all) => all.map((one) => `${one.textContent}${one.classList.contains('is-disabled') ? ' (off)' : ''}`));
-  const button = (words: string) => page.locator('.ag-btns .c-btn', { hasText: words });
+  // What can be pressed for the AI's work: under the field what is beside the point (Compare A/B), and after it the
+  // one button on top of the panel, which is what to do now
+  const buttonsIn = (where: string): Promise<string[]> => page.locator(`${where} .c-btn`).evaluateAll((all) => all.map((one) => `${one.textContent}${one.classList.contains('is-disabled') ? ' (off)' : ''}`));
+  const buttons = async (): Promise<string[]> => [...(await buttonsIn('.ag-btns')), ...(await buttonsIn('.ag-now'))];
+  const button = (words: string) => page.locator('.ag-btns .c-btn, .ag-now .c-btn', { hasText: words });
+  const next = (): Promise<string> => page.locator('[data-gk="next"]').innerText();
   const statusIs = (what: string, wanted: RegExp): Promise<string> => until(what, status, (line) => wanted.test(line), 90000);
   // The AI's work as the window was last told of it, and a made-up one put in its place: for what a scripted run
   // is through too fast to be looked at
@@ -151,9 +155,11 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     expect(await stages()).toEqual(['1 Prepare your turn', '2 Arrange kept as it was', '3 Mix to come', '4 Master to come']);
     // Approving sets the next stage to work, and the button says so
     expect(await buttons()).toEqual(['Compare A/B', 'Approve, start Mix']);
-    // Both buttons stand on one line
-    const tops = await page.locator('.ag-btns .c-btn').evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top)));
-    expect(tops[0]).toBe(tops[1]);
+    // On top of the panel: where the work stands and what to do now, over the one button for it
+    await expect(next()).resolves.toBe('Prepare is done. Listen, then approve.');
+    await expect(page.locator('.ag-now .c-btn').allInnerTexts()).resolves.toEqual([expect.stringMatching(/^approve, start mix$/i)]);
+    // The stage that waits is not folded: its steps are there to be looked at
+    await expect(page.locator('[data-gk="stage-fold"]').count()).resolves.toBe(0);
     // The brief can be changed from here on, by the small button under it
     await expect(page.locator('.ag-brief .c-btn').innerText()).resolves.toMatch(/^change brief$/i);
     expect((await track(song.bass)).volumeDb).toBe(-14);
@@ -268,6 +274,22 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     expect((await state()).checkpoints.map((one) => one.name)).toEqual(['Before the AI', 'After Prepare', 'After Mix', 'After Mix', 'After Master']);
 
     // Back to before the master undoes a whole stage: it is asked first, and Cancel and Escape leave all as it is
+    // Every stage is approved: each is one line, which says what it came to and folds out to all of it
+    await expect(next()).resolves.toBe('Every stage is done. Listen, then export.');
+    const folds = page.locator('[data-gk="stage-fold"]');
+    await expect(folds.evaluateAll((all) => all.map((one) => `${one.getAttribute('data-stage')} ${one.getAttribute('data-open')}`))).resolves.toEqual(['prepare false', 'mix false', 'master false']);
+    await expect(folds.nth(1).innerText()).resolves.toMatch(/^mix\s+\d+ edits? kept(, \d+ reverted)?$/i);
+    await expect(folds.locator('[data-gk="step"]').count()).resolves.toBe(0);
+    const masterFold = page.locator('[data-gk="stage-fold"][data-stage="master"]');
+    await masterFold.locator('.c-fold-head').click();
+    await expect(masterFold.getAttribute('data-open')).resolves.toBe('true');
+    await expect(masterFold.locator('[data-gk="step"]').count()).resolves.toBeGreaterThan(0);
+    await expect(masterFold.locator('[data-gk="step"] .c-link').first().innerText()).resolves.toBe('Show');
+    // Folded in again with Enter, and out again
+    await masterFold.locator('.c-fold-head').press('Enter');
+    await expect(masterFold.locator('[data-gk="step"]').count()).resolves.toBe(0);
+    await masterFold.locator('.c-fold-head').press('Enter');
+
     const back = page.locator('[data-gk="stage-end"][data-stage="master"] .c-link', { hasText: 'Back to before Master' });
     const ask = page.locator('[data-gk="ask-back"] .c-dialog');
     await back.click();
@@ -383,7 +405,8 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     try {
       await tell(atWork);
       await until('the buttons', buttons, (all) => all[0] === 'Stop');
-      expect(await buttons()).toEqual(['Stop', 'Approve master (off)']);
+      expect(await buttons()).toEqual(['Stop']);
+      await expect(next()).resolves.toBe('Master is under way. Its edits are listed as they are made.');
       await expect(status()).resolves.toMatch(/^Master \u00b7 turn 2 of \d+ \u00b7 [\d,]+ tokens$/);
       // The track that holds the device has the mark in the timeline, is the one picked (Follow AI), and its card has it
       await expect(page.locator('.c-tr.is-now .c-tr-name').allInnerTexts()).resolves.toEqual(['Master']);

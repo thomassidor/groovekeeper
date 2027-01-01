@@ -38,6 +38,41 @@ export function nextStage(agent: AgentView, stage: StageView): StageView | null 
   return agent.stages.slice(agent.stages.indexOf(stage) + 1).find((one) => one.status !== 'skipped' && one.status !== 'done') ?? null;
 }
 
+/**
+ * Where the work stands and what the user can do now, in one line: what stands on top of the AI's panel, over the
+ * one button for it.
+ */
+export function nowLine(agent: AgentView, now: { hasBrief: boolean; stopping?: boolean }): string {
+  const stage = currentStage(agent);
+  if (!stage) return 'Every stage is done. Listen, then export.';
+  switch (stage.status) {
+    case 'running':
+      return now.stopping ? `${stage.name} stops after the edit under way.` : `${stage.name} is under way. Its edits are listed as they are made.`;
+    case 'waiting': {
+      const open = stage.stage === 'arrange' ? agent.moments.filter((one) => one.state === 'proposed').length : 0;
+      return open ? `${stage.name} is done. Listen, keep or drop ${open === 1 ? 'the moment' : 'each moment'}, then approve.` : `${stage.name} is done. Listen, then approve.`;
+    }
+    case 'question':
+      return `${stage.name} has a question for you. Answer it below.`;
+    case 'paused':
+      if (stage.pausedWhy === 'usage_limit') return `${stage.name} is paused: your Claude plan reached its limit.`;
+      if (stage.pausedWhy === 'limit') return `${stage.name} is paused: it used the edits or turns it may.`;
+      if (stage.pausedWhy === 'failed' || stage.pausedWhy === 'not_ready') return `${stage.name} stopped. Why is said below.`;
+      return `${stage.name} is paused. Listen to what is done so far, then resume.`;
+    default: {
+      if (!agent.started) return now.hasBrief ? 'The brief is written. Start when you are ready.' : 'Listen to what came in. Mark tracks the AI should leave alone. Then write the brief.';
+      const before = lastDone(agent);
+      return before ? `${before.name} is approved. ${stage.name} is next.` : `${stage.name} is next.`;
+    }
+  }
+}
+
+/** What a finished stage came to, for its one line: "23 edits kept, 1 reverted", "4 edits kept, 2 moments". */
+export function foldWords(kept: number, reverted: number, moments = 0): string {
+  const edits = kept + reverted === 0 ? 'no edits' : `${kept} ${kept === 1 ? 'edit' : 'edits'} kept`;
+  return [edits, reverted ? `${reverted} reverted` : '', moments ? `${moments} ${moments === 1 ? 'moment' : 'moments'}` : ''].filter((one) => one).join(', ');
+}
+
 /** What the button that approves a stage says: what it sets going, where it sets something going. */
 export function approveWords(agent: AgentView, stage: StageView): string {
   const next = nextStage(agent, stage);

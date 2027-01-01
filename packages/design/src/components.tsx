@@ -457,6 +457,32 @@ export function Activity({ state, what, reason, measured, time, links = [] }: Ac
   );
 }
 
+export interface FoldProps {
+  /** The stage: "Mix". */
+  name: string;
+  /** What it came to: "23 edits kept, 1 reverted". */
+  words: string;
+  open?: boolean;
+  onToggle?: () => void;
+  /** Every step of it, shown when it is open. */
+  children?: ReactNode;
+}
+
+/** A stage that is finished and approved, in one line. Pressed, it folds out to every step of it, as they stood. */
+export function Fold({ name, words, open = false, onToggle, children }: FoldProps) {
+  return (
+    <div className={`c-fold${open ? ' is-open' : ''}`}>
+      <div className="c-fold-head" role="button" aria-expanded={open} {...pressable(onToggle)}>
+        <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
+        <Sign state="kept" size={13} />
+        <span className="c-act-state">{name}</span>
+        <span className="c-fold-words">{words}</span>
+      </div>
+      {open && <div className="c-fold-body">{children}</div>}
+    </div>
+  );
+}
+
 export interface MomentProps {
   /** proposed: waiting for the user's word. asking: what another one should be like. trying: another is being made. */
   state: 'proposed' | 'asking' | 'trying' | 'kept' | 'dropped';

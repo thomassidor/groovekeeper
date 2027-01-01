@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 import { AgentHost, findClaude } from '../src/agent-host.ts';
 import type { AgentView, StageView } from '../src/agent-view.ts';
-import { approveWords, currentStage, inputAsks, levelsShown, measuredLine, pointsOf, stagesFor, statusLine } from '../src/window/agent/words.ts';
+import { approveWords, currentStage, foldWords, inputAsks, levelsShown, measuredLine, nowLine, pointsOf, stagesFor, statusLine } from '../src/window/agent/words.ts';
 
 const dot = ' \u00b7 ';
 const stage = (name: StageView['stage'], status: StageView['status'], more: Partial<StageView> = {}): StageView => ({
@@ -91,6 +91,32 @@ describe('where the AI\u2019s work stands, in words', () => {
     expect(statusLine(all)).toBe(`Done${dot}71 turns${dot}134,000 tokens`);
     expect(currentStage(all)).toBeNull();
     expect(inputAsks(all)).toBe('Say what to change');
+  });
+
+  test('the line on top of the panel: where the work stands and what to do now', () => {
+    const rest = [stage('mix', 'todo'), stage('master', 'todo')];
+    const fresh = view([stage('prepare', 'todo'), stage('arrange', 'skipped'), ...rest], { started: false });
+    expect(nowLine(fresh, { hasBrief: false })).toBe('Listen to what came in. Mark tracks the AI should leave alone. Then write the brief.');
+    expect(nowLine(fresh, { hasBrief: true })).toBe('The brief is written. Start when you are ready.');
+    const at = (status: StageView['status'], more: Partial<StageView> = {}): AgentView => view([stage('prepare', 'done'), stage('arrange', 'skipped'), stage('mix', status, more), stage('master', 'todo')]);
+    expect(nowLine(at('running'), { hasBrief: true })).toBe('Mix is under way. Its edits are listed as they are made.');
+    expect(nowLine(at('running'), { hasBrief: true, stopping: true })).toBe('Mix stops after the edit under way.');
+    expect(nowLine(at('waiting'), { hasBrief: true })).toBe('Mix is done. Listen, then approve.');
+    expect(nowLine(at('question'), { hasBrief: true })).toBe('Mix has a question for you. Answer it below.');
+    expect(nowLine(at('paused', { pausedWhy: 'stopped' }), { hasBrief: true })).toBe('Mix is paused. Listen to what is done so far, then resume.');
+    expect(nowLine(at('paused', { pausedWhy: 'usage_limit' }), { hasBrief: true })).toBe('Mix is paused: your Claude plan reached its limit.');
+    expect(nowLine(at('paused', { pausedWhy: 'limit' }), { hasBrief: true })).toBe('Mix is paused: it used the edits or turns it may.');
+    expect(nowLine(at('paused', { pausedWhy: 'failed' }), { hasBrief: true })).toBe('Mix stopped. Why is said below.');
+    expect(nowLine(at('todo'), { hasBrief: true })).toBe('Prepare is approved. Mix is next.');
+    expect(nowLine(view([stage('prepare', 'done'), stage('arrange', 'skipped'), stage('mix', 'done'), stage('master', 'done')]), { hasBrief: true })).toBe('Every stage is done. Listen, then export.');
+  });
+
+  test('a finished stage in one line: its edits, those taken back, and the moments that stand', () => {
+    expect(foldWords(23, 1)).toBe('23 edits kept, 1 reverted');
+    expect(foldWords(1, 0)).toBe('1 edit kept');
+    expect(foldWords(0, 0)).toBe('no edits');
+    expect(foldWords(0, 0, 2)).toBe('no edits, 2 moments');
+    expect(foldWords(4, 2, 1)).toBe('4 edits kept, 2 reverted, 1 moment');
   });
 
   test('the checks of a stage are shown with one decimal and a real minus sign for every level, and nothing else is touched', () => {

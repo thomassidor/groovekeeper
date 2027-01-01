@@ -25,7 +25,7 @@ describe.skipIf(!engineProgram)('the moments in the app, with a scripted model',
   const state = async (): Promise<Project> => (await done(page, 'project.getState', { detail: 'full' })).project!;
   const clipsOf = async (name: string): Promise<number[]> => ((await state()).tracks.find((one) => one.name === name)?.clips ?? []).map((clip) => +clip.lengthSeconds.toFixed(2)).sort((a, b) => a - b);
   const status = (): Promise<string> => page.locator('.ag-status').innerText();
-  const button = (words: string) => page.locator('.ag-btns .c-btn', { hasText: words });
+  const button = (words: string) => page.locator('.ag-btns .c-btn, .ag-now .c-btn', { hasText: words });
   const cards = (): Promise<string[]> => page.locator('[data-gk="moment"]').evaluateAll((all) => all.map((one) => `${one.getAttribute('data-state')} ${one.querySelector('.c-act-state')!.textContent}: ${one.querySelector('.c-act-reason')!.textContent}`));
   const card = (at: number) => page.locator('[data-gk="moment"]').nth(at);
   const marks = (): Promise<string | null> => page.locator('[data-gk="timeline"]').getAttribute('data-moments');
@@ -129,6 +129,9 @@ describe.skipIf(!engineProgram)('the moments in the app, with a scripted model',
     const word = card(1).locator('input');
     await expect(word.getAttribute('placeholder')).resolves.toBe('A word, such as \u201csofter\u201d, or none');
     await expect(word.evaluate((element) => element === element.ownerDocument.activeElement)).resolves.toBe(true);
+    // The list at its end, wherever the focus going to the field has left it
+    await page.locator('.ag-stream').evaluate((list) => void (list.scrollTop = list.scrollHeight));
+    await until('the list at its end', () => page.locator('.ag-stream').evaluate((list) => list.scrollHeight - list.scrollTop - list.clientHeight), (left) => left < 1);
     await looksAsKept(page, 'moment-asking', '.w-agent');
     await word.press('Escape');
     await until('not asked', () => card(1).getAttribute('data-state'), (now) => now === 'proposed');

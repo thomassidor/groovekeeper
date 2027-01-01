@@ -32,6 +32,8 @@ Which tracks the AI must leave alone is not chosen here but in the timeline, whe
 
 Every edit has a reason you can read, and a goal that is measured before and after. An edit that made its goal worse is reverted. After a stage the panel says what was reached, what could not be, and what needs your ear.
 
+The top of the panel says in one line where the work stands and what you can do now, with one button for it: "Mix is done. Listen, then approve." A stage you have approved becomes one line in the list ("Mix · 23 edits kept, 1 reverted"). Press it to fold out every step of it, with its reason, what was measured, and Show and Undo.
+
 You can:
 
 - **Approve**, or write what you want changed: the stage then runs again with your words.

@@ -5,6 +5,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import {
   Action,
   Activity,
+  Fold,
   Moment,
   Banner,
   Button,
@@ -225,6 +226,25 @@ export const gallery: GalleryGroup[] = [
       { label: 'Working', body: <Stages items={[{ name: 'Prepare', state: 'kept', note: 'kept' }, { name: 'Arrange', state: 'kept', note: 'kept as it was' }, { name: 'Mix', state: 'now', note: 'edit 6 of 40' }, { name: 'Master', state: 'todo', note: 'to come' }]} /> },
       { label: 'Waiting for approval', body: <Stages items={[{ name: 'Prepare', state: 'kept', note: 'kept' }, { name: 'Arrange', state: 'kept', note: 'kept' }, { name: 'Mix', state: 'waiting', note: 'your turn' }, { name: 'Master', state: 'todo', note: 'to come' }]} /> },
       { label: 'Paused, failed', body: <Stages items={[{ name: 'Mix', state: 'paused', note: 'plan limit' }, { name: 'Master', state: 'failed', note: 'could not start' }]} /> },
+    ],
+  },
+  {
+    name: 'Finished stage',
+    why: 'A stage that is finished and approved is one line, so the panel stays short. Pressed, it folds out to every step of the stage, each with its reason, what was measured and its links, as they stood.',
+    top: true,
+    cells: [
+      { label: 'Folded', style: 'width:312px', body: <Fold name="Prepare" words="3 edits kept" /> },
+      { label: 'With one taken back', style: 'width:312px', body: <Fold name="Mix" words="23 edits kept, 1 reverted" /> },
+      {
+        label: 'Folded out',
+        style: 'width:312px',
+        body: (
+          <Fold name="Prepare" words="2 edits kept" open>
+            <Activity state="kept" what={'All tracks \u00b7 gain'} reason={'Set every track to peak near \u221212 dB, so the mix starts with room.'} measured={'Loudest peak \u22123.1 to \u221212.0 dB'} time="14:02" links={[{ label: 'Show' }, { label: 'Undo' }]} />
+            <Activity state="kept" what={'Bass DI \u00b7 timing'} reason="Moved 4 ms earlier to line up with the amp track." measured={'Phase match 0.71 to 0.96'} time="14:03" links={[{ label: 'Show' }, { label: 'Undo' }]} />
+          </Fold>
+        ),
+      },
     ],
   },
   {

@@ -224,6 +224,11 @@ export function activity(state, what, { reason = '', measured = '', time = '', l
   return `<div class="${cx('c-act', `is-${state}`)}"><div class="c-act-head">${sign(state)}<span class="c-act-state">${STATES[state]}</span><span class="c-act-what">${esc(what)}</span>${time ? num(time, 'c-act-time') : ''}</div>${reason ? `<p class="c-act-reason">${esc(reason)}</p>` : ''}${measured ? `<p class="c-act-meas num">${esc(measured)}</p>` : ''}${links.length ? `<div class="c-act-links">${links.map(link).join('')}</div>` : ''}</div>`;
 }
 
+// A stage that is finished and approved, in one line. Pressed, it folds out to every step of it, as they stood.
+export function fold(name, words, { open = false, body = '' } = {}) {
+  return `<div class="${cx('c-fold', open && 'is-open')}"><div class="c-fold-head" role="button" aria-expanded="${open}">${icon(open ? 'chevron-down' : 'chevron-right', 12)}${sign('kept', 13)}<span class="c-act-state">${esc(name)}</span><span class="c-fold-words">${esc(words)}</span></div>${open ? `<div class="c-fold-body">${body}</div>` : ''}</div>`;
+}
+
 export function stages(items) {
   return `<ol class="c-stages" aria-label="Stages">${items
     .map(([name, state, note], i) => `<li class="${cx('c-stage', `is-${state}`)}"${state === 'now' ? ' aria-current="step"' : ''}><span class="c-stage-sign" title="${STATES[state]}">${sign(state)}</span><span class="c-stage-name">${i + 1} ${esc(name)}</span><span class="c-stage-note">${esc(note)}</span></li>`)
@@ -406,6 +411,12 @@ ${signCss}
 .c-act-time{margin-left:auto;font-size:$s-label;color:$muted}
 .c-act-meas{font-size:$s-label;color:$muted}
 .c-act-links{display:flex;gap:14px}
+.c-fold{display:flex;flex-direction:column;gap:$sp3}
+.c-fold-head{display:flex;align-items:center;gap:7px;padding:5px 10px;border:$thin solid $line;cursor:pointer}
+.c-fold-head>.ic{flex:none;color:$muted}
+.c-fold-head:hover{border-color:$outline}
+.c-fold-words{color:$muted;font-size:$s-small;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.c-fold-body{display:flex;flex-direction:column;gap:$sp3;padding-left:$sp3;border-left:$thin solid $line}
 .c-mom-foot{display:flex;gap:6px;margin-top:4px}
 .c-mom-foot .c-in{flex:1;min-width:0}
 .c-act.is-now{border-color:$outline;background:$raised}

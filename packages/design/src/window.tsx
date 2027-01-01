@@ -296,22 +296,31 @@ export interface AgentProps {
   brief: ReactNode;
   /** Something that stopped the work: a Banner. */
   banner?: ReactNode;
-  /** What the AI did and says, oldest first: Activity, Message and Say. */
+  /** Where the work stands and what the user can do now, in one line. */
+  now?: ReactNode;
+  /** The one button for that. */
+  main?: ReactNode;
+  /** What the AI did and says, oldest first: Fold, Activity, Message and Say. */
   children?: ReactNode;
   /** One line: the stage, the turns, the tokens. */
   status: ReactNode;
   /** Where the user writes to the AI. */
   input?: ReactNode;
+  /** What else can be done, under the field. Left out, there is no row for it. */
   buttons?: ReactNode;
-  /** A Tooltip over the buttons, when one of them needs a word. */
-  tip?: ReactNode;
   streamRef?: Ref<HTMLDivElement>;
 }
 
-/** The panel on the right: the brief on top, the stream of what was done, and at the bottom the buttons. */
-export function Agent({ brief, banner, children, status, input, buttons, tip, streamRef }: AgentProps) {
+/** The panel on the right: what to do now on top, the brief, the stream of what was done, and the field to write in. */
+export function Agent({ brief, banner, now, main, children, status, input, buttons, streamRef }: AgentProps) {
   return (
     <aside className="w-agent" aria-label="Agent">
+      {(now || main) && (
+        <section className="ag-now">
+          <p className="ag-now-line">{now}</p>
+          {main}
+        </section>
+      )}
       <section className="ag-brief">
         <Lab>Brief</Lab>
         {brief}
@@ -323,10 +332,7 @@ export function Agent({ brief, banner, children, status, input, buttons, tip, st
       <div className="ag-foot">
         <p className="ag-status num">{status}</p>
         {input}
-        <div className="ag-btns">
-          {buttons}
-          {tip && <div className="ag-tip">{tip}</div>}
-        </div>
+        {buttons && <div className="ag-btns">{buttons}</div>}
       </div>
     </aside>
   );

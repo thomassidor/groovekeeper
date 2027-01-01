@@ -2,13 +2,15 @@
 // Each item says what, why and what it set, shows the track it was done to, and can be taken back.
 //
 // The AI's work stands in the same list: what it says, what it asks, and where a stage ended, each at its time.
-// The foot has one line on where the work stands (the stage, its turns, its tokens), the place to write to the AI,
-// and the buttons for what can be done now: start, stop, approve, resume. What the engine has to say (a problem
-// with the sound device, a clip that cannot be heard) stands in the stream too.
+// On top stands, in one line, where the work is and what the user can do now, with the one button for it: start,
+// stop, approve, resume. A stage that is finished and approved is one line in the list, which folds out to every
+// step of it. The foot has one line on what the work used (the stage, its turns, its tokens) and the place to
+// write to the AI. What the engine has to say (a problem with the sound device, a clip that cannot be heard)
+// stands in the stream too.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { Activity, Agent, Banner, Button, Dialog, Input, Message, Moment, Say } from '../../../../../packages/design/src/index.ts';
+import { Activity, Agent, Banner, Button, Dialog, Fold, Input, Message, Moment, Say } from '../../../../../packages/design/src/index.ts';
 import type { AgentView, ChatView, MomentView, StageView } from '../../agent-view.ts';
-import { approveWords, currentStage, inputAsks, levelsShown, measuredLine, momentMeasured, momentTrying, momentWhere, momentWords, pointsOf, stageNoun, statusLine } from '../agent/words.ts';
+import { approveWords, currentStage, foldWords, inputAsks, levelsShown, measuredLine, momentMeasured, momentTrying, momentWhere, momentWords, nowLine, pointsOf, stageNoun, statusLine } from '../agent/words.ts';
 import type { EngineState } from '../bridge.ts';
 import { theStore, useStore } from '../use-store.ts';
 import { count } from '../words.ts';
@@ -210,82 +212,61 @@ function Line({ line, agent, lastOfStage, onBack }: { line: ChatView; agent: Age
   );
 }
 
-// What can be done now, by where the work stands
-function buttonsFor(agent: AgentView | null, stage: StageView | null, compare: ReactNode, now: { hasBrief: boolean; stopping: boolean; onStop: () => void }): ReactNode {
+// The one thing to do now, by where the work stands: the button on top of the panel. null: there is none (the AI
+// asked something, and the answer is written below).
+function mainFor(agent: AgentView, stage: StageView | null, now: { hasBrief: boolean; stopping: boolean; onStop: () => void }): ReactNode {
   const store = theStore();
-  if (!agent?.open) return compare;
   const act = store.agentAct;
   const name = stage ? stageNoun[stage.stage] : '';
   if (!stage) {
     return (
-      <>
-        {compare}
-        <Button kind="primary" icon="download" onPress={() => store.act({ do: 'export' })}>
-          Export
-        </Button>
-      </>
+      <Button kind="primary" icon="download" onPress={() => store.act({ do: 'export' })}>
+        Export
+      </Button>
     );
   }
   switch (stage.status) {
     case 'running':
-      return (
-        <>
-          {/* Stopping lets the edit under way end: until the run has ended, the button says that it was pressed */}
-          {now.stopping ? (
-            <Button disabled icon="square">
-              Stopping
-            </Button>
-          ) : (
-            <Button kind="primary" icon="square" onPress={now.onStop}>
-              Stop
-            </Button>
-          )}
-          <Button disabled title={`The ${name} has to finish before it can be approved`}>{`Approve ${name}`}</Button>
-        </>
+      // Stopping lets the edit under way end: until the run has ended, the button says that it was pressed
+      return now.stopping ? (
+        <Button disabled icon="square">
+          Stopping
+        </Button>
+      ) : (
+        <Button kind="primary" icon="square" onPress={now.onStop}>
+          Stop
+        </Button>
       );
     case 'waiting': {
       // Approving sets the next stage to work at once, and the button says so. The sign of "done" only where it is.
       const words = approveWords(agent, stage);
       return (
-        <>
-          {compare}
-          <Button kind="primary" icon={words.includes(',') ? undefined : 'check'} onPress={() => act({ do: 'approve' })}>
-            {words}
-          </Button>
-        </>
+        <Button kind="primary" icon={words.includes(',') ? undefined : 'check'} onPress={() => act({ do: 'approve' })}>
+          {words}
+        </Button>
       );
     }
     case 'question':
-      return compare;
+      return null;
     case 'paused':
-      // Stopped part-way to listen: what was done so far can be compared with how it was
       return (
-        <>
-          {compare}
-          <Button kind="primary" icon="play" onPress={() => act({ do: 'resume' })}>
-            {`Resume ${name}`}
-          </Button>
-        </>
+        <Button kind="primary" icon="play" onPress={() => act({ do: 'resume' })}>
+          {`Resume ${name}`}
+        </Button>
       );
     default:
       // Before the first start the brief comes first: its page says what a run is, and has the start on it
       if (!agent.started && !now.hasBrief) {
         return (
-          <>
-            {compare}
-            <Button kind="primary" icon="pencil" onPress={() => store.brief(true)}>
-              Write brief
-            </Button>
-          </>
+          <Button kind="primary" icon="pencil" onPress={() => store.brief(true)}>
+            Write brief
+          </Button>
         );
       }
       return (
-        <>
-          {compare}
-          <Button kind="primary" icon="play" onPress={() => act({ do: 'start' })}>
-            {agent.started ? `Start ${name}` : `Start with ${stage.name}`}
-          </Button>
-        </>
+        <Button kind="primary" icon="play" onPress={() => act({ do: 'start' })}>
+          {agent.started ? `Start ${name}` : `Start with ${stage.name}`}
+        </Button>
       );
   }
 }
@@ -334,6 +315,32 @@ export function AgentPanel() {
     ];
     return all.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.order - b.order);
   }, [items, chat, moments]);
+  // The list in parts: what each stage did and said, and what was done outside any stage. An entry says its stage
+  // itself (a word of the AI's, an edit of its, a moment) or is of the part it stands in (a step of the user's in
+  // between). What follows a stage's last own entry is not of that stage, and neither is what an AI from outside
+  // did: its work is not folded away with a stage that was approved before it came.
+  const actions = agent?.actions;
+  const parts = useMemo(() => {
+    const byStep = new Map((actions ?? []).map((action) => [action.step, action]));
+    const stageOf = (entry: (typeof entries)[number]): StageView['stage'] | null => entry.line?.stage ?? (entry.moment ? 'arrange' : null) ?? (entry.item && entry.item.source !== 'mcp' ? (byStep.get(entry.item.revision)?.stage ?? null) : null);
+    const all: Array<{ stage: StageView['stage'] | null; entries: typeof entries; own: number }> = [];
+    for (const entry of entries) {
+      const stage = stageOf(entry);
+      const last = all.at(-1);
+      if (last && (stage === null || stage === last.stage)) last.entries.push(entry);
+      else all.push({ stage, entries: [entry], own: 0 });
+      if (stage !== null) all.at(-1)!.own = all.at(-1)!.entries.length;
+    }
+    return all.flatMap((part, index) => {
+      const of = part.entries.slice(0, part.own);
+      const after = part.entries.slice(part.own);
+      const edits = of.flatMap((entry) => (entry.item ? (byStep.get(entry.item.revision) ?? []) : []));
+      const words = foldWords(edits.filter((one) => one.outcome === 'kept').length, edits.filter((one) => one.outcome === 'reverted').length, of.filter((entry) => entry.moment && entry.moment.state !== 'dropped').length);
+      return [...(of.length ? [{ key: `${part.stage}-${index}`, stage: part.stage, entries: of, words }] : []), ...(after.length ? [{ key: `after-${index}`, stage: null, entries: after, words: '' }] : [])];
+    });
+  }, [entries, actions]);
+  // The stages that are folded out, each part by its place
+  const [unfolded, setUnfolded] = useState<string[]>([]);
   // The change at which another move is being tried, and what it is tried in place of
   const trying = agent?.tryingAt && !moments.some((one) => one.state !== 'dropped' && one.sectionId === agent.tryingAt) ? (moments.findLast((one) => one.sectionId === agent.tryingAt) ?? null) : null;
 
@@ -464,7 +471,10 @@ export function AgentPanel() {
       Compare A/B
     </Button>
   );
-  const buttons = buttonsFor(agent, stage, compareButton, { hasBrief: !!project?.brief, stopping, onStop: stop });
+  const main = agent?.open ? mainFor(agent, stage, { hasBrief: !!project?.brief, stopping, onStop: stop }) : null;
+  // While a stage runs there is nothing to compare: its work is not done
+  const buttons = agent?.open && stage?.status === 'running' ? undefined : compareButton;
+  const next = agent?.open && project ? nowLine(agent, { hasBrief: !!project.brief, stopping }) : null;
   const line = agent && engine?.phase === 'ready' ? statusLine(agent, { nowMs: since ? nowMs : undefined, stopping }) : null;
 
   const said = [engine?.message && engine.phase !== 'restarting' && !(fallSaid && engine.phase === 'ready') ? { gk: 'engine-message', text: engine.message } : null, engine?.deviceProblem ? { gk: 'device-problem', text: engine.deviceProblem } : null, ...(warnings ?? []).map((text) => ({ gk: 'warning', text }))].filter(
@@ -490,6 +500,8 @@ export function AgentPanel() {
           </>
         }
         banner={banner}
+        now={next ? <span data-gk="next">{next}</span> : undefined}
+        main={main}
         status={
           <span data-gk="engine" data-phase={engine?.phase ?? 'starting'} data-pid={engine?.pid ?? ''} data-restarts={engine?.restarts ?? 0}>
             {/* The engine's state stands here until the AI has been set to work, and whenever the engine is not running */}
@@ -516,26 +528,39 @@ export function AgentPanel() {
           </p>
         )}
         {entries.length === 0 && <p className="mut small">{project ? 'No changes yet.' : ''}</p>}
-        {entries.map((entry) =>
-          entry.moment ? (
-            <MomentCard key={`moment-${entry.moment.id}`} moment={entry.moment} another={!!agent?.momentsOpen} />
-          ) : entry.item ? (
-            <div key={`step-${entry.item.seq}`} className="ag-item" data-gk="step" data-seq={entry.item.seq} data-state={entry.item.state}>
-              <Activity
-                state={entry.item.state}
-                what={entry.item.what}
-                reason={entry.item.reason ?? undefined}
-                // An edit of the AI's says what it measured; any other step, what it set
-                measured={((entry.item.source === 'agent' || entry.item.source === 'mcp') && measured.get(entry.item.revision)) || entry.item.said || undefined}
-                time={entry.item.time}
-                links={linksOf(entry.item)}
-              />
+        {parts.map((part) => {
+          const drawn = part.entries.map((entry) =>
+            entry.moment ? (
+              <MomentCard key={`moment-${entry.moment.id}`} moment={entry.moment} another={!!agent?.momentsOpen} />
+            ) : entry.item ? (
+              <div key={`step-${entry.item.seq}`} className="ag-item" data-gk="step" data-seq={entry.item.seq} data-state={entry.item.state}>
+                <Activity
+                  state={entry.item.state}
+                  what={entry.item.what}
+                  reason={entry.item.reason ?? undefined}
+                  // An edit of the AI's says what it measured; any other step, what it set
+                  measured={((entry.item.source === 'agent' || entry.item.source === 'mcp') && measured.get(entry.item.revision)) || entry.item.said || undefined}
+                  time={entry.item.time}
+                  links={linksOf(entry.item)}
+                />
+              </div>
+            ) : (
+              // By its place in what was said, which stays the same when a step is added to the list
+              <Line key={`said-${entry.order - items.length}`} line={entry.line!} agent={agent!} lastOfStage={!!entry.lastOfStage} onBack={(one) => setBackTo(one.stage)} />
+            ),
+          );
+          // A stage that is finished and approved is one line, and folds out to all of it
+          const of = part.stage ? agent?.stages.find((one) => one.stage === part.stage) : null;
+          if (of?.status !== 'done') return drawn;
+          const open = unfolded.includes(part.key);
+          return (
+            <div key={part.key} className="ag-item" data-gk="stage-fold" data-stage={of.stage} data-open={open}>
+              <Fold name={of.name} words={part.words} open={open} onToggle={() => setUnfolded((before) => (open ? before.filter((one) => one !== part.key) : [...before, part.key]))}>
+                {drawn}
+              </Fold>
             </div>
-          ) : (
-            // By its place in what was said, which stays the same when a step is added to the list
-            <Line key={`said-${entry.order - items.length}`} line={entry.line!} agent={agent!} lastOfStage={!!entry.lastOfStage} onBack={(one) => setBackTo(one.stage)} />
-          ),
-        )}
+          );
+        })}
         {trying && (
           <div className="ag-item" data-gk="moment" data-id="" data-state="trying" data-bar={trying.bar}>
             <Moment state="trying" where={momentWhere(trying)} words={momentTrying(trying)} />

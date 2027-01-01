@@ -1,7 +1,7 @@
 // The main window (SPEC section 11) in six states: idle, the AI working,
 // waiting for approval, A/B, a plugin crash, and a plan limit reached.
 import { smallMarkSvg } from '../brand/art.mjs';
-import { activity, banner, button, card, f, icon, input, kv, lab, link, message, meter, num, say, seg, sign, stages, stateBlock, tag, tk, toast, toggle, tooltip, trackHeader, v, STATES } from './kit.mjs';
+import { activity, banner, button, card, f, fold, icon, input, kv, lab, link, message, meter, num, say, seg, sign, stages, stateBlock, tag, tk, toast, toggle, trackHeader, v, STATES } from './kit.mjs';
 import { eqDemo, eqHz, spectrumDemo, spectrumHz } from './curves.mjs';
 import { SONG, levelAt, tracks } from './song.mjs';
 import { layout, timeline } from './timeline.mjs';
@@ -95,13 +95,14 @@ export function trackArea(L, s) {
 export function agent(L, s) {
   const a = s.agent;
   return `<aside class="w-agent" aria-label="Agent">
+    <section class="ag-now"><p class="ag-now-line">${a.now}</p>${a.main}</section>
     <section class="ag-brief">${lab('Brief')}<p>Warm indie rock, about 3:30, vocals up front.</p><p class="mut small">Staged \u00b7 arrangement kept \u00b7 master at ${M}14 LUFS</p></section>
     ${a.banner ?? ''}
     <div class="ag-stream">${(L.size === 'wide' ? a.older ?? [] : []).join('')}${a.stream.join('')}</div>
     <div class="ag-foot">
       <p class="ag-status num">${a.status}</p>
       ${input('', { kind: 'area', placeholder: a.placeholder ?? 'Say what to change, or click something in the timeline' })}
-      <div class="ag-btns">${a.buttons.join('')}${a.tip ? `<div class="ag-tip">${a.tip}</div>` : ''}</div>
+      ${a.buttons.length ? `<div class="ag-btns">${a.buttons.join('')}</div>` : ''}
     </div>
   </aside>`;
 }
@@ -131,6 +132,7 @@ const levels = (L, level, peak = `${M}11.8 dB`) =>
   card({ title: 'Levels', body: [kv('Volume', `${M}6.5 dB`), kv('Pan', 'centre'), kv('To Reverb', `${M}18.0 dB`), kv('Peak now', peak)].join('') + meter(level, { w: L.size === 'wide' ? 180 : 118, target: 0.86 }) });
 
 const acts = {
+  prep: fold('Prepare', '3 edits kept'),
   gain: activity('kept', 'All tracks \u00b7 gain', { reason: 'Clip gain set so peaks sit near \u221212 dB, leaving room for the mix.', measured: `Highest peak ${M}2.1 to ${M}11.6 dB`, time: '13:41', links: ['Show', 'Undo'] }),
   align: activity('kept', 'Bass \u00b7 timing', { reason: 'Moved 4 ms earlier, so it lines up with the kick.', measured: 'Correlation with kick 0.71 to 0.88', time: '13:43', links: ['Show', 'Undo'] }),
   fades: activity('kept', 'Lead vocal \u00b7 fades', { reason: '14 short fades at clip edges, so the cuts do not click.', measured: 'Clicks found 6 to 0', time: '13:44', links: ['Show', 'Undo'] }),
@@ -164,10 +166,11 @@ export const scenes = {
       ],
     },
     agent: {
-      older: [acts.gain],
-      stream: [acts.align, acts.fades, say(`<p>Prepare is approved. Arrange was skipped, because you chose to keep the arrangement. <b>Mix is next.</b></p>`)],
+      now: 'Prepare is approved. Mix is next.',
+      main: button('Start mix', { kind: 'primary', ic: 'play' }),
+      stream: [acts.prep, say(`<p>Arrange was skipped, because you chose to keep the arrangement.</p>`)],
       status: `Ready \u00b7 Prepare took 9 turns \u00b7 14,300 tokens`,
-      buttons: [button('Change brief'), button('Start mix', { kind: 'primary' })],
+      buttons: [button('Compare A/B', { ic: 'headphones' })],
     },
   }),
 
@@ -188,7 +191,9 @@ export const scenes = {
       ],
     },
     agent: {
-      older: [acts.gain, acts.align, acts.bass],
+      now: 'Mix is under way. Its edits are listed as they are made.',
+      main: button('Stop', { kind: 'primary', ic: 'square' }),
+      older: [acts.prep, acts.bass],
       stream: [
         acts.vox,
         acts.oh,
@@ -196,7 +201,7 @@ export const scenes = {
         activity('now', 'Guitars \u00b7 EQ', { reason: 'Cutting 3 dB at 3.1 kHz, so the vocal is clear in the chorus.', measured: 'Overlap 2\u20134 kHz: 0.62 before \u00b7 measuring bars 25\u201332\u2026', time: '0:08' }),
       ],
       status: `Mix \u00b7 turn 23 of 80 \u00b7 41,200 tokens`,
-      buttons: [button('Stop', { kind: 'primary', ic: 'square' }), button('Approve mix', { state: 'disabled' })],
+      buttons: [],
     },
   }),
 
@@ -217,7 +222,9 @@ export const scenes = {
       ],
     },
     agent: {
-      older: [acts.bass, acts.vox, acts.oh],
+      now: 'Mix is done. Listen, then approve.',
+      main: button('Approve mix', { kind: 'primary', ic: 'check' }),
+      older: [acts.prep, acts.bass, acts.vox, acts.oh],
       stream: [
         acts.gtrsDone,
         acts.verb,
@@ -226,7 +233,7 @@ export const scenes = {
       ],
       status: `Mix \u00b7 finished in 61 turns \u00b7 118,900 tokens`,
       placeholder: 'Say what to change',
-      buttons: [button('Compare A/B', { ic: 'headphones' }), button('Approve mix', { kind: 'primary', ic: 'check' })],
+      buttons: [button('Compare A/B', { ic: 'headphones' })],
     },
   }),
 
@@ -246,7 +253,7 @@ export const scenes = {
           card({ title: 'Spectrum', note: 'A dashed \u00b7 B solid \u00b7 master', wide: true, body: spectrumGraph(G(L).spW, G(L).h, { mode: 'done', band: '', seed: 12 }) }),
         ],
       },
-      agent: { ...w.agent, buttons: [button('Compare A/B', { ic: 'headphones', state: 'on' }), button('Approve mix', { kind: 'primary', ic: 'check' })] },
+      agent: { ...w.agent, buttons: [button('Compare A/B', { ic: 'headphones', state: 'on' })] },
     };
   },
 
@@ -269,14 +276,16 @@ export const scenes = {
     },
     agent: {
       banner: banner('A plugin stopped working', 'Tape Deck 2 on Guitars. The engine restarted and your project is as it was. The plugin is bypassed, so the guitars sound different until it is back.', [button('Try again', { ic: 'refresh-cw' }), button('Keep it bypassed')], { kind: 'danger' }),
-      older: [acts.gain, acts.align],
+      now: 'Mix is paused at edit 6 of 40.',
+      main: button('Resume mix', { kind: 'primary', ic: 'play' }),
+      older: [acts.prep],
       stream: [
         acts.bass,
         acts.vox,
         activity('failed', 'Guitars \u00b7 EQ', { reason: 'The cut at 3.1 kHz was not finished when the plugin stopped. It has been put back, so nothing is half done.', measured: 'Edit 6 of 40 \u00b7 not counted', time: '14:31' }),
       ],
       status: `Mix \u00b7 paused at edit 6 of 40 \u00b7 41,200 tokens`,
-      buttons: [button('Stop here'), button('Resume mix', { kind: 'primary', ic: 'play' })],
+      buttons: [button('Compare A/B', { ic: 'headphones' })],
     },
   }),
 
@@ -298,11 +307,12 @@ export const scenes = {
     },
     agent: {
       banner: banner('Your Claude plan has reached its limit', 'The mix is paused after edit 17 of 40. Everything up to the last finished edit is kept. The plan says the limit resets at 16:00.', [button('Resume now', { ic: 'refresh-cw' })], { kind: 'warn' }),
-      older: [acts.bass, acts.vox],
+      now: 'Mix is paused: your plan reached its limit.',
+      main: button('Resume mix', { kind: 'primary', ic: 'play' }),
+      older: [acts.prep, acts.bass, acts.vox],
       stream: [acts.gtrsDone, acts.drums, activity('paused', 'Mix \u00b7 edit 18', { reason: 'Not started. When you resume, the AI gets the project as it is now and the list of what was done.', time: '14:58' })],
       status: `Mix \u00b7 paused \u00b7 turn 52 of 80 \u00b7 96,400 tokens`,
-      buttons: [button('Approve mix', { state: 'disabled' }), button('Resume mix', { kind: 'primary', ic: 'play' })],
-      tip: tooltip('The mix has to finish before it can be approved'),
+      buttons: [button('Compare A/B', { ic: 'headphones' })],
     },
   }),
 };
@@ -355,6 +365,8 @@ export const mainCss = tk(`
 .w-detail .c-meter{margin-top:2px}
 
 .w-agent{grid-column:2;grid-row:2/4;background:$panel;border-left:$thin solid $line;display:flex;flex-direction:column;min-height:0;min-width:0}
+.ag-now{padding:$sp4 14px;border-bottom:$thin solid $line;background:$raised;display:flex;flex-direction:column;gap:$sp3}
+.ag-now-line{font-weight:$w-bold}
 .ag-brief{padding:$sp4 14px;border-bottom:$thin solid $line;display:flex;flex-direction:column;gap:$sp2}
 .small{font-size:$s-small}
 .w-agent>.c-banner{margin:$sp4 14px 0;flex-direction:column;align-items:flex-start;gap:$sp3}
@@ -365,5 +377,4 @@ export const mainCss = tk(`
 .ag-status{font-size:$s-label;color:$muted}
 .ag-btns{display:flex;gap:$sp3;position:relative}
 .ag-btns .c-btn{flex:1}
-.ag-tip{position:absolute;left:0;bottom:calc(100% + 6px)}
 `);
