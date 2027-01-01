@@ -236,21 +236,22 @@ describe('the detail panel is its drawing', () => {
 
   const made: Record<keyof typeof scenes, (L: Layout) => ReactNode> = {
     idle: (L) => (
-      <Detail head={<DetailTitle name="Lead vocal" kind={'audio \u00b7 4 takes, take 2 chosen'} />}>
-        <Card title="Clip gain" fixed>
-          <KeyValue name="Gain" value={`${minus}3.2 dB`} was="0.0" />
-          <KeyValue name="Highest peak" value={`${minus}11.6 dB`} />
-          <KeyValue name="Fades" value="14 added" />
-          <p>Set in Prepare.</p>
+      <Detail label="The whole song" head={<DetailTitle name="Harbour Lights" kind="the whole song" />}>
+        <Card title="Loudness" note={`for streaming: ${minus}14.0 LUFS`}>
+          <KeyValue name="Loudness" value={`${minus}19.8 LUFS`} />
+          <KeyValue name="To the target" value="5.8 LU under" />
+          <KeyValue name="True peak" value={`${minus}7.1 dBTP`} />
+          <KeyValue name="Peak now" value="no signal" />
+          <Meter value={0} width={L.size === 'wide' ? 180 : 118} />
         </Card>
-        <Card title="Devices">
-          <StateBlock kind="empty" title="No devices yet">
-            The Mix stage adds EQ, compression and space where needed.
-          </StateBlock>
-        </Card>
-        {levels(L, 0, 'no signal')}
-        <Card title="Spectrum" note="whole song" wide>
+        <Card title="Spectrum" note="the whole mix" wide>
           <SpectrumGraph width={G(L).spW} height={G(L).h} levels={spectrumDemo().before} label="Spectrum." />
+        </Card>
+        <Card title="Stereo">
+          <KeyValue name="Width now" value="no signal" />
+          <Meter value={0} width={L.size === 'wide' ? 180 : 118} />
+          <KeyValue name="Over the song" value="wide" />
+          <KeyValue name="Lost in mono" value={`${minus}0.8 dB`} />
         </Card>
       </Detail>
     ),

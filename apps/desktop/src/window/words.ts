@@ -31,6 +31,31 @@ export function truePeak(db: number): string {
   return `${number(db)} dBTP`;
 }
 
+/** How far a measured loudness is from the one aimed for: "2.1 LU under", "on target", "1.2 LU over". */
+export function againstTarget(lufs: number, target: number): string {
+  const off = Math.round((lufs - target) * 10) / 10;
+  if (Math.abs(off) < 0.5) return 'on target';
+  return `${number(Math.abs(off))} LU ${off < 0 ? 'under' : 'over'}`;
+}
+
+/**
+ * How wide a mix is, by how alike its two sides are (1 the same on both, 0 nothing in common, below 0 more
+ * opposite than alike, which is lost when the sides are added into one). null: one side is silent.
+ */
+export function widthWords(alike: number | null): string {
+  if (alike === null) return 'one side only';
+  if (alike < 0) return 'out of phase';
+  if (alike > 0.95) return 'mono';
+  if (alike > 0.7) return 'narrow';
+  if (alike > 0.3) return 'wide';
+  return 'very wide';
+}
+
+/** The same on a meter: nothing for mono, full for two sides with nothing in common. */
+export function widthValue(alike: number | null): number {
+  return alike === null ? 0 : Math.max(0, Math.min(1, 1 - alike));
+}
+
 /** A loudness range: "6.2 LU". */
 export function loudnessRange(lu: number): string {
   return `${number(lu)} LU`;

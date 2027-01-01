@@ -208,11 +208,38 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     rmSync(folder, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
   });
 
-  test('with no track picked it says so', async () => {
-    expect(await detail().locator('.c-state b').textContent()).toBe('No track selected');
-    expect(await detail().locator('.c-state p').textContent()).toBe('Click a track\u2019s name to see its devices and levels.');
-    expect(await detail().getAttribute('aria-label')).toBe('Detail');
-    expect(await detail().locator('.c-card').count()).toBe(0);
+  test('with no track picked it shows the whole song: how loud against the target, what is in it, how wide; live while it plays', async () => {
+    expect(await detail().getAttribute('aria-label')).toBe('The whole song');
+    expect(await head()).toEqual(['Paper Boats', 'the whole song']);
+    expect(await detail().locator('.dt-body > .c-card .c-card-title').allTextContents()).toEqual(['Loudness', 'Spectrum', 'Stereo']);
+    const rows = (within: string): Promise<string[]> => detail().locator(`${within} .c-kv`).evaluateAll((all) => all.map((row) => `${row.children[0]!.textContent}: ${row.children[1]!.textContent}`));
+    const width = /(mono|narrow|wide|very wide|out of phase|one side only)/.source;
+
+    // What was measured of the mix, against what the song is mastered for
+    await until('the mix to be measured', () => rows('[data-gk="song-loudness"]'), (all) => all.length === 3, 60000);
+    await expect(detail().locator('.c-card', { hasText: 'Loudness' }).locator('.c-card-head .lab').allTextContents()).resolves.toEqual(['for streaming: \u221214.0 LUFS']);
+    const loud = await rows('[data-gk="song-loudness"]');
+    expect(loud[0]).toMatch(/^Loudness: \u2212\d+\.\d LUFS$/);
+    expect(loud[1]).toMatch(/^To the target: (on target|\d+\.\d LU (under|over))$/);
+    expect(loud[2]).toMatch(/^True peak: \u2212?\d+\.\d dBTP$/);
+    const stereo = await rows('[data-gk="song-stereo"]');
+    expect(stereo[0]).toMatch(new RegExp(`^Over the song: ${width}$`));
+    expect(stereo[1]).toMatch(/^Lost in mono: (\u2212?\d+\.\d dB|nothing to add)$/);
+    await until('the spectrum of the mix', () => detail().locator('[data-gk="measured"] .c-graph').getAttribute('aria-label'), (label) => label === 'The spectrum of the whole mix, in bands of a third of an octave.');
+
+    // Nothing plays: no level and no width this moment
+    const now = async (name: string): Promise<string> => (await rows('.c-card')).find((row) => row.startsWith(`${name}: `))!.slice(name.length + 2);
+    expect(await now('Peak now')).toBe('no signal');
+    expect(await now('Width now')).toBe('no signal');
+    await looksAsKept(page, 'detail-song', '.w-detail');
+
+    // While it plays, both are told as they are
+    await done(page, 'transport.play', { at: { bar: 1 } });
+    await until('the level now', () => now('Peak now'), (words) => /^\u2212?\d+\.\d dB$/.test(words), 30000);
+    await until('the width now', () => now('Width now'), (words) => new RegExp(`^${width}$`).test(words), 30000);
+    await done(page, 'transport.stop');
+    await done(page, 'transport.seek', { at: { bar: 1 } });
+    await until('no width when it stands', () => now('Width now'), (words) => words === 'no signal');
   });
 
   test('a picked track: its name, what kind it is, its effects in order and its levels', async () => {

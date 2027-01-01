@@ -102,6 +102,9 @@ struct Meter
     /// analysis.h's bands, in dB on the scale of bandsOverTime. `bands` numbers for a track.
     std::vector<float> trackBandsDb;
     int bands = 0;
+    /// How alike the two sides of the mix were since the last meter: 1 the same on both (mono), 0 nothing in
+    /// common (wide), -1 opposites (gone when summed to mono). 2: nothing to compare.
+    float correlation = 2.0f;
 };
 
 struct PluginInfo

@@ -195,6 +195,9 @@ public:
 
     /// The highest level since this was last asked, 1 being full scale. On the engine's thread.
     float takePeak()                                            { return peak.exchange (0.0f, std::memory_order_relaxed); }
+    /// How alike left and right were since this was last asked: 1 the same on both, 0 nothing in common, -1
+    /// opposites. 2 when there is nothing to compare: nothing went by, or one side was silent. On the engine's thread.
+    float takeCorrelation();
     /// The level in each of analysis.h's bands of what went by last, in dB on the scale of bandsOverTime, left
     /// and right taken together; -120 where there is nothing. On the engine's thread.
     void bands (std::vector<float>& into);
@@ -210,6 +213,8 @@ public:
 
 private:
     std::atomic<float> peak { 0.0f };
+    // Left times left, right times right and left times right, summed since they were last taken
+    std::array<std::atomic<double>, 3> sides {};
     std::atomic<double> rate { 0.0 };
     std::atomic<std::uint32_t> written { 0 };
     std::array<std::atomic<float>, kept> ring {};

@@ -311,7 +311,7 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
   });
   bridge.onMeter((meter) => set({ meter, peakDb: Math.max(view.peakDb ?? -Infinity, meter.peakDb[0], meter.peakDb[1]) }));
   // A frame that comes after the stop is not shown: nothing plays. A level falls 3 dB a frame at most (60 dB a
-  // second), a band 2 dB.
+  // second), a band 2 dB. How alike the two sides are goes a fifth of the way to each new value, as a needle would.
   bridge.onLevels((levels) => {
     if (!view.transport?.playing) return;
     const had = view.levels;
@@ -320,6 +320,7 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
       levels: {
         peakDb: levels.peakDb.map((db, i) => (same ? Math.max(db, had.peakDb[i]! - 3) : db)),
         bandsDb: levels.bandsDb.map((bands, i) => (same && had.bandsDb[i]?.length === bands.length ? bands.map((db, b) => Math.max(db, had.bandsDb[i]![b]! - 2)) : bands)),
+        correlation: same && had.correlation !== null && levels.correlation !== null ? had.correlation + (levels.correlation - had.correlation) * 0.2 : levels.correlation,
       },
     });
   });

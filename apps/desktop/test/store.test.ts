@@ -112,7 +112,7 @@ function made() {
     flowAnswer: (flow: FlowView) => flowAsked(flow),
     event: (event: EngineEvent) => onEvent(event),
     meter: (seconds: number, peakDb: [number, number] = [-20, -20]) => onMeter({ seconds, peakDb }),
-    levels: (peakDb: number[], bandsDb: number[][] = peakDb.map(() => [])) => onLevels({ peakDb, bandsDb }),
+    levels: (peakDb: number[], bandsDb: number[][] = peakDb.map(() => []), correlation: number | null = null) => onLevels({ peakDb, bandsDb, correlation }),
     async release() {
       while (held.length) held.shift()!();
       await tick();
@@ -186,13 +186,18 @@ describe('the window\'s store', () => {
 
     m.event({ name: 'transport.changed', params: { transport: standing(true) } });
     m.levels([-10, -20], [[-30, -40], [-50, -60]]);
-    expect(store.get().levels).toEqual({ peakDb: [-10, -20], bandsDb: [[-30, -40], [-50, -60]] });
+    expect(store.get().levels).toEqual({ peakDb: [-10, -20], bandsDb: [[-30, -40], [-50, -60]], correlation: null });
     // Up at once; down 3 dB a frame at most, and a band 2 dB
-    m.levels([-4, -100], [[-100, -35], [-50, -100]]);
-    expect(store.get().levels).toEqual({ peakDb: [-4, -23], bandsDb: [[-32, -35], [-50, -62]] });
+    m.levels([-4, -100], [[-100, -35], [-50, -100]], 1);
+    expect(store.get().levels).toEqual({ peakDb: [-4, -23], bandsDb: [[-32, -35], [-50, -62]], correlation: 1 });
+    // How alike the sides are moves a fifth of the way a frame; with nothing to compare there is no number
+    m.levels([-4, -100], [[-100, -35], [-50, -100]], 0);
+    expect(store.get().levels?.correlation).toBeCloseTo(0.8, 6);
+    m.levels([-4, -100], [[-100, -35], [-50, -100]], null);
+    expect(store.get().levels?.correlation).toBeNull();
     // Another number of tracks is another project's frame: as it comes
-    m.levels([-100]);
-    expect(store.get().levels).toEqual({ peakDb: [-100], bandsDb: [[]] });
+    m.levels([-100], [[]], 0.3);
+    expect(store.get().levels).toEqual({ peakDb: [-100], bandsDb: [[]], correlation: 0.3 });
 
     m.event({ name: 'transport.changed', params: { transport: standing(false, 1) } });
     expect(store.get().levels).toBeNull();

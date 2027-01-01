@@ -642,6 +642,11 @@ struct Host::Impl : private juce::Timer
                     m.trackPeakDb.push_back (juce::jlimit (-100.0f, 100.0f, juce::Decibels::gainToDecibels (tap->takePeak(), -200.0f) + after));
                     tap->bands (m.trackBandsDb);
 
+                    // Of the mix alone: the master's tap hears it before the master's own volume and pan, which
+                    // make neither side more or less like the other
+                    if (track.at ("kind") == "master")
+                        m.correlation = tap->takeCorrelation();
+
                     for (auto b = from; b < m.trackBandsDb.size(); ++b)
                         m.trackBandsDb[b] = juce::jlimit (-120.0f, 100.0f, m.trackBandsDb[b] + after);
                 }

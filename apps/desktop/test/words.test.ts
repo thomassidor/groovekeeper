@@ -1,6 +1,6 @@
 // How the window writes numbers and places (docs/design.md, section 9).
 import { describe, expect, test } from 'vitest';
-import { barBeat, beatsAt, count, duration, level, number, tempo, time } from '../src/window/words.ts';
+import { againstTarget, barBeat, beatsAt, count, duration, level, number, tempo, time, widthValue, widthWords } from '../src/window/words.ts';
 
 describe('the window\'s numbers and places', () => {
   test('a number has one decimal and a real minus sign', () => {
@@ -68,5 +68,19 @@ describe('the window\'s numbers and places', () => {
     expect(count(1, 'clip')).toBe('1 clip');
     expect(count(0, 'clip')).toBe('0 clips');
     expect(count(3, 'device')).toBe('3 devices');
+  });
+
+  test('how far a loudness is from the one aimed for', () => {
+    expect(againstTarget(-16.1, -14)).toBe('2.1 LU under');
+    expect(againstTarget(-9.2, -14)).toBe('4.8 LU over');
+    expect(againstTarget(-14.4, -14)).toBe('on target');
+    expect(againstTarget(-13.6, -14)).toBe('on target');
+    expect(againstTarget(-14.5, -14)).toBe('0.5 LU under');
+  });
+
+  test('how wide a mix is, by how alike its two sides are: in a word, and on a meter', () => {
+    expect([1, 0.96, 0.95, 0.71, 0.7, 0.31, 0.3, 0, -0.01, -1].map(widthWords)).toEqual(['mono', 'mono', 'narrow', 'narrow', 'wide', 'wide', 'very wide', 'very wide', 'out of phase', 'out of phase']);
+    expect(widthWords(null)).toBe('one side only');
+    expect([1, 0.75, 0, -0.5, null].map(widthValue)).toEqual([0, 0.25, 1, 1, 0]);
   });
 });

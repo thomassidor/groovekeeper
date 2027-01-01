@@ -1,5 +1,7 @@
 // The detail panel with what the engine has: the picked track's effects as cards, with their values as text and
-// the EQ's curve, and the track's levels. Nothing in it sets a value: the AI does that, and the user reads it.
+// the EQ's curve, and the track's levels. With no track picked it shows the whole song: how loud it is against
+// what it is mastered for, what is in its sound, and how wide it is, each of them live while the song plays.
+// Nothing in it sets a value: the AI does that, and the user reads it.
 // What can be pressed is what belongs to the user: a third-party plugin's own window, and switching a plugin on
 // again that stopped the engine.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -9,7 +11,7 @@ import { graphLevels } from '../measured.ts';
 import { meterValue } from '../transport.ts';
 import { theStore, useStore } from '../use-store.ts';
 import { trackColours } from '../colours.ts';
-import { level, loudness, truePeak } from '../words.ts';
+import { againstTarget, level, loudness, truePeak, widthValue, widthWords } from '../words.ts';
 import { deviceCards, kindOf, levelRows, outsideRows, type DeviceCard, type Row } from './cards.ts';
 
 // The graphs have the two sizes of their drawings, with the window's
@@ -231,6 +233,65 @@ function Measured({ track, wide }: { track: Track; wide: boolean }) {
   );
 }
 
+// The whole song's loudness: what was measured of the mix against what it is mastered for, and its level now
+function SongLoudness({ wide }: { wide: boolean }) {
+  const mix = useStore((view) => view.measured.mix?.analysis ?? null);
+  const measuring = useStore((view) => view.measuring);
+  const target = useStore((view) => view.agent?.target ?? null);
+  const playing = useStore((view) => !!view.transport?.playing);
+  const meter = useStore((view) => view.meter);
+  const heard = playing && meter ? Math.max(meter.peakDb[0], meter.peakDb[1]) : -100;
+  const lufs = mix?.loudness.integratedLufs ?? null;
+  return (
+    <Card title="Loudness" note={target ? `for ${target.name.toLowerCase()}: ${loudness(target.lufs)}` : undefined}>
+      {mix ? (
+        <div className="dv-rows" data-gk="song-loudness">
+          <KeyValue name="Loudness" value={lufs === null ? 'too quiet to measure' : loudness(lufs)} />
+          {target && lufs !== null && <KeyValue name="To the target" value={againstTarget(lufs, target.lufs)} />}
+          <KeyValue name="True peak" value={mix.peaks.trueDb === null ? 'no signal' : truePeak(mix.peaks.trueDb)} />
+        </div>
+      ) : (
+        <p data-gk="song-loudness">{measuring ? 'Measuring.' : 'Nothing to measure yet: the project has no clips.'}</p>
+      )}
+      <KeyValue name="Peak now" value={heard <= -100 ? 'no signal' : level(heard)} />
+      <Meter value={meterValue(heard)} width={wide ? 180 : 118} clipped={heard >= 0} />
+    </Card>
+  );
+}
+
+// How wide the whole song is: this moment while it plays, and over all of it as it was measured
+function SongStereo({ wide }: { wide: boolean }) {
+  const stereo = useStore((view) => view.measured.mix?.analysis.stereo ?? null);
+  const playing = useStore((view) => !!view.transport?.playing);
+  const sounding = useStore((view) => !!view.meter && Math.max(view.meter.peakDb[0], view.meter.peakDb[1]) > -100);
+  const alike = useStore((view) => view.levels?.correlation ?? null);
+  const now = playing && sounding;
+  return (
+    <Card title="Stereo">
+      <KeyValue name="Width now" value={now ? widthWords(alike) : 'no signal'} />
+      <Meter value={now ? widthValue(alike) : 0} width={wide ? 180 : 118} clipped={now && alike !== null && alike < 0} />
+      {stereo && (
+        <div className="dv-rows" data-gk="song-stereo">
+          <KeyValue name="Over the song" value={widthWords(stereo.correlation)} />
+          <KeyValue name="Lost in mono" value={stereo.monoLossDb === null ? 'nothing to add' : level(Math.min(0, stereo.monoLossDb))} />
+        </div>
+      )}
+    </Card>
+  );
+}
+
+// No track is picked: the whole song
+function SongDetail({ project, wide }: { project: Project; wide: boolean }) {
+  const master = project.tracks.find((one) => one.kind === 'master');
+  return (
+    <Detail label="The whole song" head={<DetailTitle name={project.name} kind="the whole song" />}>
+      <SongLoudness wide={wide} />
+      {master && <Measured track={master} wide={wide} />}
+      <SongStereo wide={wide} />
+    </Detail>
+  );
+}
+
 export function TrackDetail() {
   const project = useStore((view) => view.project);
   const selected = useStore((view) => view.selected);
@@ -263,15 +324,16 @@ export function TrackDetail() {
     if (body.current) body.current.scrollLeft = 0;
   }, [trackId]);
 
-  if (!project || !track) {
+  if (!project) {
     return (
       <section className="w-detail" aria-label="Detail">
-        <StateBlock kind="empty" title={project ? 'No track selected' : 'No project is open'}>
-          {project ? 'Click a track\u2019s name to see its devices and levels.' : 'A track\u2019s devices and levels are shown here.'}
+        <StateBlock kind="empty" title="No project is open">
+          {'The song\u2019s loudness, and a track\u2019s devices and levels, are shown here.'}
         </StateBlock>
       </section>
     );
   }
+  if (!track) return <SongDetail project={project} wide={wide} />;
 
   return (
     <Detail bodyRef={body} head={<DetailTitle name={track.name} kind={kindOf(track, project)} colour={trackColours(project).get(track.id)} />}>

@@ -17,6 +17,13 @@ The owner worked through ideas in a session of its own and handed four briefs to
 - What an AI from outside does through MCP is never folded away: it comes after the approval.
 - The fold is a new component in the design system ("Finished stage"), and the panel's drawings have the line on top.
 
+## The bottom panel is never empty
+
+- **With no track picked it shows the whole song**, in three cards: Loudness (what was measured of the mix, how far that is from the target the song is mastered for, its true peak, and the level now), Spectrum (of the mix, with what sounds this moment behind it) and Stereo (how wide it is now, how wide over the whole song, and what is lost in mono).
+- **How wide it is now is new from the engine.** The tap on the master sums left times left, right times right and left times right as the sound goes by, and each frame of levels carries how alike the two sides were since the last one (their correlation: 1 the same on both, 0 nothing in common, below 0 more opposite than alike). The frame is named `GKL2` for it: `GKL1` with that one number after the counts. The window moves a fifth of the way to each new value, as a needle would.
+- The width is said in a word (mono, narrow, wide, very wide, out of phase) over a meter that is empty for mono and full for two sides with nothing in common, and red below zero.
+- The drawn window at rest has no track picked and shows this view.
+
 ## A click picks the track
 
 A click in a track's lane picks that track, besides moving playback there, and the bottom panel shows it. A click under the last track, or Escape, picks none. The cost was told to the owner in the ideas session and accepted: the bottom panel changes with each click in a lane.
@@ -33,4 +40,4 @@ Quick-word chips on a track, a listening tour, lead/support/background marks, tw
 
 ## Mine, and the owner's to change
 
-That the plain wheel zooms over the lanes and scrolls only over the names (they asked for zoom with the wheel; which part of the window does which is mine). That the limits became the app's instead of each project's. The words of the one line on the brief page. That the main button moved to the top of the AI's panel with its line, and that the greyed "Approve" is gone while a stage runs. The words of each "now" line.
+That the plain wheel zooms over the lanes and scrolls only over the names (they asked for zoom with the wheel; which part of the window does which is mine). That the limits became the app's instead of each project's. The words of the one line on the brief page. That the main button moved to the top of the AI's panel with its line, and that the greyed "Approve" is gone while a stage runs. The words of each "now" line. What the three cards of the whole song hold, the words for the width and where one word ends and the next begins, and that the frame of levels got a new name instead of a frame of its own beside it.

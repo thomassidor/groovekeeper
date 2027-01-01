@@ -288,17 +288,38 @@ void TapPlugin::applyToBuffer (const tracktion::PluginRenderContext& context)
     const auto* right = buffer.getNumChannels() > 1 ? buffer.getReadPointer (1, context.bufferStartSample) : left;
     auto at = written.load (std::memory_order_relaxed);
     float most = 0.0f;
+    double sums[3] = { 0.0, 0.0, 0.0 };
 
     for (int i = 0; i < context.bufferNumSamples; ++i)
     {
         most = std::max (most, std::max (std::abs (left[i]), std::abs (right[i])));
         ring[at++ & static_cast<std::uint32_t> (kept - 1)].store (0.5f * (left[i] + right[i]), std::memory_order_relaxed);
+        sums[0] += static_cast<double> (left[i]) * left[i];
+        sums[1] += static_cast<double> (right[i]) * right[i];
+        sums[2] += static_cast<double> (left[i]) * right[i];
     }
 
     written.store (at, std::memory_order_relaxed);
 
+    // A sum that is taken between this load and this store is counted once more: a meter's needle does not show it
+    for (std::size_t s = 0; s < 3; ++s)
+        sides[s].store (sides[s].load (std::memory_order_relaxed) + sums[s], std::memory_order_relaxed);
+
     if (most > peak.load (std::memory_order_relaxed))
         peak.store (most, std::memory_order_relaxed);
+}
+
+float TapPlugin::takeCorrelation()
+{
+    const auto ll = sides[0].exchange (0.0, std::memory_order_relaxed);
+    const auto rr = sides[1].exchange (0.0, std::memory_order_relaxed);
+    const auto lr = sides[2].exchange (0.0, std::memory_order_relaxed);
+
+    // Below about -120 dBFS on a side there is nothing to compare
+    if (! (ll > 1.0e-12) || ! (rr > 1.0e-12))
+        return 2.0f;
+
+    return static_cast<float> (juce::jlimit (-1.0, 1.0, lr / std::sqrt (ll * rr)));
 }
 
 void TapPlugin::bands (std::vector<float>& into)

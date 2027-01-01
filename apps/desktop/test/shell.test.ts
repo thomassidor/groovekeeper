@@ -411,7 +411,9 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     await until('the button to stay down', () => down('Play'), (is) => is);
     await until('the place to move', () => text('time'), (value) => value >= '0:03.5'); // it stood at bar 3
     await until('the meter to light', lit, (steps) => steps > 5);
-    await until('the highest level to show', () => text('peak'), (value) => value.endsWith(' dB'));
+    // The highest level since playback started; or, once the engine has measured the mix, its true peak, which
+    // can be there first when the computer is busy
+    await until('the highest level to show', () => text('peak'), (value) => /^\u2212\d+\.\d dB(TP)?$/.test(value));
 
     await button('Stop').click();
     await until('the engine to stop', playing, (is) => !is);
@@ -420,7 +422,7 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     expect(stoodAt).not.toBe('0:00.0');
     // The meter is dark, and the highest level stays to be read
     await until('the meter to go dark', lit, (steps) => steps === 0);
-    expect(await text('peak')).toMatch(/^\u2212\d+\.\d dB$/);
+    expect(await text('peak')).toMatch(/^\u2212\d+\.\d dB(TP)?$/);
 
     // Stop, where playback already stands, goes back to the start
     await button('Stop').click();

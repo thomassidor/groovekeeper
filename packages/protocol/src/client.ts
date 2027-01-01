@@ -16,6 +16,11 @@ export interface Levels {
   peakDb: number[];
   /** What is in each track's sound: the level of each band of a third of an octave (those of analysis.*), in dB. */
   bandsDb: number[][];
+  /**
+   * How alike the two sides of the mix were since the last frame: 1 the same on both (mono), 0 nothing in common
+   * (wide), -1 opposites (gone when summed to mono). null: nothing to compare (silence, or one side silent).
+   */
+  correlation: number | null;
 }
 
 export class EngineError extends Error {
@@ -52,18 +57,22 @@ export function readMeterFrame(frame: ArrayBuffer): Meter | null {
   return { seconds: view.getFloat64(4, true), peakDb: [view.getFloat32(12, true), view.getFloat32(16, true)] };
 }
 
-/** A levels frame, little-endian: "GKL1", how many tracks and bands as uint32, each track's peak as float32, then each track's bands. */
+/**
+ * A levels frame, little-endian: "GKL2", how many tracks and bands as uint32, how alike the two sides of the mix
+ * are as float32 (2 for nothing to compare), each track's peak as float32, then each track's bands.
+ */
 export function readLevelsFrame(frame: ArrayBuffer): Levels | null {
-  if (frame.byteLength < 12) return null;
+  if (frame.byteLength < 16) return null;
   const view = new DataView(frame);
-  if (view.getUint32(0, false) !== 0x474b4c31) return null; // "GKL1"
+  if (view.getUint32(0, false) !== 0x474b4c32) return null; // "GKL2"
   const tracks = view.getUint32(4, true);
   const bands = view.getUint32(8, true);
-  if (frame.byteLength !== 12 + 4 * (tracks + tracks * bands)) return null;
-  const peakDb = Array.from({ length: tracks }, (_, i) => view.getFloat32(12 + 4 * i, true));
-  const from = 12 + 4 * tracks;
+  if (frame.byteLength !== 16 + 4 * (tracks + tracks * bands)) return null;
+  const alike = view.getFloat32(12, true);
+  const peakDb = Array.from({ length: tracks }, (_, i) => view.getFloat32(16 + 4 * i, true));
+  const from = 16 + 4 * tracks;
   const bandsDb = Array.from({ length: tracks }, (_, t) => Array.from({ length: bands }, (_, b) => view.getFloat32(from + 4 * (t * bands + b), true)));
-  return { peakDb, bandsDb };
+  return { peakDb, bandsDb, correlation: alike >= -1 && alike <= 1 ? alike : null };
 }
 
 export class EngineClient {

@@ -185,6 +185,18 @@ describe.skipIf(!engineProgram)('sound from a project, over the WebSocket', () =
     expect(jumped.seconds).toBeGreaterThanOrEqual(2.5);
     expect(jumped.seconds).toBeLessThan(3);
 
+    // From near the start of the tone again, so that there is time to listen
+    await client.command('transport.seek', { meta: user, at: { seconds: 1.1 } });
+    levels.length = 0;
+    // The tone is the same on both sides: the mix's two sides are as alike as can be
+    await until('the two sides to be told alike', () => levels.some((one) => one.correlation !== null && one.correlation > 0.99));
+    // Panned all the way to one side, the other is silent: there is nothing to compare, and no number
+    await client.command('track.setPan', { meta: user, trackId, pan: -1 });
+    levels.length = 0;
+    await until('nothing to compare', () => levels.length > 3 && levels.at(-1)!.correlation === null);
+    await client.command('track.setPan', { meta: user, trackId, pan: 0 });
+    await until('the two sides alike again', () => levels.at(-1)!.correlation !== null && levels.at(-1)!.correlation! > 0.99);
+
     const stopped = await client.command('transport.stop', { meta: user });
     expect(stopped.playing).toBe(false);
     await client.command('track.setVolume', { meta: user, trackId, volumeDb: 0 });

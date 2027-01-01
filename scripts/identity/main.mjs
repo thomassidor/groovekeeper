@@ -154,15 +154,16 @@ export const scenes = {
   idle: (L) => ({
     ...base,
     stages: idleStages,
-    selected: 'vox',
+    // No track is picked: the panel below shows the whole song
+    selected: null,
     timeline: { playhead: 1, label: 'Timeline: 14 tracks over 8 sections. Nothing is being changed.' },
     detail: {
-      head: selectedHead('Lead vocal', 'audio \u00b7 4 takes, take 2 chosen'),
+      label: 'The whole song',
+      head: selectedHead(SONG.name, 'the whole song'),
       cards: [
-        card({ title: 'Clip gain', fixed: true, body: [kv('Gain', `${M}3.2 dB`, { was: '0.0' }), kv('Highest peak', `${M}11.6 dB`), kv('Fades', '14 added')].join('') + `<p>Set in Prepare.</p>` }),
-        card({ title: 'Devices', body: stateBlock('empty', 'No devices yet', 'The Mix stage adds EQ, compression and space where needed.') }),
-        levels(L, 0, 'no signal'),
-        card({ title: 'Spectrum', note: 'whole song', wide: true, body: spectrumGraph(G(L).spW, G(L).h, { mode: 'done', both: false, band: '' }) }),
+        card({ title: 'Loudness', note: `for streaming: ${M}14.0 LUFS`, body: [kv('Loudness', `${M}19.8 LUFS`), kv('To the target', '5.8 LU under'), kv('True peak', `${M}7.1 dBTP`), kv('Peak now', 'no signal')].join('') + meter(0, { w: L.size === 'wide' ? 180 : 118 }) }),
+        card({ title: 'Spectrum', note: 'the whole mix', wide: true, body: spectrumGraph(G(L).spW, G(L).h, { mode: 'done', both: false, band: '' }) }),
+        card({ title: 'Stereo', body: kv('Width now', 'no signal') + meter(0, { w: L.size === 'wide' ? 180 : 118 }) + kv('Over the song', 'wide') + kv('Lost in mono', `${M}0.8 dB`) }),
       ],
     },
     agent: {
