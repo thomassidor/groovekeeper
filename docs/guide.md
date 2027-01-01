@@ -1,6 +1,6 @@
 # Using Groovekeeper
 
-This is how the app works today. It is built and tested with a scripted model standing in for the AI; see the README for what has and has not been tried for real.
+This is how the app works today. Its tests run with a scripted model standing in for the AI. The stages have also run on a real model on real songs, from a script; see the README for what has and has not been tried for real.
 
 ## Bring a song in
 
@@ -67,7 +67,7 @@ The small arrow beside a plugin's switch opens **the plugin's own page**. It has
 
 A project that uses your plugins only opens fully on a computer that has the same plugins. Where one is missing, the rest still plays, and the plugin's settings are kept.
 
-Not tried yet: no real model has used, or looked at, a plugin of somebody else's, and a plugin that draws its window through the graphics card may give no picture.
+Tried: a real model has put plugins of somebody else's into a mix and set them. Not tried yet: no real model has looked at a plugin's window, and a plugin that draws its window through the graphics card may give no picture.
 
 ## An AI from outside
 

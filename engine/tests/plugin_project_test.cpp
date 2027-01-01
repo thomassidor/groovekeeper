@@ -1218,6 +1218,54 @@ TEST_CASE ("a third-party plugin's parameters are set by what the plugin shows, 
     }
 }
 
+TEST_CASE ("a plugin that only shows what a setting reads once sound has run through it is read with silence running, and set the same way")
+{
+    // The test plugin's Drive then shows where it stood in its last block of sound, whatever value is asked about
+    struct Shy
+    {
+        Shy() { put ("shy"); }
+        ~Shy() { put (""); }
+
+        static void put (const char* value)
+        {
+           #ifdef _WIN32
+            _putenv_s ("GK_TEST_PLUGIN", value);
+           #else
+            if (*value == 0)
+                unsetenv ("GK_TEST_PLUGIN");
+            else
+                setenv ("GK_TEST_PLUGIN", value, 1);
+           #endif
+        }
+    };
+
+    const Shy shy;
+    Mix mix (gk::Device::clock);
+    const auto scanned = mix.scan();
+    const auto plugin = mix.insert (scanned);
+    const auto profile = mix.host.pluginProfile (scanned);
+    REQUIRE (profile.is_object());
+
+    // A first look reads "0.0 dB" at every place. The look with sound reads the range.
+    const auto drive = named (profile, "Drive");
+    REQUIRE (drive["texts"].size() > 2);
+    CHECK (drive["kind"] == "number");
+    CHECK (drive["texts"].front()["text"] == "0.0 dB");
+    CHECK (drive["texts"].back()["text"] == "24.0 dB");
+    CHECK (drive["matters"] == true);
+    CHECK (named (profile, "Cutoff")["texts"].front()["text"] == "20 Hz");   // the others as ever
+
+    // In the running engine the text is read after the block that follows each move
+    mix.render();
+    mix.host.pump (100);   // after a render the song is back on the device when the loop has come round
+    gk::Host::PluginChange change;
+    const auto done = mix.host.setPluginValues (plugin, { { idOf (profile, "Drive"), "6.0 dB" } }, change);
+    INFO (done.error);
+    REQUIRE (done.ok);
+    CHECK (change.changed);
+    CHECK (change.lines == std::vector<std::string> { "Drive: 6.0 dB" });
+}
+
 TEST_CASE ("an agent uses a third-party plugin only when the user has said so, and of it only the parameters that matter")
 {
     Link link (gk::Device::clock);

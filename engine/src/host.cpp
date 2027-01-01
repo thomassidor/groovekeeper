@@ -413,6 +413,87 @@ private:
 // What the scanner wrote of one plugin. false if it is not one. (Further down, with the scanner.)
 static bool readScanned (const juce::XmlElement& entry, juce::PluginDescription& description, nlohmann::json& parameters, juce::String& problem);
 
+// A setting that can be turned without steps and yet reads the same at every place: the plugin may only show what
+// it reads once sound has run through it.
+static bool readsTheSameSomewhere (const std::vector<nlohmann::json>& plugins)
+{
+    for (const auto& parameters : plugins)
+        for (const auto& parameter : parameters)
+        {
+            if (parameter.value ("kind", std::string()) != "number" || ! parameter.contains ("texts") || parameter["texts"].size() < 2)
+                continue;
+
+            bool same = true;
+
+            for (const auto& text : parameter["texts"])
+                same = same && text.value ("text", std::string()) == parameter["texts"][0].value ("text", std::string());
+
+            if (same)
+                return true;
+        }
+
+    return false;
+}
+
+// A plugin file once more, with silence running through each plugin while its settings are read. Only a try:
+// whatever goes wrong here, what the first look read stands, and the file is not blamed. `ids` are the plugins the
+// first look found, in its order; `parameters` are theirs, and are replaced when the second look read the same
+// plugins. false if the scan was cancelled meanwhile.
+static bool lookWithSound (const juce::File& scanner, const juce::String& file, double timeoutSeconds, const std::atomic<bool>* cancel,
+                           const juce::StringArray& ids, std::vector<nlohmann::json>& parameters)
+{
+    const auto result = juce::File::createTempFile (".gkscan");
+    juce::ChildProcess child;
+
+    if (! child.start (juce::StringArray { scanner.getFullPathName(), "--scan-plugin", file, result.getFullPathName(), "--with-sound" }, 0))
+        return true;
+
+    const auto started = juce::Time::getMillisecondCounterHiRes();
+
+    while (! child.waitForProcessToFinish (50))
+    {
+        const auto tooLong = juce::Time::getMillisecondCounterHiRes() - started > timeoutSeconds * 1000.0;
+
+        if (! tooLong && ! (cancel != nullptr && cancel->load()))
+            continue;
+
+        child.kill();
+        child.waitForProcessToFinish (2000);
+        result.deleteFile();
+        return tooLong;
+    }
+
+    const auto exitCode = child.getExitCode();
+    const auto xml = juce::parseXML (result);
+    result.deleteFile();
+
+    if (exitCode != 0 || xml == nullptr)
+        return true;
+
+    std::vector<nlohmann::json> read;
+
+    for (auto* entry : xml->getChildIterator())
+    {
+        juce::PluginDescription description;
+        nlohmann::json one;
+        juce::String problem;
+
+        if (! readScanned (*entry, description, one, problem))
+            continue;
+
+        // The same plugins in the same order, each loaded: anything else and the first look stands
+        if (problem.isNotEmpty() || static_cast<int> (read.size()) >= ids.size() || description.createIdentifierString() != ids[static_cast<int> (read.size())])
+            return true;
+
+        read.push_back (std::move (one));
+    }
+
+    if (read.size() == parameters.size())
+        parameters = std::move (read);
+
+    return true;
+}
+
 struct Host::Impl : private juce::Timer
 {
     explicit Impl (Device d)
@@ -1088,6 +1169,15 @@ struct Host::Impl : private juce::Timer
 
             if (one.found.empty())
                 one.problem = "No plugin was found in it.";
+            else if (readsTheSameSomewhere (one.parameters))
+            {
+                juce::StringArray ids;
+
+                for (const auto& description : one.found)
+                    ids.add (description.createIdentifierString());
+
+                return lookWithSound (fileOf (request.scanner), one.file, request.timeoutSeconds, &cancel, ids, one.parameters);
+            }
 
             return true;
         }
@@ -3289,7 +3379,7 @@ namespace
 
     // What the way from a text back to a value needs to know of a parameter (plugin_values.h). A parameter that
     // only shows where it stands is moved to each value that is asked about: hold a PutBack while this is used.
-    ShownParameter shownOf (juce::AudioProcessorParameter& parameter)
+    ShownParameter shownOf (juce::AudioProcessorParameter& parameter, std::function<void()> afterMove = {})
     {
         ShownParameter shown;
         shown.name = parameter.getName (200).trim().toStdString();
@@ -3297,12 +3387,17 @@ namespace
         shown.defaultValue = parameter.getDefaultValue();
         const bool moved = showsOnlyWhereItStands (parameter);
 
-        const auto goTo = [&parameter, moved] (double value)
+        const auto goTo = [&parameter, moved, afterMove] (double value)
         {
             const auto there = static_cast<float> (juce::jlimit (0.0, 1.0, value));
 
             if (moved && parameter.getValue() != there)
+            {
                 parameter.setValue (there);
+
+                if (afterMove)
+                    afterMove();
+            }
 
             return there;
         };
@@ -3314,7 +3409,7 @@ namespace
     }
 
     // The protocol's ProfileParameter of each parameter, with a first guess at which of them matter
-    nlohmann::json parametersOf (juce::AudioPluginInstance& instance)
+    nlohmann::json parametersOf (juce::AudioPluginInstance& instance, const std::function<void()>& afterMove = {})
     {
         using nlohmann::json;
         auto all = json::array();
@@ -3329,7 +3424,7 @@ namespace
                 continue;
 
             const PutBack putBack (*parameter);
-            auto read = readValues (shownOf (*parameter));
+            auto read = readValues (shownOf (*parameter, afterMove));
 
             // The guess: what a hand could automate, has a name and shows more than one thing, and not more of them
             // than can be read at a glance
@@ -3346,7 +3441,7 @@ namespace
     }
 }
 
-Result Host::describePluginFile (const std::filesystem::path& file, const std::filesystem::path& output)
+Result Host::describePluginFile (const std::filesystem::path& file, const std::filesystem::path& output, bool withSound)
 {
    #if JUCE_WINDOWS
     // A plugin that crashes here should end this process quietly, not put a system dialog on the screen
@@ -3371,7 +3466,28 @@ Result Host::describePluginFile (const std::filesystem::path& file, const std::f
         juce::String problem;
 
         if (auto instance = format.createInstanceFromDescription (*description, 48000.0, 512, problem))
-            profile->addTextElement (juce::String::fromUTF8 (parametersOf (*instance).dump (-1, ' ', false, nlohmann::json::error_handler_t::replace).c_str()));
+        {
+            // Some plugins only show what a setting reads once sound has run through them after it was moved. With
+            // sound, a block of silence follows every move. That is more than a first look dares to ask of a plugin
+            // nobody knows yet, so it is only done when the engine asks for it, after a look without it went well.
+            std::function<void()> afterMove;
+            juce::AudioBuffer<float> block;
+            juce::MidiBuffer midi;
+
+            if (withSound)
+            {
+                instance->prepareToPlay (48000.0, 512);
+                block.setSize (juce::jmax (2, instance->getTotalNumInputChannels(), instance->getTotalNumOutputChannels()), 512);
+                afterMove = [&block, &midi, &instance]
+                {
+                    block.clear();
+                    midi.clear();
+                    instance->processBlock (block, midi);
+                };
+            }
+
+            profile->addTextElement (juce::String::fromUTF8 (parametersOf (*instance, afterMove).dump (-1, ' ', false, nlohmann::json::error_handler_t::replace).c_str()));
+        }
         else
             profile->setAttribute ("problem", problem.isEmpty() ? juce::String ("It gave no reason.") : problem);
     }
@@ -3451,6 +3567,7 @@ Result Host::scanPlugins (const std::filesystem::path& path, const std::filesyst
         }
 
         int count = 0;
+        juce::StringArray identifiers;
 
         juce::String notLoaded;
 
@@ -3472,6 +3589,7 @@ Result Host::scanPlugins (const std::filesystem::path& path, const std::filesyst
             known.addType (description);
             into.found.push_back (infoOf (description));
             inFile.push_back ({ into.found.back().id, into.found.back().name, into.found.back().maker, description.createXml()->toString().toStdString(), parameters });
+            identifiers.add (description.createIdentifierString());
             ++count;
         }
 
@@ -3480,7 +3598,23 @@ Result Host::scanPlugins (const std::filesystem::path& path, const std::filesyst
         else if (count == 0)
             failed ("No plugin was found in it.");
         else
+        {
+            // As in a scan beside everything else: a second look with sound, where the first read too little
+            std::vector<nlohmann::json> read;
+
+            for (const auto& one : inFile)
+                read.push_back (one.parameters);
+
+            if (readsTheSameSomewhere (read))
+            {
+                lookWithSound (fileOf (scanner), file, timeoutSeconds, nullptr, identifiers, read);
+
+                for (std::size_t i = 0; i < inFile.size(); ++i)
+                    inFile[i].parameters = read[i];
+            }
+
             impl->library.found (file.toStdString(), PluginLibrary::stampOf (fsPathOf (file)), inFile);
+        }
     }
 
     return {};
@@ -3907,16 +4041,37 @@ Result Host::setPluginValues (const std::string& pluginId, const nlohmann::json&
         if (parameter == nullptr)
             return refused ("NOT_FOUND", "/parameters/" + id, "\"" + one.name + "\" has no parameter " + id + ". plugin.getParameters gives the ones it has.");
 
+        // A parameter that only shows where it stands is moved to be read, and some plugins then only show the
+        // new text after their next block of sound. That is waited for: until the text changes, and for 30 ms at
+        // most, in which two blocks of most devices fit, for a place that reads the same as the one before.
+        const bool moved = showsOnlyWhereItStands (*parameter);
         const auto to = [&]
         {
             const PutBack putBack (*parameter);
-            return valueFor (shownOf (*parameter), value);
+            auto last = parameter->getText (parameter->getValue(), 100);
+            const auto afterMove = [parameter, last] () mutable
+            {
+                for (int waited = 0; waited < 30; waited += 2)
+                {
+                    juce::Thread::sleep (2);
+
+                    if (const auto now = parameter->getText (parameter->getValue(), 100); now != last)
+                    {
+                        last = now;
+                        return;
+                    }
+                }
+            };
+
+            return valueFor (shownOf (*parameter, afterMove), value);
         }();
 
         if (! to.ok)
         {
             into.data = to.data;
-            return refused ("INVALID", "/parameters/" + id, to.problem);
+            return refused ("INVALID", "/parameters/" + id, to.problem + (moved ? " This plugin only shows what a setting reads once sound has run through it, and it gets none while it is "
+                                                                                  "bypassed, while its track is muted or silenced by another track's solo, or with no audio device running."
+                                                                                : ""));
         }
 
         if (std::abs (to.value - parameter->getValue()) > 1.0e-6)

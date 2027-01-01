@@ -67,6 +67,13 @@ Listening sets each place by the value the scan read its text at, leaves out a p
 
 **Tracktion's limits on plugins are lifted** (2027-01-01). Tracktion allows 16 plugins on a track and 4 on the master, and leaves out what is past them without a word. The engine adds plugins of its own to each list (the ride, the meter, a mark before and after a third-party plugin), so the third effect on a master was enough for the meter to be left out. The command layer's own limit of 16 effects stays; Tracktion's is set far above it (`getEditLimits`). Found by the code review of 2027-01-01.
 
+**Plugins that only show a setting's text once sound has run through them** (2027-01-01). Two of the owner's compressors answer "what do you show at this value" with what they show now, and go on showing that after the setting is moved, until their next block of sound. A scan has no sound, so their threshold, makeup and release read the same at every place and were not offered to the AI. Two things were built:
+
+- A scan looks at a file a second time where the first look left a stepless setting that reads the same everywhere. The second look runs a block of silence through the plugin after every move. Running sound through a plugin nobody knows yet is more than a first look should ask of it, so the second look is only a try, in a process of its own: if it hangs, dies or reads other plugins than the first, what the first look read stands and the file is not blamed.
+- In the running engine, setting such a parameter by text waits after each move until the text changes, and for 30 ms at most. It needs sound to run: a plugin that is bypassed, or on a muted track, is told so in the refusal.
+
+With both, 191 of the 192 values the two compressors show could be set in a trial.
+
 ## Where the listening happens
 
 In an engine of its own for each plugin, beside the one the app plays with, with no sound card. **Mine.**

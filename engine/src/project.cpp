@@ -205,15 +205,21 @@ struct ProjectHost::Impl
         if (options.now)
             return options.now();
 
-        const auto t = std::chrono::system_clock::to_time_t (std::chrono::system_clock::now());
+        // To the millisecond: the window lists steps and what the AI said by their time, and several of them
+        // happen within one second
+        const auto moment = std::chrono::system_clock::now();
+        const auto t = std::chrono::system_clock::to_time_t (moment);
+        const auto ms = static_cast<int> (std::chrono::duration_cast<std::chrono::milliseconds> (moment.time_since_epoch()).count() % 1000);
         std::tm utc {};
        #ifdef _WIN32
         gmtime_s (&utc, &t);
        #else
         gmtime_r (&t, &utc);
        #endif
-        char text[32];
-        std::strftime (text, sizeof (text), "%Y-%m-%dT%H:%M:%SZ", &utc);
+        char seconds[32];
+        std::strftime (seconds, sizeof (seconds), "%Y-%m-%dT%H:%M:%S", &utc);
+        char text[48];
+        std::snprintf (text, sizeof (text), "%s.%03dZ", seconds, ms < 0 ? 0 : ms);
         return text;
     }
 

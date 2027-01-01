@@ -1,4 +1,5 @@
 // GK Test Gain: the engine's test plugin. See CMakeLists.txt beside this file.
+#include <atomic>
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include <algorithm>
@@ -50,7 +51,11 @@ public:
         // are only kept. Each shows its value in its own way:
         // a number with its unit beside it,
         addParameter (drive = new juce::AudioParameterFloat (juce::ParameterID ("drive", 1), "Drive", juce::NormalisableRange<float> (0.0f, 24.0f), 0.0f,
-                                                             juce::AudioParameterFloatAttributes().withLabel ("dB").withStringFromValueFunction ([] (float value, int) { return juce::String (value, 1); })));
+                                                             juce::AudioParameterFloatAttributes().withLabel ("dB").withStringFromValueFunction ([this] (float value, int)
+                                                             {
+                                                                 // The shy one shows what Drive stood at in its last block of sound, whatever is asked
+                                                                 return juce::String (shy ? heardDrive.load() : value, 1);
+                                                             })));
         // a text that changes its unit on the way up, which the plugin reads back itself,
         addParameter (cutoff = new juce::AudioParameterFloat (juce::ParameterID ("cutoff", 1), "Cutoff", juce::NormalisableRange<float> (20.0f, 20000.0f, 0.0f, 0.3f), 1000.0f,
                                                               juce::AudioParameterFloatAttributes()
@@ -66,6 +71,7 @@ public:
         addParameter (invert = new juce::AudioParameterBool (juce::ParameterID ("invert", 1), "Invert", false));
         dieOnProcess = misbehaviour() == "die-on-process";
         late = misbehaviour() == "late";
+        shy = misbehaviour() == "shy";
 
         if (late)
             setLatencySamples (lateness);
@@ -106,6 +112,7 @@ public:
             std::_Exit (71);   // should the write have been let through
         }
 
+        heardDrive = drive->get();
         buffer.applyGain (gain->get() * juce::Decibels::decibelsToGain (drive->get()) * (invert->get() ? -1.0f : 1.0f));
 
         // The late one hands out what it was given 480 samples ago, and says so: a host makes up for it
@@ -154,7 +161,8 @@ private:
     juce::AudioParameterFloat *gain = nullptr, *drive = nullptr, *cutoff = nullptr, *width = nullptr;
     juce::AudioParameterChoice* mode = nullptr;
     juce::AudioParameterBool* invert = nullptr;
-    bool dieOnProcess = false, late = false;
+    bool dieOnProcess = false, late = false, shy = false;
+    std::atomic<float> heardDrive { 0.0f };
     int blocks = 0;
     juce::AudioBuffer<float> held { 2, lateness };
     int at = 0;

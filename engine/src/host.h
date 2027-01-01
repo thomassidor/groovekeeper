@@ -298,7 +298,7 @@ public:
 
     /// The scanner's half: looks at one plugin file in this process and writes what it holds to `output`.
     /// It needs no Host.
-    static Result describePluginFile (const std::filesystem::path& file, const std::filesystem::path& output);
+    static Result describePluginFile (const std::filesystem::path& file, const std::filesystem::path& output, bool withSound = false);
 
     /// Where this program is.
     static std::filesystem::path programPath();

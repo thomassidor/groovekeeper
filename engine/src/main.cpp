@@ -190,7 +190,7 @@ int run (const std::string& command, const std::vector<std::string>& args)
     if (command == "--serve")
         return serve (args);
 
-    if (command == "--scan-plugin" && args.size() == 2)
+    if (command == "--scan-plugin" && (args.size() == 2 || (args.size() == 3 && args[2] == "--with-sound")))
     {
         // The engine that started this ends it when its time is up. Should that engine be gone, nobody would: a
         // plugin that hangs would keep this process, and the plugin's file, for good. So it ends itself, a while
@@ -201,7 +201,7 @@ int run (const std::string& command, const std::vector<std::string>& args)
             std::_Exit (3);
         }).detach();
 
-        const auto result = gk::Host::describePluginFile (pathOf (args[0]), pathOf (args[1]));
+        const auto result = gk::Host::describePluginFile (pathOf (args[0]), pathOf (args[1]), args.size() == 3);
 
         if (! result.ok)
             std::cerr << result.error << "\n";
