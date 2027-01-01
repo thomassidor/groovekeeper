@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'vitest';
 import type { Analysis, EngineEvent, Job, LogEntry, Project, Transport } from '../../../packages/protocol/src/index.ts';
 import type { EngineState } from '../src/engine-state.ts';
-import type { Answer, Bridge, FlowView } from '../src/window/bridge.ts';
+import type { AgentView, Answer, Bridge, FlowView } from '../src/window/bridge.ts';
 import { follow } from '../src/window/store.ts';
 
 const tick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
@@ -20,6 +20,7 @@ function made() {
   let onMeter: Parameters<Bridge['onMeter']>[0] = () => {};
   let onLevels: Parameters<Bridge['onLevels']>[0] = () => {};
   let onFlow: Parameters<Bridge['onFlow']>[0] = () => {};
+  let onAgent: Parameters<Bridge['onAgent']>[0] = () => {};
   const acted: unknown[] = [];
   // What the main process answers when it is asked which page is shown: held back until the test lets it go
   let flowAsked: (flow: FlowView) => void = () => {};
@@ -32,6 +33,8 @@ function made() {
     /** While true, answers wait until the test lets them go. */
     holding: false,
     asked: [] as string[],
+    /** The checkpoints analyze.mix was asked to measure the mix at. */
+    askedAt: [] as string[],
     /** Commands the engine refuses, each with its words. */
     refuses: {} as Record<string, string>,
     /** The steps of its log that are in effect, and those that were taken back, each the latest last. */
@@ -60,8 +63,10 @@ function made() {
   };
 
   const bridge: Bridge = {
-    command: (name) => {
+    command: (name, params) => {
       engine.asked.push(name);
+      const at = (params as { checkpointId?: string } | undefined)?.checkpointId;
+      if (name === 'analyze.mix' && at) engine.askedAt.push(at);
       // What the engine has at the moment of asking
       if (name === 'history.undo' && !engine.kept.length) return Promise.resolve({ ok: false, refusal: { message: 'There is nothing to take back.', reason: 'NOTHING_TO_UNDO', data: {} } } as never);
       const value = answerTo(name);
@@ -91,10 +96,10 @@ function made() {
     },
     onFlow: (listener) => void (onFlow = listener),
     dropped: () => Promise.resolve(),
-    // The AI's work is not this file's: never told, never asked for
+    // The AI's work is not this file's: never asked for, and told only where a test tells it
     agent: () => new Promise(() => {}),
     agentAct: () => Promise.resolve(),
-    onAgent: () => {},
+    onAgent: (listener) => void (onAgent = listener),
   };
 
   return {
@@ -103,6 +108,7 @@ function made() {
     state: (state: EngineState) => onState(state),
     acted,
     flow: (flow: FlowView) => onFlow(flow),
+    agent: (agent: AgentView) => onAgent(agent),
     flowAnswer: (flow: FlowView) => flowAsked(flow),
     event: (event: EngineEvent) => onEvent(event),
     meter: (seconds: number, peakDb: [number, number] = [-20, -20]) => onMeter({ seconds, peakDb }),
@@ -118,7 +124,7 @@ describe('the window\'s store', () => {
   test('it starts with what the engine has', async () => {
     const m = made();
     const store = follow(m.bridge);
-    expect(store.get()).toEqual({ engine: null, project: null, transport: null, meter: null, levels: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null, agent: null, briefing: false, note: null, historyCut: false, measured: { mix: null, track: null }, measuring: false });
+    expect(store.get()).toEqual({ engine: null, project: null, transport: null, meter: null, levels: null, peakDb: null, refused: null, selected: null, history: null, compareProgress: null, flow: null, agent: null, briefing: false, note: null, historyCut: false, measured: { mix: null, track: null, mixAt: null }, measuring: false });
     await tick();
     expect(store.get().engine).toMatchObject({ phase: 'ready', pid: 100 });
     expect(store.get().project).toMatchObject({ name: 'Song', revision: 1 });
@@ -508,6 +514,40 @@ describe('the window\'s store', () => {
     expect(store.get().measured.mix).toMatchObject({ revision: 2, analysis: { loudness: { integratedLufs: -12 } } });
     expect(store.get().measured.track).toMatchObject({ revision: 2, beforeRevision: 2 });
     expect(store.get().measuring).toBe(false);
+  });
+
+  test('while the AI is at a stage, the mix where that stage began is measured too, once', async () => {
+    const m = made();
+    m.engine.project = withClips(1);
+    m.engine.measures = measuredJob(1, -14.2);
+    const store = follow(m.bridge, quick);
+    await wait(80);
+    expect(store.get().measured.mixAt).toBeNull();
+    expect(m.engine.askedAt).toEqual([]);
+
+    // The Arrange stage begins, from a checkpoint
+    const stages = (status: string, from: string | null): AgentView => ({ stages: [{ status: 'done', fromCheckpointId: 'chk_prepare' }, { status, fromCheckpointId: from }], working: null, running: null }) as unknown as AgentView;
+    m.agent(stages('running', 'chk_arrange'));
+    await wait(40);
+    expect(m.engine.askedAt).toEqual(['chk_arrange']);
+    expect(store.get().measured.mixAt).toMatchObject({ checkpointId: 'chk_arrange', analysis: { loudness: { integratedLufs: -14.2 } } });
+    expect(store.get().measuring).toBe(false);
+
+    // The AI changes the song: the mix is measured again, the checkpoint's is not
+    m.engine.measures = measuredJob(2, -12);
+    m.event({ name: 'project.changed', params: { fromRevision: 1, revision: 2, patch: [{ op: 'replace', path: '/revision', value: 2 }] } });
+    await wait(120);
+    expect(store.get().measured.mix!.revision).toBe(2);
+    // It is done and waits for the user: still the same "before"
+    m.agent(stages('waiting', 'chk_arrange'));
+    await wait(40);
+    expect(m.engine.askedAt).toEqual(['chk_arrange']);
+    expect(store.get().measured.mixAt!.checkpointId).toBe('chk_arrange');
+
+    // Approved: nothing more is asked
+    m.agent(stages('done', 'chk_arrange'));
+    await wait(40);
+    expect(m.engine.askedAt).toEqual(['chk_arrange']);
   });
 
   test('a busy engine is asked again; what it will not measure is left until the project changes', async () => {

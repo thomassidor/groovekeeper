@@ -249,7 +249,7 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
         lanes: box('[data-gk="timeline"]'),
       };
     })()`)) as { family: string };
-    expect(look).toMatchObject({ grotesk: true, mono: true, background: 'rgb(14, 15, 17)', topBar: 52, agentPanel: 344, trackName: 224, detailPanel: 236, row: 33, ruler: 44, lanes: { width: 712, height: 512 } });
+    expect(look).toMatchObject({ grotesk: true, mono: true, background: 'rgb(14, 15, 17)', topBar: 52, agentPanel: 344, trackName: 224, detailPanel: 236, row: 33, ruler: 68, lanes: { width: 712, height: 512 } });
     expect(look.family).toContain('Space Grotesk');
     expect(pageErrors).toEqual([]);
   });
@@ -302,7 +302,8 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     await app.evaluate(({ Menu }) => {
       const kept = globalThis as unknown as { gkPopped?: { items: string[]; at: [number, number] } };
       Menu.prototype.popup = function (this: Electron.Menu, options?: Electron.PopupOptions): void {
-        kept.gkPopped = { items: this.items.map((item) => (item.type === 'separator' ? '-' : `${item.role ?? item.id} ${item.accelerator ?? ''}`.trim())), at: [options?.x ?? -1, options?.y ?? -1] };
+        // (A thing of the system's own, as "quit" is, has the key that system gives it: Ctrl+Q on Linux, none on Windows)
+        kept.gkPopped = { items: this.items.map((item) => (item.type === 'separator' ? '-' : item.role ? String(item.role) : `${item.id} ${item.accelerator ?? ''}`.trim())), at: [options?.x ?? -1, options?.y ?? -1] };
       };
     });
     const name = page.locator('.w-top .w-brand');

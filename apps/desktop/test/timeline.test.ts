@@ -233,7 +233,49 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     expect(await number('px-per-beat')).toBeCloseTo(712 / (92 * 4), 3);
     expect(await canvas().evaluate((element) => [(element as unknown as { width: number }).width, (element as unknown as { height: number }).height])).toEqual([712, 512]);
 
+    // The energy line comes a moment after the song: the mix is measured first. Every bar of it sounds.
+    await until('the loudness of every bar', () => number('energy'), (bars) => bars === 92, 60000);
     await looksAsKept('timeline', '.w-tl');
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('the energy line: how loud each bar is, under the sections, and a section says its loudness where the pointer is', async () => {
+    const lanes = await box();
+    // Painted in the band, the ruler's lower 24 pixels: in every column there is something lighter than the ground
+    const picture = readPng(await canvas().screenshot({ animations: 'disabled' }));
+    const lit = (x: number, fromY: number, toY: number): number => {
+      let most = 0;
+      for (let y = fromY; y < toY; y++) most = Math.max(most, picture.pixels[(y * picture.width + x) * 4]!);
+      return most;
+    };
+    for (const x of [40, 200, 356, 500, 660]) expect(lit(x, 45, 67), `the line at ${x}`).toBeGreaterThan(150);
+    // Nobody is changing the song: nothing is dashed behind it
+    expect(await canvas().getAttribute('data-energy-before')).toBe('');
+
+    // The pointer over Chorus 1 (bars 25 to 32): in its box, and in the band under it
+    const read = (): Promise<string | null> => canvas().getAttribute('data-energy-read');
+    const xOfBar = (bar: number): number => lanes.x + ((bar - 0.5) * 712) / 92;
+    await page.mouse.move(xOfBar(27), lanes.y + 12);
+    const chorus = await until('the chorus says how loud it is', read, (words) => /^\u2212?\d+\.\d LUFS$/.test(words ?? ''));
+    await page.mouse.move(xOfBar(30), lanes.y + 60);
+    expect(await read()).toBe(chorus);
+    // Its words are painted where the number of its bar was: more light there than a "25" makes
+    const box25 = async (): Promise<number> => {
+      const now = readPng(await canvas().screenshot({ animations: 'disabled' }));
+      let light = 0;
+      for (let y = 26; y < 40; y++) for (let x = Math.round((24 * 712) / 92) + 2; x < Math.round((32 * 712) / 92) - 2; x++) if (now.pixels[(y * now.width + x) * 4]! > 120) light++;
+      return light;
+    };
+    const withWords = await box25();
+    // Off the ruler, on a track: nothing is read out, and the number is back
+    await page.mouse.move(xOfBar(27), lanes.y + 120);
+    await until('nothing read out', read, (words) => words === '');
+    expect(await box25()).toBeLessThan(withWords);
+    // Over another section: that one's
+    await page.mouse.move(xOfBar(60), lanes.y + 60);
+    await until('the bridge says how loud it is', read, (words) => /LUFS$/.test(words ?? ''));
+    await page.mouse.move(0, 0);
+    await until('the pointer gone: nothing read out', read, (words) => words === '');
     expect(pageErrors).toEqual([]);
   });
 
@@ -252,7 +294,7 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
 
   test('the playhead is where playback is: a white line down the lanes', async () => {
     // Two pictures with playback at two places: they differ where the playhead is in the one or the other, from
-    // the ruler's foot to the picture's, and nowhere else
+    // the foot of the sections (over the energy line too) to the picture's, and nowhere else
     const shot = async (bar: number): Promise<ReturnType<typeof readPng>> => {
       await done('transport.seek', { at: { bar } });
       await until('the playhead', () => number('playhead-beat'), (beat) => beat === (bar - 1) * 4);
@@ -292,9 +334,10 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     await until('three rows scrolled away', () => number('scroll-y'), (y) => y === 99);
     expect(await first()).toBe(before - 99);
 
-    // 32 rows of 33 pixels under a ruler of 44, in a picture 512 high: 588 pixels to scroll, and no further
+    // 32 rows of 33 pixels under a ruler of 68 (the sections and the energy line), in a picture 512 high: 612
+    // pixels to scroll, and no further
     await page.mouse.wheel(0, 5000);
-    await until('the last row at the foot', () => number('scroll-y'), (y) => y === 32 * 33 - (512 - 44));
+    await until('the last row at the foot', () => number('scroll-y'), (y) => y === 32 * 33 - (512 - 68));
     // The voices have come into view, and with them the outline of their audio
     await until('the third outline', () => number('outlines'), (count) => count === 3);
     expect((await header('Master').boundingBox())!.y + 33).toBe(lanes.y + 512);
@@ -539,7 +582,7 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     };
     const inView = async (name: string): Promise<boolean> => {
       const [row, lanes] = [(await header(name).boundingBox())!, await box()];
-      return row.y >= lanes.y + 44 - 0.5 && row.y + row.height <= lanes.y + lanes.height + 0.5;
+      return row.y >= lanes.y + 68 - 0.5 && row.y + row.height <= lanes.y + lanes.height + 0.5;
     };
     await page.mouse.move(400, 300);
     await page.mouse.wheel(0, -5000);
@@ -552,8 +595,8 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     await until('the first track picked', pickedName, (name) => name === 'Kick');
     for (let i = 0; i < 15; i++) await page.keyboard.press('ArrowDown');
     await until('the sixteenth track picked', pickedName, (name) => name === 'Guitars');
-    // Sixteen rows of 33 pixels, in lanes that are 468 pixels high under the ruler
-    await until('it brought into view', () => number('scroll-y'), (y) => y === 16 * 33 - 468);
+    // Sixteen rows of 33 pixels, in lanes that are 444 pixels high under the ruler
+    await until('it brought into view', () => number('scroll-y'), (y) => y === 16 * 33 - 444);
     expect(await inView('Guitars')).toBe(true);
 
     // Up again, to the first and no further

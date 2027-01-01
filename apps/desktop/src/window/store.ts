@@ -9,7 +9,7 @@ import { ProjectMirror, type ProjectSource } from '../../../../packages/protocol
 import type { Commands } from '../../../../packages/protocol/src/generated.ts';
 import type { Job } from '../../../../packages/protocol/src/generated.ts';
 import type { AgentAction, AgentView, Answer, Bridge, EngineEvent, EngineState, FlowAction, FlowView, FromPage, Levels, Meter } from './bridge.ts';
-import { nothingMeasured, wantKey, wanted, withMeasured, type Measured } from './measured.ts';
+import { nothingMeasured, stageAtWork, wantKey, wanted, withMeasured, type Measured } from './measured.ts';
 
 export interface View {
   engine: EngineState | null;
@@ -217,7 +217,7 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
       givenUp.clear();
       set({ measured: nothingMeasured });
     }
-    const want = wanted(project, view.selected, view.measured, givenUp);
+    const want = wanted(project, view.selected, view.measured, givenUp, stageAtWork(view.agent)?.fromCheckpointId ?? null);
     if (view.measuring !== (want !== null)) set({ measuring: want !== null });
     if (!want || !project) return;
     // Not while it is still being changed
@@ -227,7 +227,7 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
     measureOut = true;
     let again = 0;
     try {
-      const answer = want.what === 'mix' ? await bridge.command('analyze.mix', { background: true }) : await bridge.command('analyze.track', { trackId: want.trackId, where: want.where, background: true });
+      const answer = want.what === 'mix' ? await bridge.command('analyze.mix', { background: true }) : want.what === 'mixAt' ? await bridge.command('analyze.mix', { checkpointId: want.checkpointId, background: true }) : await bridge.command('analyze.track', { trackId: want.trackId, where: want.where, background: true });
       if (!answer.ok) {
         // Busy: later. Anything else: there is nothing to measure of it as the project stands.
         if (answer.refusal.reason === 'BUSY' || answer.refusal.reason === null) again = pace.retryMs;
@@ -349,12 +349,18 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
 
   // The same for the AI's work
   let agentTold = false;
+  // A stage that begins has a "before" to measure: the mix where it began
+  const agentIs = (agent: AgentView | null): void => {
+    const from = stageAtWork(view.agent)?.fromCheckpointId ?? null;
+    set({ agent });
+    if ((stageAtWork(agent)?.fromCheckpointId ?? null) !== from) measureAgain(false);
+  };
   bridge.onAgent((agent) => {
     agentTold = true;
-    set({ agent });
+    agentIs(agent);
   });
   void bridge.agent().then((agent) => {
-    if (!agentTold) set({ agent });
+    if (!agentTold) agentIs(agent);
   });
 
   return {

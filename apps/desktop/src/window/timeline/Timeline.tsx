@@ -20,6 +20,8 @@ import { theStore, useStore } from '../use-store.ts';
 import { inputAsks } from '../agent/words.ts';
 import { meterValue } from '../transport.ts';
 import { count, duration } from '../words.ts';
+import { stageAtWork } from '../measured.ts';
+import { energyOf, sectionLoudness } from './energy.ts';
 import { PeakStore } from './peaks.ts';
 import { songOf } from './scene.ts';
 
@@ -65,15 +67,17 @@ export function Timeline({ children }: { children?: ReactNode }) {
 
   // ---- how large the lanes are, and the ruler and a row at this size of window
   const lanes = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ width: 0, height: 0, ruler: 0, row: 0 });
+  const [size, setSize] = useState({ width: 0, height: 0, ruler: 0, energy: 0, row: 0 });
   useLayoutEffect(() => {
     const element = lanes.current?.parentElement;
     if (!element) return;
     const measure = (): void => {
       // (the layout's own row height: read outside the panel, which may be given another one)
       const style = getComputedStyle(element.closest('.w-tl')?.parentElement ?? element);
-      const next = { width: Math.floor(element.clientWidth), height: Math.floor(element.clientHeight), ruler: parseFloat(style.getPropertyValue('--ruler')), row: parseFloat(style.getPropertyValue('--row')) };
-      setSize((before) => (before.width === next.width && before.height === next.height && before.ruler === next.ruler && before.row === next.row ? before : next));
+      // The ruler is the sections and, under them, the energy line's band
+      const energy = parseFloat(style.getPropertyValue('--energy')) || 0;
+      const next = { width: Math.floor(element.clientWidth), height: Math.floor(element.clientHeight), ruler: parseFloat(style.getPropertyValue('--sections')) + energy, energy, row: parseFloat(style.getPropertyValue('--row')) };
+      setSize((before) => (before.width === next.width && before.height === next.height && before.ruler === next.ruler && before.energy === next.energy && before.row === next.row ? before : next));
     };
     measure();
     const watching = new ResizeObserver(measure);
@@ -218,6 +222,25 @@ export function Timeline({ children }: { children?: ReactNode }) {
     if (!can) return;
     seek(beatAtX({ pxPerBeat, scrollX }, event.clientX - event.currentTarget.getBoundingClientRect().left));
   };
+
+  // ---- the energy line: how loud the song is bar by bar, as measured of the mix; and while the AI is at a stage,
+  // or its work waits for the user's word, the mix as it was where that stage began
+  const mix = useStore((view) => view.measured.mix?.analysis ?? null);
+  const stage = useStore((view) => stageAtWork(view.agent));
+  const mixWas = useStore((view) => view.measured.mixAt);
+  const was = stage?.fromCheckpointId && mixWas?.checkpointId === stage.fromCheckpointId ? mixWas.analysis : null;
+  const energy = useMemo(() => energyOf(mix, was, stage?.status === 'running'), [mix, was, stage?.status]);
+  // The section the pointer is over, in the ruler: its loudness is read out in its box
+  const [over, setOver] = useState<number | null>(null);
+  const onMove = (event: MouseEvent<HTMLCanvasElement>): void => {
+    const box = event.currentTarget.getBoundingClientRect();
+    const beat = beatAtX({ pxPerBeat, scrollX }, event.clientX - box.left);
+    const at = event.clientY - box.top < size.ruler && song ? song.sections.findIndex((section) => beat >= section.startBeat && beat < section.startBeat + section.lengthBeats) : -1;
+    setOver(at < 0 ? null : at);
+  };
+  const overSection = over !== null ? (project?.sections[over] ?? null) : null;
+  const readWords = overSection ? sectionLoudness(mix, overSection.id) : null;
+  const read = over !== null && readWords && song?.sections[over] ? { startBeat: song.sections[over].startBeat, words: readWords } : null;
 
   // ---- a note for the AI at a place in the song: a bar, and a track if the place is on one. It is written in a
   // small box at the place, and goes to the field where the AI is written to, with the place said in front of it.
@@ -429,6 +452,8 @@ export function Timeline({ children }: { children?: ReactNode }) {
     song && size.width > 0 && size.height > 0
       ? {
           ...frame,
+          energyHeight: size.energy,
+          energy: energy ? { ...energy, read } : null,
           rows: lined,
           scrollX,
           scrollY,
@@ -469,6 +494,8 @@ export function Timeline({ children }: { children?: ReactNode }) {
             label={`The timeline of ${project.name}: ${count(project.tracks.length, 'track')}, ${count(project.sections.length, 'section')}. Click to move playback. With the keys: left and right move it a bar, up and down pick a track, plus and minus zoom, 0 shows the whole song, C writes a note for the AI where playback stands.`}
             tabIndex={0}
             onClick={onClick}
+            onMouseMove={onMove}
+            onMouseLeave={() => setOver(null)}
             onContextMenu={onContextMenu}
             onKeyDown={onKeyDown}
             data-gk="timeline"
@@ -477,6 +504,9 @@ export function Timeline({ children }: { children?: ReactNode }) {
             data-scroll-y={Math.round(scrollY)}
             data-playhead-beat={playheadBeat.toFixed(3)}
             data-outlines={outlines}
+            data-energy={energy ? energy.bars.filter((bar) => bar !== null).length : ''}
+            data-energy-before={energy?.before ? 'yes' : ''}
+            data-energy-read={read?.words ?? ''}
           />
         ) : (
           !project && (

@@ -45,6 +45,7 @@ The AI never plays, exports, undoes history or unlocks a track. Those are yours.
 ## Looking and listening
 
 - **Play** with Space. While the song plays, every track has a small meter beside its name, and the graphs of the picked track fill in with what sounds this moment.
+- **The line under the section names** is how loud the whole song is, bar by bar: where it sags and where it lifts. Point at a section and its loudness is said in its box. While the AI is at a stage, and until you have said yes or no to it, the dashed line behind is the song as it was before.
 - **Rows** at the foot of the timeline makes the tracks lower or taller; **Fit** makes them all fill the panel. **Time** zooms.
 - **A track's name** is changed with a double-click on it, or F2.
 - **The menu** opens with a click on the project's name at the top left: open or import, the import report, export, settings. Ctrl+O opens a project, Ctrl+E exports, Ctrl+, opens Settings.

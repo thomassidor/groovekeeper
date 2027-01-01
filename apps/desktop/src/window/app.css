@@ -45,7 +45,10 @@ ol {
   --agent: var(--gk-layout-compact-agent-panel);
   --head: var(--gk-layout-compact-track-header);
   --detail: var(--gk-layout-compact-detail-panel);
-  --ruler: var(--gk-layout-compact-ruler);
+  /* The ruler is the sections with the energy line's band under them */
+  --sections: var(--gk-layout-compact-ruler);
+  --energy: var(--gk-layout-compact-energy);
+  --ruler: calc(var(--sections) + var(--energy));
   --row: var(--gk-layout-compact-row);
 }
 
@@ -56,7 +59,8 @@ ol {
     --agent: var(--gk-layout-wide-agent-panel);
     --head: var(--gk-layout-wide-track-header);
     --detail: var(--gk-layout-wide-detail-panel);
-    --ruler: var(--gk-layout-wide-ruler);
+    --sections: var(--gk-layout-wide-ruler);
+    --energy: var(--gk-layout-wide-energy);
     --row: var(--gk-layout-wide-row);
   }
 }

@@ -1,7 +1,8 @@
 // What the window has measured next, and how a measurement becomes the levels of a graph (src/window/measured.ts).
 import { describe, expect, test } from 'vitest';
 import type { Analysis, Project } from '../../../packages/protocol/src/generated.ts';
-import { fullestBand, graphLevels, nothingMeasured, wantKey, wanted, withMeasured, type Measured } from '../src/window/measured.ts';
+import type { AgentView } from '../src/agent-view.ts';
+import { fullestBand, graphLevels, nothingMeasured, stageAtWork, wantKey, wanted, withMeasured, type Measured } from '../src/window/measured.ts';
 
 // Only what `wanted` reads of a project
 function project(revision: number, tracks: Array<{ id: string; kind: string; clips: number }>): Project {
@@ -18,6 +19,41 @@ const song = (revision: number): Project =>
 const bandsHz = [25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000, 20000];
 const analysis = (spectrum: number[] = bandsHz.map(() => -40)): Analysis => ({ spectrum, bandsHz }) as unknown as Analysis;
 const none = new Map<string, number>();
+
+// Only what `stageAtWork` reads of the AI's state
+const stages = (...all: Array<[status: string, from: string | null]>): AgentView => ({ stages: all.map(([status, fromCheckpointId]) => ({ status, fromCheckpointId })) }) as unknown as AgentView;
+
+describe('the stage the AI is at, and the mix as it was where that stage began', () => {
+  test('the stage it works on, or whose work waits for the user; none before the first and after the last', () => {
+    expect(stageAtWork(null)).toBeNull();
+    expect(stageAtWork(stages(['todo', null], ['todo', null]))).toBeNull();
+    expect(stageAtWork(stages(['done', 'chk_1'], ['skipped', null], ['done', 'chk_2']))).toBeNull();
+    expect(stageAtWork(stages(['done', 'chk_1'], ['running', 'chk_2'], ['todo', null]))?.fromCheckpointId).toBe('chk_2');
+    for (const status of ['waiting', 'question', 'paused']) expect(stageAtWork(stages(['done', 'chk_1'], [status, 'chk_2']))?.fromCheckpointId).toBe('chk_2');
+  });
+
+  test('it is measured once, after the mix and before the picked track, and again for another stage', () => {
+    let measured = withMeasured(nothingMeasured, { what: 'mix' }, 7, analysis());
+    expect(wanted(song(7), 'trk_voice', measured, none, 'chk_2')).toEqual({ what: 'mixAt', checkpointId: 'chk_2' });
+    expect(wantKey({ what: 'mixAt', checkpointId: 'chk_2' })).toBe('mixAt:chk_2');
+    // Not before the mix itself
+    expect(wanted(song(8), 'trk_voice', measured, none, 'chk_2')).toEqual({ what: 'mix' });
+
+    const was = analysis(bandsHz.map(() => -30));
+    measured = withMeasured(measured, { what: 'mixAt', checkpointId: 'chk_2' }, 7, was);
+    expect(measured.mixAt).toEqual({ checkpointId: 'chk_2', analysis: was });
+    expect(wanted(song(7), 'trk_voice', measured, none, 'chk_2')).toEqual({ what: 'track', trackId: 'trk_voice', where: 'output' });
+    // The project changes, the checkpoint does not: it is not measured again
+    measured = withMeasured(measured, { what: 'mix' }, 8, analysis());
+    expect(wanted(song(8), null, measured, none, 'chk_2')).toBeNull();
+    // The next stage begins somewhere else
+    expect(wanted(song(8), null, measured, none, 'chk_3')).toEqual({ what: 'mixAt', checkpointId: 'chk_3' });
+    // The AI at no stage: nothing of the kind
+    expect(wanted(song(8), null, measured, none, null)).toBeNull();
+    // Refused (the checkpoint had no clips): not asked again while the project stands
+    expect(wanted(song(8), null, measured, new Map([['mixAt:chk_3', 8]]), 'chk_3')).toBeNull();
+  });
+});
 
 describe('what the window has measured next', () => {
   test('nothing without a project, or with one that has no clips', () => {
