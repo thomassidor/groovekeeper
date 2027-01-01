@@ -172,7 +172,7 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
       const w = globalThis as unknown as Record<string, unknown>;
       return { require: typeof w.require, process: typeof w.process, gk: Object.keys(w.gk as object).sort() };
     });
-    expect(inPage).toEqual({ require: 'undefined', process: 'undefined', gk: ['act', 'agent', 'agentAct', 'command', 'dropped', 'engineState', 'flow', 'onAgent', 'onEngineState', 'onEvent', 'onFlow', 'onLevels', 'onMeter', 'restartEngine'] });
+    expect(inPage).toEqual({ require: 'undefined', process: 'undefined', gk: ['act', 'agent', 'agentAct', 'command', 'dropped', 'engineState', 'flow', 'menu', 'onAgent', 'onEngineState', 'onEvent', 'onFlow', 'onLevels', 'onMeter', 'restartEngine', 'windowWidth'] });
   });
 
   test('the page is refused what a browser asks leave for: it needs none of it', async () => {
@@ -251,6 +251,68 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     })()`)) as { family: string };
     expect(look).toMatchObject({ grotesk: true, mono: true, background: 'rgb(14, 15, 17)', topBar: 52, agentPanel: 344, trackName: 224, detailPanel: 236, row: 33, ruler: 44, lanes: { width: 712, height: 512 } });
     expect(look.family).toContain('Space Grotesk');
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('one bar at the top: the window has no title bar of the system\'s, its own bar moves it, and the system\'s buttons have a corner of it', async () => {
+    // Nothing of the system's is around the page: the window is as large as what it shows, and has no row of menus
+    const frame = await app.evaluate(({ BrowserWindow }) => {
+      const made = BrowserWindow.getAllWindows()[0]!;
+      return { whole: made.getSize(), page: made.getContentSize(), menus: made.isMenuBarVisible() };
+    });
+    expect(frame.whole).toEqual(frame.page);
+    expect(frame.menus).toBe(false);
+
+    // The bar is what the window is moved by. What is pressed or pointed at in it is not.
+    const region = (selector: string): Promise<string> => page.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).getPropertyValue('app-region')`) as Promise<string>;
+    expect(await region('.w-top')).toBe('drag');
+    for (const part of ['.w-top .w-brand', '.w-top .w-transport .c-btn', '.w-top .c-stages', '.w-top > .c-btn', '.w-top [data-gk="peak"]']) expect(await region(part), part).toBe('no-drag');
+
+    // The system's buttons (minimise, maximise, close) stand in a corner of the bar, and the bar keeps clear of
+    // them: on the right, or on a Mac the left
+    const [left, right] = (await page.evaluate(`(() => {
+      const root = getComputedStyle(document.documentElement);
+      return [parseFloat(root.getPropertyValue('--gk-system-left')), parseFloat(root.getPropertyValue('--gk-system-right'))];
+    })()`)) as [number, number];
+    expect(left + right).toBeGreaterThan(40);
+    const bar = (await page.locator('.w-top').boundingBox())!;
+    const first = (await page.locator('.w-top > :first-child').boundingBox())!;
+    const last = (await page.locator('.w-top > :last-child').boundingBox())!;
+    expect(first.x).toBeGreaterThanOrEqual(bar.x + left);
+    expect(last.x + last.width).toBeLessThanOrEqual(bar.x + bar.width - right);
+
+    // At the design's small size there is no room for all of the bar beside them: the tempo and key are left out,
+    // and nothing is pressed together or pushed out of the window. In a wider window they are there.
+    const tight = (): Promise<boolean> => page.locator('.w-top').evaluate((element) => element.classList.contains('is-tight'));
+    const sized = async (width: number): Promise<void> => {
+      await app.evaluate(({ BrowserWindow }, wide) => BrowserWindow.getAllWindows()[0]!.setContentSize(wide, 800), width);
+      await page.setViewportSize({ width, height: 800 });
+    };
+    expect(await tight()).toBe(true);
+    expect(await page.locator('[data-gk="tempo"]').isVisible()).toBe(false);
+    expect(await page.locator('[data-gk="time"]').isVisible()).toBe(true);
+    await sized(1500);
+    await until('the whole bar', tight, (is) => !is);
+    expect(await page.locator('[data-gk="tempo"]').isVisible()).toBe(true);
+    expect(await page.locator('.w-top').evaluate((element) => element.classList.contains('is-tighter'))).toBe(false);
+    await sized(1280);
+    await until('the narrow bar again', tight, (is) => is);
+
+    // The menu that stood in the system's row opens under the app's name: the same things, with the same keys
+    await app.evaluate(({ Menu }) => {
+      const kept = globalThis as unknown as { gkPopped?: { items: string[]; at: [number, number] } };
+      Menu.prototype.popup = function (this: Electron.Menu, options?: Electron.PopupOptions): void {
+        kept.gkPopped = { items: this.items.map((item) => (item.type === 'separator' ? '-' : `${item.role ?? item.id} ${item.accelerator ?? ''}`.trim())), at: [options?.x ?? -1, options?.y ?? -1] };
+      };
+    });
+    const name = page.locator('.w-top .w-brand');
+    expect(await name.getAttribute('aria-haspopup')).toBe('menu');
+    expect(await name.getAttribute('title')).toBe('Night Drive. Menu: open or import, export, settings');
+    await name.click();
+    const popped = (await until('the menu', () => app.evaluate(() => (globalThis as unknown as { gkPopped?: { items: string[]; at: [number, number] } }).gkPopped ?? null), (menu) => menu !== null))!;
+    expect(popped.items).toEqual(['open CmdOrCtrl+O', 'report', 'export CmdOrCtrl+E', '-', 'settings CmdOrCtrl+,', '-', 'quit']);
+    const button = (await name.boundingBox())!;
+    expect(popped.at).toEqual([Math.round(button.x), Math.round(button.y + button.height)]);
     expect(pageErrors).toEqual([]);
   });
 

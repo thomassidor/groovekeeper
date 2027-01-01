@@ -206,8 +206,9 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
       { state: 'doing', title: 'Copying the audio', note: '0 of 7 files', done: 0, of: 7 },
       { state: 'todo', title: 'Making parts and tracks', note: '' },
     ]);
+    // (First whether it went wrong at all: what it then says is the reason)
+    expect(working.map((one) => one.failed).filter((failed) => failed !== null)).toEqual([]);
     expect(working.at(-1)!.tasks.map((task) => [task.state, task.note])).toEqual([['done', '7 of 7 files'], ['doing', '']]);
-    expect(working.every((one) => one.failed === null)).toBe(true);
 
     const report = screen('report');
     expect(report.fresh).toBe(true);

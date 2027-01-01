@@ -249,6 +249,14 @@
 .w-loud{display:grid;grid-template-columns:auto auto;gap:5px 10px;align-items:center}
 .w-loud .num{font-size:var(--gk-font-size-small);line-height:1}
 .w-top .c-stages{margin-left:auto}
+/* Where the bar is too narrow for all of it (in the app, where the system's buttons for the window stand in its
+   corner), it leaves parts out (window.tsx), and nothing in it is pressed together or goes on to a second line */
+.w-top>*{flex:none}
+.w-loud .num{white-space:nowrap}
+.w-top.is-tight{gap:var(--gk-space-4)}
+.w-top.is-tight .w-transport+.w-pos,.w-top.is-tight .w-loud{padding-left:var(--gk-space-4)}
+.w-top.is-tight>.w-pos+.w-pos+.w-pos{display:none}
+.w-top.is-tighter .c-stage-note{display:none}
 
 .w-tl{display:grid;grid-template-columns:var(--head) minmax(0,1fr);background:var(--gk-color-ground-sunken);overflow:hidden;min-height:0}
 .w-tl-head{background:var(--gk-color-ground-panel);border-right:var(--gk-border-thin) solid var(--gk-color-line-divider);overflow:clip;min-width:0;min-height:0}

@@ -401,7 +401,37 @@ ol {
   margin-right: var(--gk-space-1);
 }
 
-/* The mark and the project's name are a button in the app: to the page where a project is opened */
+/* The window has no title bar of the system's (docs/decisions/0014): the top bar, and the bar of a page, is what
+   the window is moved by. What is pressed or pointed at in it is not. */
+.w-top,
+.w-bar {
+  app-region: drag;
+}
+
+.w-top button,
+.w-top .c-btn,
+.w-top .c-stages,
+.w-top .w-loud .num,
+.w-bar button,
+.w-bar .c-btn,
+.w-bar a,
+.w-bar input {
+  app-region: no-drag;
+}
+
+/* The system's own buttons for the window stand in the bar's corner: on the right, or on a Mac the left. What is
+   in the bar keeps clear of them, by as much as the system says they take (system-buttons.ts). */
+.w-top > :first-child,
+.w-bar > :first-child {
+  margin-left: var(--gk-system-left, 0);
+}
+
+.w-top > :last-child,
+.w-bar > :last-child {
+  margin-right: var(--gk-system-right, 0);
+}
+
+/* The mark and the project's name are a button in the app: it opens the menu */
 button.w-brand {
   padding: 0;
   border: 0;

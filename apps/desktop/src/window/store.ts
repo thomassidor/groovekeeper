@@ -81,6 +81,8 @@ export interface Store {
   redoTo(seq: number): Promise<void>;
   /** Something the user pressed on a page that is not the main window. What comes of it is told as `flow`. */
   act(action: FlowAction): void;
+  /** Opens the app's menu at a place in the window. */
+  menu(at: { x: number; y: number }): void;
   /** Files the user dropped on the window. */
   dropped(files: File[]): void;
   /** Something the user pressed or wrote in the agent panel. What comes of it is told as `agent`. */
@@ -374,6 +376,7 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
     },
     // What goes wrong in the main process on the way is said, as a refusal of the engine's is
     act: (action) => void bridge.act(action).catch(said),
+    menu: (at) => void bridge.menu(at).catch(said),
     dropped: (files) => void bridge.dropped(files).catch(said),
     agentAct: (action) => void bridge.agentAct(action).catch(said),
     brief: (open) => set({ briefing: open }),

@@ -104,6 +104,7 @@ Each state is a shape and a word. The shapes are built from the mark's square on
 6. Keyboard focus is a 2 px outline in the text colour, 2 px outside the control. It is never removed.
 7. The smallest area that takes a click is 24 by 24 px, whatever is drawn inside it.
 8. One window, four panels, always in the same places: the top bar (project, transport, position, loudness, the four stages), the timeline with track names on its left, the detail panel under it, and the agent panel on the right.
+   The top bar is also the window's title bar: the window is moved by it, and the system's own buttons for the window stand in its corner. Where the bar is too narrow for all of it beside them, it leaves the tempo and key out first, then the words under the stages (`docs/decisions/0014-one-bar.md`).
 
 | | 1280 × 800 (smallest) | 1920 × 1080 |
 |---|---|---|

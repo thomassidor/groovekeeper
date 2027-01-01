@@ -52,24 +52,72 @@ export interface TopBarProps {
   hints?: boolean;
   /** With it, the bar ends in a button that opens the settings. */
   onSettings?: () => void;
-  /** With it, the mark and the project's name are a button: to the page where a project is opened or made. */
-  onHome?: () => void;
+  /**
+   * With it, the mark and the project's name are a button that opens the app's menu (open, export, settings): it is
+   * told where the button's lower left corner is, which is where a menu opens.
+   */
+  onMenu?: (at: { x: number; y: number }) => void;
+  /** The bar's own element, for whoever keeps it inside its width (keepsInside). */
+  frame?: Ref<HTMLElement>;
+}
+
+// What the bar gives up where it is too narrow for all of it, in this order: the tempo and key, which do not
+// change while one works, and some of the air between its parts; then the words under the stages, whose signs stay.
+const givesWay = ['is-tight', 'is-tighter'] as const;
+
+/**
+ * Keeps the bar inside its width, from now until what it gives back is called. It is measured, not worked out from
+ * the window's size: how much room the bar needs changes with what the stages say, and how much it has with what
+ * stands in its corners (in the app, the system's buttons for the window).
+ */
+export function keepsInside(bar: HTMLElement): () => void {
+  if (typeof ResizeObserver === 'undefined') return () => undefined;
+  const fits = (): boolean => {
+    const last = bar.lastElementChild;
+    if (!last) return true;
+    const style = getComputedStyle(bar);
+    const end = bar.getBoundingClientRect().right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
+    return last.getBoundingClientRect().right + parseFloat(getComputedStyle(last).marginRight) <= end + 0.5;
+  };
+  // From all of it each time, so that what was left out comes back when there is room again. (The classes are put
+  // on the element itself: what it is given as its class does not change, so nothing takes them off.)
+  const fit = (): void => {
+    bar.classList.remove(...givesWay);
+    for (const less of givesWay) {
+      if (fits()) break;
+      bar.classList.add(less);
+    }
+  };
+  const watch = new ResizeObserver(fit);
+  watch.observe(bar);
+  for (const part of bar.children) watch.observe(part);
+  fit();
+  return () => watch.disconnect();
 }
 
 const notMeasured = '\u2013';
 
 /** The top of the window: the project, transport, where playback stands, how loud it is, and the four stages. */
-export function TopBar({ name, working, playing = false, looping = false, bar, time, length, tempo, musicalKey, level, target, clipped, loudness, peak, peakMeans, stages, onPlay, onStop, onLoop, meterLabel = 'Loudness', hints, onSettings, onHome }: TopBarProps) {
+export function TopBar({ name, working, playing = false, looping = false, bar, time, length, tempo, musicalKey, level, target, clipped, loudness, peak, peakMeans, stages, onPlay, onStop, onLoop, meterLabel = 'Loudness', hints, onSettings, onMenu, frame }: TopBarProps) {
   const brand = (
     <>
       <Mark working={working} />
-      <span className="w-proj" data-gk="project-name" title={hints && !onHome ? name : undefined}>{name}</span>
+      <span className="w-proj" data-gk="project-name" title={hints && !onMenu ? name : undefined}>{name}</span>
     </>
   );
   return (
-    <header className="w-top">
-      {onHome ? (
-        <button type="button" className="w-brand" title={`${name}. To the page where a project is opened or imported (Ctrl+O)`} onClick={onHome}>
+    <header className="w-top" ref={frame}>
+      {onMenu ? (
+        <button
+          type="button"
+          className="w-brand"
+          aria-haspopup="menu"
+          title={`${name}. Menu: open or import, export, settings`}
+          onClick={(event) => {
+            const box = event.currentTarget.getBoundingClientRect();
+            onMenu({ x: box.left, y: box.bottom });
+          }}
+        >
           {brand}
         </button>
       ) : (

@@ -1,7 +1,7 @@
 // The top bar with what the engine has: the drawn bar from packages/design, the project, where playback stands
 // and how loud it is from the store, and what each press asks of the engine.
-import { useEffect, useMemo, useRef } from 'react';
-import { TopBar as Bar } from '../../../../packages/design/src/index.ts';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { keepsInside, TopBar as Bar } from '../../../../packages/design/src/index.ts';
 import { stagesFor } from './agent/words.ts';
 import { loopFor, meterValue } from './transport.ts';
 import { theStore, useStore } from './use-store.ts';
@@ -52,6 +52,10 @@ export function TopBar() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // The bar leaves parts out where the window is too narrow for all of it beside the system's buttons
+  const frame = useRef<HTMLElement>(null);
+  useLayoutEffect(() => (frame.current ? keepsInside(frame.current) : undefined), []);
+
   const heard = playing && meter ? Math.max(meter.peakDb[0], meter.peakDb[1]) : -100;
   const lufs = mix?.analysis.loudness.integratedLufs ?? null;
   const truePeakDb = mix?.analysis.peaks.trueDb ?? null;
@@ -82,7 +86,8 @@ export function TopBar() {
       meterLabel="Level"
       hints
       onSettings={() => store.act({ do: 'settings' })}
-      onHome={() => store.act({ do: 'welcome' })}
+      onMenu={(at) => store.menu(at)}
+      frame={frame}
     />
   );
 }

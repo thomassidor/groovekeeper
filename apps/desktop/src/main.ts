@@ -5,6 +5,7 @@ import { delimiter, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { FakeScript } from 'keeperkit/llm';
 import type { Stage } from '../../../packages/agent/src/index.ts';
+import tokens from '../../../packages/design/tokens.json' with { type: 'json' };
 import { COMMANDS, EngineError, type Commands } from '../../../packages/protocol/src/index.ts';
 import { AgentHost } from './agent-host.ts';
 import type { AgentView } from './agent-view.ts';
@@ -196,6 +197,23 @@ ipcMain.handle('gk:agent-act', async (event, action: unknown) => {
   await agent?.act(action);
 });
 
+// How wide the window is, less what the system puts around it. The page asks when it works out how much of its
+// top bar the system's buttons take: its own idea of its width is not the window's where a test gives the page a
+// size that the screen has no room for.
+ipcMain.handle('gk:window-width', (event) => {
+  if (!fromOurPage(event)) throw new Error('Not allowed.');
+  return window && !window.isDestroyed() ? window.getContentSize()[0]! : 0;
+});
+
+// The menu, opened under the app's name in the top bar. The page says where that is in the window, and nothing else.
+ipcMain.handle('gk:menu', (event, at: unknown) => {
+  if (!fromOurPage(event)) throw new Error('Not allowed.');
+  const { x, y } = (typeof at === 'object' && at !== null ? at : {}) as { x?: unknown; y?: unknown };
+  if (!window || typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) return;
+  const [width, height] = window.getContentSize();
+  Menu.buildFromTemplate(menuItems()).popup({ window, x: Math.round(Math.max(0, Math.min(width!, x))), y: Math.round(Math.max(0, Math.min(height!, y))) });
+});
+
 // What the user dropped on the window. The paths are read from the dropped files by the preload script, which the
 // page can't reach into: a file the page makes up itself has no path.
 ipcMain.handle('gk:dropped', async (event, paths: unknown) => {
@@ -304,23 +322,35 @@ async function startEngine(): Promise<void> {
   }
 }
 
-// The drawn window has no place for these, so they are in the system's own menu: back to the page where a project
-// is opened or made, the import report of the open project, and the export.
+// The drawn window has no place for these, so they are in a menu: back to the page where a project is opened or
+// made, the import report of the open project, and the export. The menu is the system's own. It is there for its
+// keys, and it opens under the app's name in the top bar (on a Mac it is also at the top of the screen).
+function menuItems(): MenuItemConstructorOptions[] {
+  return [
+    { id: 'open', label: 'Open or import\u2026', accelerator: 'CmdOrCtrl+O', click: () => void flow?.act({ do: 'welcome' }) },
+    { id: 'report', label: 'Import report', click: () => void flow?.act({ do: 'report' }) },
+    { id: 'export', label: 'Export\u2026', accelerator: 'CmdOrCtrl+E', click: () => void flow?.act({ do: 'export' }) },
+    { type: 'separator' },
+    { id: 'settings', label: 'Settings', accelerator: 'CmdOrCtrl+,', click: () => void flow?.act({ do: 'settings' }) },
+    { type: 'separator' },
+    { role: 'quit' },
+  ];
+}
+
 function menu(): MenuItemConstructorOptions[] {
-  const file: MenuItemConstructorOptions = {
-    label: 'File',
-    submenu: [
-      { id: 'open', label: 'Open or import\u2026', accelerator: 'CmdOrCtrl+O', click: () => void flow?.act({ do: 'welcome' }) },
-      { id: 'report', label: 'Import report', click: () => void flow?.act({ do: 'report' }) },
-      { id: 'export', label: 'Export\u2026', accelerator: 'CmdOrCtrl+E', click: () => void flow?.act({ do: 'export' }) },
-      { type: 'separator' },
-      { id: 'settings', label: 'Settings', accelerator: 'CmdOrCtrl+,', click: () => void flow?.act({ do: 'settings' }) },
-      { type: 'separator' },
-      { role: 'quit' },
-    ],
-  };
+  const file: MenuItemConstructorOptions = { label: 'File', submenu: menuItems() };
   // On a Mac the first menu is the app's own, and typing in a field needs the menu that holds copy and paste
   return process.platform === 'darwin' ? [{ role: 'appMenu' }, file, { role: 'editMenu' }] : [file];
+}
+
+// The window has no title bar of the system's. Its own top bar is what it is moved by, and the system's buttons
+// (minimise, maximise, close) stand in that bar's corner: as high as the bar less the line under it, in the bar's
+// colours. The bar is higher in the wide layout (packages/design/tokens.json, layout).
+const [wideWidth, wideHeight] = tokens.layout.wide.window.value as [number, number];
+function systemButtons(): { color: string; symbolColor: string; height: number } {
+  const [width, height] = window && !window.isDestroyed() ? window.getContentSize() : [0, 0];
+  const layout = width! >= wideWidth && height! >= wideHeight ? tokens.layout.wide : tokens.layout.compact;
+  return { color: tokens.color.ground.panel.value, symbolColor: tokens.color.text.primary.value, height: layout.topBar.value - 1 };
 }
 
 app.on('web-contents-created', (_event, contents) => {
@@ -350,18 +380,23 @@ const begin = async (): Promise<void> => {
   // the window starts as high as there is room for. It can be made as low as 720, which every page still holds
   // at (what is too long for it scrolls); it is not made narrower than the design is drawn for.
   const leastHeight = 720;
-  const roomHigh = screen.getPrimaryDisplay().workAreaSize.height - 60;
+  const room = screen.getPrimaryDisplay().workAreaSize;
+  const roomHigh = room.height - 60;
   window = new BrowserWindow({
     // The page itself gets the size the design is drawn for, whatever the system puts around it
     useContentSize: true,
-    width: 1280,
+    // Where the screen has the room, a little wider than the design is drawn for: the system's buttons stand in the
+    // top bar's corner, and at 1280 the bar leaves its tempo and key out to make room for them
+    width: Math.max(1280, Math.min(1280 + 144, room.width)),
     height: Math.max(leastHeight, Math.min(800, roomHigh)),
     minWidth: 1280,
     minHeight: leastHeight,
     title: 'Groovekeeper',
-    // No row of menus under the title bar: the window has its own bar, and two bars above it were one too many.
-    // The menu is still there for its keys (Ctrl+O, Ctrl+E, Ctrl+,), and Alt shows it.
-    autoHideMenuBar: true,
+    // One bar at the top, the window's own (docs/decisions/0014): no title bar and no row of menus of the system's
+    titleBarStyle: 'hidden',
+    titleBarOverlay: systemButtons(),
+    // On a Mac the three buttons stand on the left, at the middle of the bar's height
+    trafficLightPosition: { x: 16, y: 18 },
     backgroundColor: '#0E0F11', // the ground colour of the design, so the window is not white before the page is there
     webPreferences: {
       preload: preloadFile,
@@ -377,6 +412,11 @@ const begin = async (): Promise<void> => {
   session.setPermissionRequestHandler((_contents, _permission, answer) => answer(false));
   session.setPermissionCheckHandler(() => false);
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu()));
+  // (A Mac has no such buttons to give a height to: its own stand where they were put above)
+  if (process.platform !== 'darwin') {
+    const made = window;
+    made.on('resize', () => made.setTitleBarOverlay(systemButtons()));
+  }
   await window.loadFile(page);
   void startEngine();
 };

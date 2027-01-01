@@ -322,6 +322,14 @@ export const mainCss = tk(`
 .w-loud{display:grid;grid-template-columns:auto auto;gap:5px 10px;align-items:center}
 .w-loud .num{font-size:$s-small;line-height:1}
 .w-top .c-stages{margin-left:auto}
+/* Where the bar is too narrow for all of it (in the app, where the system's buttons for the window stand in its
+   corner), it leaves parts out (window.tsx), and nothing in it is pressed together or goes on to a second line */
+.w-top>*{flex:none}
+.w-loud .num{white-space:nowrap}
+.w-top.is-tight{gap:$sp4}
+.w-top.is-tight .w-transport+.w-pos,.w-top.is-tight .w-loud{padding-left:$sp4}
+.w-top.is-tight>.w-pos+.w-pos+.w-pos{display:none}
+.w-top.is-tighter .c-stage-note{display:none}
 
 .w-tl{display:grid;grid-template-columns:var(--head) minmax(0,1fr);background:$sunken;overflow:hidden;min-height:0}
 .w-tl-head{background:$panel;border-right:$thin solid $line;overflow:clip;min-width:0;min-height:0}

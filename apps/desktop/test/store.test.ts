@@ -82,6 +82,8 @@ function made() {
     onEvent: (listener) => void (onEvent = listener),
     onMeter: (listener) => void (onMeter = listener),
     onLevels: (listener) => void (onLevels = listener),
+    menu: async () => {},
+    windowWidth: async () => 1280,
     flow: () => new Promise<FlowView>((resolve) => void (flowAsked = resolve)),
     act: (action) => {
       acted.push(action);

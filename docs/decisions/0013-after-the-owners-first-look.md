@@ -21,8 +21,8 @@ The app is one where the AI does the work and the user watches, says and undoes.
 
 ## What the window shows
 
-- **One row less at the top.** The menu (File, Edit and so on) is hidden until Alt is pressed; its keys work as before. The system's own title bar stays. One bar for both, with the window's buttons inside the app's own bar, was weighed and left: at the smallest window the top bar has about 50 pixels to spare and the buttons need 138.
-- **The name of the app in the top bar** goes to the page where a project is opened.
+- **One row less at the top.** The menu (File, Edit and so on) was hidden until Alt is pressed; its keys work as before. The system's own title bar stayed at first: at the smallest window the top bar has little to spare and the window's buttons need 138 pixels. The owner then asked for one bar, and decision 14 says how it was built.
+- **The name of the app in the top bar** went to the page where a project is opened. Since decision 14 it opens the menu, whose first line is that page.
 - **Settings is one part at a time**, chosen by its tabs, where it was one long page that the tabs scrolled.
 - **A track's volume over the song** is drawn on the track that is picked and on those the AI is changing, and no longer on every row.
 - **A quiet recording's waveform is drawn taller than it is loud**, so that its loudest place nearly fills the row (40 dB at most). The shape is what the timeline is looked at for; the levels are read in the panel below.

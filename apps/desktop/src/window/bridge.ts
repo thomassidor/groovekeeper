@@ -37,6 +37,10 @@ export interface Bridge {
   /** Something the user pressed or wrote in the agent panel. */
   agentAct(action: AgentAction): Promise<void>;
   onAgent(listener: (agent: AgentView) => void): void;
+  /** How wide the window itself is, in pixels, whatever the page takes its own width to be. */
+  windowWidth(): Promise<number>;
+  /** Opens the app's menu (open, export, settings) at a place in the window. */
+  menu(at: { x: number; y: number }): Promise<void>;
   /** Files the user dropped on the window. */
   dropped(files: File[]): Promise<void>;
 }

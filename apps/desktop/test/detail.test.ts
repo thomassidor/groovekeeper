@@ -434,6 +434,10 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     expect((await cards())[0]).toMatchObject({ title: 'GK Test Gain', labs: [expect.stringMatching(/^VST3/), 'Bypassed'], buttons: [] });
     await done(page, 'plugin.bypass', { pluginId: ids.tapePlugin!, bypass: false });
     await until('the plugin switched on', async () => (await cards())[0]!, (card) => card.buttons.join() === 'Open its window');
+    // The engine runs the tracks side by side. If it is inside the guitar's plugin at the moment this one ends it,
+    // both are taken for the one that did it, and both are bypassed: better one too many than the wrong one. That
+    // is not what is looked at here, so the guitar's is off for the while.
+    await done(page, 'plugin.bypass', { pluginId: ids.guitarPlugin!, bypass: true });
     const first = await page.locator('[data-gk="engine"]').getAttribute('data-pid');
 
     await page.evaluate(() => void (globalThis as unknown as { gk: { command(name: string, params: object): Promise<unknown> } }).gk.command('transport.play', { at: { seconds: 0 } }).catch(() => undefined));
@@ -465,6 +469,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     const again = await until('the plugin switched on again', async () => (await cards())[0]!, (card) => !card.labs.includes('Stopped working') && card.buttons.join() === 'Open its window');
     expect(again.title).toBe('GK Test Gain');
     expect(trackOf(await state(), 'Tape').plugins[0]!.bypass).toBe(false);
+    await done(page, 'plugin.bypass', { pluginId: ids.guitarPlugin!, bypass: false });
     // The other tracks are as they were
     await pick('Lead vocal');
     expect((await cards()).map((card) => card.title)).toEqual(['EQ', 'Compressor', 'De-esser', 'Levels']);
