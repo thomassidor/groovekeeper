@@ -223,6 +223,13 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     expect(await fromEnd()).toBeLessThan(8);
     await tell(asItIs);
     await until('the words as they were', () => page.locator('.ag-stream').evaluate((list) => list.scrollHeight), (height) => height === before);
+
+    // A track the mix left without devices no longer says that the Mix stage is still to add some
+    const bare = (await state()).tracks.find((track) => track.kind !== 'master' && track.plugins.length === 0);
+    if (!bare) throw new Error('The made-up song has no track without devices after its mix: this check needs one.');
+    await page.locator('.w-tl-rows .c-tr-name', { hasText: new RegExp(`^${bare.name}$`) }).click();
+    await until('the track without devices to be shown', () => page.locator('.w-detail .c-state').innerText(), (words) => words.includes('The Mix stage added none to this track.'));
+    await expect(page.locator('.w-detail .c-state').innerText()).resolves.toMatch(/^No devices\n/);
     await button('Approve master').click();
     await statusIs('all done', /^Done \u00b7 9 turns \u00b7 [\d,]+ tokens$/);
     expect(await stages()).toEqual(['1 Prepare kept', '2 Arrange kept as it was', '3 Mix kept', '4 Master kept']);

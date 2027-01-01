@@ -218,6 +218,7 @@ function Measured({ track, wide }: { track: Track; wide: boolean }) {
 export function TrackDetail() {
   const project = useStore((view) => view.project);
   const selected = useStore((view) => view.selected);
+  const mixed = useStore((view) => view.agent?.stages.find((one) => one.stage === 'mix')?.status === 'done');
   const fell = useStore((view) => view.engine?.fell);
   const enginePid = useStore((view) => view.engine?.pid ?? null);
   const wide = useLarge();
@@ -264,8 +265,9 @@ export function TrackDetail() {
       <Measured track={track} wide={wide} />
       {cards.length === 0 ? (
         <Card title="Devices">
-          <StateBlock kind="empty" title="No devices yet">
-            The Mix stage adds EQ, compression and space where needed.
+          {/* Once the mix is made there is nothing more to wait for: the track was left without any */}
+          <StateBlock kind="empty" title={mixed ? 'No devices' : 'No devices yet'}>
+            {mixed ? 'The Mix stage added none to this track.' : 'The Mix stage adds EQ, compression and space where needed.'}
           </StateBlock>
         </Card>
       ) : (
