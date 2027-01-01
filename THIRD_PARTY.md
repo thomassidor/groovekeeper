@@ -148,6 +148,7 @@ They were installed in a temporary Python environment outside the repository. No
 | OKLab colour space | `scripts/lib/color.mjs` | Björn Ottosson, "A perceptual color space for image processing", 2020. Published by its author under the MIT licence and in the public domain |
 | WCAG 2 contrast ratio | `scripts/lib/color.mjs` | W3C, Web Content Accessibility Guidelines 2.2 |
 | Apple Icon Image format (element types, the run-length packing of small icons) | `scripts/lib/png.mjs` | Wikipedia, "Apple Icon Image format", read 2026-12-28. Not checked on a Mac yet |
+| The 70 colours of Ableton Live's track palette, by Live's number | `packages/ableton-import/src/live-colours.ts` | Measured from a picture of Live 10's palette and listed in github.com/danhemerlein/ableton-colors (`colors.json`, read 2027-01-01; that repository names no licence). Only the 70 colour values were taken, as facts about Live, in Live's own order; none of its code, names or layout. Live itself does not publish the values |
 
 ## Licence texts
 

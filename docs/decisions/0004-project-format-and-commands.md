@@ -326,7 +326,7 @@ A warp marker may now lie beyond the end of its file, as Live writes them, and a
 | Live's own devices, racks, Max for Live | Listed in one line for each track |
 | Automation | Listed for each track, with whether its volume or pan is among it. Not carried over: automation is not in the project yet |
 | Missing file, file outside the project folder, file the engine can't read | Its clips are left out. The file is listed by name with how many clips that is and on which tracks. Nothing is put in its place |
-| Track colours | Not carried over yet. Live stores a number, and which colour each number stands for has not been looked up |
+| Track colours | Carried over since 2027-01-01: Live stores a number from 0 to 69 into its palette of 70 colours, and `live-colours.ts` holds what each stands for, measured from a picture of the palette. The window shows the nearest of its twelve. A number outside the palette is reported, and the track is shown in the colour of what it is |
 
 A clip that begins before its file does, or runs on past its end, is cut to what the file has. That is said when it is more than a tenth of a second.
 

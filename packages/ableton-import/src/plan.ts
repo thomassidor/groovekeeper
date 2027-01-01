@@ -10,6 +10,7 @@ import { randomInt } from 'node:crypto';
 import { basename, extname } from 'node:path';
 import { propose } from '../../file-import/src/index.ts';
 import type { Commands, ImportReport, ReportItem, Stretch, TempoPoint } from '../../protocol/src/index.ts';
+import { LIVE_COLOURS, liveColour } from './live-colours.ts';
 import type { Clip, LiveSetSummary, Sample, Track } from './summary.ts';
 import { printable } from './text.ts';
 
@@ -82,6 +83,11 @@ function decibels(factor: number, lowest: number, highest: number): number {
   return factor > 0 ? rounded(clamp(20 * Math.log10(factor), lowest, highest), 3) : lowest;
 }
 
+/** A track's colour for track.create, where Live's number is one of its palette. */
+const colourOf = (index: number | null): { colour?: string } => {
+  const colour = liveColour(index);
+  return colour ? { colour } : {};
+};
 const item = (kind: string, name: string, note: string): ReportItem => ({ kind: printable(kind, 60) || 'thing', name: printable(name, 300), note: printable(note, 600) });
 
 //==============================================================================
@@ -539,8 +545,8 @@ export function planLiveSetImport(summary: LiveSetSummary, options: LiveSetPlanO
       partIds.set(i, partId);
       const role = propose([`${name.replace(/[\\/]+/g, ' ')}.wav`]).parts[0]?.role ?? 'unknown';
       commands.push({ command: 'part.create', params: { name, role, id: partId } });
-      commands.push({ command: 'track.create', params: { kind, name, partId, id } });
-    } else commands.push({ command: 'track.create', params: { kind, name, id } });
+      commands.push({ command: 'track.create', params: { kind, name, ...colourOf(track.colorIndex), partId, id } });
+    } else commands.push({ command: 'track.create', params: { kind, name, ...colourOf(track.colorIndex), id } });
 
     // The mix. An exported file already has its track's volume and pan in it.
     if (!stem) {
@@ -723,7 +729,8 @@ export function planLiveSetImport(summary: LiveSetSummary, options: LiveSetPlanO
   }
   for (const path of stems.unmatched) leftOut.push(item('file', basename(path), 'No track in the Set has this name, so the file is not used.'));
   if (tracks.some((track, i) => carried[i] === 'stem')) changed.push(item('stems', '', 'Exported files start at the beginning of the song and play at their own level. This assumes they were exported from the start, with each track\'s volume and pan included.'));
-  if (tracks.some((track, i) => carried[i] && track.colorIndex !== null)) leftOut.push(item('colours', '', 'Track colours are not carried over yet.'));
+  const unknownColours = tracks.filter((track, i) => carried[i] && track.kind !== 'main' && track.colorIndex !== null && liveColour(track.colorIndex) === null).length;
+  if (unknownColours) leftOut.push(item('colours', '', `${plural(unknownColours, 'track')} ${unknownColours === 1 ? 'has' : 'have'} a colour that is not one of Live's ${LIVE_COLOURS}. ${unknownColours === 1 ? 'It is' : 'They are'} shown in the colour of what ${unknownColours === 1 ? 'it is' : 'they are'}.`));
 
   //----------------------------------------------------------------------------
   // Sections, from the locators: each runs to the next one, the last to the end of the song

@@ -7,6 +7,10 @@ import { TempoLine, formatImportReport, importReport, matchStems, mix, planLiveS
 import type { LiveSetPlan, LiveSetPlanOptions, LiveSetSummary } from '../src/index.ts';
 import { MadeUpProject, audioClip, device, liveSet, mainTrack, midiClip, plugin, track } from './made-up.ts';
 import type { MadeUpSet } from './made-up.ts';
+import { LIVE_COLOURS, liveColour } from '../src/live-colours.ts';
+
+// Number 5 of Live's palette, which every made-up track has unless it says another
+const GREEN = '#32fd42';
 
 let project: MadeUpProject;
 let sets = 0;
@@ -75,21 +79,21 @@ describe('a made-up Set with a group, returns, a MIDI track and locators', () =>
 
   it('makes a bus of the group, tracks with a part each, and the returns; with the mix as Live has it', () => {
     expect(commands(made, 'track')).toEqual([
-      ['track.create', { kind: 'bus', name: 'Drums', id: 'trk_000000000001' }],
+      ['track.create', { kind: 'bus', name: 'Drums', colour: GREEN, id: 'trk_000000000001' }],
       ['track.setVolume', { trackId: 'trk_000000000001', volumeDb: -6.021 }],
       ['part.create', { name: 'Kick', role: 'kick', id: 'prt_000000000001' }],
-      ['track.create', { kind: 'audio', name: 'Kick', partId: 'prt_000000000001', id: 'trk_000000000002' }],
+      ['track.create', { kind: 'audio', name: 'Kick', colour: GREEN, partId: 'prt_000000000001', id: 'trk_000000000002' }],
       ['track.setVolume', { trackId: 'trk_000000000002', volumeDb: -10 }],
       ['track.routeTo', { trackId: 'trk_000000000002', outputTrackId: 'trk_000000000001' }],
       ['part.create', { name: 'Bass', role: 'bass', id: 'prt_000000000002' }],
-      ['track.create', { kind: 'audio', name: 'Bass', partId: 'prt_000000000002', id: 'trk_000000000003' }],
+      ['track.create', { kind: 'audio', name: 'Bass', colour: GREEN, partId: 'prt_000000000002', id: 'trk_000000000003' }],
       // All the way to the right, Live plays the right side 3 dB up. Here that side is 6 dB up: so the track is 3 dB down.
       ['track.setVolume', { trackId: 'trk_000000000003', volumeDb: -3.01 }],
       ['track.setPan', { trackId: 'trk_000000000003', pan: 1 }],
       ['track.setMute', { trackId: 'trk_000000000003', mute: true }],
-      ['track.create', { kind: 'return', name: 'Reverb', id: 'trk_000000000004' }],
+      ['track.create', { kind: 'return', name: 'Reverb', colour: GREEN, id: 'trk_000000000004' }],
       ['track.setMute', { trackId: 'trk_000000000004', mute: true }],
-      ['track.create', { kind: 'return', name: 'Dry', id: 'trk_000000000005' }],
+      ['track.create', { kind: 'return', name: 'Dry', colour: GREEN, id: 'trk_000000000005' }],
     ]);
     // The send that is all the way down in Live is no send
     expect(commands(made, 'sends')).toEqual([['track.setSend', { trackId: 'trk_000000000002', toTrackId: 'trk_000000000004', levelDb: -20 }]]);
@@ -274,6 +278,32 @@ describe('tempo', () => {
   });
 });
 
+describe('track colours', () => {
+  it('a track keeps the colour Live has for it, by Live\'s number; a number outside Live\'s palette is said and left out', async () => {
+    const clip = (): string => audioClip({ name: 'c', sample: sample('loop'), frames: 480000, start: 0, end: 4 });
+    const made = plan(await read({ tracks: [
+      track({ id: 1, name: 'First', color: 0, arrangement: [clip()] }),
+      track({ id: 2, name: 'Last', color: 69, arrangement: [clip()] }),
+      track({ id: 3, name: 'Second row', color: 14, arrangement: [clip()] }),
+      track({ id: 4, name: 'Unknown', color: 70, arrangement: [clip()] }),
+      track({ id: 5, name: 'Below', color: -1, arrangement: [clip()] }),
+    ] }));
+    const created = commands(made, 'track').filter(([name]) => name === 'track.create').map(([, params]) => params as { name: string; colour?: string });
+    expect(created.map((params) => [params.name, params.colour])).toEqual([['First', '#fd95a7'], ['Last', '#3c3c3c'], ['Second row', '#fc393d'], ['Unknown', undefined], ['Below', undefined]]);
+    // Without a colour the command has none, and the window shows the track in the colour of what it is
+    expect('colour' in created[3]!).toBe(false);
+    expect(notes(made.leftOut, 'colours')).toEqual([': 2 tracks have a colour that is not one of Live\'s 70. They are shown in the colour of what they are.']);
+  });
+
+  it('every colour of the palette is one the engine takes', () => {
+    expect(LIVE_COLOURS).toBe(70);
+    const all = Array.from({ length: LIVE_COLOURS }, (_, index) => liveColour(index));
+    for (const colour of all) expect(colour).toMatch(/^#[0-9a-f]{6}$/);
+    expect(new Set(all).size).toBe(70);
+    expect([liveColour(null), liveColour(70), liveColour(-1), liveColour(1.5)]).toEqual([null, null, null, null]);
+  });
+});
+
 describe('the mix', () => {
   it('a pan and volume of Live\'s give the same level on each side here', () => {
     for (const pan of [-1, -0.6, -0.25, 0, 0.3, 0.8, 1]) {
@@ -328,18 +358,18 @@ describe('Set plus stems', () => {
 
     expect(made.files.map((file) => file.path.split(/[\\/]/).pop())).toEqual(['Song Kick.wav', 'Song Keys.wav', 'bass.wav']);
     expect(commands(made, 'track')).toEqual([
-      ['track.create', { kind: 'bus', name: 'Drums', id: 'trk_000000000001' }],
+      ['track.create', { kind: 'bus', name: 'Drums', colour: GREEN, id: 'trk_000000000001' }],
       ['track.setVolume', { trackId: 'trk_000000000001', volumeDb: -6.021 }],
       // The exported file has the track's volume and pan in it
       ['part.create', { name: 'Kick', role: 'kick', id: 'prt_000000000001' }],
-      ['track.create', { kind: 'audio', name: 'Kick', partId: 'prt_000000000001', id: 'trk_000000000002' }],
+      ['track.create', { kind: 'audio', name: 'Kick', colour: GREEN, partId: 'prt_000000000001', id: 'trk_000000000002' }],
       ['track.routeTo', { trackId: 'trk_000000000002', outputTrackId: 'trk_000000000001' }],
       ['part.create', { name: 'Keys', role: 'keys', id: 'prt_000000000002' }],
-      ['track.create', { kind: 'audio', name: 'Keys', partId: 'prt_000000000002', id: 'trk_000000000003' }],
+      ['track.create', { kind: 'audio', name: 'Keys', colour: GREEN, partId: 'prt_000000000002', id: 'trk_000000000003' }],
       ['part.create', { name: 'Bass', role: 'bass', id: 'prt_000000000003' }],
-      ['track.create', { kind: 'audio', name: 'Bass', partId: 'prt_000000000003', id: 'trk_000000000004' }],
+      ['track.create', { kind: 'audio', name: 'Bass', colour: GREEN, partId: 'prt_000000000003', id: 'trk_000000000004' }],
       ['track.setVolume', { trackId: 'trk_000000000004', volumeDb: -6.021 }],
-      ['track.create', { kind: 'return', name: 'Reverb', id: 'trk_000000000005' }],
+      ['track.create', { kind: 'return', name: 'Reverb', colour: GREEN, id: 'trk_000000000005' }],
       ['track.setMute', { trackId: 'trk_000000000005', mute: true }],
     ]);
     // A send is taken after the track's volume, so the exported file sends as its track did
