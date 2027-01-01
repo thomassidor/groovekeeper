@@ -1,6 +1,7 @@
 #include "project_commands.h"
 
 #include "automation.h"
+#include "made_sound.h"
 
 #include <algorithm>
 #include <cmath>
@@ -641,6 +642,38 @@ namespace
                              { "name", c.params.contains ("name") ? c.params["name"].get<std::string>() : textOf (name.stem()) },
                              { "sampleRate", info.sampleRate }, { "channels", info.channels }, { "lengthSeconds", info.lengthSeconds },
                              { "bytes", static_cast<long long> (fs::file_size (target, problem)) } };
+        state["assets"].push_back (asset);
+        return { { "asset", asset } };
+    }
+
+    // A sound of the engine's own making: made from its recipe into the project's audio folder. The recipe stays
+    // with it, so the file can be made again, and the project says how the sound came to be.
+    json makeAsset (json& state, Context& c)
+    {
+        const auto& given = c.params["recipe"];
+        SoundRecipe recipe;
+        recipe.kind = given["kind"].get<std::string>();
+        recipe.seconds = given["seconds"].get<double>();
+        recipe.bright = given["bright"].get<double>();
+        recipe.toneHz = given["toneHz"].get<double>();
+        recipe.seed = given["seed"].get<std::uint32_t>();
+
+        static const std::map<std::string, std::string> words { { "riser", "Riser" }, { "downer", "Downer" }, { "subDrop", "Sub drop" }, { "impact", "Impact" } };
+        const auto id = idFor (state, c, "id", "ast");
+        const auto shown = c.params.contains ("name") ? c.params["name"].get<std::string>() : words.at (recipe.kind);
+        const auto name = freeNameIn (c.folder, pathOf (shown + ".wav"), state);
+        const auto target = c.folder / "audio" / name;
+        std::error_code problem;
+        fs::create_directories (c.folder / "audio", problem);
+        const auto sound = makeSound (recipe);
+
+        if (! writeMadeSound (target, sound))
+            refuse ("IO", "The sound could not be written into the project.");
+
+        c.copied (target);
+        const json asset = { { "id", id }, { "file", "audio/" + textOf (name) }, { "name", shown },
+                             { "sampleRate", madeSoundRate }, { "channels", 2 }, { "lengthSeconds", static_cast<double> (sound.size() / 2) / madeSoundRate },
+                             { "bytes", static_cast<long long> (fs::file_size (target, problem)) }, { "made", given } };
         state["assets"].push_back (asset);
         return { { "asset", asset } };
     }
@@ -2068,6 +2101,7 @@ const std::map<std::string, Handler>& commandHandlers()
         { "section.delete", deleteSection },
         { "section.choose", chooseVariant },
         { "asset.import", importAsset },
+        { "asset.make", makeAsset },
         { "part.create", createPart },
         { "part.update", updatePart },
         { "part.delete", deletePart },

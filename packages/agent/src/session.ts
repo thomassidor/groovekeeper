@@ -27,7 +27,7 @@ import {
   type Waiting,
 } from './measure.ts';
 import { heardAt, pluginText } from './learn.ts';
-import { buildMove, changesOf, doublePlan, moveHelp, MoveError, momentsText, movesFor, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Given, type Moment, type MoveSpec, type Tightness } from './moments.ts';
+import { brightWords, buildMove, changesOf, doublePlan, madeOf, madeSounds, moveHelp, MoveError, momentsText, movesFor, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Given, type Moment, type MoveSpec, type SoundRecipe, type Tightness } from './moments.ts';
 import { samplesText, type SampleSource } from './samples.ts';
 import { analysisText, beatsPerBar, comparisonText, maskingText, partsText, projectText, trackText, unusedVariants, type MeasureDetail } from './say.ts';
 import {
@@ -411,6 +411,15 @@ export class Session {
   }
 
   /** Copies a sound of the user's folder into the project, unless it is there from an earlier move. Gives its asset. */
+  /** The asset of a made sound: the one the project has of the same recipe, or a new one from the engine. */
+  private async make(project: Project, made: { recipe: SoundRecipe; name: string }): Promise<string> {
+    const same = JSON.stringify(made.recipe, Object.keys(made.recipe).sort());
+    const there = project.assets.find((asset) => asset.made && JSON.stringify(asset.made, Object.keys(asset.made).sort()) === same);
+    if (there) return there.id;
+    const result = await this.engine.command('asset.make', { meta: { ...this.meta, reason: `Made for a change of section: ${made.name}` }, recipe: made.recipe, name: made.name });
+    return result.asset.id;
+  }
+
   private async bring(project: Project, folder: string, sample: SampleSource['samples'][number]): Promise<string> {
     // (The engine names what it copies in by the file's name without its ending)
     const there = project.assets.find((asset) => asset.name === sample.name && asset.bytes === sample.bytes);
@@ -1162,7 +1171,10 @@ export class Session {
             keep_track_ids: { type: 'array', maxItems: 8, items: { type: 'string' } },
             effect: { enum: ['echo', 'reverb'] },
             variant_id: { type: 'string' },
-            bars: { enum: [1, 2] },
+            bars: { enum: [1, 2, 4, 8] },
+            sound: { enum: [...madeSounds] },
+            bright: { enum: [...brightWords] },
+            tone: { type: 'boolean' },
             from_seconds: { type: 'number', minimum: 0 },
             slice: { enum: ['1/8', '1/16'] },
             gain_db: { type: 'number', minimum: 0.5, maximum: 3 },
@@ -1192,6 +1204,8 @@ export class Session {
                 given.sample = { sample, assetId: await this.bring(project, sounds!.folder, sample) };
               }
             }
+            // A sound of the app's own is made by the engine from its recipe: once for the same recipe
+            if (input.move === 'made') given.made = { assetId: await this.make(project, madeOf(project, input)) };
             built = buildMove(project, input, newId, given);
           } catch (error) {
             if (!(error instanceof MoveError)) throw error;

@@ -176,7 +176,7 @@
       }
     },
     "Asset": {
-      "description": "An imported audio file. It is copied into the project once and never changed.",
+      "description": "An audio file of the project: one that was imported, copied into the project once and never changed, or one the engine made from a recipe.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -218,6 +218,56 @@
         "bytes": {
           "type": "integer",
           "minimum": 0
+        },
+        "made": {
+          "description": "Only on a sound the engine made: its recipe. Its file is made again from it if it is gone.",
+          "$ref": "#/definitions/SoundRecipe"
+        }
+      }
+    },
+    "SoundRecipe": {
+      "description": "How the engine makes a sound of its own, for a change of section: noise or a tone through a filter that moves. The same recipe gives the same sound every time.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "seconds",
+        "bright",
+        "toneHz",
+        "seed"
+      ],
+      "properties": {
+        "kind": {
+          "description": "riser: gets louder and brighter to its end. downer: the other way round. subDrop: one low note that falls. impact: a thump under a burst of noise that dies away.",
+          "enum": [
+            "riser",
+            "downer",
+            "subDrop",
+            "impact"
+          ]
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0.2,
+          "maximum": 60
+        },
+        "bright": {
+          "description": "From 0 (dull) to 1 (bright): how bright a riser ends, and how bright a downer or an impact begins.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "toneHz": {
+          "description": "The note a tone is built on. 0: noise alone. The engine brings it into the octave that suits the kind.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 4000
+        },
+        "seed": {
+          "description": "Which noise: another number, another hiss of the same kind.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
         }
       }
     },
@@ -4470,6 +4520,48 @@
             "description": "The file to copy, as an absolute path.",
             "type": "string",
             "minLength": 1
+          },
+          "name": {
+            "$ref": "#/definitions/Name"
+          },
+          "id": {
+            "$ref": "#/definitions/AssetId"
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "asset"
+        ],
+        "properties": {
+          "revision": {
+            "$ref": "#/definitions/Revision"
+          },
+          "asset": {
+            "$ref": "#/definitions/Asset"
+          }
+        }
+      }
+    },
+    "asset.make": {
+      "summary": "Makes a sound from a recipe (a riser, a downer, a sub drop or an impact) and adds it to the project as an audio file. The recipe is kept with it.",
+      "changes": true,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "recipe"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "recipe": {
+            "$ref": "#/definitions/SoundRecipe"
           },
           "name": {
             "$ref": "#/definitions/Name"

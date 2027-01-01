@@ -63,7 +63,7 @@ export interface Key {
   mode: "major" | "minor";
 }
 
-/** An imported audio file. It is copied into the project once and never changed. */
+/** An audio file of the project: one that was imported, copied into the project once and never changed, or one the engine made from a recipe. */
 export interface Asset {
   id: AssetId;
   /** Path inside the project folder, with forward slashes. */
@@ -73,6 +73,21 @@ export interface Asset {
   channels: number;
   lengthSeconds: number;
   bytes: number;
+  /** Only on a sound the engine made: its recipe. Its file is made again from it if it is gone. */
+  made?: SoundRecipe;
+}
+
+/** How the engine makes a sound of its own, for a change of section: noise or a tone through a filter that moves. The same recipe gives the same sound every time. */
+export interface SoundRecipe {
+  /** riser: gets louder and brighter to its end. downer: the other way round. subDrop: one low note that falls. impact: a thump under a burst of noise that dies away. */
+  kind: "riser" | "downer" | "subDrop" | "impact";
+  seconds: number;
+  /** From 0 (dull) to 1 (bright): how bright a riser ends, and how bright a downer or an impact begins. */
+  bright: number;
+  /** The note a tone is built on. 0: noise alone. The engine brings it into the octave that suits the kind. */
+  toneHz: number;
+  /** Which noise: another number, another hiss of the same kind. */
+  seed: number;
 }
 
 /** One recording of a part: a stretch of an asset. */
@@ -1019,6 +1034,19 @@ export interface Commands {
       asset: Asset;
     };
   };
+  /** Makes a sound from a recipe (a riser, a downer, a sub drop or an impact) and adds it to the project as an audio file. The recipe is kept with it. */
+  "asset.make": {
+    params: {
+      meta: Meta;
+      recipe: SoundRecipe;
+      name?: Name;
+      id?: AssetId;
+    };
+    result: {
+      revision: Revision;
+      asset: Asset;
+    };
+  };
   /** The audio files of the project. */
   "asset.list": {
     params: {
@@ -1843,6 +1871,7 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "history.restore": { changes: true },
   "history.list": { changes: false },
   "asset.import": { changes: true },
+  "asset.make": { changes: true },
   "asset.list": { changes: false },
   "asset.getPeaks": { changes: false },
   "asset.analyze": { changes: false },

@@ -5,6 +5,8 @@
 
 #include <catch2/catch_approx.hpp>
 
+#include <cstring>
+#include <fstream>
 #include <set>
 
 using namespace gkt;
@@ -107,6 +109,8 @@ namespace
             { "section.delete", { { "sectionId", S1 } }, { { "sectionId", "sec_000000000000" } }, "/sectionId", "", "section.choose", { { "sectionId", S1 }, { "partId", P2 }, { "variantId", V2 } } },
             { "section.choose", { { "sectionId", S1 }, { "partId", P1 }, { "variantId", V1 } }, { { "sectionId", S1 }, { "partId", P1 }, { "variantId", V2 } }, "/variantId", "", "section.choose", { { "sectionId", S1 }, { "partId", P2 }, { "variantId", V2 } } },
             { "asset.import", { { "path", file } }, { { "path", "bass take.wav" } }, "/path", "", nullptr, nullptr },
+            { "asset.make", { { "recipe", { { "kind", "riser" }, { "seconds", 2.0 }, { "bright", 0.7 }, { "toneHz", 0 }, { "seed", 1 } } } },
+              { { "recipe", { { "kind", "whoosh" }, { "seconds", 2.0 }, { "bright", 0.7 }, { "toneHz", 0 }, { "seed", 1 } } } }, "/recipe/kind", "", nullptr, nullptr },
             { "part.create", { { "name", "Keys" }, { "role", "keys" } }, { { "name", "" } }, "/name", "", nullptr, nullptr },
             { "part.update", { { "partId", P1 }, { "name", "Bass DI" } }, { { "partId", P1 } }, "", "", "part.update", { { "partId", P1 }, { "role", "sub" } } },
             { "part.delete", { { "partId", P2 } }, { { "partId", "prt_000000000000" } }, "/partId", T2, "part.update", { { "partId", P2 }, { "role", "percussion" } } },
@@ -667,6 +671,169 @@ TEST_CASE ("an imported file is copied into the project, kept as it is, and name
         CHECK (error.code == "EXISTS");
         CHECK (error.data["at"] == "/id");
         CHECK_FALSE (fs::exists (folder / "audio" / "shaker 2.wav"));
+    }
+}
+
+namespace
+{
+    // The samples of a sound the engine made, as its file holds them: the left side and the right by turns
+    std::vector<float> madeSamples (const fs::path& file)
+    {
+        std::ifstream in (file, std::ios::binary);
+        std::vector<char> all ((std::istreambuf_iterator<char> (in)), std::istreambuf_iterator<char>());
+        REQUIRE (all.size() > 44);
+        REQUIRE (std::string (all.data(), 4) == "RIFF");
+        std::vector<float> samples ((all.size() - 44) / sizeof (float));
+        std::memcpy (samples.data(), all.data() + 44, samples.size() * sizeof (float));
+        return samples;
+    }
+
+    // How loud a stretch is, in dB: both sides together
+    double levelOf (const std::vector<float>& samples, double fromSeconds, double toSeconds)
+    {
+        double sum = 0;
+        const auto from = static_cast<std::size_t> (fromSeconds * 48000) * 2, to = std::min (samples.size(), static_cast<std::size_t> (toSeconds * 48000) * 2);
+
+        for (auto i = from; i < to; ++i)
+            sum += static_cast<double> (samples[i]) * samples[i];
+
+        return 10.0 * std::log10 (sum / static_cast<double> (std::max<std::size_t> (1, to - from)) + 1.0e-12);
+    }
+
+    // How often a stretch crosses zero, a second: more when it is brighter
+    double crossingsOf (const std::vector<float>& samples, double fromSeconds, double toSeconds)
+    {
+        int count = 0;
+        const auto from = static_cast<std::size_t> (fromSeconds * 48000), to = std::min (samples.size() / 2, static_cast<std::size_t> (toSeconds * 48000));
+
+        for (auto i = from + 1; i < to; ++i)
+            count += (samples[i * 2] < 0) != (samples[(i - 1) * 2] < 0) ? 1 : 0;
+
+        return count / (toSeconds - fromSeconds);
+    }
+}
+
+TEST_CASE ("a sound the engine makes: from a recipe, the same every time, and made again when its file is gone")
+{
+    Song song;
+    const auto folder = song.scratch.path / "song";
+    const auto recipe = [] (const char* kind, double seconds, double toneHz = 0, int seed = 1)
+    {
+        return json { { "kind", kind }, { "seconds", seconds }, { "bright", 0.8 }, { "toneHz", toneHz }, { "seed", seed } };
+    };
+
+    const auto riser = song.run ("asset.make", { { "recipe", recipe ("riser", 4.0) } }).result["asset"];
+    CHECK (riser["file"] == "audio/Riser.wav");
+    CHECK (riser["name"] == "Riser");
+    CHECK (riser["lengthSeconds"] == 4.0);
+    CHECK (riser["sampleRate"] == 48000);
+    CHECK (riser["channels"] == 2);
+    CHECK (riser["made"] == recipe ("riser", 4.0));
+    const auto up = madeSamples (folder / "audio" / "Riser.wav");
+    CHECK (up.size() == 4 * 48000 * 2);
+    CHECK (static_cast<std::size_t> (riser["bytes"].get<long long>()) == 44 + up.size() * 4);
+
+    SECTION ("a riser gets louder and brighter to its end, and its top is 3 dB under full scale")
+    {
+        CHECK (levelOf (up, 3.5, 4.0) > levelOf (up, 0.0, 0.5) + 20);
+        CHECK (levelOf (up, 3.5, 4.0) > levelOf (up, 1.75, 2.25) + 8);
+        CHECK (crossingsOf (up, 3.5, 4.0) > 3 * crossingsOf (up, 0.2, 0.7));
+        float top = 0;
+        std::size_t topAt = 0;
+
+        for (std::size_t i = 0; i < up.size(); ++i)
+            if (std::abs (up[i]) > top)
+            {
+                top = std::abs (up[i]);
+                topAt = i / 2;
+            }
+
+        CHECK (top == Approx (0.7079).margin (0.0005));
+        CHECK (topAt > 3.5 * 48000);
+        // The two sides are not the same hiss: it is wide
+        double same = 0, power = 0;
+
+        for (std::size_t i = 0; i + 1 < up.size(); i += 2)
+        {
+            same += static_cast<double> (up[i]) * up[i + 1];
+            power += static_cast<double> (up[i]) * up[i];
+        }
+
+        CHECK (std::abs (same / power) < 0.2);
+        // No click at either end
+        CHECK (std::abs (up[0]) < 0.001f);
+        CHECK (std::abs (up[up.size() - 2]) < 0.01f);
+    }
+
+    SECTION ("a downer is the other way round, an impact is loudest at once, and a sub drop is a low note that falls")
+    {
+        song.run ("asset.make", { { "recipe", recipe ("downer", 4.0) } });
+        const auto down = madeSamples (folder / "audio" / "Downer.wav");
+        CHECK (levelOf (down, 0.0, 0.5) > levelOf (down, 3.5, 4.0) + 20);
+        CHECK (crossingsOf (down, 0.1, 0.6) > 3 * crossingsOf (down, 3.3, 3.8));
+
+        song.run ("asset.make", { { "recipe", recipe ("impact", 2.0) } });
+        const auto hit = madeSamples (folder / "audio" / "Impact.wav");
+        CHECK (levelOf (hit, 0.0, 0.2) > levelOf (hit, 1.0, 1.2) + 15);
+        CHECK (levelOf (hit, 0.0, 0.2) > levelOf (hit, 1.8, 2.0) + 30);
+
+        song.run ("asset.make", { { "recipe", recipe ("subDrop", 2.0) } });
+        const auto sub = madeSamples (folder / "audio" / "Sub drop.wav");
+        // From about 90 Hz down to about 36: a note crosses zero twice a cycle
+        CHECK (crossingsOf (sub, 0.05, 0.35) == Approx (2 * 84).margin (14));
+        CHECK (crossingsOf (sub, 1.6, 1.9) == Approx (2 * 41).margin (10));
+        CHECK (crossingsOf (sub, 0.05, 0.35) > crossingsOf (sub, 1.6, 1.9) + 40);
+
+        // Low notes are in the middle: the two sides are the same
+        for (std::size_t i = 0; i + 1 < sub.size(); i += 2002)
+            CHECK (sub[i] == sub[i + 1]);
+    }
+
+    SECTION ("a tone is on the song's note, and climbs an octave with a riser")
+    {
+        // The A of 110 Hz: it is the loudest thing near the start, and almost an octave up near the end
+        song.run ("asset.make", { { "recipe", recipe ("riser", 4.0, 440.0) }, { "name", "Riser in A" } });
+        const auto tone = madeSamples (folder / "audio" / "Riser in A.wav");
+        const auto strength = [&] (double hz, double fromSeconds)
+        {
+            double re = 0, im = 0;
+
+            for (std::size_t i = static_cast<std::size_t> (fromSeconds * 48000); i < static_cast<std::size_t> ((fromSeconds + 0.1) * 48000); ++i)
+            {
+                re += tone[i * 2] * std::cos (2.0 * 3.14159265358979 * hz * static_cast<double> (i) / 48000.0);
+                im += tone[i * 2] * std::sin (2.0 * 3.14159265358979 * hz * static_cast<double> (i) / 48000.0);
+            }
+
+            return std::sqrt (re * re + im * im);
+        };
+        // A tenth of the way in, the note is 2^0.1 above where it began; near the end, almost an octave up
+        CHECK (strength (110.0 * std::pow (2.0, 0.1125), 0.4) > 4 * strength (165.0, 0.4));
+        CHECK (strength (110.0 * std::pow (2.0, 0.9625), 3.8) > 4 * strength (165.0, 3.8));
+    }
+
+    SECTION ("the same recipe gives the same sound, another seed another hiss, and the recipe is held to what the engine can make")
+    {
+        const auto again = song.run ("asset.make", { { "recipe", recipe ("riser", 4.0) } }).result["asset"];
+        CHECK (again["file"] == "audio/Riser 2.wav");
+        CHECK (madeSamples (folder / "audio" / "Riser 2.wav") == up);
+        song.run ("asset.make", { { "recipe", recipe ("riser", 4.0, 0, 2) } });
+        CHECK (madeSamples (folder / "audio" / "Riser 3.wav") != up);
+        CHECK (refusal ([&] { song.run ("asset.make", { { "recipe", recipe ("riser", 0.05) } }); }).code == "INVALID");
+        CHECK (refusal ([&] { song.run ("asset.make", { { "recipe", recipe ("riser", 90.0) } }); }).code == "INVALID");
+        CHECK (refusal ([&] { song.run ("asset.make", { { "recipe", { { "kind", "riser" } } } }); }).code == "INVALID");
+        // Undone, the sound is no longer the project's
+        song.run ("history.undo", json::object());
+        CHECK (song.run ("asset.list", json::object()).result["assets"].size() == 4);
+    }
+
+    SECTION ("a made sound whose file is gone is made again when the project is opened")
+    {
+        fs::remove (folder / "audio" / "Riser.wav");
+        REQUIRE_FALSE (fs::exists (folder / "audio" / "Riser.wav"));
+        gk::ProjectHost again (song.schemas, withProbe());
+        again.execute ("project.open", with ({ { "folder", text (folder) } }, user));
+        CHECK (madeSamples (folder / "audio" / "Riser.wav") == up);
+        CHECK (again.state()["assets"].size() == 3);
     }
 }
 

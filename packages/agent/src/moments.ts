@@ -6,7 +6,7 @@
 // What a move adds sits on the Flair tracks, which play into one bus: muting that bus gives the song without what
 // was added. A move that takes something away from the song's own tracks (a drop-out, the cut under a stutter) or
 // changes their clips (a lift) is not on those tracks: dropping the moment puts it back.
-import type { Analysis, Clip, Part, Project, Section, Track, Variant } from '../../protocol/src/generated.ts';
+import type { Analysis, Clip, Commands, Part, Project, Section, Track, Variant } from '../../protocol/src/generated.ts';
 import { clipSpan, Tempo, type ClipSpan } from '../../protocol/src/time.ts';
 import { beatsPerBar } from './say.ts';
 import { keyFits, kindWords, type Sample } from './samples.ts';
@@ -17,11 +17,19 @@ export interface Step {
   params: Record<string, unknown>;
 }
 
-export type Move = 'drop_out' | 'throw' | 'tail' | 'fill' | 'stutter' | 'swell' | 'lift' | 'double' | 'sample';
+export type Move = 'drop_out' | 'throw' | 'tail' | 'fill' | 'stutter' | 'swell' | 'lift' | 'double' | 'sample' | 'made';
 /** "sample" is offered only where the user has a folder of sounds: see `movesFor`. */
-export const moves: Move[] = ['drop_out', 'throw', 'tail', 'fill', 'stutter', 'swell', 'lift', 'double', 'sample'];
+export const moves: Move[] = ['drop_out', 'throw', 'tail', 'fill', 'stutter', 'swell', 'lift', 'double', 'sample', 'made'];
 export const movesFor = (samples: boolean): Move[] => moves.filter((move) => samples || move !== 'sample');
-export const moveNames: Record<Move, string> = { drop_out: 'Drop-out', throw: 'Throw', tail: 'Tail', fill: 'Fill', stutter: 'Stutter', swell: 'Swell', lift: 'Lift', double: 'Double', sample: 'Sample' };
+export const moveNames: Record<Move, string> = { drop_out: 'Drop-out', throw: 'Throw', tail: 'Tail', fill: 'Fill', stutter: 'Stutter', swell: 'Swell', lift: 'Lift', double: 'Double', sample: 'Sample', made: 'Made sound' };
+
+/** The sounds the app makes itself, as the model names them. */
+export const madeSounds = ['riser', 'downer', 'sub_drop', 'impact'] as const;
+export type MadeSound = (typeof madeSounds)[number];
+export const brightWords = ['dull', 'middle', 'bright'] as const;
+export type Bright = (typeof brightWords)[number];
+/** The recipe of a made sound, as the engine's asset.make takes it. */
+export type SoundRecipe = Commands['asset.make']['params']['recipe'];
 
 /** What the model says of a move. Which of these a move reads is said in `moveHelp`. */
 export interface MoveSpec {
@@ -40,6 +48,9 @@ export interface MoveSpec {
   slice?: '1/8' | '1/16';
   gain_db?: number;
   sample_id?: string;
+  sound?: MadeSound;
+  bright?: Bright;
+  tone?: boolean;
 }
 
 /** What a move is given that is not in the project: worked out or fetched before it is built. */
@@ -48,6 +59,8 @@ export interface Given {
   tight?: Tightness | null;
   /** A sample: the sound of the user's folder, and the asset it is in the project as. */
   sample?: { sample: Sample; assetId: string };
+  /** A made sound: the asset the engine made of its recipe. */
+  made?: { assetId: string };
 }
 
 export const moveHelp: Record<Move, string> = {
@@ -59,6 +72,7 @@ export const moveHelp: Record<Move, string> = {
   swell: 'swell: what one track plays first in the section is turned round and swells up to the section\'s first beat, pulling into its entry: a voice\'s first word, a hit, a chord. "track_id"; "length_beats" from 1 to 8 (one bar if left out); "effect": "reverb" lets it swell in a long reverb instead of dry.',
   double: 'double: through the section a second recording of one track\'s part plays beside the one that is there, the one to the left and the other to the right: the part gets wide. "track_id", and in "variant_id" another variant of the same part (get_parts lists them). The app compares the two first and refuses a pair that is not played tightly enough; a section that comes back can be doubled each time.',
   sample: 'sample: one of the user\'s own sounds (get_samples lists them) is put at the change, its top on the section\'s first beat: a riser leads up to it and is stretched a little to whole bars, an impact lands on it, a downer falls away from it. "sample_id". A sound with a pitch is used only where its key fits the song\'s.',
+  made: 'made: a sound the app makes itself, for a change the song has nothing of its own for. "sound": "riser" (noise that gets louder and brighter over the bars before the section, up to its first beat), "downer" (the other way round, falling away from the first beat), "sub_drop" (one low note that falls from the first beat) or "impact" (a thump under a burst of noise on the first beat). "bars": 1, 2, 4 or 8 (a riser and a downer 2 if left out, an impact 2, a sub drop 1). "bright": "dull", "middle" (usual) or "bright": how bright a riser ends and the others begin. "tone": true builds a riser or a downer on the song\'s key note instead of noise alone; a sub drop and an impact follow the key by themselves.',
   lift: 'lift: one to four tracks play a little louder through the section. "track_ids"; "gain_db" from 0.5 to 3 (1.5 if left out).',
 };
 
@@ -426,6 +440,44 @@ export function tightness(pairs: ReadonlyArray<TakePair>, outlines: ReadonlyMap<
   return { alike: Math.round((m / Math.sqrt(aa * bb)) * 100) / 100, lateMs: Math.round(((best - most + between) * 1000) / perSecond) };
 }
 
+const tonics = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const brightness: Record<Bright, number> = { dull: 0.3, middle: 0.6, bright: 0.9 };
+const madeKinds: Record<MadeSound, SoundRecipe['kind']> = { riser: 'riser', downer: 'downer', sub_drop: 'subDrop', impact: 'impact' };
+
+/**
+ * The recipe of a made sound at a change of section: as long as its bars are at the tempo there, on the song's key
+ * note where it has a tone, and with a hiss of its own for each change. The same change gives the same recipe.
+ */
+export function madeOf(project: Project, spec: MoveSpec): { recipe: SoundRecipe; sound: MadeSound; bars: number; name: string } {
+  const build = new Build(project, newId);
+  const { per } = build;
+  const sections = [...project.sections].sort((a, b) => a.startBar - b.startBar);
+  const section = sections.find((one) => one.id === spec.section_id) ?? no(`There is no section ${spec.section_id}. get_moments lists the changes of section with the id of the section each leads into.`);
+  const sound = madeSounds.includes(spec.sound as MadeSound) ? (spec.sound as MadeSound) : no(`A made sound needs "sound": ${madeSounds.map((one) => `"${one}"`).join(', ')}.`);
+  const asked = spec.bars ?? (sound === 'sub_drop' ? 1 : 2);
+  if (![1, 2, 4, 8].includes(asked)) no('"bars" is 1, 2, 4 or 8.');
+  const at = (section.startBar - 1) * per;
+  const into = `"${section.name}"`;
+  let bars = asked;
+  if (sound === 'riser') {
+    if (at - bars * per < -eps) no(`There are not ${bars === 1 ? 'a bar' : `${bars} bars`} before ${into} for a riser: ${section.startBar - 1} at most.`);
+  } else {
+    // What begins on the first beat is over before the section is
+    bars = Math.min(bars, Math.max(1, section.lengthBars));
+  }
+  const seconds = Math.round((sound === 'riser' ? build.tempo.secondsAt(at) - build.tempo.secondsAt(at - bars * per) : build.tempo.secondsAt(at + bars * per) - build.tempo.secondsAt(at)) * 1000) / 1000;
+  if (seconds > 60) no(`${bars} bars are ${seconds.toFixed(0)} seconds at this tempo: a made sound is a minute at most. Fewer bars.`);
+  if (seconds < 0.2) no('That is too short to make a sound of.');
+  const pitched = sound === 'sub_drop' || sound === 'impact' ? !!project.key : !!spec.tone;
+  if (pitched && !project.key) no('The song has no key set: a tone has no note to be on. Leave "tone" out, and it is made of noise.');
+  const toneHz = pitched ? Math.round(440 * 2 ** ((tonics.indexOf(project.key!.tonic) - 9) / 12) * 100) / 100 : 0;
+  // A hiss of its own for each change of section, and the same one every time for the same change
+  let seed = 7;
+  for (const letter of `${section.id} ${sound}`) seed = (seed * 31 + letter.charCodeAt(0)) % 2147483647;
+  const names: Record<MadeSound, string> = { riser: 'Riser', downer: 'Downer', sub_drop: 'Sub drop', impact: 'Impact' };
+  return { recipe: { kind: madeKinds[sound], seconds, bright: brightness[spec.bright ?? 'middle'] ?? 0.6, toneHz, seed }, sound, bars, name: `${names[sound]} into ${section.name}`.slice(0, 80) };
+}
+
 export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string) => string = newId, given: Given = {}): Built {
   const build = new Build(project, id);
   const { per } = build;
@@ -613,6 +665,28 @@ export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string)
       const what = `"${sample.name}" (${kindWords[sample.kind]} of the user's)`;
       const words = bars ? `${what} rises over ${bars === 1 ? 'a bar' : `${bars} bars`} into ${into}` : lead < 0.1 ? `${what} lands on the first beat of ${into}` : `${what} leads into ${into}, its top on the first beat`;
       return { apply: build.apply, undo: build.undo, words: `Sample: ${words}.` };
+    }
+
+    case 'made': {
+      const { recipe, sound, bars } = madeOf(project, spec);
+      const assetId = given.made?.assetId ?? no('The sound has not been made yet.');
+      const before = sound === 'riser';
+      const clipId = id('clp');
+      const to = build.flair('dry');
+      // The engine makes it with its top 3 dB under full scale: it goes to 10 under, and the mix takes it from there
+      build.apply.push({ command: 'clip.add', params: { trackId: to, assetId, at: { beats: round(before ? at - bars * per : at) }, offsetSeconds: 0, lengthSeconds: recipe.seconds, gainDb: -7, id: clipId } });
+      build.undo.unshift({ command: 'clip.delete', params: { clipId } });
+      const over = bars === 1 ? 'a bar' : `${bars} bars`;
+      const of = recipe.toneHz > 0 && (sound === 'riser' || sound === 'downer') ? ` on the song's note (${project.key!.tonic})` : '';
+      const words =
+        sound === 'riser'
+          ? `a riser${of} rises over ${over} into ${into}`
+          : sound === 'downer'
+            ? `a downer${of} falls away over ${over} from the first beat of ${into}`
+            : sound === 'sub_drop'
+              ? `a sub drop falls over ${over} from the first beat of ${into}`
+              : `an impact lands on the first beat of ${into}`;
+      return { apply: build.apply, undo: build.undo, words: `Made sound: ${words}.` };
     }
 
     default:

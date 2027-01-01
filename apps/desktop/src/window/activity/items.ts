@@ -130,6 +130,12 @@ function tell({ command, params }: Asked, project: Project): Told {
       const checkpoint = project.checkpoints.find((one) => one.id === params.checkpointId);
       return ofProject('back to a checkpoint', checkpoint ? [{ name: 'Back to', value: `\u201c${checkpoint.name}\u201d` }] : []);
     }
+    case 'asset.make': {
+      const recipe = (params.recipe ?? {}) as { kind?: unknown; seconds?: unknown };
+      const kinds: Record<string, string> = { riser: 'Riser', downer: 'Downer', subDrop: 'Sub drop', impact: 'Impact' };
+      const seconds = real(recipe.seconds);
+      return ofProject('sound made', [{ name: 'Sound', value: kinds[text(recipe.kind) ?? ''] ?? 'Sound' }, ...(seconds === null ? [] : [{ name: 'Length', value: `${seconds.toFixed(1)} s` }])]);
+    }
     case 'asset.import': {
       // Of where the file was on the disk, only its name is said
       const file = (text(params.path) ?? '').split(/[\\/]/).pop() ?? '';

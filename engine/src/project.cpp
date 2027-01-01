@@ -1,5 +1,6 @@
 #include "project.h"
 
+#include "made_sound.h"
 #include "project_commands.h"
 #include "statediff.h"
 
@@ -718,6 +719,22 @@ struct ProjectHost::Impl
 
         if (recovered != 0 || ! snapshotGood)
             writeSnapshotIfPossible();
+
+        // A sound the engine made is made again if its file is gone: the recipe is what the project keeps
+        for (const auto& asset : state["assets"])
+        {
+            if (! asset.contains ("made"))
+                continue;
+
+            const auto file = folder / pathOf (asset["file"].get<std::string>());
+
+            if (fs::exists (file, problem))
+                continue;
+
+            const auto& made = asset["made"];
+            SoundRecipe recipe { made["kind"].get<std::string>(), made["seconds"].get<double>(), made["bright"].get<double>(), made["toneHz"].get<double>(), made["seed"].get<std::uint32_t>() };
+            writeMadeSound (file, makeSound (recipe));
+        }
 
         return { { { "project", summaryOf (state) }, { "recovered", recovered } }, false, true, 0, state["revision"].get<long long>(), json::array() };
     }

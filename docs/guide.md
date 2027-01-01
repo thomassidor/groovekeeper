@@ -59,6 +59,7 @@ A moment is one small move where one section goes into the next, made from the s
 - **Lift**: a few tracks play a little louder through the section.
 - **Double**: a second recording of a part plays beside the first through the section, one to the left and one to the right, so the part gets wide. Only where the two are played tightly: the app compares them first.
 - **Sample**: one of your own sounds, from your sample folder, with its loudest point on the section's first beat. A riser is stretched a little so that it leads up over whole bars.
+- **Made sound**: a riser, a downer, a sub drop or an impact that Groovekeeper makes itself, where the song has nothing of its own for a change. It is as long as its bars at the song's tempo, and a tone in it is on the song's key note.
 
 ### Your sample folder
 

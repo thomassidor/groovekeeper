@@ -927,8 +927,15 @@ namespace
             else if (pick < 9)
             {
                 // A file of a given name always holds the same: running the commands again later finds what the first run found
-                const auto n = static_cast<int> (random() % 6);
-                run ("asset.import", { { "path", text (pretendAudio (files / ("take " + std::to_string (n) + ".wav"), 2.0 + 3.0 * n, 1 + n % 2)) } });
+                const auto drawn = random();
+                const auto n = static_cast<int> (drawn % 6);
+
+                // Or, now and then, a sound of the engine's own making: the same recipe gives the same sound, too
+                // (Told from the same number, so that what the runs reach does not move with it)
+                if ((drawn / 6) % 5 == 0)
+                    run ("asset.make", { { "recipe", { { "kind", n % 2 == 0 ? "riser" : "impact" }, { "seconds", 1.5 }, { "bright", 0.5 }, { "toneHz", 0 }, { "seed", n } } } });
+                else
+                    run ("asset.import", { { "path", text (pretendAudio (files / ("take " + std::to_string (n) + ".wav"), 2.0 + 3.0 * n, 1 + n % 2)) } });
             }
             else if (pick < 12)  run ("track.create", { { "kind", std::vector<std::string> { "audio", "audio", "bus", "return" }[random() % 4] }, { "name", "Track " + number } });
             else if (pick < 13)  run ("track.update", { { "trackId", any (tracks) }, { "name", "Renamed " + number }, { "index", static_cast<int> (random() % 4) } });
@@ -974,7 +981,17 @@ namespace
                 run ("clip.split", { { "clipId", id }, { "at", at } });
             }
             else if (pick < 34)  run ("clip.delete", { { "clipId", any (clips) } });
-            else if (pick < 35)  run ("clip.setGain", { { "clipId", any (clips) }, { "gainDb", amount (-20, 6) } });
+            else if (pick < 35)
+            {
+                // The level, or with the lowest of them the clip turned round: one draw for both
+                const auto clip = any (clips);
+                const auto gain = amount (-20, 6);
+
+                if (gain < -16)
+                    run ("clip.setReversed", { { "clipId", clip }, { "reversed", gain < -17 } });
+                else
+                    run ("clip.setGain", { { "clipId", clip }, { "gainDb", gain } });
+            }
             else if (pick < 36)
             {
                 if (random() % 3 == 0)
