@@ -1,6 +1,6 @@
 # Using Groovekeeper
 
-This is how the app works today. Its tests run with a scripted model standing in for the AI. The stages have also run on a real model on real songs, from a script; see the README for what has and has not been tried for real.
+This is how the app works today. Its tests run with a scripted model standing in for the AI. The stages have also run on a real model on real songs, in the window on Windows with a script pressing its buttons; see the README for what has and has not been tried for real.
 
 ## Bring a song in
 
