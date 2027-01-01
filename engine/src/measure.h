@@ -17,7 +17,7 @@ namespace gk
 
 /// Counted up when a measurement gives other numbers than before: readings that were kept under the last one are
 /// not found again.
-inline constexpr int measureVersion = 2;   // 2: the bands of the spectrum lie side by side, without holes
+inline constexpr int measureVersion = 3;   // 2: the bands of the spectrum lie side by side, without holes. 3: the loudness of each bar
 
 /// The project in which one track is heard alone, before the master's effects and fader. An audio track or a bus
 /// plays straight to the master, with whatever plays into it and without its sends. A return is heard with what is
@@ -41,9 +41,22 @@ struct Stretch
 /// The sections of a project that lie in a stretch of its time, as stretches of a render of that time.
 std::vector<Stretch> sectionsIn (const nlohmann::json& state, double fromSeconds, double toSeconds);
 
+/// Where the bars of the song lie in a sound that is measured: the number of the first bar that begins in it,
+/// and where each bar from that one on begins, in seconds from the start of the sound, with the end of the last
+/// (which may lie after the sound's own end).
+struct Bars
+{
+    long long first = 1;
+    std::vector<double> edges;
+};
+
+/// The bars of a project that begin in a stretch of its time, at most `most` of them.
+Bars barsIn (const nlohmann::json& state, double fromSeconds, double toSeconds, std::size_t most = 4096);
+
 /// Everything that is measured on one sound, as it is kept: levels, spectrum, stereo, problems, each section, and
 /// the bands over time (for masking). `timingAndKey`: tempo, beats and key too, which is for a recording, not a mix.
-nlohmann::json readingOf (const Sound&, const std::vector<Stretch>& sections, bool timingAndKey);
+/// `bars`: the loudness of each bar too, which is for a mix: how the song rises and falls.
+nlohmann::json readingOf (const Sound&, const std::vector<Stretch>& sections, bool timingAndKey, const Bars& bars = {});
 
 /// What is answered of a reading: without the bands over time, which are many numbers.
 nlohmann::json analysisOf (const nlohmann::json& reading);

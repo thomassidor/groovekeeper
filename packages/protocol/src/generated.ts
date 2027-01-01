@@ -695,6 +695,11 @@ export interface Analysis {
   problems: Array<AnalysisProblem>;
   /** Each section of the song that lies in what was measured, at most 24. Empty for an audio file. */
   sections: Array<AnalysisSection>;
+  /** Of a mix: how loud each bar is, for seeing where the song rises and falls. first: the number of the first bar that begins in what was measured. lufs: the loudness of that bar and of each one after it, as far as the sound goes, at most 4096; K-weighted as the integrated loudness is, but of the bar as it is, without the gate. null: nothing sounds in that bar. */
+  bars?: {
+    first: number;
+    lufs: Array<MaybeNumber>;
+  };
   /** Of an audio file: its tempo as far as it can be told, how sure that is from 0 to 1, where a first beat is, how many starts of sounds were found and the first of them. toConfirm: the tempo is unsure, and the user has to say whether it is right before it is used. A tempo that comes from an Ableton Set is trusted over this. */
   tempo?: {
     bpm: MaybeNumber;

@@ -43,6 +43,11 @@ std::optional<double> loudnessOf (const std::vector<double>& tenths, std::size_t
 /// silent.
 std::optional<double> loudestWindow (const std::vector<double>& hundredths, double seconds, std::size_t first = 0, std::size_t count = static_cast<std::size_t> (-1));
 
+/// The loudness in LUFS of a short stretch as it is, without the gate: the mean power of `count` hundredths of a
+/// second from `first` on. For a bar of the song, which is too short for the gated measure to say much. Nothing
+/// comes back for a stretch with nothing in it, or one that is below -70 LUFS.
+std::optional<double> plainLoudness (const std::vector<double>& hundredths, std::size_t first, std::size_t count);
+
 /// The loudness in LUFS of each window of `tenthsWide` tenths of a second, one for every tenth from the first
 /// whole window on: 4 wide for the momentary loudness, 30 for the short-term. A silent window is at -infinity.
 std::vector<double> loudnessOverTime (const std::vector<double>& tenths, std::size_t tenthsWide, std::size_t first = 0, std::size_t count = static_cast<std::size_t> (-1));

@@ -227,8 +227,40 @@ std::vector<Stretch> sectionsIn (const json& state, double fromSeconds, double t
     return out;
 }
 
+Bars barsIn (const json& state, double fromSeconds, double toSeconds, std::size_t most)
+{
+    Bars out;
+    const Timeline timeline (state);
+    const auto startOf = [&] (long long bar) { return timeline.secondsAt (timeline.beatsOf ({ { "bar", bar } })); };
+
+    // The first bar that begins in the stretch. (A bar is never shorter than a hundredth of a second here: the
+    // loop ends.)
+    long long bar = 1;
+
+    while (startOf (bar) < fromSeconds - 1.0e-9 && startOf (bar + 1) > startOf (bar))
+        ++bar;
+
+    out.first = bar;
+
+    // Each bar's start, and after the last one that begins in the stretch, where it ends
+    for (; out.edges.size() <= most; ++bar)
+    {
+        const auto at = startOf (bar) - fromSeconds;
+
+        if (! out.edges.empty() && at <= out.edges.back())
+            break;
+
+        out.edges.push_back (at);
+
+        if (at >= toSeconds - fromSeconds - 1.0e-9)
+            break;
+    }
+
+    return out;
+}
+
 //==============================================================================
-json readingOf (const Sound& sound, const std::vector<Stretch>& sections, bool timingAndKey)
+json readingOf (const Sound& sound, const std::vector<Stretch>& sections, bool timingAndKey, const Bars& bars)
 {
     if (! sound.valid())
         return nullptr;
@@ -323,6 +355,28 @@ json readingOf (const Sound& sound, const std::vector<Stretch>& sections, bool t
                                          { "integratedLufs", tenth (loudnessOf (power.tenths(), first, last - first)) },
                                          { "shortTermMaxLufs", tenth (loudestWindow (power.hundredths(), 3.0, first * 10, (last - first) * 10)) },
                                          { "spectrum", tenths (spectrumOf (bands, firstRow, lastRow - firstRow)) } });
+    }
+
+    // How loud each bar is, as far as the sound goes. A bar of which less than half is there is not told of.
+    if (bars.edges.size() >= 2)
+    {
+        json lufs = json::array();
+        const auto& hundredths = power.hundredths();
+
+        for (std::size_t i = 0; i + 1 < bars.edges.size(); ++i)
+        {
+            const auto from = std::max (0.0, bars.edges[i]), to = std::min (bars.edges[i + 1], seconds);
+
+            if (to - from < (bars.edges[i + 1] - bars.edges[i]) / 2.0)
+                break;
+
+            const auto first = static_cast<std::size_t> (std::floor (from * 100.0 + 1.0e-6));
+            const auto last = std::max (first + 1, static_cast<std::size_t> (std::ceil (to * 100.0 - 1.0e-6)));
+            lufs.push_back (tenth (plainLoudness (hundredths, first, last - first)));
+        }
+
+        if (! lufs.empty())
+            reading["bars"] = { { "first", bars.first }, { "lufs", std::move (lufs) } };
     }
 
     if (timingAndKey)

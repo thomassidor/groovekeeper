@@ -209,6 +209,25 @@ std::optional<double> loudnessRange (const std::vector<double>& tenths, std::siz
     return at (0.95) - at (0.10);
 }
 
+std::optional<double> plainLoudness (const std::vector<double>& hundredths, std::size_t first, std::size_t count)
+{
+    if (first >= hundredths.size() || count == 0)
+        return {};
+
+    const auto end = first + std::min (count, hundredths.size() - first);
+    double sum = 0;
+
+    for (auto i = first; i < end; ++i)
+        sum += hundredths[i];
+
+    const auto mean = sum / static_cast<double> (end - first);
+
+    if (mean <= 0 || lufs (mean) < -70.0)
+        return {};
+
+    return lufs (mean);
+}
+
 std::optional<double> loudnessOf (const std::vector<double>& tenths, std::size_t first, std::size_t count)
 {
     if (first >= tenths.size())

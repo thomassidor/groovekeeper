@@ -135,6 +135,7 @@ private:
             double from = 0, to = -1;
             std::string key;                // what its reading is kept under
             std::vector<Stretch> sections;
+            Bars bars;                      // of a mix: where the song's bars lie in it
             bool timingAndKey = false;
             nlohmann::json reading;         // null until it is there
             bool kept = false;              // the reading was found, not made

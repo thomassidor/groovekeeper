@@ -156,6 +156,11 @@ describe.skipIf(!engineProgram)('measurements, over the WebSocket', () => {
     expect(chorus!.spectrum[band(mix.bandsHz, 250)]).toBeGreaterThan(-25);
     expect(chorus!.integratedLufs!).toBeGreaterThan(verse!.integratedLufs!);
 
+    // Bar by bar, two seconds each: the chorus's two, with the guitar in them, are louder than the verse's two
+    expect(mix.bars!.first).toBe(1);
+    expect(mix.bars!.lufs).toHaveLength(4);
+    expect(Math.min(mix.bars!.lufs[2]!, mix.bars!.lufs[3]!)).toBeGreaterThan(Math.max(mix.bars!.lufs[0]!, mix.bars!.lufs[1]!) + 1);
+
     // The job said how far it was, and its last word is the answer
     const said = events.flatMap((event) => (event.name === 'job.progress' && event.params.job.id === job.id ? [event.params.job] : []));
     expect(said.length).toBeGreaterThan(1);
@@ -189,6 +194,9 @@ describe.skipIf(!engineProgram)('measurements, over the WebSocket', () => {
     expect(part.seconds).toBeCloseTo(3, 1);
     expect(part.sections).toHaveLength(1);
     expect(part.sections[0]).toMatchObject({ name: 'Chorus', fromSeconds: 0, toSeconds: 3 });
+    // Its bars are the third, and the fourth, of which half is in the stretch
+    expect(part.bars).toMatchObject({ first: 3 });
+    expect(part.bars!.lufs).toHaveLength(2);
 
     const before = (await ended((await client.command('analyze.mix', { meta: agent, checkpointId: ids.quiet })).job)).analysis!;
     expect(before.checkpointId).toBe(ids.quiet);

@@ -243,6 +243,47 @@ TEST_CASE ("the sections that lie in a stretch of the song")
     CHECK (gk::sectionsIn (song(), 3.5, 8).size() == 1);
 }
 
+TEST_CASE ("the bars of the song in a stretch, and how loud each of them is")
+{
+    // 120 bpm in four-four: a bar is two seconds
+    const auto all = gk::barsIn (song(), 0, 8);
+    CHECK (all.first == 1);
+    REQUIRE (all.edges.size() == 5);
+    CHECK (all.edges[0] == Approx (0.0));
+    CHECK (all.edges[1] == Approx (2.0));
+    CHECK (all.edges[4] == Approx (8.0));
+
+    // From the third second: the first bar that begins there is the third, one second in. The last one that
+    // begins before the ninth second ends after it.
+    const auto part = gk::barsIn (song(), 3, 9);
+    CHECK (part.first == 3);
+    REQUIRE (part.edges.size() == 4);
+    CHECK (part.edges[0] == Approx (1.0));
+    CHECK (part.edges[3] == Approx (7.0));
+
+    // No bar begins in it
+    CHECK (gk::barsIn (song(), 0.5, 1.2).edges.size() < 2);
+    // Never more than asked for, however long the stretch
+    CHECK (gk::barsIn (song(), 0, 1.0e9, 16).edges.size() == 17);
+
+    // A bar with nothing in it, a quiet one, one 12 dB louder, a quiet one again, and a quarter of a fifth
+    const auto samples = stereo (8.5, [] (double t) { return t < 2.0 ? 0.0 : (t >= 4.0 && t < 6.0 ? 0.4 : 0.1) * std::sin (2.0 * pi * 1000.0 * t); });
+    const auto reading = gk::readingOf (soundOf (samples), {}, false, gk::barsIn (song(), 0, 1.0e9));
+    REQUIRE (reading.contains ("bars"));
+    CHECK (reading["bars"]["first"] == 1);
+    const auto& lufs = reading["bars"]["lufs"];
+    REQUIRE (lufs.size() == 4);
+    CHECK (lufs[0].is_null());
+    // A sine of 0.1 on both sides at 1 kHz, which is what the measure is set by: -20 LUFS
+    CHECK (lufs[1].get<double>() == Approx (-20.0).margin (0.3));
+    CHECK (lufs[2].get<double>() - lufs[1].get<double>() == Approx (12.0).margin (0.3));
+    CHECK (lufs[3].get<double>() == Approx (lufs[1].get<double>()).margin (0.3));
+
+    // Without bars asked for there are none in the answer: a track, a recording
+    CHECK_FALSE (gk::readingOf (soundOf (samples), {}, false).contains ("bars"));
+    CHECK_FALSE (gk::analysisOf (gk::readingOf (soundOf (samples), {}, false, gk::barsIn (song(), 0, 8))).value ("bars", json()).is_null());
+}
+
 TEST_CASE ("everything that is measured on one sound")
 {
     // A quiet verse at 200 Hz and a chorus 12 dB louder at 2 kHz

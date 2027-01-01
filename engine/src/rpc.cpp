@@ -904,9 +904,9 @@ void Rpc::measureNext()
 
         measurers.clear();
         const auto& take = measuring->takes[at];
-        measurers.emplace_back ([this, id, at, audio, sections = take.sections, timingAndKey = take.timingAndKey, stillAlive = std::weak_ptr<bool> (alive)]
+        measurers.emplace_back ([this, id, at, audio, sections = take.sections, bars = take.bars, timingAndKey = take.timingAndKey, stillAlive = std::weak_ptr<bool> (alive)]
         {
-            auto reading = readingOf ({ audio->samples.data(), audio->frames(), audio->channels, audio->sampleRate }, sections, timingAndKey);
+            auto reading = readingOf ({ audio->samples.data(), audio->frames(), audio->channels, audio->sampleRate }, sections, timingAndKey, bars);
 
             host.post ([this, id, at, reading = std::move (reading), stillAlive]() mutable
             {
@@ -1756,7 +1756,7 @@ json Rpc::engineCommand (const std::string& command, const json& params)
             return any;
         };
 
-        const auto take = [&] (std::string name, json of, bool withSections)
+        const auto take = [&] (std::string name, json of, bool withSections, bool withBars = false)
         {
             Measuring::Take one;
             one.name = std::move (name);
@@ -1767,7 +1767,15 @@ json Rpc::engineCommand (const std::string& command, const json& params)
             if (withSections)
                 one.sections = sectionsIn (of, from, to >= 0 ? to : 1.0e9);
 
+            // (Where the bars lie follows from the tempo and the stretch, which are in the key as they are)
+            if (withBars)
+                one.bars = barsIn (of, from, to >= 0 ? to : 1.0e9);
+
             json more = json::array();
+
+            // A reading with the bars in it is another one than the same sound's without them
+            if (withBars)
+                more.push_back ("bars");
 
             for (const auto& section : one.sections)
                 more.push_back ({ section.id, section.name, section.fromSeconds, section.toSeconds });
@@ -1805,7 +1813,7 @@ json Rpc::engineCommand (const std::string& command, const json& params)
 
             next->kind = "mix";
             next->about.update ({ { "of", "mix" }, { "checkpointId", checkpoint } });
-            take ("mix", std::move (of), true);
+            take ("mix", std::move (of), true, true);
         }
         else if (command == "analyze.track")
         {
@@ -1878,7 +1886,8 @@ json Rpc::engineCommand (const std::string& command, const json& params)
                     refuse ("INVALID", "There is nothing to measure on that side: the project has no clips there.", { { "at", "/" + letter } });
 
                 next->about[letter] = { { "checkpointId", params[letter] } };
-                take (letter, std::move (of), true);
+                // (a whole mix, as analyze.mix measures it: its reading is found if that was asked before)
+                take (letter, std::move (of), true, true);
             }
         }
 
