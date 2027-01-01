@@ -172,7 +172,7 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
       const w = globalThis as unknown as Record<string, unknown>;
       return { require: typeof w.require, process: typeof w.process, gk: Object.keys(w.gk as object).sort() };
     });
-    expect(inPage).toEqual({ require: 'undefined', process: 'undefined', gk: ['act', 'agent', 'agentAct', 'command', 'dropped', 'engineState', 'flow', 'menu', 'onAgent', 'onEngineState', 'onEvent', 'onFlow', 'onLevels', 'onMeter', 'restartEngine', 'windowWidth'] });
+    expect(inPage).toEqual({ require: 'undefined', process: 'undefined', gk: ['act', 'agent', 'agentAct', 'command', 'dropped', 'engineState', 'flow', 'menu', 'onAgent', 'onEngineState', 'onEvent', 'onFlow', 'onLevels', 'onMeter', 'restartEngine', 'sounds', 'windowWidth'] });
   });
 
   test('the page is refused what a browser asks leave for: it needs none of it', async () => {

@@ -1053,6 +1053,36 @@ export interface Commands {
       job: Job;
     };
   };
+  /** Measures a sound file anywhere on the computer, without bringing it into a project: how long it is, how its level and its brightness move from start to end, where its highest point is, and its key. For the user's sample folder, whose sounds are sorted by this. Only the user may ask: which files of the computer are read is not for an agent to say. Needs no project, and changes nothing. Of a file longer than two minutes the first two minutes are measured. */
+  "sample.measure": {
+    params: {
+      meta: Meta;
+      /** The file, as a full path. */
+      path: string;
+    };
+    result: {
+      /** How long the whole file is. */
+      seconds: number;
+      /** How much of it was measured, from its start. */
+      measuredSeconds: number;
+      sampleRate: number;
+      channels: number;
+      /** How many levels there are for a second of the file. */
+      perSecond: number;
+      /** The level of each stretch, both sides together, in dB of full scale: a full-scale sine is at -3, silence at -120. */
+      levelsDb: Array<number>;
+      /** How bright each stretch is: the frequency its crossings of zero make, in Hz. 0 where it is silent. */
+      brightHz: Array<number>;
+      /** The highest sample, in dB of full scale. */
+      peakDb: number;
+      /** Where the highest sample is. */
+      peakAtSeconds: number;
+      /** The key the sound is in, such as "F# minor", or null where nothing in it says. A sound of noise gets a key too, with little confidence. */
+      key: string | null;
+      /** From 0 (a guess) to 1. */
+      keyConfidence: number;
+    };
+  };
   /** Makes a part: one musical role, such as the bass, that holds its alternative recordings. */
   "part.create": {
     params: {
@@ -1816,6 +1846,7 @@ export const COMMANDS: Record<keyof Commands, { changes: boolean }> = {
   "asset.list": { changes: false },
   "asset.getPeaks": { changes: false },
   "asset.analyze": { changes: false },
+  "sample.measure": { changes: false },
   "part.create": { changes: true },
   "part.update": { changes: true },
   "part.delete": { changes: true },

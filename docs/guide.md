@@ -58,6 +58,16 @@ A moment is one small move where one section goes into the next, made from the s
 - **Swell**: what a track plays first in the new section, a voice's first word or a hit, is turned round and swells up to its entry.
 - **Lift**: a few tracks play a little louder through the section.
 - **Double**: a second recording of a part plays beside the first through the section, one to the left and one to the right, so the part gets wide. Only where the two are played tightly: the app compares them first.
+- **Sample**: one of your own sounds, from your sample folder, with its loudest point on the section's first beat. A riser is stretched a little so that it leads up over whole bars.
+
+### Your sample folder
+
+Settings, under Sounds: choose one folder of your own risers, downers, impacts and sweeps.
+
+- Each sound is measured once, without being played, and sorted by how it moves. Correct what is wrong in the list: it stays.
+- The AI uses them only with flair on, and a sound with a pitch only in a song whose key it fits.
+- A sound that is used is copied into the project. Nothing in your folder is changed.
+- Groovekeeper comes with no sounds of its own.
 
 Each moment has a card in the panel and a small mark on the energy line. On the card:
 

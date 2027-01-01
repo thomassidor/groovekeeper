@@ -108,6 +108,13 @@ const agent: AgentHost | null = supervisor
       version: app.getVersion(),
       secrets: { available: () => keepsSecrets(safeStorage), encrypt: (text) => safeStorage.encryptString(text), decrypt: (data) => safeStorage.decryptString(data) },
       scripted: () => (globalThis as { gkAgentScript?: (stage: Stage, run: number) => FakeScript }).gkAgentScript ?? null,
+      // The sample folder: chosen in the system's own dialog
+      // ("dialog." each time, and not a name taken from it once: a test puts its own answer there)
+      pickFolder: async () => {
+        if (!window || window.isDestroyed()) return null;
+        const picked = await dialog.showOpenDialog(window, { title: 'Your sample folder', properties: ['openDirectory'] });
+        return picked.canceled ? null : (picked.filePaths[0] ?? null);
+      },
     })
   : null;
 
@@ -126,6 +133,7 @@ const learner: PluginLearner | null = supervisor && program
 const noAgent: AgentView = {
   open: false, started: false, mode: 'staged', arrangement: 'keep', flair: 'none', arrangementOpen: false, moments: [], momentsOpen: false, tryingAt: null, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages: [], running: null, working: null,
   since: null, turn: 0, chat: [], actions: [], claude: { state: 'unknown', who: null, hint: null }, scripted: false, runsOn: { use: 'claude-code', model: 'fable', effort: 'high', hasKey: false, canKeep: false, held: null }, outside: { on: false, address: null, file: null, stage: null },
+  sounds: { folder: null, scanning: null, scannedAt: null, counts: { riser: 0, downer: 0, impact: 0, sweep: 0, other: 0 }, unread: 0, more: false, version: 0 },
 };
 
 const noFlow: FlowView = { screen: { at: 'welcome' }, recent: [], problem: noEngine.message, roles: [], open: null };
@@ -204,6 +212,12 @@ ipcMain.handle('gk:flow-act', async (event, action: unknown) => {
 ipcMain.handle('gk:agent-state', (event) => {
   if (!fromOurPage(event)) throw new Error('Not allowed.');
   return agent?.view ?? noAgent;
+});
+
+// The sounds of the user's sample folder, for the list in Settings: names and kinds, and where in the folder each is.
+ipcMain.handle('gk:sounds', (event) => {
+  if (!fromOurPage(event)) throw new Error('Not allowed.');
+  return agent?.soundRows ?? [];
 });
 
 // What the user pressed or wrote in the agent panel. An action names no place on the disk and no command.

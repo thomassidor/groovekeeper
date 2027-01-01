@@ -444,6 +444,8 @@ public:
     Result renderFile (const std::filesystem::path& source, const std::filesystem::path& destination);
 
     Result readAudio (const std::filesystem::path& file, AudioData& into);
+    /// The start of an audio file, `mostSeconds` of it at most, and how long the whole file is.
+    Result readAudioStart (const std::filesystem::path& file, double mostSeconds, AudioData& into, double& wholeSeconds);
     /// The K-weighted power of every tenth of a second of an audio file (see loudness.h), read a piece at a time.
     Result weightedPower (const std::filesystem::path& file, std::vector<double>& tenths);
     Result writeWav (const std::filesystem::path& file, const AudioData& audio);

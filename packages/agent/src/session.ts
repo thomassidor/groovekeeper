@@ -2,6 +2,7 @@
 // not left to the prompt: which commands a stage may use, the limits, small moves, and that an edit which made its own
 // goal worse is taken back. The same tools serve the built-in agent and, from milestone 8, the MCP server.
 import { checkAnswer, type Tool } from 'keeperkit/llm';
+import { join } from 'node:path';
 import { EngineError } from '../../protocol/src/client.ts';
 import { EFFECTS, type Analysis, type Commands, type Meta, type PluginProfile, type Project, type Track } from '../../protocol/src/generated.ts';
 import { commandLine, effectText, shapeLines } from './protocol-text.ts';
@@ -26,7 +27,8 @@ import {
   type Waiting,
 } from './measure.ts';
 import { heardAt, pluginText } from './learn.ts';
-import { buildMove, changesOf, doublePlan, moveHelp, MoveError, momentsText, moves, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Moment, type MoveSpec, type Tightness } from './moments.ts';
+import { buildMove, changesOf, doublePlan, moveHelp, MoveError, momentsText, movesFor, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Given, type Moment, type MoveSpec, type Tightness } from './moments.ts';
+import { samplesText, type SampleSource } from './samples.ts';
 import { analysisText, beatsPerBar, comparisonText, maskingText, partsText, projectText, trackText, unusedVariants, type MeasureDetail } from './say.ts';
 import {
   allowed,
@@ -122,6 +124,8 @@ export interface SessionOptions {
   target?: MasterTarget;
   /** Arrange: how much may be added beyond putting the song in order. none if left out. */
   flair?: Flair;
+  /** Arrange, with flair: the user's sample folder and what was found in it. Without it no sound from outside the song is offered. */
+  samples?: SampleSource;
   /** Arrange: true where the arrangement is kept, and only the moments are this stage's work. No clip or section is the model's to change. */
   momentsOnly?: boolean;
   /** Arrange: the moments that are there when the run begins, whatever their state. */
@@ -404,6 +408,16 @@ export class Session {
         refuse(`The ${stageNames[this.stage]} stage has these effects: ${effects.join(', ') || 'none'}. "${String(edit.params.type)}" belongs to a later stage.`);
       }
     }
+  }
+
+  /** Copies a sound of the user's folder into the project, unless it is there from an earlier move. Gives its asset. */
+  private async bring(project: Project, folder: string, sample: SampleSource['samples'][number]): Promise<string> {
+    // (The engine names what it copies in by the file's name without its ending)
+    const there = project.assets.find((asset) => asset.name === sample.name && asset.bytes === sample.bytes);
+    if (there) return there.id;
+    const brought = await this.engine.command('asset.import', { meta: { ...this.meta, reason: `Copied in from the sample folder: ${sample.name}` }, path: join(folder, ...sample.file.split('/')) });
+    if (this.seen !== null && this.seen === project.revision) this.seen = brought.revision;
+    return brought.asset.id;
   }
 
   /** How tightly two recordings are played, from their outlines: the engine makes an outline once and keeps it. */
@@ -1117,6 +1131,13 @@ export class Session {
     // The second half of Arrange: a move at a change of section, which the user keeps or drops afterwards
     const flair = this.options.flair ?? 'none';
     if (stage === 'arrange' && flair !== 'none') {
+      // The user's own sounds, where they have a folder with a riser, a downer, an impact or a sweep in it
+      const sounds = this.options.samples?.samples.some((sample) => sample.kind !== 'other') ? this.options.samples : null;
+      const offered = movesFor(!!sounds);
+      if (sounds)
+        add('get_samples', "The user's own sounds for a change of section, from their sample folder: risers, downers, impacts and sweeps, each with its length, where its top is, and its key if it has one.", object({}), async () =>
+          samplesText(sounds.samples, await this.project()),
+        );
       add('get_moments', 'The changes from one section to the next, each with the step in loudness there, the moment that is at it if there is one, and how many more moments the song may have.', object({}), async () => {
         const project = await this.project();
         return momentsText(project, await this.mixOrNone(), this.moments, flair);
@@ -1127,12 +1148,12 @@ export class Session {
         [
           'Makes one move at a change of section, from the song\'s own material. The app works out the clips and puts what it adds on the Flair tracks. It is measured, and stays for the user to keep or drop: it is not taken back by a measurement. One change takes one moment.',
           'The moves, and what each reads:',
-          ...moves.map((move) => `- ${moveHelp[move]}`),
+          ...offered.map((move) => `- ${moveHelp[move]}`),
         ].join('\n'),
         object(
           {
             section_id: { type: 'string', description: 'The section the move leads into.' },
-            move: { enum: [...moves] },
+            move: { enum: [...offered] },
             why: { type: 'string', minLength: 8, maxLength: 160, description: 'One plain line for the person watching: why this move at this change.' },
             length: { enum: ['beat', 'bar'] },
             length_beats: { type: 'number', minimum: 0.5, maximum: 4 },
@@ -1145,6 +1166,7 @@ export class Session {
             from_seconds: { type: 'number', minimum: 0 },
             slice: { enum: ['1/8', '1/16'] },
             gain_db: { type: 'number', minimum: 0.5, maximum: 3 },
+            ...(sounds ? { sample_id: { type: 'string' } } : {}),
           },
           ['section_id', 'move', 'why'],
         ),
@@ -1159,9 +1181,18 @@ export class Session {
           if (there.length >= most) refuse(`The song has its ${most} moment${most === 1 ? '' : 's'}: with flair at "${flair === 'little' ? 'a little' : 'plenty'}" no more may be added. Take one out with remove_moment if another change needs one more.`);
           let built;
           try {
+            const given: Given = {};
             // A double is made only of two recordings that are played tightly: they are compared first
-            const heard = input.move === 'double' ? await this.tightness(doublePlan(project, input).pairs) : undefined;
-            built = buildMove(project, input, newId, heard);
+            if (input.move === 'double') given.tight = await this.tightness(doublePlan(project, input).pairs);
+            if (input.move === 'sample') {
+              const sample = sounds?.samples.find((one) => one.id === input.sample_id);
+              if (sample) {
+                // Built once with no asset, so that a sound that can't be used is not copied into the project
+                buildMove(project, input, newId, { sample: { sample, assetId: 'ast_000000000000' } });
+                given.sample = { sample, assetId: await this.bring(project, sounds!.folder, sample) };
+              }
+            }
+            built = buildMove(project, input, newId, given);
           } catch (error) {
             if (!(error instanceof MoveError)) throw error;
             return refuse(`${error.message} Nothing was changed.`);

@@ -14,7 +14,7 @@ const stage = (name: StageView['stage'], status: StageView['status'], more: Part
 });
 const view = (stages: StageView[], more: Partial<AgentView> = {}): AgentView => ({
   open: true, started: true, mode: 'staged', arrangement: 'keep', flair: 'none', arrangementOpen: true, moments: [], momentsOpen: false, tryingAt: null, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages,
-  running: stages.find((one) => one.status === 'running')?.stage ?? null, working: null, since: null, turn: 0, chat: [], actions: [], claude: { state: 'ready', who: null, hint: null }, scripted: false, runsOn: { use: 'claude-code', model: 'opus', effort: 'high', hasKey: false, canKeep: false, held: null }, outside: { on: false, address: null, file: null, stage: null }, ...more,
+  running: stages.find((one) => one.status === 'running')?.stage ?? null, working: null, since: null, turn: 0, chat: [], actions: [], claude: { state: 'ready', who: null, hint: null }, scripted: false, runsOn: { use: 'claude-code', model: 'opus', effort: 'high', hasKey: false, canKeep: false, held: null }, outside: { on: false, address: null, file: null, stage: null }, sounds: { folder: null, scanning: null, scannedAt: null, counts: { riser: 0, downer: 0, impact: 0, sweep: 0, other: 0 }, unread: 0, more: false, version: 0 }, ...more,
 });
 const notes = (agent: AgentView | null): string[] => stagesFor(agent).map((one) => `${one.name} ${one.state} ${one.note}`);
 

@@ -8,6 +8,7 @@ import { measureMix, MeasureError, type AgentEngine } from './measure.ts';
 import { analysisText, partsText, projectText } from './say.ts';
 import type { Moment } from './moments.ts';
 import { Session, type Action, type Call, type Ended, type SessionOptions } from './session.ts';
+import type { SampleSource } from './samples.ts';
 import { presets, promptVersion, stageInstructions, stageNames, systemPrompt, usualLimits, type Arrangement, type Flair, type Limits, type MasterTarget, type Stage } from './stages.ts';
 
 export type Backend = 'claude-code' | 'api' | 'fake';
@@ -38,6 +39,8 @@ export interface RunOptions {
   arrangement?: Arrangement;
   /** Arrange: how much may be added beyond putting the song in order. none if left out. */
   flair?: Flair;
+  /** Arrange, with flair: the user's sample folder and what was found in it. */
+  samples?: SampleSource;
   /** Arrange: true where the arrangement is kept and only the moments are the stage's work. */
   momentsOnly?: boolean;
   /** Arrange: the moments there are, and who is told when one is added or taken out. */
@@ -109,12 +112,19 @@ export function writeWhole(file: string, text: string): void {
 }
 
 /** What the model is given at the start of a run. */
-export async function runPrompt(options: Pick<RunOptions, 'engine' | 'stage' | 'earlier' | 'fromUser' | 'toldBefore' | 'asked' | 'arrangement' | 'flair' | 'momentsOnly'>, session: Session): Promise<string> {
+export async function runPrompt(options: Pick<RunOptions, 'engine' | 'stage' | 'earlier' | 'fromUser' | 'toldBefore' | 'asked' | 'arrangement' | 'flair' | 'momentsOnly' | 'samples'>, session: Session): Promise<string> {
   const project = (await options.engine.command('project.getState', { meta: session.meta, detail: 'full' })).project!;
   // The prompt shows the project whole: a change by someone else after this is one the model has not seen
   session.saw(project.revision);
   const parts = [stageInstructions(options.stage, session.limits, session.target, options.arrangement ?? 'new', options.flair ?? 'none', options.momentsOnly === true), `The project as it stands:\n${projectText(project)}`];
   if (options.stage === 'arrange') parts.push(`The parts and their variants:\n${partsText(project)}`);
+  // The user's own risers and impacts: said to be there, and listed when the model asks
+  const sounds = options.stage === 'arrange' && (options.flair ?? 'none') !== 'none' ? (options.samples?.samples ?? []).filter((sample) => sample.kind !== 'other') : [];
+  if (sounds.length) {
+    const count = (kind: string): number => sounds.filter((sample) => sample.kind === kind).length;
+    const kinds = (['riser', 'downer', 'impact', 'sweep'] as const).filter((kind) => count(kind)).map((kind) => `${count(kind)} ${kind}${count(kind) === 1 ? '' : 's'}`);
+    parts.push(`The user has a folder of their own sounds for changes of section: ${kinds.join(', ')}. get_samples lists them, and add_moment with the move "sample" puts one in. One of theirs where it fits is worth more than a move they have heard before; none where none fits.`);
+  }
   try {
     parts.push(`The mix, measured now:\n${analysisText(await measureMix(options.engine, session.meta), 'The whole mix')}`);
   } catch (error) {
@@ -183,6 +193,7 @@ export async function runStage(options: RunOptions): Promise<RunResult> {
     limits,
     target: options.target ?? presets.streaming,
     flair: options.flair,
+    ...(options.samples ? { samples: options.samples } : {}),
     momentsOnly: options.momentsOnly,
     moments: options.moments,
     onMoments: options.onMoments,

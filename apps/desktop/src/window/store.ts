@@ -8,6 +8,7 @@ import type { LogEntry, Project, Transport } from '../../../../packages/protocol
 import { ProjectMirror, type ProjectSource } from '../../../../packages/protocol/src/mirror.ts';
 import type { Commands } from '../../../../packages/protocol/src/generated.ts';
 import type { Job } from '../../../../packages/protocol/src/generated.ts';
+import type { SoundRow } from '../agent-view.ts';
 import type { AgentAction, AgentView, Answer, Bridge, EngineEvent, EngineState, FlowAction, FlowView, FromPage, Levels, Meter } from './bridge.ts';
 import { nothingMeasured, stageAtWork, wantKey, wanted, withMeasured, type Measured } from './measured.ts';
 
@@ -87,6 +88,8 @@ export interface Store {
   dropped(files: File[]): void;
   /** Something the user pressed or wrote in the agent panel. What comes of it is told as `agent`. */
   agentAct(action: AgentAction): void;
+  /** The sounds of the user's sample folder, as Settings lists them. */
+  sounds(): Promise<SoundRow[]>;
   /** Opens the page of the brief, or closes it. */
   brief(open: boolean): void;
   /** Hands words to the field where the AI is written to. Nothing is sent. */
@@ -386,6 +389,7 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
     menu: (at) => void bridge.menu(at).catch(said),
     dropped: (files) => void bridge.dropped(files).catch(said),
     agentAct: (action) => void bridge.agentAct(action).catch(said),
+    sounds: () => bridge.sounds().catch(() => []),
     brief: (open) => set({ briefing: open }),
     note: (words) => set({ note: { n: (view.note?.n ?? 0) + 1, words } }),
     restartEngine: () => void bridge.restartEngine().catch(said),

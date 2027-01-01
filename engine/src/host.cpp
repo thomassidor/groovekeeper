@@ -4502,16 +4502,23 @@ Result Host::renderFile (const std::filesystem::path& source, const std::filesys
 
 Result Host::readAudio (const std::filesystem::path& file, AudioData& into)
 {
+    double whole = 0;
+    return readAudioStart (file, 0, into, whole);
+}
+
+Result Host::readAudioStart (const std::filesystem::path& file, double mostSeconds, AudioData& into, double& wholeSeconds)
+{
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     const auto in = fileOf (file);
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (in));
 
-    if (reader == nullptr)
+    if (reader == nullptr || reader->sampleRate <= 0)
         return Result::failed ("Can't read " + in.getFullPathName().toStdString() + " as audio.");
 
     const auto channels = static_cast<int> (reader->numChannels);
-    const auto frames = static_cast<int> (reader->lengthInSamples);
+    wholeSeconds = static_cast<double> (reader->lengthInSamples) / reader->sampleRate;
+    const auto frames = static_cast<int> (mostSeconds > 0 ? std::min (reader->lengthInSamples, static_cast<juce::int64> (mostSeconds * reader->sampleRate)) : reader->lengthInSamples);
     juce::AudioBuffer<float> buffer (channels, frames);
     reader->read (&buffer, 0, frames, 0, true, true);
 

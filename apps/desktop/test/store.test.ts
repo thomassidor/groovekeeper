@@ -100,6 +100,7 @@ function made() {
     agent: () => new Promise(() => {}),
     agentAct: () => Promise.resolve(),
     onAgent: (listener) => void (onAgent = listener),
+    sounds: async () => [],
   };
 
   return {

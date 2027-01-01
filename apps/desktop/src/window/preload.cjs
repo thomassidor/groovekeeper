@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('gk', {
   agent: () => ipcRenderer.invoke('gk:agent-state'),
   agentAct: (action) => ipcRenderer.invoke('gk:agent-act', action),
   onAgent: listen('gk:agent'),
+  // The sounds of the user's sample folder, for the list in Settings
+  sounds: () => ipcRenderer.invoke('gk:sounds'),
   // How wide the window itself is, in pixels
   windowWidth: () => ipcRenderer.invoke('gk:window-width'),
   // The menu (open, export, settings and so on), opened at a place in the window

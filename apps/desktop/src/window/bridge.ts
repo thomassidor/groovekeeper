@@ -1,7 +1,7 @@
 // What the page can ask of the main process, and what it is told. The other side is preload.cjs and main.ts.
 import type { EngineEvent, Levels, Meter } from '../../../../packages/protocol/src/client.ts';
 import type { Commands } from '../../../../packages/protocol/src/generated.ts';
-import type { AgentAction, AgentView } from '../agent-view.ts';
+import type { AgentAction, AgentView, SoundRow } from '../agent-view.ts';
 import type { EngineState } from '../engine-state.ts';
 import type { FlowAction, FlowView } from '../flow-view.ts';
 
@@ -37,6 +37,8 @@ export interface Bridge {
   /** Something the user pressed or wrote in the agent panel. */
   agentAct(action: AgentAction): Promise<void>;
   onAgent(listener: (agent: AgentView) => void): void;
+  /** The sounds of the user's sample folder, as Settings lists them. */
+  sounds(): Promise<SoundRow[]>;
   /** How wide the window itself is, in pixels, whatever the page takes its own width to be. */
   windowWidth(): Promise<number>;
   /** Opens the app's menu (open, export, settings) at a place in the window. */

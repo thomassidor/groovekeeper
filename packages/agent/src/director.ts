@@ -10,6 +10,7 @@ import { runStage, writeWhole, type Backend, type RunOutcome } from './run.ts';
 import type { Action, Check, EditCommand, ReportedProblem, Session } from './session.ts';
 import { EngineError } from '../../protocol/src/client.ts';
 import { moveNames, moves, standing, stepsOf, type Moment } from './moments.ts';
+import type { SampleSource } from './samples.ts';
 import { editTools, flairFor, flairs, presets, stageNames, stages, usualLimits, type Arrangement, type EditTool, type Flair, type Limits, type MasterTarget, type Stage } from './stages.ts';
 
 /**
@@ -113,6 +114,8 @@ export interface DirectorOptions {
   runsFolder?: string;
   /** Which stages there are to do. Arrange is left out when the user keeps the arrangement. */
   skip?: Stage[];
+  /** The user's sample folder with what was found in it, asked when a run begins. null: they have none. */
+  samples?(): SampleSource | null;
   onChange?(progress: Progress): void;
 }
 
@@ -630,6 +633,7 @@ export class Director {
         target: this.state.target,
         arrangement: this.state.arrangement === 'keep' ? 'new' : this.state.arrangement,
         flair: this.state.flair,
+        ...(this.options.samples?.() ? { samples: this.options.samples()! } : {}),
         momentsOnly: this.state.arrangement === 'keep',
         moments: this.state.moments,
         onMoments: (moments) => {

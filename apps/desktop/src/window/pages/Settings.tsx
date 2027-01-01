@@ -1,13 +1,13 @@
 // The settings: which sound output the engine plays on, which third-party plugins there are and which of them the AI
 // may use, what the AI runs on, and the door for an AI from outside. Drawn as "settings" in docs/identity.html.
 // Each of the four has a tab on the left, and the page shows the part of the tab that is chosen, and only that.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button, Field, Input, KeyValue, Link, Note, Page, Progress, Segments, Space, Switch, Table, Tabs, Tag, type TableRow } from '../../../../../packages/design/src/index.ts';
-import { EFFORTS, MODELS, type EffortName, type ModelName } from '../../agent-view.ts';
+import { EFFORTS, MODELS, SOUND_KINDS, type EffortName, type ModelName, type SoundKind, type SoundRow, type SoundsView } from '../../agent-view.ts';
 import type { PluginRow, Screen } from '../../flow-view.ts';
 import { theStore, useStore } from '../use-store.ts';
 import { Pick } from './Pick.tsx';
-import { bufferTime, heardLine, keyLine, listenedLine, listeningLine, outsideLine, rateWords, scanLine, settingsOf } from './words.ts';
+import { bufferTime, heardLine, keyLine, listenedLine, listeningLine, outsideLine, rateWords, scanLine, settingsOf, soundLength, soundsLine } from './words.ts';
 
 // What each model is, in a few words, for the list of them
 const MODEL_WORDS: Record<ModelName, string> = {
@@ -24,6 +24,100 @@ const EFFORT_WORDS: Record<EffortName, string> = {
   max: 'Max \u00b7 the slowest, and uses the most',
 };
 const RUNS_ON = { 'claude-code': 'Claude Code', api: 'API key' } as const;
+const KIND_WORDS: Record<SoundKind, string> = { riser: 'Riser', downer: 'Downer', impact: 'Impact', sweep: 'Sweep', other: 'Other' };
+const KINDS_SHOWN = { All: null, Risers: 'riser', Downers: 'downer', Impacts: 'impact', Sweeps: 'sweep', Other: 'other' } as const;
+const noSounds: SoundsView = { folder: null, scanning: null, scannedAt: null, counts: { riser: 0, downer: 0, impact: 0, sweep: 0, other: 0 }, unread: 0, more: false, version: 0 };
+// A list in the page holds this many rows: more than that is looked through a kind at a time
+const soundsShown = 200;
+
+/**
+ * The user's sample folder: which one it is, what a scan found in it, and the sounds with what each was sorted as.
+ * The sorting is the app's, from how a sound moves: the user corrects it here, and a correction stays.
+ */
+function Sounds() {
+  const sounds = useStore((view) => view.agent)?.sounds ?? noSounds;
+  const [rows, setRows] = useState<SoundRow[]>([]);
+  const [shown, setShown] = useState<keyof typeof KINDS_SHOWN>('All');
+  // The list is asked for when it has changed, and not sent with everything else the AI's side tells the page
+  useEffect(() => {
+    let stale = false;
+    void theStore()
+      .sounds()
+      .then((list) => !stale && setRows(list));
+    return () => {
+      stale = true;
+    };
+  }, [sounds.version, sounds.folder]);
+  const act = theStore().agentAct;
+  const kind = KINDS_SHOWN[shown];
+  const ofKind = kind ? rows.filter((row) => row.kind === kind) : rows;
+  const scanning = sounds.scanning;
+  return (
+    <div className="w-set" data-gk="set-sounds">
+      <h2 className="w-h2">Your sounds</h2>
+      {sounds.folder && (
+        <KeyValue name="Folder" value={sounds.folder} />
+      )}
+      <div className="w-row">
+        {scanning ? (
+          <Button icon="square" onPress={() => act({ do: 'sounds-stop' })}>
+            Stop the scan
+          </Button>
+        ) : (
+          <>
+            <Button icon="folder-open" onPress={() => act({ do: 'sounds-folder' })}>
+              {sounds.folder ? 'Choose another' : 'Choose a folder'}
+            </Button>
+            {sounds.folder && (
+              <Button icon="search" onPress={() => act({ do: 'sounds-scan' })}>
+                Scan again
+              </Button>
+            )}
+            {sounds.folder && (
+              <Button icon="x" onPress={() => act({ do: 'sounds-forget' })}>
+                Forget it
+              </Button>
+            )}
+          </>
+        )}
+        <span className="mut small" data-gk="sounds" data-state={scanning ? 'scanning' : sounds.folder ? 'scanned' : 'none'}>
+          {soundsLine(sounds)}
+        </span>
+      </div>
+      {scanning && scanning.of > 0 && <Progress done={Math.floor((12 * scanning.done) / scanning.of)} total={12} />}
+      {rows.length > 0 && !scanning && (
+        <>
+          <div className="w-row" data-gk="sound-kinds">
+            <Segments items={Object.keys(KINDS_SHOWN)} on={shown} onChange={(to) => setShown(to as keyof typeof KINDS_SHOWN)} />
+          </div>
+          {ofKind.length ? (
+            <Table
+              head={['Sound', 'Length', 'Key', 'What it is']}
+              columns="minmax(0,1fr) 72px 96px 148px"
+              rows={ofKind.slice(0, soundsShown).map((row) => ({
+                cells: [
+                  two(row.name, row.inside),
+                  <span className="num">{soundLength(row.seconds)}</span>,
+                  <span className={row.key ? undefined : 'mut'}>{row.key ?? '\u2013'}</span>,
+                  <Pick label={`What "${row.name}" is`} name={`kind-${row.id}`} value={row.kind} choices={SOUND_KINDS.map((one) => [one, KIND_WORDS[one]])} onPick={(to) => act({ do: 'sound-kind', id: row.id, kind: to as SoundKind })} />,
+                ],
+              }))}
+            />
+          ) : (
+            <p className="mut">{'None of that kind.'}</p>
+          )}
+          {ofKind.length > soundsShown && <p className="mut small" data-gk="sounds-more">{`The first ${soundsShown} of ${ofKind.length} are shown. Pick a kind to see fewer.`}</p>}
+        </>
+      )}
+      <Note icon="info">
+        {'Your own risers, downers, impacts and sweeps. With flair on, the AI may put one at a change of section. A sound that is used is copied into the project; the folder is never changed.'}
+      </Note>
+      <Note icon="ear">
+        {'Sounds are sorted by measuring them, without playing them. Correct what is wrong, and it stays.'}
+      </Note>
+    </div>
+  );
+}
 
 // `whole`: what is under the name is a sentence, and is shown whole on as many lines as it takes
 function two(name: string, under: string, whole = false) {
@@ -44,6 +138,7 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
   const outside = useStore((view) => view.agent)?.outside ?? { on: false, address: null, file: null, stage: null };
   const runsOn = useStore((view) => view.agent)?.runsOn ?? { use: 'claude-code' as const, model: 'fable' as const, effort: 'high' as const, hasKey: false, canKeep: false, held: null };
   const aiBusy = useStore((view) => !!view.agent?.running);
+  const soundsScanning = useStore((view) => !!view.agent?.sounds?.scanning);
   // How many edits and turns a stage may use: typed here, and kept for every run to come as soon as it is a number
   const limits = useStore((view) => view.agent)?.limits ?? { edits: 40, turns: 80 };
   const [edits, setEdits] = useState(String(limits.edits));
@@ -177,6 +272,7 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
             { name: 'Audio', icon: 'volume-2', note: !audio.fixed && !audio.output ? <Tag kind="warn">No output</Tag> : undefined },
             { name: 'Plugins', icon: 'plug', note: blocked ? <Tag kind="warn">{`${blocked} blocked`}</Tag> : undefined },
             { name: 'AI', icon: 'terminal', note: aiNote },
+            { name: 'Sounds', icon: 'music', note: soundsScanning ? <Tag>Scanning</Tag> : undefined },
             { name: 'From outside', icon: 'cpu', note: outside.on ? <Tag>On</Tag> : undefined },
           ]}
           on={on}
@@ -340,6 +436,7 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
           </Note>
         </div>
         )}
+        {on === 'Sounds' && <Sounds />}
         {on === 'From outside' && (
         <div className="w-set" data-gk="set-outside">
           <h2 className="w-h2">An AI from outside</h2>

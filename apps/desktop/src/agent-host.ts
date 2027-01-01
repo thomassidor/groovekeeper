@@ -5,8 +5,8 @@ import { CLIS, createLlm, onPath, type FakeScript } from 'keeperkit/llm';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { Director, presets, stageNames, startMcpServer, type AgentEngine, type McpServer, type Progress, type Stage } from '../../../packages/agent/src/index.ts';
-import { EFFORTS, MODELS, type ActionView, type AgentAction, type AgentView, type ClaudeView, type EffortName, type ModelName, type TargetView } from './agent-view.ts';
+import { Director, presets, sampleKinds, scanSamples, stageNames, startMcpServer, type AgentEngine, type McpServer, type Progress, type Sample, type Stage } from '../../../packages/agent/src/index.ts';
+import { EFFORTS, MODELS, type ActionView, type AgentAction, type AgentView, type ClaudeView, type EffortName, type ModelName, type SoundRow, type SoundsView, type TargetView } from './agent-view.ts';
 
 export interface AgentHostDeps {
   engine: AgentEngine;
@@ -22,7 +22,35 @@ export interface AgentHostDeps {
   makeClient?(apiKey: string): unknown | Promise<unknown>;
   /** Looks whether Claude Code is there and signed in. Tests put a stand-in here. */
   lookForClaude?(): Promise<ClaudeView>;
+  /** Asks the user for a folder, with the system's own dialog. null: they chose none. */
+  pickFolder?(): Promise<string | null>;
 }
+
+/** The user's sample folder and what a scan found in it: the app's own, not a project's. */
+interface Sounds {
+  folder: string | null;
+  scannedAt: string | null;
+  samples: Sample[];
+  unread: number;
+  more: boolean;
+}
+
+const noSounds = (): Sounds => ({ folder: null, scannedAt: null, samples: [], unread: 0, more: false });
+
+const isSample = (one: unknown): one is Sample => {
+  const sample = one as Partial<Sample> | null;
+  return (
+    typeof sample === 'object' &&
+    sample !== null &&
+    typeof sample.id === 'string' &&
+    typeof sample.file === 'string' &&
+    typeof sample.name === 'string' &&
+    (sampleKinds as readonly unknown[]).includes(sample.kind) &&
+    (sample.sortedBy === 'app' || sample.sortedBy === 'user') &&
+    (sample.key === null || typeof sample.key === 'string') &&
+    [sample.seconds, sample.peakAtSeconds, sample.peakDb, sample.bytes, sample.modifiedMs].every((value) => typeof value === 'number' && Number.isFinite(value))
+  );
+};
 
 /** A whole number, held within what it may be. undefined: it is none. */
 const wholeWithin = (value: unknown, least: number, most: number): number | undefined => (typeof value === 'number' && Number.isInteger(value) ? Math.max(least, Math.min(most, value)) : undefined);
@@ -65,6 +93,10 @@ export class AgentHost {
   /** How many edits and turns a stage may use: what every run starts with, whatever the project. */
   private limits = { edits: 40, turns: 80 };
   private held: string | null = null;
+  private sounds: Sounds = noSounds();
+  private scanning: { done: number; of: number } | null = null;
+  private scanStopped = false;
+  private soundsVersion = 0;
 
   constructor(deps: AgentHostDeps) {
     this.deps = deps;
@@ -79,6 +111,97 @@ export class AgentHost {
     } catch {
       // No file yet, or one that cannot be read: Claude Code, as at first
     }
+    try {
+      if (deps.userData) {
+        const kept = JSON.parse(readFileSync(join(deps.userData, 'sounds.json'), 'utf8')) as Partial<Sounds>;
+        if (typeof kept.folder === 'string' && Array.isArray(kept.samples))
+          this.sounds = { folder: kept.folder, scannedAt: typeof kept.scannedAt === 'string' ? kept.scannedAt : null, samples: kept.samples.filter(isSample), unread: wholeWithin(kept.unread, 0, 1e6) ?? 0, more: kept.more === true };
+      }
+    } catch {
+      // No sample folder was chosen yet
+    }
+  }
+
+  private keepSounds(): void {
+    this.soundsVersion += 1;
+    if (!this.deps.userData) return;
+    mkdirSync(this.deps.userData, { recursive: true });
+    writeFileSync(join(this.deps.userData, 'sounds.json'), `${JSON.stringify(this.sounds)}\n`);
+  }
+
+  /** The sounds of the folder, as the settings page lists them. Asked for apart from the view: there can be thousands. */
+  get soundRows(): SoundRow[] {
+    return this.sounds.samples.map((sample) => ({ id: sample.id, name: sample.name, inside: sample.file.split('/').slice(0, -1).join('/'), kind: sample.kind, seconds: sample.seconds, key: sample.key, byUser: sample.sortedBy === 'user' }));
+  }
+
+  private get soundsView(): SoundsView {
+    const counts = Object.fromEntries(sampleKinds.map((kind) => [kind, 0])) as SoundsView['counts'];
+    for (const sample of this.sounds.samples) counts[sample.kind] += 1;
+    return { folder: this.sounds.folder, scanning: this.scanning ? { ...this.scanning } : null, scannedAt: this.sounds.scannedAt, counts, unread: this.sounds.unread, more: this.sounds.more, version: this.soundsVersion };
+  }
+
+  /**
+   * Measures the sounds of the folder, one after the other, and sorts them. It runs on the user's word only. A file
+   * that has not changed since the scan before is not measured again, and what the user said a sound is stays.
+   */
+  private async scanSounds(): Promise<void> {
+    const folder = this.sounds.folder;
+    if (!folder || this.scanning) return;
+    this.scanning = { done: 0, of: 0 };
+    this.scanStopped = false;
+    this.tell();
+    let told = Date.now();
+    try {
+      const found = await scanSamples({
+        engine: this.deps.engine,
+        folder,
+        known: this.sounds.samples,
+        stopped: () => this.scanStopped || this.sounds.folder !== folder,
+        onProgress: (done, of) => {
+          this.scanning = { done, of };
+          // Not for every sound: a folder has thousands
+          if (Date.now() - told < 150 && done < of) return;
+          told = Date.now();
+          this.tell();
+        },
+      });
+      if (this.sounds.folder !== folder) return;
+      // Stopped part-way: what was known of the sounds it did not get to stays
+      const reached = new Set(found.samples.map((sample) => sample.file));
+      const rest = this.scanStopped ? this.sounds.samples.filter((sample) => !reached.has(sample.file)) : [];
+      this.sounds = { folder, scannedAt: new Date().toISOString(), samples: [...found.samples, ...rest].sort((a, b) => a.file.localeCompare(b.file)), unread: found.unread, more: found.more };
+      this.keepSounds();
+    } finally {
+      this.scanning = null;
+      this.tell();
+    }
+  }
+
+  private async actOnSounds(action: Extract<AgentAction, { do: 'sounds-folder' | 'sounds-scan' | 'sounds-stop' | 'sounds-forget' | 'sound-kind' }>): Promise<void> {
+    if (action.do === 'sounds-stop') {
+      this.scanStopped = true;
+      return;
+    }
+    if (action.do === 'sounds-scan') return this.scanSounds();
+    if (action.do === 'sound-kind') {
+      const sample = this.sounds.samples.find((one) => one.id === action.id);
+      if (!sample || !(sampleKinds as readonly unknown[]).includes(action.kind) || this.scanning) return;
+      sample.kind = action.kind;
+      sample.sortedBy = 'user';
+      this.keepSounds();
+      return this.tell();
+    }
+    if (action.do === 'sounds-forget') {
+      this.sounds = noSounds();
+      this.keepSounds();
+      return this.tell();
+    }
+    // Which folder it is comes from the system's own dialog, never from the page
+    const folder = await this.deps.pickFolder?.();
+    if (!folder || folder === this.sounds.folder) return;
+    this.sounds = { ...noSounds(), folder };
+    this.keepSounds();
+    await this.scanSounds();
   }
 
   private get keyFile(): string | null {
@@ -161,6 +284,8 @@ export class AgentHost {
       ...(script ? { script } : {}),
       ...(this.command ? { command: this.command } : {}),
       runsFolder: join(folder, 'runs'),
+      // The user's own risers and impacts, as they are when a run begins
+      samples: () => (this.sounds.folder && this.sounds.samples.length && !this.scanning ? { folder: this.sounds.folder, samples: this.sounds.samples } : null),
       onChange: () => this.tell(),
     });
     // The limits are the app's, not the project's: a project opened again runs on what Settings says now
@@ -234,6 +359,7 @@ export class AgentHost {
       scripted: this.scripted,
       runsOn: { use: this.use, model: this.model, effort: this.effort, hasKey: this.hasKey, canKeep: !!this.deps.secrets?.available() && !!this.deps.userData, held: this.held },
       outside: { on: !!this.outside, address: this.outside?.url ?? null, file: this.outside ? this.outsideFile : null, stage: this.outsideStage },
+      sounds: this.soundsView,
     };
   }
 
@@ -348,6 +474,7 @@ export class AgentHost {
       this.setLimits(action.edits, action.turns);
       return this.tell();
     }
+    if (action.do === 'sounds-folder' || action.do === 'sounds-scan' || action.do === 'sounds-stop' || action.do === 'sounds-forget' || action.do === 'sound-kind') return this.actOnSounds(action);
     if (action.do === 'runs-on' || action.do === 'model' || action.do === 'effort' || action.do === 'api-key' || action.do === 'api-key-clear') {
       if (action.do === 'runs-on') this.setUse(action.use);
       else if (action.do === 'model') this.setModel(action.model);

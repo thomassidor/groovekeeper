@@ -9,6 +9,7 @@
 import type { Analysis, Clip, Part, Project, Section, Track, Variant } from '../../protocol/src/generated.ts';
 import { clipSpan, Tempo, type ClipSpan } from '../../protocol/src/time.ts';
 import { beatsPerBar } from './say.ts';
+import { keyFits, kindWords, type Sample } from './samples.ts';
 import type { Flair } from './stages.ts';
 
 export interface Step {
@@ -16,9 +17,11 @@ export interface Step {
   params: Record<string, unknown>;
 }
 
-export type Move = 'drop_out' | 'throw' | 'tail' | 'fill' | 'stutter' | 'swell' | 'lift' | 'double';
-export const moves: Move[] = ['drop_out', 'throw', 'tail', 'fill', 'stutter', 'swell', 'lift', 'double'];
-export const moveNames: Record<Move, string> = { drop_out: 'Drop-out', throw: 'Throw', tail: 'Tail', fill: 'Fill', stutter: 'Stutter', swell: 'Swell', lift: 'Lift', double: 'Double' };
+export type Move = 'drop_out' | 'throw' | 'tail' | 'fill' | 'stutter' | 'swell' | 'lift' | 'double' | 'sample';
+/** "sample" is offered only where the user has a folder of sounds: see `movesFor`. */
+export const moves: Move[] = ['drop_out', 'throw', 'tail', 'fill', 'stutter', 'swell', 'lift', 'double', 'sample'];
+export const movesFor = (samples: boolean): Move[] => moves.filter((move) => samples || move !== 'sample');
+export const moveNames: Record<Move, string> = { drop_out: 'Drop-out', throw: 'Throw', tail: 'Tail', fill: 'Fill', stutter: 'Stutter', swell: 'Swell', lift: 'Lift', double: 'Double', sample: 'Sample' };
 
 /** What the model says of a move. Which of these a move reads is said in `moveHelp`. */
 export interface MoveSpec {
@@ -36,6 +39,15 @@ export interface MoveSpec {
   from_seconds?: number;
   slice?: '1/8' | '1/16';
   gain_db?: number;
+  sample_id?: string;
+}
+
+/** What a move is given that is not in the project: worked out or fetched before it is built. */
+export interface Given {
+  /** A double: how tightly the two recordings are played. null: it can't be told. */
+  tight?: Tightness | null;
+  /** A sample: the sound of the user's folder, and the asset it is in the project as. */
+  sample?: { sample: Sample; assetId: string };
 }
 
 export const moveHelp: Record<Move, string> = {
@@ -46,6 +58,7 @@ export const moveHelp: Record<Move, string> = {
   stutter: 'stutter: one track repeats a short slice in the last beat or two before the section, in place of what it played there. "track_id"; "slice": "1/8" (usual) or "1/16"; "length_beats": 1 (usual) or 2.',
   swell: 'swell: what one track plays first in the section is turned round and swells up to the section\'s first beat, pulling into its entry: a voice\'s first word, a hit, a chord. "track_id"; "length_beats" from 1 to 8 (one bar if left out); "effect": "reverb" lets it swell in a long reverb instead of dry.',
   double: 'double: through the section a second recording of one track\'s part plays beside the one that is there, the one to the left and the other to the right: the part gets wide. "track_id", and in "variant_id" another variant of the same part (get_parts lists them). The app compares the two first and refuses a pair that is not played tightly enough; a section that comes back can be doubled each time.',
+  sample: 'sample: one of the user\'s own sounds (get_samples lists them) is put at the change, its top on the section\'s first beat: a riser leads up to it and is stretched a little to whole bars, an impact lands on it, a downer falls away from it. "sample_id". A sound with a pitch is used only where its key fits the song\'s.',
   lift: 'lift: one to four tracks play a little louder through the section. "track_ids"; "gain_db" from 0.5 to 3 (1.5 if left out).',
 };
 
@@ -413,7 +426,7 @@ export function tightness(pairs: ReadonlyArray<TakePair>, outlines: ReadonlyMap<
   return { alike: Math.round((m / Math.sqrt(aa * bb)) * 100) / 100, lateMs: Math.round(((best - most + between) * 1000) / perSecond) };
 }
 
-export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string) => string = newId, heard?: Tightness | null): Built {
+export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string) => string = newId, given: Given = {}): Built {
   const build = new Build(project, id);
   const { per } = build;
   const sections = [...project.sections].sort((a, b) => a.startBar - b.startBar);
@@ -546,6 +559,7 @@ export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string)
     case 'double': {
       const plan = doublePlan(project, spec);
       const { track, variant } = plan;
+      const heard = given.tight;
       if (heard === undefined) no('A double is made only of two recordings that were compared first.');
       if (heard === null) no(`"${variant.name}" or what "${track.name}" plays in ${into} has no sounds that start there (silence, or one held note): how tightly the two are played can't be told, so they are not doubled.`);
       const { alike, lateMs } = heard!;
@@ -564,6 +578,41 @@ export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string)
         pan: { trackId: track.id, fromBeat: round(plan.fromBeat), toBeat: round(plan.toBeat), value: side * doubleWidth },
         words: `Double: through ${into} "${variant.name}" of ${plan.part.name} plays beside "${track.name}", the one to the ${side > 0 ? 'left' : 'right'} and the other to the ${side > 0 ? 'right' : 'left'}.`,
       };
+    }
+
+    case 'sample': {
+      const brought = given.sample ?? no(`There is no sound ${spec.sample_id ?? '(none given)'} in the user's sample folder. get_samples lists the sounds with their ids.`);
+      const { sample, assetId } = brought;
+      if (sample.kind === 'other') no(`"${sample.name}" is not sorted as a riser, a downer, an impact or a sweep: it is not put at a change of section. get_samples lists the sounds that are.`);
+      if (!keyFits(sample.key, project.key)) no(`"${sample.name}" is in ${sample.key}, and the song in ${project.key!.tonic} ${project.key!.mode}: a sound with a pitch is used only where its key fits. get_samples says which fit.`);
+      const tempo = build.tempo;
+      const barSeconds = tempo.secondsAt(at) - tempo.secondsAt(at - per);
+      // What sounds before its top leads up to the first beat. A riser is stretched a little, so that it leads up
+      // over whole bars: not by more than a quarter, which would be heard
+      const lead = sample.peakAtSeconds;
+      let ratio = 1;
+      let bars = 0;
+      if (sample.kind === 'riser' && lead >= barSeconds / 2) {
+        bars = Math.max(1, Math.round(lead / barSeconds));
+        const fit = (bars * barSeconds) / lead;
+        if (fit >= 0.8 && fit <= 1.25 && at - bars * per >= -eps) ratio = Math.round(fit * 1e4) / 1e4;
+        else bars = 0;
+      }
+      // One that is longer than the song before the section is cut at its start
+      // (Not one that is laid over whole bars: it begins on a bar line, which is there)
+      const starts = tempo.secondsAt(at) - lead * ratio;
+      const skipped = !bars && starts < 0 ? -starts / ratio : 0;
+      const clipId = id('clp');
+      const to = build.flair('dry');
+      // Sounds from a folder come at any level: its top goes to 10 dB under full scale, and the mix takes it from there
+      const gainDb = Math.max(-24, Math.min(12, Math.round((-10 - sample.peakDb) * 10) / 10));
+      build.apply.push({ command: 'clip.add', params: { trackId: to, assetId, at: { beats: round(bars ? at - bars * per : tempo.beatsAt(Math.max(0, starts))) }, offsetSeconds: round(skipped), lengthSeconds: round(sample.seconds - skipped), gainDb, id: clipId } });
+      if (ratio !== 1) build.apply.push({ command: 'clip.setStretch', params: { clipId, stretch: { timeRatio: ratio } } });
+      build.apply.push({ command: 'clip.setFades', params: { clipId, fadeInSeconds: cutFade, fadeOutSeconds: Math.min(0.05, sample.seconds / 4) } });
+      build.undo.unshift({ command: 'clip.delete', params: { clipId } });
+      const what = `"${sample.name}" (${kindWords[sample.kind]} of the user's)`;
+      const words = bars ? `${what} rises over ${bars === 1 ? 'a bar' : `${bars} bars`} into ${into}` : lead < 0.1 ? `${what} lands on the first beat of ${into}` : `${what} leads into ${into}, its top on the first beat`;
+      return { apply: build.apply, undo: build.undo, words: `Sample: ${words}.` };
     }
 
     default:

@@ -952,4 +952,64 @@ Masking maskingOf (const BandsOverTime& covered, const BandsOverTime& other)
     return out;
 }
 
+//==============================================================================
+Shape shapeOf (const Sound& sound)
+{
+    Shape out;
+
+    if (! sound.valid())
+        return out;
+
+    const auto each = std::max (1LL, static_cast<long long> (std::llround (sound.sampleRate / out.perSecond)));
+    const auto rows = static_cast<std::size_t> ((sound.frames + each - 1) / each);
+    out.levelsDb.assign (rows, floorDb);
+    out.brightHz.assign (rows, 0.0);
+    double highest = 0;
+    long long highestAt = 0;
+    float before = 0;
+
+    for (std::size_t r = 0; r < rows; ++r)
+    {
+        const auto first = static_cast<long long> (r) * each;
+        const auto end = std::min (sound.frames, first + each);
+        double power = 0;
+        long long crossings = 0;
+
+        for (auto f = first; f < end; ++f)
+        {
+            // Both sides together, as they are heard from one speaker
+            float mid = 0;
+
+            for (int c = 0; c < sound.channels; ++c)
+            {
+                const auto sample = sound.interleaved[f * sound.channels + c];
+                mid += sample;
+
+                if (std::abs (sample) > highest)
+                {
+                    highest = std::abs (sample);
+                    highestAt = f;
+                }
+            }
+
+            mid /= static_cast<float> (sound.channels);
+            power += static_cast<double> (mid) * mid;
+
+            if ((mid >= 0) != (before >= 0))
+                ++crossings;
+
+            before = mid;
+        }
+
+        const auto frames = static_cast<double> (end - first);
+        out.levelsDb[r] = toDb (power / frames);
+        // Two crossings to a cycle. Below -70 dB the crossings are the noise of the file, not the sound
+        out.brightHz[r] = out.levelsDb[r] > -70.0 ? 0.5 * static_cast<double> (crossings) * sound.sampleRate / frames : 0.0;
+    }
+
+    out.peakDb = highest > 0 ? std::max (floorDb, 20.0 * std::log10 (highest)) : floorDb;
+    out.peakAtSeconds = static_cast<double> (highestAt) / sound.sampleRate;
+    return out;
+}
+
 } // namespace gk

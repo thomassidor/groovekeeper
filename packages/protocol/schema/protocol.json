@@ -4608,6 +4608,117 @@
         }
       }
     },
+    "sample.measure": {
+      "summary": "Measures a sound file anywhere on the computer, without bringing it into a project: how long it is, how its level and its brightness move from start to end, where its highest point is, and its key. For the user's sample folder, whose sounds are sorted by this. Only the user may ask: which files of the computer are read is not for an agent to say. Needs no project, and changes nothing. Of a file longer than two minutes the first two minutes are measured.",
+      "changes": false,
+      "params": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "meta",
+          "path"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/definitions/Meta"
+          },
+          "path": {
+            "description": "The file, as a full path.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          }
+        }
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "seconds",
+          "measuredSeconds",
+          "sampleRate",
+          "channels",
+          "perSecond",
+          "levelsDb",
+          "brightHz",
+          "peakDb",
+          "peakAtSeconds",
+          "key",
+          "keyConfidence"
+        ],
+        "properties": {
+          "seconds": {
+            "description": "How long the whole file is.",
+            "type": "number",
+            "minimum": 0
+          },
+          "measuredSeconds": {
+            "description": "How much of it was measured, from its start.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 120
+          },
+          "sampleRate": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "channels": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "perSecond": {
+            "description": "How many levels there are for a second of the file.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "levelsDb": {
+            "description": "The level of each stretch, both sides together, in dB of full scale: a full-scale sine is at -3, silence at -120.",
+            "type": "array",
+            "maxItems": 120000,
+            "items": {
+              "type": "number"
+            }
+          },
+          "brightHz": {
+            "description": "How bright each stretch is: the frequency its crossings of zero make, in Hz. 0 where it is silent.",
+            "type": "array",
+            "maxItems": 120000,
+            "items": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "peakDb": {
+            "description": "The highest sample, in dB of full scale.",
+            "type": "number"
+          },
+          "peakAtSeconds": {
+            "description": "Where the highest sample is.",
+            "type": "number",
+            "minimum": 0
+          },
+          "key": {
+            "description": "The key the sound is in, such as \"F# minor\", or null where nothing in it says. A sound of noise gets a key too, with little confidence.",
+            "oneOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "keyConfidence": {
+            "description": "From 0 (a guess) to 1.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      }
+    },
     "part.create": {
       "summary": "Makes a part: one musical role, such as the bass, that holds its alternative recordings.",
       "changes": true,

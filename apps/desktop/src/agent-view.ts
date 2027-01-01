@@ -122,6 +122,40 @@ export interface AgentView {
   runsOn: { use: 'claude-code' | 'api'; model: ModelName; effort: EffortName; hasKey: boolean; canKeep: boolean; held: string | null };
   /** The door for an AI from outside (MCP). The token is never part of this: it is in the file only. */
   outside: { on: boolean; address: string | null; file: string | null; stage: string | null };
+  /** The user's sample folder. The sounds themselves are asked for apart (`samples` on the bridge): there can be thousands. */
+  sounds: SoundsView;
+}
+
+export const SOUND_KINDS = ['riser', 'downer', 'impact', 'sweep', 'other'] as const;
+export type SoundKind = (typeof SOUND_KINDS)[number];
+
+export interface SoundsView {
+  /** Where the folder is, for the user to read. null: none is chosen. */
+  folder: string | null;
+  /** A scan is under way: how many of its sounds are measured. */
+  scanning: { done: number; of: number } | null;
+  /** When the last scan ended, as an ISO date. */
+  scannedAt: string | null;
+  /** How many sounds there are of each kind. */
+  counts: Record<SoundKind, number>;
+  /** Files that could not be read as sound, and whether the folder holds more than a scan takes. */
+  unread: number;
+  more: boolean;
+  /** Goes up whenever the list of sounds changes: the page asks for the list again. */
+  version: number;
+}
+
+/** One sound of the folder, as the settings page lists it. */
+export interface SoundRow {
+  id: string;
+  name: string;
+  /** The folder inside the sample folder it is in, or "" at the top. */
+  inside: string;
+  kind: SoundKind;
+  seconds: number;
+  key: string | null;
+  /** true: the user said what it is. */
+  byUser: boolean;
 }
 
 /** The Claude models a run can be given, by the short names Claude Code and KeeperKit take. */
@@ -147,4 +181,9 @@ export type AgentAction =
   | { do: 'api-key'; key: string }
   | { do: 'api-key-clear' }
   | { do: 'configure'; mode?: 'staged' | 'finish'; arrangement?: 'keep' | 'improve' | 'new'; flair?: 'none' | 'little' | 'plenty'; target?: string; lufs?: number; ceilingDb?: number }
-  | { do: 'check-claude' };
+  | { do: 'check-claude' }
+  | { do: 'sounds-folder' }
+  | { do: 'sounds-scan' }
+  | { do: 'sounds-stop' }
+  | { do: 'sounds-forget' }
+  | { do: 'sound-kind'; id: string; kind: SoundKind };

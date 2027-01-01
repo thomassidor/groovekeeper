@@ -142,3 +142,21 @@ export function rateWords(hz: number): string {
 export function bufferTime(samples: number, hz: number): string {
   return `${((samples / hz) * 1000).toFixed(1)} ms`;
 }
+
+const soundNames: Record<string, [string, string]> = { riser: ['riser', 'risers'], downer: ['downer', 'downers'], impact: ['impact', 'impacts'], sweep: ['sweep', 'sweeps'], other: ['other', 'others'] };
+
+/** What a scan of the sample folder found: "412 sounds: 38 risers, 12 downers, 51 impacts, 9 sweeps, 302 others." */
+export function soundsLine(sounds: { folder: string | null; scanning: { done: number; of: number } | null; counts: Record<string, number>; unread: number; more: boolean }): string {
+  if (!sounds.folder) return 'No folder chosen.';
+  if (sounds.scanning) return sounds.scanning.of ? `Measuring ${Math.min(sounds.scanning.done + 1, sounds.scanning.of)} of ${sounds.scanning.of}. No sound is played.` : 'Looking for sounds.';
+  const all = Object.values(sounds.counts).reduce((sum, count) => sum + count, 0);
+  if (!all) return sounds.unread ? `No sound in it could be read (${sounds.unread} tried).` : 'No sounds found in it.';
+  const kinds = Object.entries(soundNames).filter(([kind]) => sounds.counts[kind]).map(([kind, [one, many]]) => `${sounds.counts[kind]} ${sounds.counts[kind] === 1 ? one : many}`);
+  const more = [sounds.unread ? `${sounds.unread} could not be read.` : '', sounds.more ? 'The folder holds more: the first 5000 by name were taken.' : ''].filter(Boolean);
+  return [`${all} ${all === 1 ? 'sound' : 'sounds'}: ${kinds.join(', ')}.`, ...more].join(' ');
+}
+
+/** How long a sound is: "0.4 s", "12 s". */
+export function soundLength(seconds: number): string {
+  return `${seconds < 10 ? seconds.toFixed(1) : Math.round(seconds)} s`;
+}

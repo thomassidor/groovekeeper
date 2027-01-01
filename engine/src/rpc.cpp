@@ -93,7 +93,7 @@ namespace
     {
         return name.rfind ("transport.", 0) == 0 || name.rfind ("render.", 0) == 0 || name.rfind ("job.", 0) == 0 || name == "plugin.scan" || name == "plugin.openWindow" || name == "plugin.picture"
                || name == "plugin.getProfile" || name == "plugin.setProfile" || name == "asset.getPeaks" || name.rfind ("audio.", 0) == 0
-               || name.rfind ("analyze.", 0) == 0 || name == "asset.analyze";
+               || name.rfind ("analyze.", 0) == 0 || name == "asset.analyze" || name == "sample.measure";
     }
 
     // Bytes as text, the usual way (RFC 4648), for the few places where JSON has to carry them
@@ -1316,6 +1316,72 @@ json Rpc::engineCommand (const std::string& command, const json& params)
         }
 
         return { { "audio", host.audioDevices() } };
+    }
+
+    if (command == "sample.measure")
+    {
+        // Which files of the computer are read is not for an agent to say
+        if (params["meta"]["source"] != "user")
+            refuse ("UNSUPPORTED", "Which files of the computer are read is the user's to say: only the user has sounds measured for the sample folder.", { { "at", "/meta/source" } });
+
+        const auto file = pathOf (params["path"].get<std::string>());
+        std::error_code problem;
+
+        if (! file.is_absolute())
+            refuse ("INVALID", "The sound is given as a full path.", { { "at", "/path" } });
+
+        if (! std::filesystem::is_regular_file (file, problem))
+            refuse ("NOT_FOUND", textOf (file) + " is not there.", { { "at", "/path" } });
+
+        // A sound to dress a song with is short: of a long file the start is enough to say what it is not
+        const double most = 120.0;
+        AudioData audio;
+        double whole = 0;
+
+        if (const auto read = host.readAudioStart (file, most, audio, whole); ! read.ok)
+            refuse ("UNSUPPORTED", read.error, { { "at", "/path" } });
+
+        if (audio.frames() == 0 || audio.channels < 1)
+            refuse ("UNSUPPORTED", textOf (file) + " holds no sound.", { { "at", "/path" } });
+
+        // More than two channels: the first two
+        const auto frames = audio.frames();
+        const auto channels = std::min (2, audio.channels);
+        std::vector<float> two;
+
+        if (audio.channels > 2)
+        {
+            two.resize (static_cast<std::size_t> (frames) * 2);
+
+            for (long long f = 0; f < frames; ++f)
+                for (int c = 0; c < 2; ++c)
+                    two[static_cast<std::size_t> (f) * 2 + static_cast<std::size_t> (c)] = audio.samples[static_cast<std::size_t> (f) * static_cast<std::size_t> (audio.channels) + static_cast<std::size_t> (c)];
+        }
+
+        const Sound sound { audio.channels > 2 ? two.data() : audio.samples.data(), frames, channels, audio.sampleRate };
+        const auto shape = shapeOf (sound);
+        const auto tonality = tonalityOf (sound);
+        const auto tenths = [] (const std::vector<double>& values)
+        {
+            auto out = json::array();
+
+            for (const auto value : values)
+                out.push_back (std::round (value * 10.0) / 10.0);
+
+            return out;
+        };
+
+        return { { "seconds", whole },
+                 { "measuredSeconds", static_cast<double> (frames) / audio.sampleRate },
+                 { "sampleRate", audio.sampleRate },
+                 { "channels", audio.channels },
+                 { "perSecond", shape.perSecond },
+                 { "levelsDb", tenths (shape.levelsDb) },
+                 { "brightHz", tenths (shape.brightHz) },
+                 { "peakDb", std::round (shape.peakDb * 10.0) / 10.0 },
+                 { "peakAtSeconds", shape.peakAtSeconds },
+                 { "key", tonality.key.empty() ? json (nullptr) : json (tonality.key) },
+                 { "keyConfidence", tonality.confidence } };
     }
 
     if (command == "plugin.getProfile" || command == "plugin.setProfile")

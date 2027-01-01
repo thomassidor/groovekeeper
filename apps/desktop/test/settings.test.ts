@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { engineProgram, testPluginFolder } from '../../../packages/protocol/test/find-engine.ts';
 import type { FlowView } from '../src/flow-view.ts';
-import { appFolder, done, launch, looksAsKept, menu, until, type Running } from './in-app.ts';
+import { writeSound } from '../../../packages/agent/test/song.ts';
+import { appFolder, done, launch, looksAsKept, menu, pickNext, until, type Running } from './in-app.ts';
 
 const built = existsSync(join(appFolder, 'dist', 'window', 'index.html'));
 
@@ -47,7 +48,7 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await button('Settings').click();
     await shown('settings');
     await expect(page.locator('.w-title').textContent()).resolves.toBe('Settings');
-    await expect(page.locator('.c-tab').allTextContents()).resolves.toEqual(['Audio', 'Plugins', 'AI', 'From outside']);
+    await expect(page.locator('.c-tab').allTextContents()).resolves.toEqual(['Audio', 'Plugins', 'AI', 'Sounds', 'From outside']);
     await expect(page.locator('[data-gk="set-audio"] .c-kv').textContent()).resolves.toContain('clock (no sound card)');
     await expect(page.locator('[data-gk="set-audio"] select').count()).resolves.toBe(0);
     // Only the chosen tab's part is there
@@ -211,6 +212,62 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     expect(running.pageErrors).toEqual([]);
   }, 60000);
 
+  test('the sample folder: chosen, scanned without a sound, each sound sorted, and a sorting the user corrects stays', async () => {
+    const { page, app } = running;
+    // Made-up sounds: one that gets louder, one that dies away, and a tone that does neither
+    const sounds = join(folder, 'my sounds');
+    mkdirSync(join(sounds, 'Hits'), { recursive: true });
+    let seed = 7;
+    const hiss = (): number => ((seed = (seed * 1664525 + 1013904223) >>> 0), seed / 2147483648 - 1);
+    writeSound(join(sounds, 'Air up.wav'), 2, (t) => 0.5 * 10 ** ((-40 * (1 - t / 2)) / 20) * hiss());
+    writeSound(join(sounds, 'Hits', 'Thud.wav'), 1.5, (t) => 0.8 * Math.exp(-t / 0.12) * Math.sin(2 * Math.PI * 60 * t));
+    writeSound(join(sounds, 'Hum.wav'), 1, (t) => 0.2 * Math.sin(2 * Math.PI * 110 * t));
+    writeFileSync(join(sounds, 'readme.txt'), 'not a sound');
+
+    await menu(app, 'settings');
+    await shown('settings');
+    await tab('Sounds').click();
+    const line = () => page.locator('[data-gk="sounds"]');
+    const list = () => page.locator('[data-gk="set-sounds"] .c-table-row');
+    await expect(line().textContent()).resolves.toBe('No folder chosen.');
+    await expect(list().count()).resolves.toBe(0);
+
+    // The folder comes from the system's own dialog, which the test answers
+    await pickNext(app, sounds);
+    await button('Choose a folder').click();
+    await until('the scan to end', () => line().getAttribute('data-state'), (state) => state === 'scanned', 60000);
+    await expect(line().textContent()).resolves.toBe('3 sounds: 1 riser, 1 impact, 1 other.');
+    await expect(page.locator('[data-gk="set-sounds"] .c-kv').textContent()).resolves.toContain('my sounds');
+    await until('the list', () => list().count(), (count) => count === 3);
+    const kinds = (): Promise<string[]> => page.locator('[data-gk="set-sounds"] select').evaluateAll((all) => all.map((one) => `${one.getAttribute('aria-label')}: ${(one as unknown as { value: string }).value}`));
+    await expect(kinds()).resolves.toEqual(['What "Air up" is: riser', 'What "Thud" is: impact', 'What "Hum" is: other']);
+    await expect(list().nth(1).innerText()).resolves.toContain('Hits');
+    await looksAsKept(page, 'settings-sounds', '[data-gk="page"]', undefined, ['[data-gk="set-sounds"] .c-kv']);
+
+    // The hum is a downer, says the user: the count follows, and only that kind is listed when it is picked
+    await page.getByLabel('What "Hum" is').selectOption('downer');
+    await until('the count', async () => (await line().textContent()) ?? '', (words) => words === '3 sounds: 1 riser, 1 downer, 1 impact.');
+    await page.locator('[data-gk="sound-kinds"]').getByText('Downers', { exact: true }).click();
+    await until('the list', () => list().count(), (count) => count === 1);
+    await expect(kinds()).resolves.toEqual(['What "Hum" is: downer']);
+    await page.locator('[data-gk="sound-kinds"]').getByText('All', { exact: true }).click();
+
+    // A scan again measures nothing anew and keeps the user's word; it is kept in the app's own folder, not in a project
+    await button('Scan again').click();
+    await until('the scan to end', () => line().getAttribute('data-state'), (state) => state === 'scanned', 60000);
+    await expect(line().textContent()).resolves.toBe('3 sounds: 1 riser, 1 downer, 1 impact.');
+    const kept = JSON.parse(readFileSync(join(folder, 'user', 'sounds.json'), 'utf8')) as { folder: string; samples: Array<{ name: string; kind: string; sortedBy: string }> };
+    expect(kept.folder).toBe(sounds);
+    expect(kept.samples.map((sample) => [sample.name, sample.kind, sample.sortedBy])).toEqual([['Air up', 'riser', 'app'], ['Thud', 'impact', 'app'], ['Hum', 'downer', 'user']]);
+
+    // Forgotten, nothing of it is left
+    await button('Forget it').click();
+    await until('the folder to be gone', async () => (await line().textContent()) ?? '', (words) => words === 'No folder chosen.');
+    await expect(list().count()).resolves.toBe(0);
+    await page.keyboard.press('Escape');
+    await shown('welcome');
+    expect(running.pageErrors).toEqual([]);
+  }, 120000);
 
   test('the door for an AI from outside is closed until its switch is pressed, and says where its file is', async () => {
     const { page, app } = running;

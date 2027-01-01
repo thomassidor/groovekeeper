@@ -143,4 +143,20 @@ struct Measurements
 
 Measurements measure (const Sound&, double secondsEach = 0.5, bool timingAndKey = false);
 
+/// How a short sound moves from its start to its end: what tells a riser from an impact without hearing it.
+struct Shape
+{
+    /// How many levels there are for a second.
+    int perSecond = 20;
+    /// The level of each stretch, in dB of full scale (a full-scale sine is at -3). Silence is at -120.
+    std::vector<double> levelsDb;
+    /// How bright each stretch is: the frequency its crossings of zero make, in Hz. 0 where it is silent.
+    std::vector<double> brightHz;
+    /// The highest sample, in dB of full scale, and where it is.
+    double peakDb = -120;
+    double peakAtSeconds = 0;
+};
+
+Shape shapeOf (const Sound&);
+
 } // namespace gk

@@ -2,7 +2,7 @@
 // lengths, sizes and days.
 import { describe, expect, test } from 'vitest';
 import type { ReportItem } from '../../../packages/protocol/src/index.ts';
-import { MOST_LINES, bufferTime, clock, opened, rateWords, reportLines, roleWord, scanLine, settingsOf, wavSize } from '../src/window/pages/words.ts';
+import { MOST_LINES, bufferTime, clock, opened, rateWords, reportLines, roleWord, scanLine, settingsOf, soundLength, soundsLine, wavSize } from '../src/window/pages/words.ts';
 
 const item = (kind: string, name: string, note = ''): ReportItem => ({ kind, name, note });
 
@@ -93,4 +93,17 @@ test('a sample rate and a buffer in words', () => {
   expect(rateWords(88200)).toBe('88.2 kHz');
   expect(bufferTime(256, 48000)).toBe('5.3 ms');
   expect(bufferTime(480, 48000)).toBe('10.0 ms');
+});
+
+test('the sample folder in a line: none chosen, a scan under way, and what was found', () => {
+  const counts = { riser: 0, downer: 0, impact: 0, sweep: 0, other: 0 };
+  const none = { folder: null, scanning: null, counts, unread: 0, more: false };
+  expect(soundsLine(none)).toBe('No folder chosen.');
+  expect(soundsLine({ ...none, folder: 'a folder', scanning: { done: 0, of: 0 } })).toBe('Looking for sounds.');
+  expect(soundsLine({ ...none, folder: 'a folder', scanning: { done: 11, of: 40 } })).toBe('Measuring 12 of 40. No sound is played.');
+  expect(soundsLine({ ...none, folder: 'a folder' })).toBe('No sounds found in it.');
+  expect(soundsLine({ ...none, folder: 'a folder', unread: 2 })).toBe('No sound in it could be read (2 tried).');
+  expect(soundsLine({ ...none, folder: 'a folder', counts: { riser: 38, downer: 1, impact: 51, sweep: 0, other: 302 } })).toBe('392 sounds: 38 risers, 1 downer, 51 impacts, 302 others.');
+  expect(soundsLine({ ...none, folder: 'a folder', counts: { ...counts, impact: 1 }, unread: 3, more: true })).toBe('1 sound: 1 impact. 3 could not be read. The folder holds more: the first 5000 by name were taken.');
+  expect([soundLength(0.42), soundLength(9.96), soundLength(12.4)]).toEqual(['0.4 s', '10.0 s', '12 s']);
 });
