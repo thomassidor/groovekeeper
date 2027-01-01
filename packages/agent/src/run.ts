@@ -7,7 +7,7 @@ import { runToolLoop, type FakeScript, type LoopResult } from 'keeperkit/llm';
 import { measureMix, MeasureError, type AgentEngine } from './measure.ts';
 import { analysisText, partsText, projectText } from './say.ts';
 import { Session, type Action, type Call, type Ended, type SessionOptions } from './session.ts';
-import { presets, promptVersion, stageInstructions, stageNames, systemPrompt, usualLimits, type Arrangement, type Limits, type MasterTarget, type Stage } from './stages.ts';
+import { presets, promptVersion, stageInstructions, stageNames, systemPrompt, usualLimits, type Arrangement, type Flair, type Limits, type MasterTarget, type Stage } from './stages.ts';
 
 export type Backend = 'claude-code' | 'api' | 'fake';
 
@@ -35,6 +35,8 @@ export interface RunOptions {
   target?: MasterTarget;
   /** Arrange: whether the arrangement that is there is improved or a new one is built. */
   arrangement?: Arrangement;
+  /** Arrange: how much may be added beyond putting the song in order. none if left out. */
+  flair?: Flair;
   /** What earlier runs of this stage did, for a run that takes the stage up again. */
   earlier?: Action[];
   /** What the user has said that the stage has to take in: feedback, or the answer to a question. */
@@ -101,11 +103,11 @@ export function writeWhole(file: string, text: string): void {
 }
 
 /** What the model is given at the start of a run. */
-export async function runPrompt(options: Pick<RunOptions, 'engine' | 'stage' | 'earlier' | 'fromUser' | 'toldBefore' | 'asked' | 'arrangement'>, session: Session): Promise<string> {
+export async function runPrompt(options: Pick<RunOptions, 'engine' | 'stage' | 'earlier' | 'fromUser' | 'toldBefore' | 'asked' | 'arrangement' | 'flair'>, session: Session): Promise<string> {
   const project = (await options.engine.command('project.getState', { meta: session.meta, detail: 'full' })).project!;
   // The prompt shows the project whole: a change by someone else after this is one the model has not seen
   session.saw(project.revision);
-  const parts = [stageInstructions(options.stage, session.limits, session.target, options.arrangement ?? 'new'), `The project as it stands:\n${projectText(project)}`];
+  const parts = [stageInstructions(options.stage, session.limits, session.target, options.arrangement ?? 'new', options.flair ?? 'none'), `The project as it stands:\n${projectText(project)}`];
   if (options.stage === 'arrange') parts.push(`The parts and their variants:\n${partsText(project)}`);
   try {
     parts.push(`The mix, measured now:\n${analysisText(await measureMix(options.engine, session.meta), 'The whole mix')}`);
@@ -174,6 +176,7 @@ export async function runStage(options: RunOptions): Promise<RunResult> {
     source: options.source,
     limits,
     target: options.target ?? presets.streaming,
+    flair: options.flair,
     earlier: options.earlier,
     onAction: options.onAction,
     onCall: (call) => {

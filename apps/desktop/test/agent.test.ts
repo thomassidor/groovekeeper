@@ -122,10 +122,23 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     await expect(start.getAttribute('aria-disabled')).resolves.toBeNull();
     await expect(page.locator('.c-help').allInnerTexts()).resolves.toEqual(expect.arrayContaining(['The stage pauses after this many edits.', 'A turn is one answer from the AI.']));
     // The arrangement: kept unless the user says otherwise
+    // …and with it kept there is no flair to pick
+    const flair = page.locator('[data-gk="flair"]');
+    const flairIs = (): Promise<string> => Promise.all([flair.getAttribute('data-flair'), flair.locator('.c-seg-item.is-on').innerText(), flair.locator('.c-seg').getAttribute('aria-disabled'), flair.locator('.c-help').innerText()]).then((all) => all.map(String).join(' | '));
+    await expect(flairIs()).resolves.toBe('none | NONE | true | Nothing is added while the arrangement is kept.');
+    // (a press on it does nothing)
+    await flair.getByText('Plenty').click({ force: true });
     await page.locator('[data-gk="arrangement"]').getByText('Build a new one').click();
     await until('the arrangement chosen', () => page.locator('[data-gk="arrangement"] .is-on').innerText(), (words) => words.startsWith('Build a new one'));
+    // With an arrangement of the AI's: a little, unless the user picks otherwise
+    await until('flair, a little', flairIs, (words) => words === 'little | A LITTLE | null | A section that comes back differs in one thing. An intro or ending is built where the song has none.');
+    await flair.getByText('Plenty').click();
+    await until('flair, plenty', flairIs, (words) => words === 'plenty | PLENTY | null | Sections that come back differ more, and a breakdown may be built.');
+    await flair.getByText('None').click();
+    await until('flair, none', flairIs, (words) => words === 'none | NONE | null | Nothing is added. A section that comes back may be a copy.');
     await page.locator('[data-gk="arrangement"]').getByText('Keep it').click();
     await until('the arrangement kept', () => page.locator('[data-gk="arrangement"] .is-on').innerText(), (words) => words.startsWith('Keep it'));
+    await until('no flair with it', flairIs, (words) => words.startsWith('none | NONE | true'));
     // A track is left as it is from here, as from the timeline
     await page.locator('[data-gk="locks"]').getByRole('switch', { name: 'Voice' }).click();
     await until('the lock', async () => (await track(song.voice)).locked, (locked) => locked);

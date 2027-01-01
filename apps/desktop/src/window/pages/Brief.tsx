@@ -4,12 +4,19 @@
 // It lies over the main window and is the window's own: the brief itself is the project's (project.setBrief),
 // the rest is told to the main process, which keeps it with the project's runs.
 import { useEffect, useRef, useState } from 'react';
-import { Button, Choice, Field, Input, Lab, Note, Page, Space, Switch, Tag } from '../../../../../packages/design/src/index.ts';
+import { Button, Choice, Field, Input, Lab, Note, Page, Segments, Space, Switch, Tag } from '../../../../../packages/design/src/index.ts';
 import type { AgentView } from '../../agent-view.ts';
 import { theStore, useStore } from '../use-store.ts';
 import { Pick } from './Pick.tsx';
 
 const minus = (value: number): string => String(value).replace('-', '\u2212');
+
+// How much the AI may add in Arrange beyond putting the song in order: the pick, its name, and what it means
+const FLAIRS: ReadonlyArray<readonly [AgentView['flair'], string, string]> = [
+  ['none', 'None', 'Nothing is added. A section that comes back may be a copy.'],
+  ['little', 'A little', 'A section that comes back differs in one thing. An intro or ending is built where the song has none.'],
+  ['plenty', 'Plenty', 'Sections that come back differ more, and a breakdown may be built.'],
+];
 const targetWords = (target: { name: string; lufs: number; ceilingDb: number }): string => `${target.name} \u00b7 ${minus(target.lufs)} LUFS, ${minus(target.ceilingDb)} dBTP`;
 
 // What the run will go on, and whether that is there to go on
@@ -153,6 +160,11 @@ export function Brief({ agent }: { agent: AgentView }) {
           <Choice title="Build a new one" on={agent.arrangement === 'new'} disabled={!agent.arrangementOpen} onPress={() => store.agentAct({ do: 'configure', arrangement: 'new' })}>
             The AI chooses from everything that was recorded.
           </Choice>
+        </div>
+        <div className="w-flair" data-gk="flair" data-flair={agent.flair}>
+          <Lab>Flair</Lab>
+          <Segments items={FLAIRS.map(([, name]) => name)} on={FLAIRS.find(([flair]) => flair === agent.flair)![1]} disabled={!agent.arrangementOpen || agent.arrangement === 'keep'} onChange={(name) => store.agentAct({ do: 'configure', flair: FLAIRS.find(([, one]) => one === name)![0] })} />
+          <span className="c-help">{agent.arrangement === 'keep' ? 'Nothing is added while the arrangement is kept.' : FLAIRS.find(([flair]) => flair === agent.flair)![2]}</span>
         </div>
         {noClaude && (
           <Note icon="triangle-alert" kind="warn">

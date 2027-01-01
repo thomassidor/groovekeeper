@@ -13,7 +13,7 @@ const stage = (name: StageView['stage'], status: StageView['status'], more: Part
   stage: name, name: name[0]!.toUpperCase() + name.slice(1), status, edits: 0, kept: 0, turns: 0, tokens: 0, costUsd: null, pausedWhy: null, pausedMessage: null, fromCheckpointId: null, checks: [], ...more,
 });
 const view = (stages: StageView[], more: Partial<AgentView> = {}): AgentView => ({
-  open: true, started: true, mode: 'staged', arrangement: 'keep', arrangementOpen: true, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages,
+  open: true, started: true, mode: 'staged', arrangement: 'keep', flair: 'none', arrangementOpen: true, target: { name: 'Streaming', lufs: -14, ceilingDb: -1 }, targets: [], limits: { edits: 40, turns: 80 }, stages,
   running: stages.find((one) => one.status === 'running')?.stage ?? null, working: null, since: null, turn: 0, chat: [], actions: [], claude: { state: 'ready', who: null, hint: null }, scripted: false, runsOn: { use: 'claude-code', model: 'opus', effort: 'high', hasKey: false, canKeep: false, held: null }, outside: { on: false, address: null, file: null, stage: null }, ...more,
 });
 const notes = (agent: AgentView | null): string[] => stagesFor(agent).map((one) => `${one.name} ${one.state} ${one.note}`);
@@ -146,6 +146,12 @@ describe('Claude Code that is not there', () => {
     expect(host.view.stages.map((one) => `${one.stage} ${one.status}`)).toEqual(['prepare todo', 'arrange todo', 'mix todo', 'master todo']);
     await host.act({ do: 'configure', arrangement: 'sideways' });
     expect(host.view.arrangement).toBe('new');
+    // Flair: a little with an arrangement the AI makes, the user's to pick, and none again with the arrangement kept
+    expect(host.view.flair).toBe('little');
+    await host.act({ do: 'configure', flair: 'plenty' });
+    expect(host.view.flair).toBe('plenty');
+    await host.act({ do: 'configure', flair: 'lots' });
+    expect(host.view.flair).toBe('plenty');
     await host.act({ do: 'configure', arrangement: 'keep' });
     expect(host.view.stages[1]).toMatchObject({ stage: 'arrange', status: 'skipped' });
 

@@ -9,7 +9,7 @@ tools. It gets no sound: only names, the project's structure and what the engine
 | File | What is in it |
 |---|---|
 | `src/stages.ts` | The stages, the commands each may use, the limits, the master targets |
-| `prompts/v2/` | What the model is told: `system.md`, and one file per stage. A change is a new folder |
+| `prompts/v3/` | What the model is told: `system.md`, and one file per stage. A change is a new folder |
 | `src/session.ts` | The tools of one stage, and the rules they keep |
 | `src/measure.ts` | Measuring through the engine, and what a goal is |
 | `src/say.ts` | The project and the measurements as short text for a model |

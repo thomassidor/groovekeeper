@@ -71,6 +71,8 @@ export interface AgentView {
   mode: 'staged' | 'finish';
   /** What is done about the arrangement that is there. keep: there is no Arrange stage. */
   arrangement: 'keep' | 'improve' | 'new';
+  /** Arrange: how much the AI may add beyond putting the song in order. none with the arrangement kept. */
+  flair: 'none' | 'little' | 'plenty';
   /** false: the Arrange stage or a later one has begun, and the choice stands. */
   arrangementOpen: boolean;
   target: TargetView;
@@ -116,5 +118,5 @@ export type AgentAction =
   | { do: 'effort'; effort: EffortName }
   | { do: 'api-key'; key: string }
   | { do: 'api-key-clear' }
-  | { do: 'configure'; mode?: 'staged' | 'finish'; arrangement?: 'keep' | 'improve' | 'new'; target?: string; lufs?: number; ceilingDb?: number; edits?: number; turns?: number }
+  | { do: 'configure'; mode?: 'staged' | 'finish'; arrangement?: 'keep' | 'improve' | 'new'; flair?: 'none' | 'little' | 'plenty'; target?: string; lufs?: number; ceilingDb?: number; edits?: number; turns?: number }
   | { do: 'check-claude' };

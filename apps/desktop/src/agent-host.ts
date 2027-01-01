@@ -182,6 +182,7 @@ export class AgentHost {
       started: progress?.started ?? false,
       mode: progress?.mode ?? 'staged',
       arrangement: progress?.arrangement ?? 'keep',
+      flair: progress?.flair ?? 'none',
       arrangementOpen: !!progress && progress.stages.filter((one) => one.stage !== 'prepare').every((one) => one.status === 'todo' || one.status === 'skipped'),
       target: progress?.target ?? presets.streaming,
       targets,
@@ -254,6 +255,7 @@ export class AgentHost {
           target: () => this.director?.progress.target ?? presets.streaming,
           limits: () => this.director?.progress.limits ?? {},
           arrangement: () => (this.director?.progress.arrangement === 'new' ? 'new' : 'improve'),
+          flair: () => this.director?.progress.flair ?? 'none',
           onStage: (stage, state) => {
             this.outsideStage = state === 'begun' ? stageNames[stage] : null;
             this.outsideKey = stage;
@@ -374,6 +376,7 @@ export class AgentHost {
         director.configure({
           ...(action.mode === 'staged' || action.mode === 'finish' ? { mode: action.mode } : {}),
           ...(action.arrangement === 'keep' || action.arrangement === 'improve' || action.arrangement === 'new' ? { arrangement: action.arrangement } : {}),
+          ...(action.flair === 'none' || action.flair === 'little' || action.flair === 'plenty' ? { flair: action.flair } : {}),
           ...(target ? { target } : {}),
           limits: { ...(edits !== undefined ? { edits } : {}), ...(turns !== undefined ? { turns } : {}) },
         });

@@ -40,6 +40,7 @@ import {
   stretchLimit,
   usualLimits,
   type EditTool,
+  type Flair,
   type Limits,
   type MasterTarget,
   type Stage,
@@ -118,6 +119,8 @@ export interface SessionOptions {
   limits?: Partial<Limits>;
   /** What the Master stage aims for. */
   target?: MasterTarget;
+  /** Arrange: how much may be added beyond putting the song in order. none if left out. */
+  flair?: Flair;
   /** What earlier runs of this stage did: they count towards the limits. */
   earlier?: Action[];
   onAction?(action: Action): void;
@@ -128,6 +131,39 @@ export interface SessionOptions {
   drawMs?: number;
   /** true: the pictures that tools answered with are held in `pictures`, for a run to write beside its file. */
   keepPictures?: boolean;
+}
+
+/** "Verse 2" and "verse" are the same kind of section: its name without a number at the end. */
+const kindOf = (name: string): string => name.trim().replace(/[\s#]*\d+$/, '').trim().toLowerCase();
+
+/**
+ * The sections that play just what the one before them of their kind plays: the same recordings, at the same
+ * places from the section's first beat, for as long. Each with the name of that earlier one.
+ */
+export function repeatsAlike(project: Project): Array<[later: string, earlier: string]> {
+  const per = beatsPerBar(project);
+  const plays = (section: Project['sections'][number]): string => {
+    const from = (section.startBar - 1) * per;
+    const to = from + section.lengthBars * per;
+    const lines: string[] = [];
+    for (const track of project.tracks) {
+      for (const clip of track.clips) {
+        if (clip.startBeats < from - 1e-6 || clip.startBeats >= to - 1e-6) continue;
+        lines.push(`${track.id} ${clip.assetId} ${(clip.startBeats - from).toFixed(2)} ${clip.offsetSeconds.toFixed(2)} ${clip.lengthSeconds.toFixed(2)}`);
+      }
+    }
+    return lines.sort().join('|');
+  };
+  const last = new Map<string, { name: string; plays: string; lengthBars: number }>();
+  const alike: Array<[string, string]> = [];
+  for (const section of [...project.sections].sort((a, b) => a.startBar - b.startBar)) {
+    const kind = kindOf(section.name);
+    const now = { name: section.name, plays: plays(section), lengthBars: section.lengthBars };
+    const before = last.get(kind);
+    if (before && now.plays !== '' && before.lengthBars === now.lengthBars && before.plays === now.plays) alike.push([now.name, before.name]);
+    last.set(kind, now);
+  }
+  return alike;
 }
 
 /** A tool says no, in words the model can act on. */
@@ -776,6 +812,11 @@ export class Session {
       })
       .map((part) => part.name);
     if (same.length) checks.push({ what: 'variants change across the song', ok: false, must: false, words: `The same variant plays in every section it is in, though there are others: ${same.join(', ')}.` });
+    // With flair: a section that comes back is not a copy of the time before
+    if ((this.options.flair ?? 'none') !== 'none') {
+      const copies = repeatsAlike(project).map(([later, earlier]) => `"${later}" plays just what "${earlier}" plays`);
+      checks.push({ what: 'a section that comes back differs', ok: copies.length === 0, must: false, words: copies.length ? `${copies.join('; ')}.` : 'No section is a copy of the one before it of its kind.' });
+    }
     const unused = unusedVariants(project);
     checks.push({ what: 'variants left unused', ok: true, must: false, words: unused.length ? `Left unused: ${unused.join('; ')}.` : 'Every variant is used.' });
     return checks;

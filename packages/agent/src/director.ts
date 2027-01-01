@@ -8,7 +8,7 @@ import type { FakeScript } from 'keeperkit/llm';
 import { goalMeasures, type AgentEngine } from './measure.ts';
 import { runStage, writeWhole, type Backend, type RunOutcome } from './run.ts';
 import type { Action, Check, EditCommand, ReportedProblem, Session } from './session.ts';
-import { editTools, presets, stageNames, stages, usualLimits, type Arrangement, type EditTool, type Limits, type MasterTarget, type Stage } from './stages.ts';
+import { editTools, flairFor, flairs, presets, stageNames, stages, usualLimits, type Arrangement, type EditTool, type Flair, type Limits, type MasterTarget, type Stage } from './stages.ts';
 
 /**
  * todo: not begun. running: the model is at work. waiting: finished, and the user has to approve it.
@@ -66,6 +66,8 @@ export interface Progress {
   mode: Mode;
   /** What is done about the arrangement that is there. keep: there is no Arrange stage. */
   arrangement: Arrangement;
+  /** Arrange: how much may be added beyond putting the song in order. */
+  flair: Flair;
   target: MasterTarget;
   limits: Limits;
   /** false until the user has started the work once. */
@@ -214,9 +216,12 @@ function progressFrom(text: string, fresh: Progress): Progress | null {
   const target = isObject(kept.target) && isText(kept.target.name) && typeof kept.target.lufs === 'number' && typeof kept.target.ceilingDb === 'number' ? { name: kept.target.name, lufs: kept.target.lufs, ceilingDb: kept.target.ceilingDb } : fresh.target;
   const limits = isObject(kept.limits) ? kept.limits : {};
   const atLeastOne = (value: unknown, otherwise: number): number => (typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.floor(value) : otherwise);
+  const arrangement = kept.arrangement === 'keep' || kept.arrangement === 'improve' || kept.arrangement === 'new' ? kept.arrangement : fresh.arrangement;
   return {
     mode: kept.mode === 'finish' || kept.mode === 'staged' ? kept.mode : fresh.mode,
-    arrangement: kept.arrangement === 'keep' || kept.arrangement === 'improve' || kept.arrangement === 'new' ? kept.arrangement : fresh.arrangement,
+    arrangement,
+    // What was kept before there was such a pick: as the pick starts out. With the arrangement kept there is no Arrange stage to add anything
+    flair: arrangement === 'keep' ? 'none' : (flairs as unknown[]).includes(kept.flair) ? (kept.flair as Flair) : flairFor(arrangement),
     target,
     limits: { edits: atLeastOne(limits.edits, fresh.limits.edits), turns: atLeastOne(limits.turns, fresh.limits.turns), roundsPerGoal: atLeastOne(limits.roundsPerGoal, fresh.limits.roundsPerGoal) },
     started: kept.started === true,
@@ -250,6 +255,7 @@ export class Director {
     this.state = {
       mode: 'staged',
       arrangement: skip.includes('arrange') ? 'keep' : 'new',
+      flair: flairFor(skip.includes('arrange') ? 'keep' : 'new'),
       target: presets.streaming,
       limits: usualLimits,
       started: false,
@@ -348,16 +354,21 @@ export class Director {
   }
 
   /** How the work is to go. Not while a stage runs. */
-  configure(set: { mode?: Mode; target?: MasterTarget; limits?: Partial<Limits>; arrangement?: Arrangement }): void {
+  configure(set: { mode?: Mode; target?: MasterTarget; limits?: Partial<Limits>; arrangement?: Arrangement; flair?: Flair }): void {
     if (this.busy) return;
     if (set.mode) this.state.mode = set.mode;
     // The arrangement can be decided until the Arrange stage or a later one has begun
     const arrange = this.state.stages.find((one) => one.stage === 'arrange')!;
     const later = this.state.stages.slice(this.state.stages.indexOf(arrange) + 1).some((one) => one.status !== 'todo' && one.status !== 'skipped');
-    if (set.arrangement && !later && (arrange.status === 'todo' || arrange.status === 'skipped')) {
+    const open = !later && (arrange.status === 'todo' || arrange.status === 'skipped');
+    if (set.arrangement && open) {
+      // The flair pick starts anew with the arrangement's: a little, and none where the arrangement is kept
+      if (set.arrangement !== this.state.arrangement) this.state.flair = flairFor(set.arrangement);
       this.state.arrangement = set.arrangement;
       arrange.status = set.arrangement === 'keep' ? 'skipped' : 'todo';
     }
+    // Flair is Arrange's to add: with the arrangement kept there is no such stage, and it stays at none
+    if (set.flair && open && this.state.arrangement !== 'keep') this.state.flair = set.flair;
     if (set.target) this.state.target = set.target;
     if (set.limits) this.state.limits = { ...this.state.limits, ...set.limits };
     this.changed();
@@ -511,6 +522,7 @@ export class Director {
         limits: this.state.limits,
         target: this.state.target,
         arrangement: this.state.arrangement === 'keep' ? 'new' : this.state.arrangement,
+        flair: this.state.flair,
         earlier: stage.actions,
         fromUser,
         toldBefore,

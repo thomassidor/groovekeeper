@@ -325,6 +325,7 @@
 .w-row>.c-in{flex:1}
 .w-pair{display:grid;grid-template-columns:1fr 1fr;gap:var(--gk-space-3)}
 .w-trio{display:grid;grid-template-columns:1fr 1fr 1fr;gap:var(--gk-space-3)}
+.w-flair{display:flex;align-items:center;gap:var(--gk-space-4)}
 .w-indent{padding-left:var(--gk-space-6)}
 .w-form{display:flex;flex-direction:column;gap:var(--gk-space-5)}
 .w-rowbox{display:flex;align-items:center;gap:var(--gk-space-4);padding:var(--gk-space-4);border:var(--gk-border-thin) solid var(--gk-color-line-divider);background:var(--gk-color-ground-panel)}

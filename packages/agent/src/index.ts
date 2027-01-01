@@ -5,6 +5,9 @@ export { newRunId, runPrompt, runStage, type Backend, type RunOptions, type RunO
 export {
   allowed,
   editTools,
+  flairFor,
+  flairNames,
+  flairs,
   mixHeadroomDb,
   presets,
   promptVersion,
@@ -17,6 +20,7 @@ export {
   stretchLimit,
   type Arrangement,
   type EditTool,
+  type Flair,
   type Limits,
   type MasterTarget,
   type Stage,

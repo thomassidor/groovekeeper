@@ -18,6 +18,7 @@ The panel on the right is the AI's. Open the brief:
 - **What you want**, in your own words.
 - **Staged** or **Just finish it**. Staged stops after every stage for your yes.
 - **The arrangement**: keep it, improve it, or build a new one. A project with nothing on the timeline starts out with a new one.
+- **Flair**: how much the AI adds in Arrange beyond putting the song in order. *None*: nothing. *A little*: a section that comes back differs from the time before in one thing, and an intro or ending is built where the song has none. *Plenty*: more of that, and a breakdown may be built. It starts at a little, and stays at none while the arrangement is kept.
 - **Master for**: streaming, loud, dynamic, or your own loudness and ceiling.
 - **Limits**: how many edits and turns a stage may use.
 - **Leave as is**: tracks the AI must not touch.

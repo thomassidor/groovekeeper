@@ -137,6 +137,27 @@ describe.skipIf(!engineProgram)('the Arrange stage', () => {
     expect(after.tracks.filter((one) => one.partId).map((one) => one.clips.length)).toEqual([4, 4, 2, 1]);
   }, 240000);
 
+  test('with flair, the check names a section that comes back as a copy; without, it does not speak of it', async () => {
+    const before = await project();
+    // Two verses of two bars, and every track plays in the second what it plays in the first
+    const adds = before.tracks.filter((track) => track.clips.length).map((track) => ({ command: 'clip.add' as const, params: { trackId: track.id, assetId: track.clips[0]!.assetId, at: { bar: 3 }, lengthSeconds: track.clips[0]!.lengthSeconds } }));
+    expect(adds).toHaveLength(4);
+    await client.command('batch.apply', { meta: user, commands: adds as never });
+    await client.command('section.create', { meta: user, name: 'Verse 1', startBar: 1, lengthBars: 2 });
+    await client.command('section.create', { meta: user, name: 'Verse 2', startBar: 3, lengthBars: 2 });
+
+    const repeat = async (flair?: 'none' | 'little' | 'plenty') => (await new Session({ engine: client, stage: 'arrange', runId: newRunId(), ...(flair ? { flair } : {}) }).checks()).find((check) => check.what === 'a section that comes back differs');
+    expect(await repeat()).toBeUndefined();
+    expect(await repeat('none')).toBeUndefined();
+    // Said, and not held against the stage: whether a copy is right is for the model and the user
+    expect(await repeat('little')).toEqual({ what: 'a section that comes back differs', ok: false, must: false, words: '"Verse 2" plays just what "Verse 1" plays.' });
+
+    // The bass is held back a bar in the second verse: no copy
+    const bass = (await project()).tracks.find((track) => track.name === 'Bass')!;
+    await client.command('clip.move', { meta: user, clipId: bass.clips.find((clip) => clip.startBeats === 8)!.id, at: { bar: 4 } });
+    expect(await repeat('plenty')).toEqual({ what: 'a section that comes back differs', ok: true, must: false, words: 'No section is a copy of the one before it of its kind.' });
+  }, 120000);
+
   test('whatever the model sends: a stretch beyond the limit needs a reason, and a choice without its clip does not finish', async () => {
     const before = await project();
     const session = new Session({ engine: client, stage: 'arrange', runId: newRunId() });

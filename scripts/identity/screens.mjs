@@ -212,6 +212,7 @@ export const brief = () =>
         ${choice('Improve it', 'The AI may change sections and swap variants.')}
         ${choice('Build a new one', 'The AI chooses from everything that was recorded.')}
       </div>
+      <div class="w-flair">${lab('Flair')}${seg(['None', 'A little', 'Plenty'], 'None', { state: 'disabled' })}<span class="c-help">Nothing is added while the arrangement is kept.</span></div>
     </section>
     <aside class="w-side">
       ${field('Master for', input(`Streaming \u00b7 ${M}14 LUFS, ${M}1 dBTP`, { kind: 'select' }))}
@@ -335,6 +336,7 @@ export const screensCss = tk(`
 .w-row>.c-in{flex:1}
 .w-pair{display:grid;grid-template-columns:1fr 1fr;gap:$sp3}
 .w-trio{display:grid;grid-template-columns:1fr 1fr 1fr;gap:$sp3}
+.w-flair{display:flex;align-items:center;gap:$sp4}
 .w-indent{padding-left:$sp6}
 .w-form{display:flex;flex-direction:column;gap:$sp5}
 .w-rowbox{display:flex;align-items:center;gap:$sp4;padding:$sp4;border:$thin solid $line;background:$panel}

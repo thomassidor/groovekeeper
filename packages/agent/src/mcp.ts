@@ -21,7 +21,7 @@ import type { AgentEngine } from './measure.ts';
 import { commandLine } from './protocol-text.ts';
 import { newRunId } from './run.ts';
 import { Session, type SessionOptions } from './session.ts';
-import { allowed, editTools, presets, stageInstructions, stageNames, stages, systemPrompt, usualLimits, type Arrangement, type EditTool, type Limits, type MasterTarget, type Stage } from './stages.ts';
+import { allowed, editTools, presets, stageInstructions, stageNames, stages, systemPrompt, usualLimits, type Arrangement, type EditTool, type Flair, type Limits, type MasterTarget, type Stage } from './stages.ts';
 
 export interface McpServerOptions {
   engine: AgentEngine;
@@ -34,6 +34,7 @@ export interface McpServerOptions {
   target?(): MasterTarget;
   limits?(): Partial<Limits>;
   arrangement?(): Arrangement;
+  flair?(): Flair;
   onAction?: SessionOptions['onAction'];
   onWorking?: SessionOptions['onWorking'];
   /** A stage was begun or finished by the client: the window says so. */
@@ -56,7 +57,7 @@ export async function startMcpServer(options: McpServerOptions): Promise<McpServ
   const { engine } = options;
   const limits = (): Limits => ({ ...usualLimits, ...(options.limits?.() ?? {}) });
   const target = (): MasterTarget => options.target?.() ?? presets.streaming;
-  const instructions = (stage: Stage): string => stageInstructions(stage, limits(), target(), options.arrangement?.() ?? 'improve');
+  const instructions = (stage: Stage): string => stageInstructions(stage, limits(), target(), options.arrangement?.() ?? 'improve', options.flair?.() ?? 'none');
   let current: Session | null = null;
 
   // The tools of every stage, each once. An edit tool lists the commands of all stages: which of them the stage in
@@ -115,7 +116,7 @@ export async function startMcpServer(options: McpServerOptions): Promise<McpServ
         current?.stop();
         const runId = newRunId();
         await engine.command('history.checkpoint', { meta: { source: 'mcp', runId }, name: `Before ${stageNames[stage]}, from outside` });
-        current = new Session({ engine, stage, runId, source: 'mcp', limits: limits(), target: target(), onAction: options.onAction, onWorking: options.onWorking });
+        current = new Session({ engine, stage, runId, source: 'mcp', limits: limits(), target: target(), flair: options.flair?.() ?? 'none', onAction: options.onAction, onWorking: options.onWorking });
         options.onStage?.(stage, 'begun');
         return `${systemPrompt()}\n\n${instructions(stage)}\n\nYou are a client from outside the app: there is no ask_user. Ask your own user what only they can decide.`;
       },
