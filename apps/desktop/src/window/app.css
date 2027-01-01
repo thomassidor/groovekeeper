@@ -80,7 +80,19 @@ ol {
   left: 0;
   top: 0;
   display: block;
+}
+
+/* The pointer in the app, beside what the components say themselves (components.css): the app's own buttons and
+   lists to choose from are pressed, and a field that is typed in has the text cursor. What is not for now has
+   the arrow. */
+.gk :is(button, select, summary, a[href], input[type='checkbox'], input[type='radio'], input[type='range']):not(:disabled) {
   cursor: pointer;
+}
+
+.gk :is(input:not([type]), input[type='text'], input[type='number'], input[type='password'], input[type='search'], textarea):not(:disabled):not([readonly]) {
+  cursor: text;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 /* The outline of the timeline in focus lies inside it: outside there is no room */
@@ -480,6 +492,17 @@ button.w-brand:hover > .ic {
 }
 
 /* A track's meter in the list of tracks: the drawn meter, stood upright. Low levels at its foot. */
+/* A track's pan is shown where the list of tracks has room for it: in the wide window */
+.c-tr .c-tr-pan {
+  display: none;
+}
+
+@media (min-width: 1920px) and (min-height: 1080px) {
+  .c-tr .c-tr-pan {
+    display: block;
+  }
+}
+
 .c-tr .tr-level {
   position: relative;
   flex: none;

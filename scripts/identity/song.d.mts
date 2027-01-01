@@ -22,6 +22,10 @@ export interface SongTrack {
   children?: string[];
   automation?: boolean;
   level: number;
+  /** The level it is set to, in dB. */
+  db: number;
+  /** Where it sits from left to right, from -1 to 1. */
+  pan: number;
 }
 
 export const sections: SongSection[];

@@ -237,14 +237,32 @@ export function stages(items) {
 
 // ---------------------------------------------------------------- tracks and devices
 
-// t: { name, kind: audio | bus | return | master, colour, state, locked, solo, muted, selected, level }
-export function trackHeader(t, { withMeter = false } = {}) {
+// Where a level stands on its line, from 0 to 1: −60 dB and under at the left end, +6 dB at the right, with more
+// room for the levels a mix is made of than for the quiet ones. 0 dB is at 0.826.
+export const levelPlace = (db) => Math.round((Math.max(0, Math.min(66, db + 60)) / 66) ** 2 * 1000) / 1000;
+const levelText = (db) => (db <= -60 ? 'off' : `${db < -0.04 ? '−' : db > 0.04 ? '+' : ''}${Math.abs(db).toFixed(1)}`);
+
+// A track's level as it is set: a line with a mark on it, and the number. Watch-only, so the mark is a tick and
+// not a handle. The line is as long as a fader needs, for the day it becomes one.
+export function levelLine(db) {
+  return `<span class="c-tr-lvl" title="${db <= -60 ? 'Turned all the way down' : `Level ${levelText(db)} dB`}"><i class="c-tr-lvl-line"><i class="c-tr-lvl-mark" style="left:${Math.round(levelPlace(db) * 1000) / 10}%"></i></i>${num(levelText(db))}</span>`;
+}
+
+// Where a track sits from left to right, from -1 to 1: a short line with its middle marked, and a tick.
+export function panMark(pan) {
+  const part = Math.round(Math.abs(pan) * 100);
+  return `<i class="c-tr-pan" title="Pan ${part === 0 ? 'centre' : `${part} ${pan < 0 ? 'L' : 'R'}`}"><i class="c-tr-lvl-mark" style="left:${Math.round((pan + 1) * 500) / 10}%"></i></i>`;
+}
+
+// t: { name, kind: audio | bus | return | master, colour, state, locked, solo, muted, selected, level, db, pan }
+// db: the level it is set to, on a line between the name and the buttons. withPan: its pan too, where there is room.
+export function trackHeader(t, { withMeter = false, withPan = false } = {}) {
   const cls = cx('c-tr', t.kind !== 'audio' && 'is-bus', t.state && `is-${t.state}`, t.locked && 'is-locked', t.selected && 'is-selected', t.muted && 'is-muted');
   const swatch = t.kind === 'audio' ? `<i class="c-tr-sw tk-${t.colour}"></i>` : `<i class="c-tr-sw is-hollow tk-${t.colour}"></i>`;
   const kind = t.kind === 'audio' ? '' : lab(t.kind, 'c-tr-kind');
   const st = t.state ? `<span class="c-tr-state" title="${STATES[t.state]}">${sign(t.state, 13)}</span>` : '';
   const lock = t.kind === 'master' ? '<span class="c-tr-nolock"></span>' : toggle('', { on: !!t.locked, title: `Leave ${t.name} as is` });
-  const level = withMeter ? meter(t.level ?? 0.5, { w: 40, h: 4, cls: 'c-tr-meter' }) : '';
+  const level = `${t.db === undefined ? '' : levelLine(t.db)}${withPan && t.pan !== undefined ? panMark(t.pan) : ''}${withMeter ? meter(t.level ?? 0.5, { w: 40, h: 4, cls: 'c-tr-meter' }) : ''}`;
   return `<div class="${cls}" role="group" aria-label="${esc(t.kind === 'audio' ? t.name : `${t.name}, ${t.kind}`)}"${t.selected ? ' aria-current="true"' : ''}>${swatch}<span class="c-tr-name">${esc(t.name)}</span>${kind}${st}<span class="c-tr-sp"></span>${level}${button('S', { small: true, state: t.solo ? 'on' : '', title: 'Solo, for listening only' })}${button('M', { small: true, state: t.muted ? 'on' : '', title: 'Mute, for listening only' })}${lock}</div>`;
 }
 
@@ -300,7 +318,14 @@ for (const state of Object.keys(STATES)) signInner(state);
 const signCss = [...signColours].map(([name, rule]) => `.sg .${name}{${rule}}`).join('');
 
 export const kitCss = tk(`
-.gk{font-family:$f-text;font-size:$s-body;line-height:$l-text;font-weight:$w-regular;color:$text;text-align:left;-webkit-font-smoothing:antialiased}
+.gk{font-family:$f-text;font-size:$s-body;line-height:$l-text;font-weight:$w-regular;color:$text;text-align:left;-webkit-font-smoothing:antialiased;cursor:default;-webkit-user-select:none;user-select:none}
+/* The pointer says what is under it. A hand: it can be pressed (what is pressed has a role and is a stop for the
+   keys; what is not now has neither). The text cursor: it can be typed in, or it is text to read that can be
+   marked and copied, such as what the AI wrote and what went wrong. An arrow everywhere else: names, labels
+   and numbers of the window are not text to mark. */
+.gk :is([role="button"],[role="link"],[role="switch"],[role="radio"],[role="tab"],[role="row"],[role="checkbox"],[role="option"],[role="menuitem"])[tabindex]{cursor:pointer}
+.gk :is(.c-msg p,.c-say,.c-act-reason,.c-act-meas,.c-banner>div:not(.c-banner-btns),.c-toast>span,.c-state p,.c-code){cursor:text;-webkit-user-select:text;user-select:text}
+.gk :is(.c-msg p,.c-say,.c-act-reason,.c-act-meas,.c-banner>div:not(.c-banner-btns),.c-toast>span,.c-state p,.c-code) .lab{cursor:default;-webkit-user-select:none;user-select:none}
 .gk *,.gk *::before,.gk *::after{box-sizing:border-box;margin:0;padding:0}
 .gk svg{display:block;flex:none}
 .gk ol,.gk ul{list-style:none}
@@ -445,6 +470,14 @@ ${signCss}
 .c-tr-state{display:flex;flex:none}
 .c-tr-sp{flex:1}
 .c-tr-nolock{width:26px;flex:none}
+.c-tr-lvl{display:flex;align-items:center;gap:4px;flex:none}
+.c-tr-lvl .num{width:32px;text-align:right;font-size:$s-label;color:$muted}
+.c-tr-lvl-line,.c-tr-pan{position:relative;display:block;flex:none;width:48px;height:9px}
+.c-tr-pan{width:24px;margin:0 2px}
+.c-tr-lvl-line::before,.c-tr-pan::before{content:"";position:absolute;left:0;right:0;top:4px;height:1px;background:$line}
+.c-tr-lvl-line::after,.c-tr-pan::after{content:"";position:absolute;left:82.6%;top:2px;width:1px;height:5px;background:$line}
+.c-tr-pan::after{left:50%}
+.c-tr-lvl-mark{position:absolute;top:0;width:2px;height:9px;margin-left:-1px;background:$text}
 .c-tr .c-sw{margin-left:2px}
 .c-tr .c-sw i{width:24px}
 .c-tr .c-btn.is-small{width:18px;min-width:18px;height:18px;padding:0}

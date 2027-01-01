@@ -197,7 +197,7 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     // A note written at a place in the timeline is put in this field, with the place before it, and the field
     // is gone to: it is finished and sent from here. A second one goes under the first.
     const lanes = (await page.locator('[data-gk="timeline"]').boundingBox())!;
-    await page.mouse.click(lanes.x + 40, lanes.y + 60, { button: 'right' });
+    await page.mouse.click(lanes.x + 35, lanes.y + 60, { button: 'right' });
     const box = page.locator('[data-gk="note"]');
     await expect(box.locator('[data-gk="note-waits"]').count()).resolves.toBe(0);
     await page.keyboard.type('the guitar covers the voice');
@@ -207,7 +207,7 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     expect(first).toMatch(/^At bar \d+ \(0:\d\d, [^)]+\): the guitar covers the voice$/);
     await expect(page.evaluate('document.activeElement === document.querySelector(\'[data-gk="say"] textarea\')')).resolves.toBe(true);
     await expect(send.getAttribute('aria-disabled')).resolves.toBeNull();
-    await page.mouse.click(lanes.x + 40, lanes.y + 60, { button: 'right' });
+    await page.mouse.click(lanes.x + 35, lanes.y + 60, { button: 'right' });
     await page.keyboard.type('and the bass too');
     await box.getByRole('button', { name: /^Puts the note in the field/ }).click();
     await until('both notes in the field', () => say.inputValue(), (words) => words === `${first}\n${first.replace('the guitar covers the voice', 'and the bass too')}`);
@@ -225,6 +225,12 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     await statusIs('Mix to finish again', /^Mix \u00b7 finished in 4 turns/);
     await expect(page.locator('.c-msg').last().innerText()).resolves.toBe('The bass is too quiet now.');
     await expect(page.locator('[data-gk="summary"]').last().innerText()).resolves.toBe('The bass is 3 dB up again, as you asked.');
+    // The pointer over what was written, by either side, and over the field: the text cursor, since it can be
+    // marked and copied, or typed in. Over a link in what the AI did: a hand.
+    const pointer = (selector: string): Promise<string> =>
+      page.evaluate(`(() => { const all = document.querySelectorAll(${JSON.stringify(selector)}); const one = all[all.length - 1]; return one ? getComputedStyle(one).cursor + ' ' + getComputedStyle(one).userSelect : 'none there'; })()`) as Promise<string>;
+    for (const read of ['.c-msg p', '[data-gk="summary"]', '.c-act-reason', '[data-gk="say"] textarea']) await expect(pointer(read), read).resolves.toMatch(/^text (text|auto)$/);
+    await expect(pointer('.ag-stream .c-link')).resolves.toBe('pointer none');
     await expect(page.locator('[data-gk="stage-end"][data-stage="mix"] .c-act-what').innerText()).resolves.toBe(`Mix${dot}2 edits`);
     await expect(say.inputValue()).resolves.toBe('');
   }, 180000);

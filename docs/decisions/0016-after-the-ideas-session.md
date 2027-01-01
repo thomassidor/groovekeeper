@@ -26,6 +26,26 @@ The owner's way to say "make this track less intrusive in this section" without 
 - The words in front say the track and the stretch: `On "Guitar", in Chorus 2 (bars 49 to 56)`, `On "Guitar", bars 49 to 52 (Chorus 2)`, `In Chorus 2 (bars 49 to 56)`.
 - As before the note goes into the field where the AI is written to and is sent from there. Nothing of it is kept in the project.
 
+## The mixer is in the track list
+
+The owner chose this over mixer strips in the bottom panel: "b - watch only for now. But build with user interaction in mind in the future".
+
+- **Every track row has a level line**: a line with a mark on it and the number in dB, between the name and S. The live meter stays beside it.
+- **The mark follows** a change of the level as it is made, and on a track with a volume curve it is where the curve is at the place playback stands. The pan is shown the same way, on a short line, in the wide window only.
+- **Watch-only.** The mark is a tick two pixels wide, not a handle, so nothing looks movable that is not (`docs/design.md`, "Read-only levels and curves must not look like faders and handles").
+- **Laid out for a fader.** The line is 48 pixels long and the row keeps that width. Making it movable needs a handle for a mark and a drag that sends `track.setVolume` with source `user`, not a new layout.
+- **The cost**: the name column grew from 224 to 304 pixels in the smallest window (264 to 384 in the wide one), taken from the lanes. A section's name that is longer than its box is cut at the box's edge, in the app as before and now in the drawings too. The project's name in the top bar keeps the room it had, and no longer ends where the lanes begin.
+- The line runs from −60 dB to +6 dB with more room for the levels a mix is made of: 0 dB stands at 83 % of it, with a small notch.
+
+## The pointer says what is under it
+
+The owner found the text cursor on the links of the AI's panel and on the Note button: what is pressed is drawn as a span with words in it, and words get the text cursor where nothing says otherwise.
+
+- **A hand** on what can be pressed: every component with a role that is a stop for the keys, and the app's own buttons and lists to choose from. What is not for now has neither, and keeps the arrow.
+- **The text cursor** where text is typed, and on text that is read and may be marked and copied: what the user and the AI wrote, the reason and the measurement of an edit, a banner, a notice, what went wrong.
+- **An arrow** everywhere else. Names, labels and numbers of the window can no longer be marked by a drag, as in any such program.
+- The timeline has the arrow too: a click in it moves playback, as in every DAW, and a hand over the whole of it said nothing.
+
 ## The bottom panel is never empty
 
 - **With no track picked it shows the whole song**, in three cards: Loudness (what was measured of the mix, how far that is from the target the song is mastered for, its true peak, and the level now), Spectrum (of the mix, with what sounds this moment behind it) and Stereo (how wide it is now, how wide over the whole song, and what is lost in mono).
@@ -49,4 +69,4 @@ Quick-word chips on a track, a listening tour, lead/support/background marks, tw
 
 ## Mine, and the owner's to change
 
-That the plain wheel zooms over the lanes and scrolls only over the names (they asked for zoom with the wheel; which part of the window does which is mine). That the limits became the app's instead of each project's. The words of the one line on the brief page. That the main button moved to the top of the AI's panel with its line, and that the greyed "Approve" is gone while a stage runs. The words of each "now" line. What the three cards of the whole song hold, the words for the width and where one word ends and the next begins, and that the frame of levels got a new name instead of a frame of its own beside it. How a stretch is picked (the ideas session proposed it), and that a section's name with a track picked means that track.
+That the plain wheel zooms over the lanes and scrolls only over the names (they asked for zoom with the wheel; which part of the window does which is mine). That the limits became the app's instead of each project's. The words of the one line on the brief page. That the main button moved to the top of the AI's panel with its line, and that the greyed "Approve" is gone while a stage runs. The words of each "now" line. What the three cards of the whole song hold, the words for the width and where one word ends and the next begins, and that the frame of levels got a new name instead of a frame of its own beside it. How a stretch is picked (the ideas session proposed it), and that a section's name with a track picked means that track. Which text can be marked and copied, and that the rest can't. The widths of the name column (304 and 384), the scale of the level line, and that the pan is left out of the smallest window.

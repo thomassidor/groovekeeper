@@ -132,7 +132,7 @@
 
   --gk-layout-compact-top-bar: 52px;
   --gk-layout-compact-agent-panel: 344px;
-  --gk-layout-compact-track-header: 224px;
+  --gk-layout-compact-track-header: 304px;
   --gk-layout-compact-detail-panel: 236px;
   --gk-layout-compact-ruler: 44px;
   --gk-layout-compact-energy: 24px;
@@ -140,7 +140,7 @@
 
   --gk-layout-wide-top-bar: 56px;
   --gk-layout-wide-agent-panel: 420px;
-  --gk-layout-wide-track-header: 264px;
+  --gk-layout-wide-track-header: 384px;
   --gk-layout-wide-detail-panel: 300px;
   --gk-layout-wide-ruler: 48px;
   --gk-layout-wide-energy: 24px;

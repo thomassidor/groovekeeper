@@ -67,11 +67,11 @@ describe('the gallery of React components is the gallery of the drawings', () =>
     expect(page.match(/class="doc-comp /g)).toHaveLength(drawn.length);
     expect(page.match(/class="doc-cell"/g)).toHaveLength(drawn.reduce((n, group) => n + group.cells.length, 0));
     expect(page).toContain('<div class="doc-comp is-top" id="c-activity-item">');
-    expect(page).toContain('<div class="doc-cell" style="width:216px;--row:33px">');
+    expect(page).toContain('<div class="doc-cell" style="width:296px;--row:33px">');
   });
 
   test('a style is read as the drawings write it', () => {
-    expect(styleOf('width:216px;--row:33px')).toEqual({ width: '216px', '--row': '33px' });
+    expect(styleOf('width:296px;--row:33px')).toEqual({ width: '296px', '--row': '33px' });
     expect(styleOf('display:flex;flex-direction:column;gap:10px')).toEqual({ display: 'flex', flexDirection: 'column', gap: '10px' });
     expect(styleOf(undefined)).toBeUndefined();
   });

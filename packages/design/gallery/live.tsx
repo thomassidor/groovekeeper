@@ -50,7 +50,7 @@ export function Live() {
           <Tabs items={[{ name: 'Claude', icon: 'terminal' }, { name: 'Audio', icon: 'volume-2' }, { name: 'Plugins', icon: 'plug' }]} on={tab} onChange={setTab} />
           <span className="lab">Tabs</span>
         </div>
-        <div className="doc-cell" data-gk="live-track" style={{ width: '216px', ['--row' as string]: '33px' }}>
+        <div className="doc-cell" data-gk="live-track" style={{ width: '296px', ['--row' as string]: '33px' }}>
           <TrackHeader
             name="Lead vocal"
             kind="audio"

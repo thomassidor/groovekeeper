@@ -1,6 +1,13 @@
 /* Written by scripts/identity/build.mjs from the same styles as docs/identity.html. Do not edit: change the
    scripts in scripts/identity and run npm run build:identity. Every value is a token (tokens.css). */
-.gk{font-family:var(--gk-font-family-text);font-size:var(--gk-font-size-body);line-height:var(--gk-font-line-text);font-weight:var(--gk-font-weight-regular);color:var(--gk-color-text-primary);text-align:left;-webkit-font-smoothing:antialiased}
+.gk{font-family:var(--gk-font-family-text);font-size:var(--gk-font-size-body);line-height:var(--gk-font-line-text);font-weight:var(--gk-font-weight-regular);color:var(--gk-color-text-primary);text-align:left;-webkit-font-smoothing:antialiased;cursor:default;-webkit-user-select:none;user-select:none}
+/* The pointer says what is under it. A hand: it can be pressed (what is pressed has a role and is a stop for the
+   keys; what is not now has neither). The text cursor: it can be typed in, or it is text to read that can be
+   marked and copied, such as what the AI wrote and what went wrong. An arrow everywhere else: names, labels
+   and numbers of the window are not text to mark. */
+.gk :is([role="button"],[role="link"],[role="switch"],[role="radio"],[role="tab"],[role="row"],[role="checkbox"],[role="option"],[role="menuitem"])[tabindex]{cursor:pointer}
+.gk :is(.c-msg p,.c-say,.c-act-reason,.c-act-meas,.c-banner>div:not(.c-banner-btns),.c-toast>span,.c-state p,.c-code){cursor:text;-webkit-user-select:text;user-select:text}
+.gk :is(.c-msg p,.c-say,.c-act-reason,.c-act-meas,.c-banner>div:not(.c-banner-btns),.c-toast>span,.c-state p,.c-code) .lab{cursor:default;-webkit-user-select:none;user-select:none}
 .gk *,.gk *::before,.gk *::after{box-sizing:border-box;margin:0;padding:0}
 .gk svg{display:block;flex:none}
 .gk ol,.gk ul{list-style:none}
@@ -145,6 +152,14 @@
 .c-tr-state{display:flex;flex:none}
 .c-tr-sp{flex:1}
 .c-tr-nolock{width:26px;flex:none}
+.c-tr-lvl{display:flex;align-items:center;gap:4px;flex:none}
+.c-tr-lvl .num{width:32px;text-align:right;font-size:var(--gk-font-size-label);color:var(--gk-color-text-muted)}
+.c-tr-lvl-line,.c-tr-pan{position:relative;display:block;flex:none;width:48px;height:9px}
+.c-tr-pan{width:24px;margin:0 2px}
+.c-tr-lvl-line::before,.c-tr-pan::before{content:"";position:absolute;left:0;right:0;top:4px;height:1px;background:var(--gk-color-line-divider)}
+.c-tr-lvl-line::after,.c-tr-pan::after{content:"";position:absolute;left:82.6%;top:2px;width:1px;height:5px;background:var(--gk-color-line-divider)}
+.c-tr-pan::after{left:50%}
+.c-tr-lvl-mark{position:absolute;top:0;width:2px;height:9px;margin-left:-1px;background:var(--gk-color-text-primary)}
 .c-tr .c-sw{margin-left:2px}
 .c-tr .c-sw i{width:24px}
 .c-tr .c-btn.is-small{width:18px;min-width:18px;height:18px;padding:0}
@@ -258,7 +273,7 @@
 .w-transport+.w-pos,.w-pos+.w-pos+.w-pos,.w-loud{align-self:stretch;border-left:var(--gk-border-thin) solid var(--gk-color-line-divider);padding-left:16px}
 .w-transport+.w-pos,.w-pos+.w-pos+.w-pos{justify-content:center}
 .w-loud{align-content:center}
-.w-brand{display:flex;align-items:center;gap:9px;width:calc(var(--head) - 32px);flex:none}
+.w-brand{display:flex;align-items:center;gap:9px;width:calc(var(--head) - 112px);flex:none}
 .w-proj{font-size:var(--gk-font-size-title);font-weight:var(--gk-font-weight-strong);line-height:1;white-space:nowrap}
 .w-brand>.ic{flex:none;margin-left:-4px;color:var(--gk-color-text-muted)}
 .w-transport{display:flex;gap:var(--gk-space-2)}

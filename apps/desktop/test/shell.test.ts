@@ -249,7 +249,7 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
         lanes: box('[data-gk="timeline"]'),
       };
     })()`)) as { family: string };
-    expect(look).toMatchObject({ grotesk: true, mono: true, background: 'rgb(14, 15, 17)', topBar: 52, agentPanel: 344, trackName: 224, detailPanel: 236, row: 33, ruler: 68, lanes: { width: 712, height: 512 } });
+    expect(look).toMatchObject({ grotesk: true, mono: true, background: 'rgb(14, 15, 17)', topBar: 52, agentPanel: 344, trackName: 304, detailPanel: 236, row: 33, ruler: 68, lanes: { width: 632, height: 512 } });
     expect(look.family).toContain('Space Grotesk');
     expect(pageErrors).toEqual([]);
   });
@@ -315,6 +315,21 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     const button = (await name.boundingBox())!;
     expect(popped.at).toEqual([Math.round(button.x), Math.round(button.y + button.height)]);
     expect(pageErrors).toEqual([]);
+  });
+
+  test('the pointer says what is under it: a hand on what is pressed, an arrow on what is only shown', async () => {
+    const pointer = (selector: string): Promise<string> =>
+      page.evaluate(`(() => { const one = document.querySelector(${JSON.stringify(selector)}); return one ? getComputedStyle(one).cursor + ' ' + getComputedStyle(one).userSelect : 'none there'; })()`) as Promise<string>;
+    // What is pressed: a link in the AI's panel, the Note button and its words, a row's S and its switch, the menu
+    // under the project's name, the button of the panel
+    for (const pressed of ['.w-agent .c-link', '.w-tl-zoom .c-btn', '.w-tl-zoom .c-btn svg', '.w-tl-rows .c-tr .c-btn', '.w-tl-rows .c-tr .c-sw', 'button.w-brand', '.ag-now .c-btn'])
+      expect(await pointer(pressed), pressed).toBe('pointer none');
+    // What is only shown, and is no text to mark: a track's name, a label, a stage that can't be gone to, the
+    // level of a track, the timeline (a click in it moves playback, as in any such program: no hand for that)
+    for (const shown of ['.w-tl-rows .c-tr-name', '.w-cols span', '.c-stage', '.c-tr-lvl .num', '[data-gk="timeline"]', '.w-top .w-pos', '.c-act-what'])
+      expect(await pointer(shown), shown).toBe('default none');
+    // The master has no solo: its S is not for now, and says so under the pointer too
+    expect(await pointer('.w-tl-rows .c-tr:last-child .c-btn.is-disabled')).toBe('default none');
   });
 
   test('after any command, the window shows what the engine has', async () => {

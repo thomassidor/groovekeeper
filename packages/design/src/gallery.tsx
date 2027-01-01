@@ -81,10 +81,10 @@ const demoCurve: Array<[number, number]> = [
 const small = tokens.layout.compact;
 const compactLanes = { width: small.window.value[0]! - small.agentPanel.value - small.trackHeader.value, rulerHeight: small.ruler.value + small.energy.value, energyHeight: small.energy.value, rowHeight: small.row.value };
 const column = 'display:flex;flex-direction:column';
-const row33 = 'width:216px;--row:33px';
+const row33 = 'width:296px;--row:33px';
 
-const vocal = (extra: Partial<TrackHeaderProps> = {}) => <TrackHeader name="Lead vocal" kind="audio" colour="11" {...extra} />;
-const guitars = (extra: Partial<TrackHeaderProps> = {}) => <TrackHeader name="Guitars" kind="bus" colour="08" {...extra} />;
+const vocal = (extra: Partial<TrackHeaderProps> = {}) => <TrackHeader name="Lead vocal" kind="audio" colour="11" volumeDb={-5} {...extra} />;
+const guitars = (extra: Partial<TrackHeaderProps> = {}) => <TrackHeader name="Guitars" kind="bus" colour="08" volumeDb={-4.5} {...extra} />;
 
 const activityStates: Array<ActivityProps['state']> = ['now', 'changed', 'waiting', 'kept', 'reverted', 'paused', 'failed'];
 const reasons: Partial<Record<ActivityProps['state'], string>> = {
@@ -286,7 +286,7 @@ export const gallery: GalleryGroup[] = [
   },
   {
     name: 'Track header',
-    why: 'Solo and mute are for listening only. "As is" locks the track against the AI.',
+    why: 'Solo and mute are for listening only. "As is" locks the track against the AI. The line shows the level the track is set to: a tick, not a handle, since it is not moved here.',
     cells: [
       { label: 'Audio', style: row33, body: vocal() },
       { label: 'Selected', style: row33, body: vocal({ selected: true }) },
@@ -297,8 +297,9 @@ export const gallery: GalleryGroup[] = [
       { label: 'Left as is', style: row33, body: vocal({ name: 'Lead guitar', colour: '06', locked: true }) },
       { label: 'Solo', style: row33, body: vocal({ solo: true }) },
       { label: 'Muted', style: row33, body: vocal({ muted: true }) },
-      { label: 'Master: cannot be locked', style: row33, body: guitars({ name: 'Master', kind: 'master', colour: 'neutral' }) },
-      { label: 'On a large screen, with a meter', style: 'width:264px;--row:48px', body: vocal({ level: 0.7, withMeter: true }) },
+      { label: 'Master: cannot be locked', style: row33, body: guitars({ name: 'Master', kind: 'master', colour: 'neutral', volumeDb: 0 }) },
+      { label: 'Turned all the way down', style: row33, body: vocal({ volumeDb: -60 }) },
+      { label: 'On a large screen, with its pan and a meter', style: 'width:384px;--row:48px', body: vocal({ level: 0.7, withMeter: true, pan: -0.3 }) },
     ],
   },
   {
@@ -502,7 +503,7 @@ export const gallery: GalleryGroup[] = [
   },
 ];
 
-/** A style as the drawings write it, "width:216px;--row:33px", as React takes it. */
+/** A style as the drawings write it, "width:296px;--row:33px", as React takes it. */
 export function styleOf(text: string | undefined): CSSProperties | undefined {
   if (!text) return undefined;
   const style: Record<string, string> = {};

@@ -4,6 +4,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import {
   Button,
+  LevelLine,
+  PanMark,
   Meter,
   TimelineCanvas,
   TrackArea,
@@ -18,10 +20,12 @@ import {
 import type { Listening } from '../../../../../packages/protocol/src/generated.ts';
 import { trackColours } from '../colours.ts';
 import { theStore, useStore } from '../use-store.ts';
+import type { View } from '../store.ts';
 import { inputAsks } from '../agent/words.ts';
 import { meterValue } from '../transport.ts';
 import { count } from '../words.ts';
 import { barsBetween, placeWords, type NoteAt } from './note.ts';
+import { setAt } from './level.ts';
 import { stageAtWork } from '../measured.ts';
 import { energyOf, sectionLoudness } from './energy.ts';
 import { PeakStore } from './peaks.ts';
@@ -490,11 +494,15 @@ export function Timeline({ children }: { children?: ReactNode }) {
   useEffect(() => {
     if (follow && first) store.select(first);
   }, [follow, first, store]);
+  // For the rows' level lines, which follow a volume curve to where playback stands: the song's tempo as it is now
+  const beatsAt = useRef((seconds: number): number => seconds);
+  beatsAt.current = (at) => (song ? song.tempo.beatsAt(at) : 0);
   const headers = useMemo(
     () =>
       tracks?.map((track, index) => (
         <TrackHeader
           key={track.id}
+          levelLine={<TrackSet index={index} beatsAt={beatsAt} />}
           meter={<TrackLevel index={index} />}
           name={track.name}
           kind={track.kind}
@@ -643,6 +651,26 @@ export function Timeline({ children }: { children?: ReactNode }) {
       </div>
       {children}
     </TrackArea>
+  );
+}
+
+// What a track is set to, in the list of tracks: its level on a line with a mark, and its pan where the window has
+// room for it (app.css). With a curve drawn for either, the mark is where the curve is at the place playback
+// stands. Each reads its own, so that playback redraws the rows that have a curve and not the list.
+function TrackSet({ index, beatsAt }: { index: number; beatsAt: { current: (seconds: number) => number } }) {
+  const at = (view: View, what: 'volume' | 'pan'): number => {
+    const track = view.project?.tracks[index];
+    if (!track) return 0;
+    const seconds = view.transport?.playing && view.meter ? view.meter.seconds : (view.transport?.seconds ?? 0);
+    return setAt(track, what, beatsAt.current(seconds));
+  };
+  const db = useStore((view) => Math.round(at(view, 'volume') * 10) / 10);
+  const pan = useStore((view) => Math.round(at(view, 'pan') * 100) / 100);
+  return (
+    <>
+      <LevelLine db={db} />
+      <PanMark pan={pan} />
+    </>
   );
 }
 

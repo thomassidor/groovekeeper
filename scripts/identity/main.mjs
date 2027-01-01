@@ -81,7 +81,7 @@ export function topBar(L, s) {
 
 export function trackArea(L, s) {
   const rows = tracks
-    .map((t) => trackHeader({ ...t, level: s.transport === 'play' ? Math.min(0.8, levelAt(t, s.timeline.playhead) * 0.72) : 0, state: s.states?.[t.id], locked: t.id === 'lead', selected: t.id === s.selected && s.states?.[t.id] !== 'now', solo: s.solo === t.id }, { withMeter: L.size === 'wide' }))
+    .map((t) => trackHeader({ ...t, level: s.transport === 'play' ? Math.min(0.8, levelAt(t, s.timeline.playhead) * 0.72) : 0, state: s.states?.[t.id], locked: t.id === 'lead', selected: t.id === s.selected && s.states?.[t.id] !== 'now', solo: s.solo === t.id }, { withMeter: L.size === 'wide', withPan: L.size === 'wide' }))
     .join('');
   return `<section class="w-tl" aria-label="Timeline">
     <div class="w-tl-head">
@@ -324,7 +324,7 @@ export const mainCss = tk(`
 .w-transport+.w-pos,.w-pos+.w-pos+.w-pos,.w-loud{align-self:stretch;border-left:$thin solid $line;padding-left:16px}
 .w-transport+.w-pos,.w-pos+.w-pos+.w-pos{justify-content:center}
 .w-loud{align-content:center}
-.w-brand{display:flex;align-items:center;gap:9px;width:calc(var(--head) - 32px);flex:none}
+.w-brand{display:flex;align-items:center;gap:9px;width:calc(var(--head) - 112px);flex:none}
 .w-proj{font-size:$s-title;font-weight:$w-strong;line-height:1;white-space:nowrap}
 .w-brand>.ic{flex:none;margin-left:-4px;color:$muted}
 .w-transport{display:flex;gap:$sp2}

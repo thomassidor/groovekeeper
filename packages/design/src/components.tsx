@@ -611,6 +611,12 @@ export interface TrackHeaderProps {
   solo?: boolean;
   muted?: boolean;
   selected?: boolean;
+  /** The level the track is set to, in dB: shown on a line with a mark, and as a number. Not moved here. */
+  volumeDb?: number;
+  /** Where the track sits from left to right, from -1 to 1: shown where the row has room for it. */
+  pan?: number;
+  /** In the app: the level line itself (and the pan), which follows the track's volume curve. In place of `volumeDb` and `pan`. */
+  levelLine?: ReactNode;
   /** With a meter, as on a large screen: its level from 0 to 1. */
   level?: number;
   withMeter?: boolean;
@@ -635,8 +641,40 @@ export interface TrackHeaderProps {
   onRename?: (name: string) => void;
 }
 
+/**
+ * Where a level stands on its line, from 0 to 1: −60 dB and under at the left end, +6 dB at the right, with more
+ * room for the levels a mix is made of than for the quiet ones. 0 dB is at 0.826.
+ */
+export const levelPlace = (db: number): number => Math.round((Math.max(0, Math.min(66, db + 60)) / 66) ** 2 * 1000) / 1000;
+const levelText = (db: number): string => (db <= -60 ? 'off' : `${db < -0.04 ? '−' : db > 0.04 ? '+' : ''}${Math.abs(db).toFixed(1)}`);
+
+/**
+ * A track's level as it is set: a line with a mark on it, and the number. Watch-only, so the mark is a tick and
+ * not a handle. The line is as long as a fader needs, for the day it becomes one.
+ */
+export function LevelLine({ db }: { db: number }) {
+  return (
+    <span className="c-tr-lvl" title={db <= -60 ? 'Turned all the way down' : `Level ${levelText(db)} dB`}>
+      <i className="c-tr-lvl-line">
+        <i className="c-tr-lvl-mark" style={{ left: `${Math.round(levelPlace(db) * 1000) / 10}%` }} />
+      </i>
+      <Num>{levelText(db)}</Num>
+    </span>
+  );
+}
+
+/** Where a track sits from left to right, from -1 to 1: a short line with its middle marked, and a tick. */
+export function PanMark({ pan }: { pan: number }) {
+  const part = Math.round(Math.abs(pan) * 100);
+  return (
+    <i className="c-tr-pan" title={`Pan ${part === 0 ? 'centre' : `${part} ${pan < 0 ? 'L' : 'R'}`}`}>
+      <i className="c-tr-lvl-mark" style={{ left: `${Math.round((pan + 1) * 500) / 10}%` }} />
+    </i>
+  );
+}
+
 /** A track's name on the left of its lane. Solo and mute are for listening only; "as is" locks it against the AI. */
-export function TrackHeader({ name, kind, colour, state, locked, solo, muted, selected, level, withMeter, meter, hints, tabStop, onSolo, onMute, onLock, onSelect, onRename }: TrackHeaderProps) {
+export function TrackHeader({ name, kind, colour, state, locked, solo, muted, selected, volumeDb, pan, levelLine, level, withMeter, meter, hints, tabStop, onSolo, onMute, onLock, onSelect, onRename }: TrackHeaderProps) {
   const noSolo = hints && kind === 'master';
   // The name as it is being typed, while it is being changed
   const [typed, setTyped] = useState<string | null>(null);
@@ -701,6 +739,12 @@ export function TrackHeader({ name, kind, colour, state, locked, solo, muted, se
         </span>
       )}
       <span className="c-tr-sp" />
+      {levelLine ?? (
+        <>
+          {volumeDb !== undefined && <LevelLine db={volumeDb} />}
+          {pan !== undefined && <PanMark pan={pan} />}
+        </>
+      )}
       {meter ?? (withMeter && <Meter value={level ?? 0.5} width={40} height={4} className="c-tr-meter" />)}
       <Button small on={noSolo ? undefined : !!solo} disabled={noSolo} title={noSolo ? 'The master is everything: it has no solo' : hints ? `Solo ${name}, for listening only` : 'Solo, for listening only'} tabStop={tabStop} onPress={onSolo}>
         S

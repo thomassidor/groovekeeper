@@ -68,6 +68,7 @@ What a moment adds is on tracks named "Flair", which play into one bus of that n
 ## Looking and listening
 
 - **Play** with Space. While the song plays, every track has a small meter beside its name, and the graphs of the picked track fill in with what sounds this moment.
+- **See the mix in the track list**: every track's row shows the level it is set to, as a mark on a line and a number in dB. The mark moves when the AI changes the level, and on a track with a volume curve it follows the curve as the song plays. In a large window the row shows the pan too. These are watched, not moved: to change a level, tell the AI.
 - **The line under the section names** is how loud the whole song is, bar by bar: where it sags and where it lifts. Point at a section and its loudness is said in its box. While the AI is at a stage, and until you have said yes or no to it, the dashed line behind is the song as it was before.
 - **Rows** at the foot of the timeline makes the tracks lower or taller; **Fit** makes them all fill the panel. **Time** zooms.
 - **The wheel** zooms in and out where the pointer is, over the song. Over the track names it goes up and down through the tracks (over the song too, with Alt). With Shift it goes sideways through the song.

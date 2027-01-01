@@ -109,7 +109,7 @@ Each state is a shape and a word. The shapes are built from the mark's square on
 | | 1280 × 800 (smallest) | 1920 × 1080 |
 |---|---|---|
 | Top bar | 52 | 56 |
-| Track names | 224 | 264, with a level meter per track |
+| Track names | 304, with the level each track is set to | 384, with its pan and a level meter too |
 | Agent panel | 344 | 420 |
 | Detail panel | 236 | 300 |
 | Track row | 33 | 48 |

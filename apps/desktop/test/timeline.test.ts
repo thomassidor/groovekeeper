@@ -234,9 +234,9 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
 
     // The whole song fits the lanes; the picture has their size, pixel for pixel
     const lanes = await box();
-    expect([lanes.width, lanes.height]).toEqual([712, 512]);
-    expect(await number('px-per-beat')).toBeCloseTo(712 / (92 * 4), 3);
-    expect(await canvas().evaluate((element) => [(element as unknown as { width: number }).width, (element as unknown as { height: number }).height])).toEqual([712, 512]);
+    expect([lanes.width, lanes.height]).toEqual([632, 512]);
+    expect(await number('px-per-beat')).toBeCloseTo(632 / (92 * 4), 3);
+    expect(await canvas().evaluate((element) => [(element as unknown as { width: number }).width, (element as unknown as { height: number }).height])).toEqual([632, 512]);
 
     // The energy line comes a moment after the song: the mix is measured first. Every bar of it sounds.
     await until('the loudness of every bar', () => number('energy'), (bars) => bars === 92, 60000);
@@ -259,7 +259,7 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
 
     // The pointer over Chorus 1 (bars 25 to 32): in its box, and in the band under it
     const read = (): Promise<string | null> => canvas().getAttribute('data-energy-read');
-    const xOfBar = (bar: number): number => lanes.x + ((bar - 0.5) * 712) / 92;
+    const xOfBar = (bar: number): number => lanes.x + ((bar - 0.5) * 632) / 92;
     await page.mouse.move(xOfBar(27), lanes.y + 12);
     const chorus = await until('the chorus says how loud it is', read, (words) => /^\u2212?\d+\.\d LUFS$/.test(words ?? ''));
     await page.mouse.move(xOfBar(30), lanes.y + 60);
@@ -268,7 +268,7 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     const box25 = async (): Promise<number> => {
       const now = readPng(await canvas().screenshot({ animations: 'disabled' }));
       let light = 0;
-      for (let y = 26; y < 40; y++) for (let x = Math.round((24 * 712) / 92) + 2; x < Math.round((32 * 712) / 92) - 2; x++) if (now.pixels[(y * now.width + x) * 4]! > 120) light++;
+      for (let y = 26; y < 40; y++) for (let x = Math.round((24 * 632) / 92) + 2; x < Math.round((32 * 632) / 92) - 2; x++) if (now.pixels[(y * now.width + x) * 4]! > 120) light++;
       return light;
     };
     const withWords = await box25();
@@ -289,7 +289,7 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     const picked = (): Promise<string[]> => page.locator('.w-tl-rows .c-tr.is-selected .c-tr-name').allTextContents();
     expect(await picked()).toEqual([]);
     // Bar 25, where Chorus 1 begins, is 24 bars in. 200 pixels down is the fifth lane: 68 of ruler, then 33 a row
-    await page.mouse.click(lanes.x + (24 * 712) / 92, lanes.y + 200);
+    await page.mouse.click(lanes.x + (24 * 632) / 92, lanes.y + 200);
     await until('playback at bar 25', async () => (await transport()).beats, (beats) => Math.abs(beats - 96) < 0.6);
     await until('the top bar', () => page.locator('[data-gk="bar"]').textContent(), (bar) => bar === '25.1' || bar === '24.4');
     expect(Math.abs((await number('playhead-beat')) - (await transport()).beats)).toBeLessThan(0.01);
@@ -297,7 +297,7 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     await until('the track of that lane picked', picked, (names) => names.join() === fifth);
 
     // In the ruler: playback moves, and the track that is picked stays picked
-    await page.mouse.click(lanes.x + 356, lanes.y + 10);
+    await page.mouse.click(lanes.x + 316, lanes.y + 10);
     await until('playback in the middle of the song', async () => (await transport()).beats, (beats) => Math.abs(beats - 184) < 0.6);
     expect((await transport()).playing).toBe(false);
     expect(await picked()).toEqual([fifth]);
@@ -329,8 +329,8 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
         }
       }
     }
-    const xA = (46 * 712) / 92;
-    const xB = (69 * 712) / 92;
+    const xA = (46 * 632) / 92;
+    const xB = (69 * 632) / 92;
     const columns = [...differing.keys()].sort((p, q) => p - q);
     // Each playhead: a line a pixel wide, and under the ruler its small flag, 10 pixels wide
     for (const x of columns) expect(Math.min(Math.abs(x + 0.5 - xA), Math.abs(x + 0.5 - xB)), `column ${x}`).toBeLessThanOrEqual(5.5);
@@ -781,6 +781,41 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     // Nothing of it is in the project, and playback did not move by the letters
     expect((await transport()).playing).toBe(false);
     await done('transport.seek', { at: { beats: 0 } });
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('every track row shows the level the track is set to: a mark on a line and the number, which follow a change and a volume curve', async () => {
+    const level = header('Kick').locator('.c-tr-lvl');
+    const read = (): Promise<string | null> => level.locator('.num').textContent();
+    const mark = (): Promise<string> => level.locator('.c-tr-lvl-mark').evaluate((one) => (one as unknown as { style: { left: string } }).style.left);
+    const db = (await done('project.getState', { detail: 'full' })).project!.tracks.find((track) => track.id === ids['Kick'])!.volumeDb;
+    const text = (value: number): string => `${value < -0.04 ? '\u2212' : value > 0.04 ? '+' : ''}${Math.abs(value).toFixed(1)}`;
+    expect(await read()).toBe(text(db));
+    expect(await level.getAttribute('title')).toBe(`Level ${text(db)} dB`);
+    // Every row has one, the master too, between the name and the S
+    expect(await page.locator('.w-tl-rows .c-tr .c-tr-lvl').count()).toBe(await page.locator('.w-tl-rows .c-tr').count());
+    // It is watched, not moved: the mark is a tick two pixels wide, and a press on it is a press on the row
+    expect((await level.locator('.c-tr-lvl-mark').boundingBox())!.width).toBe(2);
+    // In the smallest window there is no room for the pan
+    expect(await header('Kick').locator('.c-tr-pan').isVisible()).toBe(false);
+
+    // A change of the level, as the AI makes it, moves the mark
+    await done('track.setVolume', { trackId: ids['Kick']!, volumeDb: -12 });
+    await until('the new level on the row', read, (now) => now === '\u221212.0');
+    expect(await mark()).toBe('52.9%');
+    await done('track.setVolume', { trackId: ids['Kick']!, volumeDb: 0 });
+    await until('0 dB on the row', read, (now) => now === '0.0');
+    expect(await mark()).toBe('82.6%');
+
+    // With a volume curve the mark is where the curve is at the place playback stands
+    await done('automation.setPoints', { trackId: ids['Kick']!, target: { kind: 'volume' }, points: [{ beat: 0, value: -20 }, { beat: 64, value: 0 }] });
+    await until('the curve at the start', read, (now) => now === '\u221220.0');
+    await done('transport.seek', { at: { beats: 32 } });
+    await until('the curve half way', read, (now) => now === '\u221210.0');
+    await done('transport.seek', { at: { beats: 0 } });
+    await done('automation.clear', { trackId: ids['Kick']!, target: { kind: 'volume' } });
+    await done('track.setVolume', { trackId: ids['Kick']!, volumeDb: db });
+    await until('the level as it was', read, (now) => now === text(db));
     expect(pageErrors).toEqual([]);
   });
 

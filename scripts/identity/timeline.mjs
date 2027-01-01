@@ -54,7 +54,8 @@ export function timelineDefs(size, { locked = ['lead'] } = {}) {
   let lanes = '';
   let clips = '';
   const sec = L.rulerH - L.energyH;
-  for (const s of sections) lanes += `<rect class="tl-secbox" x="${f(x(s.start) + 0.5)}" y="0.5" width="${f(s.bars * ppb)}" height="${sec - 1}"/><text class="tl-sec" x="${f(x(s.start) + 7)}" y="17">${s.name}</text>`;
+  // A name that is longer than its box is cut at the box's edge, as the app's canvas cuts it
+  for (const s of sections) lanes += `<rect class="tl-secbox" x="${f(x(s.start) + 0.5)}" y="0.5" width="${f(s.bars * ppb)}" height="${sec - 1}"/><svg x="${f(x(s.start) + 1)}" y="0" width="${f(Math.max(0, s.bars * ppb - 2))}" height="${sec}"><text class="tl-sec" x="6" y="17">${s.name}</text></svg>`;
   lanes += `<path class="tl-line" d="M0 ${L.rulerH - 0.5}H${W}"/>`;
   tracks.forEach((t, row) => {
     const top = L.rulerH + row * L.rowH;

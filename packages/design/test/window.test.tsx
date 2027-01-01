@@ -93,6 +93,8 @@ describe('the timeline\'s panel is its drawing: the track names and their switch
           locked={track.id === 'lead'}
           selected={track.id === scene.selected && scene.states?.[track.id] !== 'now'}
           solo={scene.solo === track.id}
+          volumeDb={track.db}
+          pan={size === 'wide' ? track.pan : undefined}
           level={scene.transport === 'play' ? Math.min(0.8, levelAt(track, scene.timeline.playhead) * 0.72) : 0}
           withMeter={size === 'wide'}
         />
