@@ -1,7 +1,7 @@
 // A project as the timeline shows it: rows of clips with their waveforms and curves, in beats. Made once for each
 // state of the project; how far the picture is zoomed and scrolled, and where playback stands, is added per picture.
 import type { TimelineClip, TimelineRow, TimelineSection } from '../../../../../packages/design/src/timeline/scene.ts';
-import { trackColour } from '../../../../../packages/design/src/track-colour.ts';
+import { trackColours } from '../colours.ts';
 import type { AutomationLane, Project, Track } from '../../../../../packages/protocol/src/generated.ts';
 import type { Peaks } from './peaks.ts';
 import { clipSpan, Tempo } from './time.ts';
@@ -199,11 +199,12 @@ export function songOf(project: Project, outlines: Outlines): Song {
       };
     });
 
+  const colours = trackColours(project);
   const rows = project.tracks.map((track, i): TimelineRow => {
     const clips = clipsOf(track, i);
     const lane = shownLane(track);
     return {
-      colour: trackColour(track.colour),
+      colour: colours.get(track.id) ?? 'neutral',
       bus: track.kind !== 'audio',
       locked: track.locked,
       clips,

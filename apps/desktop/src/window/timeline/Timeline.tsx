@@ -8,12 +8,12 @@ import {
   TrackHeader,
   beatAtX,
   scrollLimits,
-  trackColour,
   xOfBeat,
   zoomAbout,
   type TimelineScene,
 } from '../../../../../packages/design/src/index.ts';
 import type { Listening } from '../../../../../packages/protocol/src/generated.ts';
+import { trackColours } from '../colours.ts';
 import { theStore, useStore } from '../use-store.ts';
 import { count } from '../words.ts';
 import { PeakStore } from './peaks.ts';
@@ -300,6 +300,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
   }, [listening, settled]);
   const shown = wanted ?? listening;
   const tracks = project?.tracks;
+  const colours = useMemo(() => (project ? trackColours(project) : null), [project]);
   // The tracks the AI is changing this moment: named by the edit, or holding an effect or a clip it names
   const working = useStore((view) => view.agent?.working ?? null);
   const aiRuns = useStore((view) => !!view.agent?.running);
@@ -323,7 +324,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
           key={track.id}
           name={track.name}
           kind={track.kind}
-          colour={trackColour(track.colour)}
+          colour={colours?.get(track.id) ?? 'neutral'}
           locked={track.locked}
           solo={!!shown?.solo.includes(track.id)}
           muted={!!shown?.mute.includes(track.id)}
@@ -339,7 +340,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
         />
       )) ?? null,
     // (`listen` reads what is wanted and the store when it is pressed)
-    [tracks, shown, selected, can, store, atWork],
+    [tracks, colours, shown, selected, can, store, atWork],
   );
 
   const scene: TimelineScene | null =

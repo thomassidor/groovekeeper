@@ -81,7 +81,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
   const trackOf = (song: Project, name: string): Track => song.tracks.find((track) => track.name === name)!;
 
   // What the panel shows, read from the page: its first line, and each card with its rows
-  const head = (): Promise<string[]> => detail().locator('.dt-head > *').allTextContents();
+  const head = (): Promise<string[]> => detail().locator('.dt-head > :not(.sw)').allTextContents();
   // The cards of the devices alone, in their order: each has its place in the chain written on it
   const shownDevices = () => detail().locator('.dt-body > .c-card:has(.c-card-n)');
   const cards = (): Promise<ShownCard[]> =>

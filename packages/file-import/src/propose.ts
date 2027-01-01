@@ -5,6 +5,10 @@
 // role is unknown and the user is asked." Nothing here reads a file: names only. It is a proposal, shown in a table
 // that the user corrects.
 
+import { ROLE_NAMES, roleIn, words } from './roles.ts';
+
+export { ROLE_NAMES };
+
 /** The endings the engine takes, as its asset.import does. */
 export const AUDIO_ENDINGS = ['wav', 'wave', 'aif', 'aiff', 'flac', 'ogg', 'mp3'];
 
@@ -18,7 +22,7 @@ export interface ProposedVariant {
 
 export interface ProposedPart {
   name: string;
-  /** What it is in the song, in the words of ROLES below, or "unknown". */
+  /** What it is in the song, in the words of ROLES (roles.ts), or "unknown". */
   role: string;
   variants: ProposedVariant[];
 }
@@ -38,34 +42,6 @@ export interface Proposal {
   questions: string[];
 }
 
-// The roles, strongest first: when a name holds words of two, the earlier one wins ("bass guitar" is a bass,
-// "lead vox" is a vocal).
-const ROLES: Array<[role: string, words: string[]]> = [
-  ['backing vocals', ['bv', 'bvs', 'bgv', 'bgvs', 'backing', 'backings', 'choir', 'harmony', 'harmonies', 'adlib', 'adlibs']],
-  ['vocals', ['vocal', 'vocals', 'vox', 'voc', 'voice']],
-  ['kick', ['kick', 'kik', 'bd', 'bassdrum']],
-  ['snare', ['snare', 'snr', 'sd']],
-  ['hi-hat', ['hat', 'hats', 'hihat', 'hh']],
-  ['toms', ['tom', 'toms', 'floortom', 'racktom']],
-  ['overheads', ['oh', 'ohs', 'overhead', 'overheads']],
-  ['room', ['room', 'rooms']],
-  ['percussion', ['perc', 'percussion', 'shaker', 'tambourine', 'tamb', 'conga', 'congas', 'bongo', 'bongos', 'clap', 'claps', 'cowbell']],
-  ['drums', ['drums', 'drum', 'drumkit', 'kit']],
-  ['bass', ['bass', 'sub', 'subbass']],
-  ['guitar', ['guitar', 'guitars', 'gtr', 'gtrs', 'git']],
-  ['keys', ['keys', 'piano', 'rhodes', 'organ', 'wurli', 'wurlitzer', 'clav']],
-  ['strings', ['strings', 'violin', 'viola', 'cello']],
-  ['brass', ['brass', 'horn', 'horns', 'trumpet', 'sax', 'trombone']],
-  ['fx', ['fx', 'sfx', 'riser', 'risers', 'noise', 'atmos', 'foley']],
-  ['synth', ['synth', 'synths', 'pad', 'pads', 'arp', 'pluck', 'lead']],
-];
-
-/** What a part can be in the song, in the order the table of roles has them. "unknown" is none of them. */
-export const ROLE_NAMES: readonly string[] = ROLES.map(([role]) => role);
-
-// Two words that are one: "bass drum" is a kick, not a bass
-const JOINED: Record<string, string> = { 'bass drum': 'bassdrum', 'hi hat': 'hihat', 'high hat': 'hihat', 'floor tom': 'floortom', 'rack tom': 'racktom', 'over head': 'overhead', 'over heads': 'overheads', 'drum kit': 'drumkit', 'sub bass': 'subbass' };
-
 // The microphones of one drum kit: recorded together, so proposed as a set
 const KIT = new Set(['kick', 'snare', 'hi-hat', 'toms', 'overheads', 'room']);
 
@@ -76,45 +52,6 @@ const HOLDERS = new Set(['stems', 'stem', 'audio', 'audiofiles', 'tracks', 'boun
 const NOISE = /^(\.|thumbs\.db$|desktop\.ini$)|\.(asd|reapeaks|pkf|sfk)$/i;
 
 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
-
-/** "LeadVox_take3" -> ["Lead", "Vox", "take", "3"] */
-function words(name: string): string[] {
-  return name
-    .replace(/([a-z])([A-Z])/g, '$1 $2')
-    .replace(/([A-Za-z])(\d)/g, '$1 $2')
-    .replace(/(\d)([A-Za-z])/g, '$1 $2')
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean);
-}
-
-interface Found {
-  role: string;
-  /** The index of the last word that belongs to the part's name. */
-  last: number;
-}
-
-/** The role a name speaks of, and how far the part's name goes. */
-function roleIn(tokens: string[]): Found | null {
-  const lower = tokens.map((token) => token.toLowerCase());
-  // Pairs that are one word count as that word, at the place of their second half
-  const seen: Array<{ word: string; at: number }> = lower.map((word, at) => ({ word, at }));
-  for (let i = 0; i + 1 < lower.length; i++) {
-    const joined = JOINED[`${lower[i]} ${lower[i + 1]}`];
-    if (joined) {
-      seen[i] = { word: joined, at: i + 1 };
-      seen[i + 1] = { word: joined, at: i + 1 };
-    }
-  }
-  for (const [role, list] of ROLES) {
-    const hits = seen.filter((entry) => list.includes(entry.word));
-    if (hits.length) {
-      // The name runs to the last word that names any role: "Lead Vox" is two words of one name
-      const any = seen.filter((entry) => ROLES.some(([, all]) => all.includes(entry.word)));
-      return { role, last: Math.max(...any.map((entry) => entry.at)) };
-    }
-  }
-  return null;
-}
 
 const squash = (name: string): string => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 const join = (...pieces: string[]): string => pieces.filter(Boolean).join(' ').trim();

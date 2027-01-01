@@ -185,6 +185,7 @@ describe('a project as the timeline shows it', () => {
       name: 'Made up',
       tempoMap: [{ beat: 0, bpm: 120 }],
       timeSignature: { numerator: 3, denominator: 4 },
+      parts: [],
       sections: [
         { id: 'sec_a', name: 'Verse', startBar: 1, lengthBars: 8, choices: [] },
         { id: 'sec_b', name: 'Chorus', startBar: 9, lengthBars: 4, choices: [] },

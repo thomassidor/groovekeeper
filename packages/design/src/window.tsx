@@ -164,9 +164,10 @@ export function Detail({ label = 'Selected track', head, bodyRef, children }: { 
 }
 
 /** The first words of the detail panel: the name of what is picked, and what kind of thing it is. */
-export function DetailTitle({ name, kind }: { name: string; kind: string }) {
+export function DetailTitle({ name, kind, colour }: { name: string; kind: string; /** The track's colour, "01" to "12" or "neutral": with it, its square stands before the name as in the track list. */ colour?: string }) {
   return (
     <>
+      {colour && <i className={`sw tk-${colour}`} />}
       <span className="dt-title">{name}</span>
       <Lab>{kind}</Lab>
     </>

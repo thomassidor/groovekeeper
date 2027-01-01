@@ -8,6 +8,7 @@ import type { Analysis, Project, Track } from '../../../../../packages/protocol/
 import { graphLevels } from '../measured.ts';
 import { meterValue } from '../transport.ts';
 import { theStore, useStore } from '../use-store.ts';
+import { trackColours } from '../colours.ts';
 import { level, loudness, truePeak } from '../words.ts';
 import { deviceCards, kindOf, levelRows, outsideRows, type DeviceCard, type Row } from './cards.ts';
 
@@ -258,7 +259,7 @@ export function TrackDetail() {
   }
 
   return (
-    <Detail bodyRef={body} head={<DetailTitle name={track.name} kind={kindOf(track, project)} />}>
+    <Detail bodyRef={body} head={<DetailTitle name={track.name} kind={kindOf(track, project)} colour={trackColours(project).get(track.id)} />}>
       {/* The track's own levels and spectrum come first: they are there for every track, and stay in sight when the
           devices are more than the panel is wide */}
       <Levels track={track} project={project} wide={wide} />

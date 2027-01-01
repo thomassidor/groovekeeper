@@ -7,6 +7,7 @@ import {
 } from '../../../../../packages/design/src/index.ts';
 import type { FlowView } from '../bridge.ts';
 import type { Screen, TaskView } from '../../flow-view.ts';
+import { roleColour } from '../../../../../packages/design/src/track-colour.ts';
 import { theStore } from '../use-store.ts';
 import { Pick } from './Pick.tsx';
 import { reportLines, roleWord } from './words.ts';
@@ -78,7 +79,7 @@ export function CheckFiles({ screen, flow }: { screen: At<'files'>; flow: FlowVi
             state: row.role === LEFT_OUT ? ('off' as const) : row.role === 'unknown' ? ('selected' as const) : undefined,
             cells: [
               <>
-                <i className={`sw tk-${row.role === 'unknown' || row.role === LEFT_OUT ? 'neutral' : String((i % 12) + 1).padStart(2, '0')}`} />
+                <i className={`sw tk-${row.role === LEFT_OUT ? 'neutral' : (roleColour(row.role) ?? 'neutral')}`} />
                 <b>{row.part}</b>
               </>,
               <Pick label={`Role of ${row.part}`} name="role" value={row.role} choices={choices} placeholder="Choose a role" error={row.role === 'unknown'} onPick={(role) => act({ do: 'role', row: i, role })} />,
