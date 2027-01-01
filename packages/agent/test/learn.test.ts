@@ -291,6 +291,57 @@ describe.skipIf(!engineProgram || !testPluginFolder)('learning a third-party plu
     expect(two.text).toContain('Setting "GK Test Gain", a plugin of the user\'s, is an edit of its own');
     expect(await asText({ plugin_id: device.id })).toContain('now "19.2 dB".');
 
+    // Put in and set by one edit: the two commands go one after the other and are judged once, with the plugin set
+    // as asked. Its own starting settings are never judged: the test plugin comes 6 dB down, which by itself would
+    // make this goal worse.
+    const pluginsOn = async () => (await client.command('project.getState', { meta: user, detail: 'full' })).project!.tracks.find((track) => track.id === trackOf.id)!.plugins;
+    const putAndSet = (text: string | number, direction: 'up' | 'down', more: Array<Record<string, unknown>> = []) =>
+      call(session, 'edit_plugins', {
+        reason: 'A second one, a little driven.',
+        // Another goal than the edits before: a goal takes five tries and no more
+        goal: { measure: 'band_db', of: trackOf.id, hz: 2000, direction },
+        commands: [
+          { command: 'plugin.insert', params: { trackId: trackOf.id, type: 'vst3', plugin: found.id } },
+          { command: 'plugin.setParameters', params: { pluginId: 'new', parameters: { [drive.id]: text } } },
+          ...more,
+        ],
+      });
+    const editsBefore = session.actions.length;
+    const both = await putAndSet('10 dB', 'up');
+    expect(both.text).toMatch(/^Kept\. the band around 2000 Hz of /);
+    const second = (await pluginsOn()).at(-1)!;
+    expect(both.text).toContain(`New: plugin ${second.id}.`);
+    expect(await pluginsOn()).toHaveLength(2);
+    expect(await asText({ plugin_id: second.id })).toContain('"Drive": from "0.0 dB" to "24.0 dB", now "10.0 dB".');
+    expect(session.actions).toHaveLength(editsBefore + 1);
+    expect(session.actions.at(-1)).toMatchObject({ outcome: 'kept', commands: [{ command: 'plugin.insert' }, { command: 'plugin.setParameters', params: { pluginId: second.id } }] });
+    // One that makes its goal worse is taken back whole: the settings and the plugin
+    const bothBack = await putAndSet('2.4 dB', 'up');
+    expect(bothBack.text).toMatch(/^TAKEN BACK: the goal got worse\./);
+    expect((await pluginsOn()).map((plugin) => plugin.id)).toEqual([device.id, second.id]);
+    expect(session.actions.at(-1)).toMatchObject({ outcome: 'reverted' });
+    // Settings the plugin does not have: it is not left in the song as it came, and no edit is counted
+    const notSet = await putAndSet('a lot', 'up');
+    expect(notSet.isError).toBe(true);
+    expect(notSet.text).toMatch(/^The plugin was put in, but could not be set: .+ It was taken out again, and the project is as it was before this edit\. No edit is counted\.$/s);
+    expect((await pluginsOn()).map((plugin) => plugin.id)).toEqual([device.id, second.id]);
+    expect(session.actions).toHaveLength(editsBefore + 2);
+    // The session still knows where the project stands: the next edit is not taken for one on a project changed by someone else
+    const after = await call(session, 'edit_plugins', {
+      reason: 'A little less of the first.',
+      goal: { measure: 'band_db', of: trackOf.id, hz: 500, direction: 'down' },
+      commands: [{ command: 'plugin.setParameters', params: { pluginId: device.id, parameters: { [drive.id]: '18 dB' } } }],
+      why_further: 'The track is far too clean for this song.',
+    });
+    expect(after.text).toMatch(/^Kept\./);
+    expect(after.text).not.toContain('changed by someone else');
+    // With a third command beside the two, it is sent back
+    const three = await putAndSet('10 dB', 'up', [{ command: 'plugin.bypass', params: { pluginId: device.id, bypass: true } }]);
+    expect(three.isError).toBe(true);
+    expect(three.text).toContain('is put in and set by an edit that holds those two commands and nothing else');
+    expect(await pluginsOn()).toHaveLength(2);
+    await client.command('plugin.remove', { meta: user, pluginId: second.id });
+
     // In a run, a picture that went to the model is kept beside the run's file, and the call names it: the runs
     // folder shows all that was sent
     const runsFolder = join(folder, 'runs-looked');

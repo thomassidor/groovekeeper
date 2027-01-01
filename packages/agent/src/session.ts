@@ -294,9 +294,26 @@ export class Session {
     return device?.type === 'vst3' ? device : null;
   }
 
+  /**
+   * An edit that puts a plugin of the user's in and sets it: plugin.insert with type "vst3", then
+   * plugin.setParameters for the plugin it makes, named by the id the insert gives it or as "new". The two are
+   * sent one after the other and judged as one: the plugin's own starting settings are nobody's choice, so the
+   * edit is measured once the plugin stands as the AI wants it.
+   */
+  private ownPluginPair(edits: EditCommand[]): boolean {
+    const [put, set] = edits;
+    if (edits.length !== 2 || put!.command !== 'plugin.insert' || put!.params.type !== 'vst3' || set!.command !== 'plugin.setParameters') return false;
+    return set!.params.pluginId === 'new' || (typeof put!.params.id === 'string' && set!.params.pluginId === put!.params.id);
+  }
+
   /** What a stage does not do, whatever the commands allow. */
   private rules(project: Project, edits: EditCommand[]): void {
     const effects = effectsOf[this.stage];
+    // Setting a plugin of the user's that this same edit puts in goes with that one insert, and with nothing else
+    const made = new Set(edits.flatMap((edit) => (edit.command === 'plugin.insert' && edit.params.type === 'vst3' && typeof edit.params.id === 'string' ? [edit.params.id] : [])));
+    if (edits.some((edit) => edit.command === 'plugin.setParameters' && (edit.params.pluginId === 'new' || made.has(String(edit.params.pluginId)))) && !this.ownPluginPair(edits)) {
+      refuse('A plugin of the user\'s is put in and set by an edit that holds those two commands and nothing else: plugin.insert with type "vst3", then plugin.setParameters with "pluginId": "new". Send the rest as another edit.');
+    }
     // A plugin of the user's keeps its settings itself: the engine sets them in the plugin it has loaded, which it
     // cannot do as one of several commands that are applied together or not at all
     const own = edits.map((edit) => this.ownPluginSet(project, edit)).find((device) => device);
@@ -530,7 +547,15 @@ export class Session {
       refuse(`${tried} edits have been made towards this goal (${inWords}), which is the limit. Leave it where it is and go on to another goal, or finish the stage and say what was reached.`);
     }
 
-    this.rules(project, edits);
+    const pair = this.ownPluginPair(edits);
+    if (pair) {
+      // One id for both, so that what is known of the plugin counts for the settings too
+      const id = typeof edits[0]!.params.id === 'string' ? edits[0]!.params.id : `plg_${Array.from({ length: 12 }, () => '0123456789abcdefghijklmnopqrstuvwxyz'[Math.floor(Math.random() * 36)]).join('')}`;
+      edits[0] = { command: edits[0]!.command, params: { ...edits[0]!.params, id } };
+      edits[1] = { command: edits[1]!.command, params: { ...edits[1]!.params, pluginId: id } };
+    }
+    // The settings of a plugin that is not there yet touch the track it is put on: the insert says which
+    this.rules(project, pair ? [edits[0]!] : edits);
     const big = await this.bigMoves(project, edits);
     const why = input.why_further?.trim() ?? '';
     if (big.length && !why) {
@@ -552,7 +577,31 @@ export class Session {
     try {
       const meta = { ...this.meta, reason: input.reason.slice(0, 300), ...(this.seen !== null ? { baseRevision: this.seen } : {}) };
       let applied: { revision: number; results: unknown[] };
-      if (this.ownPluginSet(project, edits[0]!)) {
+      // The revision of the edit's first step, where it makes more than one
+      let first: number | null = null;
+      if (pair) {
+        const put = await this.engine.command('batch.apply', { meta, commands: [edits[0]!] });
+        first = put.revision;
+        try {
+          const set = await this.engine.command('plugin.setParameters', { ...(edits[1]!.params as Omit<Commands['plugin.setParameters']['params'], 'meta'>), meta: { ...meta, baseRevision: put.revision } });
+          applied = { revision: set.revision, results: [...put.results, set] };
+        } catch (error) {
+          if (!(error instanceof EngineError)) throw error;
+          // Not set as asked: the plugin is not left in the song as it came
+          const inStep = this.seen === null || put.revision === this.seen + 1;
+          if (inStep) this.seen = put.revision;
+          let out = 'It was taken out again, and the project is as it was before this edit.';
+          try {
+            const took = await this.takeBack(put.revision, 'Taken back: the plugin could not be set as asked.');
+            if ('revision' in took) {
+              if (inStep) this.seen = took.revision;
+            } else out = `It could not be taken out again (${took.why}): it stands in the project as it came. Look at the project with get_project before you go on.`;
+          } catch (undoError) {
+            out = `It could not be taken out again (${undoError instanceof Error ? undoError.message : String(undoError)}): it stands in the project as it came. Look at the project with get_project before you go on.`;
+          }
+          return refuse(`The plugin was put in, but could not be set: ${error.message} ${out} No edit is counted.`);
+        }
+      } else if (this.ownPluginSet(project, edits[0]!)) {
         // Alone, as the rules have seen to, and sent as itself: a step like any other, which undo takes back
         const set = await this.engine.command('plugin.setParameters', { ...(edits[0]!.params as Omit<Commands['plugin.setParameters']['params'], 'meta'>), meta });
         applied = { revision: set.revision, results: [set] };
@@ -579,7 +628,7 @@ export class Session {
       this.rounds.set(key, tried + 1);
       // The model has seen what it did itself. Where someone else changed the project since it last looked, it
       // has not seen that, and its view stays as old as it is: a later edit of what they changed is a CONFLICT.
-      const inStep = this.seen === null || applied.revision === this.seen + 1;
+      const inStep = this.seen === null || (first ?? applied.revision) === this.seen + 1;
       if (inStep) this.seen = applied.revision;
 
       let after: number | null = null;
@@ -597,7 +646,18 @@ export class Session {
       let revision = applied.revision;
       if (worse) {
         try {
-          const took = await this.takeBack(applied.revision, unmeasured ? 'Taken back: its effect could not be measured.' : 'Taken back: it made its own goal worse.');
+          const why = unmeasured ? 'Taken back: its effect could not be measured.' : 'Taken back: it made its own goal worse.';
+          let took = await this.takeBack(applied.revision, why);
+          // An edit of two steps: the one under it too, which is this run's own and was the newest before it
+          if ('revision' in took && first !== null && applied.revision > first) {
+            if (inStep) this.seen = took.revision;
+            try {
+              took = { revision: (await this.engine.command('history.undo', { meta: { ...this.meta, reason: why, baseRevision: took.revision } })).revision };
+            } catch (error) {
+              if (!(error instanceof EngineError)) throw error;
+              took = { why: `its settings were taken back, but the engine refused to take the plugin out again (${error.reason ?? 'ERROR'}: ${error.message})` };
+            }
+          }
           if ('revision' in took) {
             back = true;
             revision = took.revision;
@@ -846,7 +906,7 @@ export class Session {
           const found = plugins.find((plugin) => plugin.id === input.plugin && plugin.aiMayUse);
           if (!found) return refuse(`There is no plugin "${input.plugin}" that the user lets you use. The ones you may use: ${plugins.filter((plugin) => plugin.aiMayUse).map((plugin) => `"${plugin.name}" (${plugin.id})`).join('; ') || 'none'}.`);
           const { profile } = await this.engine.command('plugin.getProfile', { meta: this.meta, plugin: found.id });
-          return `"${profile.name}" by ${profile.maker}, a plugin of the user's (plugin.insert with type "vst3" and "plugin": "${found.id}"; it starts as it comes and takes no parameters there). Once it is on a track its parameters are set by what the plugin shows, as text, with plugin.setParameters in an edit that holds nothing else. So putting it in is an edit of its own, judged on the plugin's own starting settings, before you have set anything: give that edit a goal the plugin should hold as it comes, such as the track's loudness staying where it is, and give the edit that sets it the goal you are after. If it does not hold even that, it is taken back, and the plugin is not the tool for this place.\n${pluginText(profile)}`;
+          return `"${profile.name}" by ${profile.maker}, a plugin of the user's (plugin.insert with type "vst3" and "plugin": "${found.id}"; it starts as it comes and takes no parameters there). Its parameters are set by what the plugin shows, as text, with plugin.setParameters. Put it in and set it in one edit that holds those two commands and nothing else: plugin.insert, then plugin.setParameters with "pluginId": "new" and the settings you want it to start with. The edit is judged once, on its goal, with the plugin set as you asked; the plugin's own starting settings are never judged. Set what matters for the goal there (a compressor's threshold and makeup, a reverb's mix): a plugin that is put in without settings is judged as it comes. After that, each change to it is a plugin.setParameters edit that holds nothing else.\n${pluginText(profile)}`;
         }
         if (input.type) {
           if (mine && !mine.includes(input.type)) return refuse(`The ${stageNames[stage]} stage has these effects: ${mine.join(', ') || 'none'}.`);
