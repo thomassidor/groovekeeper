@@ -197,17 +197,17 @@ describe.skipIf(!engineProgram)('the AI at work in the app, with a scripted mode
     // A note written at a place in the timeline is put in this field, with the place before it, and the field
     // is gone to: it is finished and sent from here. A second one goes under the first.
     const lanes = (await page.locator('[data-gk="timeline"]').boundingBox())!;
-    await page.mouse.click(lanes.x + 40, lanes.y + 8, { button: 'right' });
+    await page.mouse.click(lanes.x + 40, lanes.y + 60, { button: 'right' });
     const box = page.locator('[data-gk="note"]');
     await expect(box.locator('[data-gk="note-waits"]').count()).resolves.toBe(0);
     await page.keyboard.type('the guitar covers the voice');
     await page.keyboard.press('Enter');
     const first = await until('the note in the field', () => say.inputValue(), (words) => words !== '');
-    // (In the ruler: a place in the song, with its section, on no track)
+    // (On the energy line in the ruler: a place in the song, with its section, on no track)
     expect(first).toMatch(/^At bar \d+ \(0:\d\d, [^)]+\): the guitar covers the voice$/);
     await expect(page.evaluate('document.activeElement === document.querySelector(\'[data-gk="say"] textarea\')')).resolves.toBe(true);
     await expect(send.getAttribute('aria-disabled')).resolves.toBeNull();
-    await page.mouse.click(lanes.x + 40, lanes.y + 8, { button: 'right' });
+    await page.mouse.click(lanes.x + 40, lanes.y + 60, { button: 'right' });
     await page.keyboard.type('and the bass too');
     await box.getByRole('button', { name: /^Puts the note in the field/ }).click();
     await until('both notes in the field', () => say.inputValue(), (words) => words === `${first}\n${first.replace('the guitar covers the voice', 'and the bass too')}`);

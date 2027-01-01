@@ -505,6 +505,15 @@ button.w-brand:hover > .ic {
   pointer-events: none;
 }
 
+/* The stretch a note is over: a band on its lane, which lets the clips show through */
+.lanes .tl-stretch {
+  position: absolute;
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--gk-color-accent-default) 18%, transparent);
+  border: var(--gk-border-thin) solid var(--gk-color-accent-default);
+  pointer-events: none;
+}
+
 .lanes .tl-note {
   position: absolute;
   width: calc(var(--gk-space-8) * 7);

@@ -42,6 +42,7 @@ You can:
 - **Compare A/B**: the project as it was before a stage against now, at matched loudness.
 - **Undo** a single step from the list.
 - **Write a note at a place in the song**: right-click the place in the timeline (or press C where playback stands, or the "Note" button). The note is put in the field where you write to the AI, with its bar, time and track in front, and is sent from there.
+- **Write a note over a stretch**: drag across a track's lane to pick bars of that track, or right-click a section's name for the whole section (of the picked track, or of the whole song when none is picked). The note then begins like this: On "Guitar", in Chorus 2 (bars 49 to 56): less intrusive.
 
 The AI never plays, exports, undoes history or unlocks a track. Those are yours.
 

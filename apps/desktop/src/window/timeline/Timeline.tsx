@@ -20,7 +20,8 @@ import { trackColours } from '../colours.ts';
 import { theStore, useStore } from '../use-store.ts';
 import { inputAsks } from '../agent/words.ts';
 import { meterValue } from '../transport.ts';
-import { count, duration } from '../words.ts';
+import { count } from '../words.ts';
+import { barsBetween, placeWords, type NoteAt } from './note.ts';
 import { stageAtWork } from '../measured.ts';
 import { energyOf, sectionLoudness } from './energy.ts';
 import { PeakStore } from './peaks.ts';
@@ -227,6 +228,8 @@ export function Timeline({ children }: { children?: ReactNode }) {
 
   // A click moves playback there and, in a track's lane, picks that track: the panel below then shows it
   const onClick = (event: MouseEvent<HTMLCanvasElement>): void => {
+    // The click that ends a drag across a lane is not one: the drag picked a stretch for a note
+    if (dragged.current) return void (dragged.current = false);
     const box = event.currentTarget.getBoundingClientRect();
     const row = rowAtY({ rulerHeight: size.ruler, rowHeight, scrollY, rows: lined }, event.clientY - box.top);
     const track = row === null ? null : tracks?.[row];
@@ -268,13 +271,14 @@ export function Timeline({ children }: { children?: ReactNode }) {
   const readWords = overSection ? sectionLoudness(mix, overSection.id) : null;
   const read = over !== null && readWords && song?.sections[over] ? { startBeat: song.sections[over].startBeat, words: readWords } : null;
 
-  // ---- a note for the AI at a place in the song: a bar, and a track if the place is on one. It is written in a
-  // small box at the place, and goes to the field where the AI is written to, with the place said in front of it.
-  const [noteAt, setNoteAt] = useState<{ beat: number; trackId: string | null } | null>(null);
+  // ---- a note for the AI at a place in the song (a bar), or over a stretch of it (a section, a range of bars),
+  // and on a track if it is about one. It is written in a small box at the place, and goes to the field where the
+  // AI is written to, with the place said in front of it.
+  const [noteAt, setNoteAt] = useState<NoteAt | null>(null);
   const [noteWords, setNoteWords] = useState('');
-  const openNote = (beat: number, trackId: string | null): void => {
+  const openNote = (beat: number, trackId: string | null, toBeat: number | null = null): void => {
     if (!song) return;
-    setNoteAt({ beat: Math.max(0, Math.min(song.lengthBeats, beat)), trackId });
+    setNoteAt({ beat: Math.max(0, Math.min(song.lengthBeats, beat)), toBeat, trackId });
     setNoteWords('');
   };
   const onContextMenu = (event: MouseEvent<HTMLCanvasElement>): void => {
@@ -282,23 +286,70 @@ export function Timeline({ children }: { children?: ReactNode }) {
     event.preventDefault();
     const box = event.currentTarget.getBoundingClientRect();
     const y = event.clientY - box.top;
+    const beat = beatAtX({ pxPerBeat, scrollX }, event.clientX - box.left);
+    // On a section's name it is a note on that whole section: of the picked track, or of the song when none is
+    const section = y < size.ruler - size.energy ? song.sections.find((one) => beat >= one.startBeat && beat < one.startBeat + one.lengthBeats) : undefined;
+    if (section) return openNote(section.startBeat, selected, section.startBeat + section.lengthBeats);
     const row = Math.floor((y - size.ruler + scrollY) / rowHeight);
-    // On the ruler it is a note on the song at that bar, on a row a note on that track there
-    openNote(beatAtX({ pxPerBeat, scrollX }, event.clientX - box.left), y < size.ruler ? null : (project.tracks[row]?.id ?? null));
+    // Elsewhere on the ruler it is a note on the song at that bar, on a row a note on that track there
+    openNote(beat, y < size.ruler ? null : (project.tracks[row]?.id ?? null));
+  };
+  // A drag across a track's lane picks a stretch of that track, in whole bars, and opens the note for it. The
+  // window is listened to while the button is down, so that the drag may leave the lanes.
+  const [drag, setDrag] = useState<NoteAt | null>(null);
+  const dragged = useRef(false);
+  const seen = useRef({ pxPerBeat, scrollX });
+  seen.current = { pxPerBeat, scrollX };
+  const onMouseDown = (event: MouseEvent<HTMLCanvasElement>): void => {
+    if (event.button !== 0 || !song || !project) return;
+    const box = event.currentTarget.getBoundingClientRect();
+    const row = rowAtY({ rulerHeight: size.ruler, rowHeight, scrollY, rows: lined }, event.clientY - box.top);
+    const track = row === null ? null : project.tracks[row];
+    if (!track) return;
+    dragged.current = false;
+    const from = { x: event.clientX, beat: beatAtX(seen.current, event.clientX - box.left) };
+    let over: NoteAt | null = null;
+    const moved = (now: globalThis.MouseEvent): void => {
+      // A few pixels are a click with an unsteady hand
+      if (!over && Math.abs(now.clientX - from.x) < 6) return;
+      over = { ...barsBetween(song, from.beat, beatAtX(seen.current, now.clientX - box.left)), trackId: track.id };
+      setDrag(over);
+    };
+    const ended = (): void => {
+      window.removeEventListener('mousemove', moved);
+      window.removeEventListener('mouseup', ended);
+      setDrag(null);
+      if (!over) return;
+      dragged.current = true;
+      store.select(track.id);
+      openNote(over.beat, over.trackId, over.toBeat);
+      // Released outside the lanes there is no click to take the mark away
+      setTimeout(() => void (dragged.current = false), 0);
+    };
+    window.addEventListener('mousemove', moved);
+    window.addEventListener('mouseup', ended);
   };
   const notePlace = (): string => {
     if (!noteAt || !song || !project) return '';
-    const bar = Math.floor(noteAt.beat / song.beatsPerBar + 1e-9) + 1;
-    const section = song.sections.find((one) => noteAt.beat >= one.startBeat - 1e-9 && noteAt.beat < one.startBeat + one.lengthBeats - 1e-9);
-    const track = project.tracks.find((one) => one.id === noteAt.trackId);
-    return `bar ${bar} (${duration(song.tempo.secondsAt(noteAt.beat))}${section ? `, ${section.name}` : ''})${track ? `, on "${track.name}"` : ''}`;
+    return placeWords(song, noteAt, project.tracks.find((one) => one.id === noteAt.trackId)?.name ?? null);
+  };
+  // In the box the place follows "Note for the AI": "bar 9 (0:18, Verse)", "on "Guitar", in Chorus (bars 17 to 24)"
+  const noteLabel = (): string => {
+    const place = notePlace();
+    return place.startsWith('At ') ? place.slice(3) : `${place.slice(0, 1).toLowerCase()}${place.slice(1)}`;
   };
   const addNote = (): void => {
     const words = noteWords.trim();
     if (!words) return;
-    store.note(`At ${notePlace()}: ${words}`);
+    store.note(`${notePlace()}: ${words}`);
     setNoteAt(null);
   };
+  // The stretch that is being dragged out, or that the open note is over, as a band on its lane (on all of them
+  // when it is of the whole song)
+  const band = drag ?? (noteAt?.toBeat != null ? noteAt : null);
+  const bandRow = band?.trackId && project ? project.tracks.findIndex((one) => one.id === band.trackId) : -1;
+  const bandTop = bandRow < 0 ? 0 : Math.max(size.ruler, size.ruler + bandRow * rowHeight - scrollY);
+  const bandHigh = bandRow < 0 ? size.height : Math.max(0, size.ruler + (bandRow + 1) * rowHeight - scrollY - bandTop);
 
   // The track above or below the picked one, brought into the picture if it is outside it. With none picked: the
   // first going down, the last going up.
@@ -520,6 +571,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
             label={`The timeline of ${project.name}: ${count(project.tracks.length, 'track')}, ${count(project.sections.length, 'section')}. Click to move playback. With the keys: left and right move it a bar, up and down pick a track, plus and minus zoom, 0 shows the whole song, C writes a note for the AI where playback stands.`}
             tabIndex={0}
             onClick={onClick}
+            onMouseDown={onMouseDown}
             onMouseMove={onMove}
             onMouseLeave={() => setOver(null)}
             onContextMenu={onContextMenu}
@@ -542,9 +594,17 @@ export function Timeline({ children }: { children?: ReactNode }) {
             </p>
           )
         )}
+        {band && band.toBeat !== null && scene && (
+          <i
+            className="tl-stretch"
+            data-gk="stretch"
+            data-bars={`${band.beat / (song?.beatsPerBar ?? 4) + 1} to ${band.toBeat / (song?.beatsPerBar ?? 4)}`}
+            style={{ left: xOfBeat({ pxPerBeat, scrollX }, band.beat), width: (band.toBeat - band.beat) * pxPerBeat, top: bandTop, height: bandHigh }}
+          />
+        )}
         {noteAt && scene && project && (
           <>
-            <i className="tl-note-line" style={{ left: xOfBeat({ pxPerBeat, scrollX }, noteAt.beat) }} />
+            {noteAt.toBeat === null && <i className="tl-note-line" style={{ left: xOfBeat({ pxPerBeat, scrollX }, noteAt.beat) }} />}
             <div
               className="tl-note"
               data-gk="note"
@@ -563,10 +623,10 @@ export function Timeline({ children }: { children?: ReactNode }) {
               }}
             >
               <span className="lab" data-gk="note-place">
-                Note for the AI {'\u00b7'} {notePlace()}
+                Note for the AI {'\u00b7'} {noteLabel()}
               </span>
               <span className="tl-note-row">
-                <input className="tl-note-in" type="text" autoFocus maxLength={400} value={noteWords} placeholder="What should be different here?" aria-label={`A note for the AI at ${notePlace()}`} onChange={(event) => setNoteWords(event.currentTarget.value)} />
+                <input className="tl-note-in" type="text" autoFocus maxLength={400} value={noteWords} placeholder="What should be different here?" aria-label={`A note for the AI: ${noteLabel()}`} onChange={(event) => setNoteWords(event.currentTarget.value)} />
                 <Button small disabled={!noteWords.trim()} title="Puts the note in the field where the AI is written to (Enter). It is sent from there." onPress={addNote}>
                   Add
                 </Button>
