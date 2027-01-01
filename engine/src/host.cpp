@@ -3832,6 +3832,12 @@ bool Host::choosePluginProfile (const std::string& plugin, std::optional<bool> a
     return true;
 }
 
+bool Host::pluginIsInstrument (const std::string& plugin) const
+{
+    const auto kind = impl->kinds.find (plugin);
+    return kind != impl->kinds.end() && kind->second.first;
+}
+
 bool Host::letPluginBeLookedAt (const std::string& plugin, bool mayLook, std::string& problem)
 {
     if (! impl->library.letLook (plugin, mayLook))

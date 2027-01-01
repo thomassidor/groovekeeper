@@ -28,6 +28,31 @@ namespace
     const fs::path builtPlugin = GK_TEST_PLUGIN_FILE, scanner = GK_ENGINE_PROGRAM;
     constexpr double rate = 48000.0;
 
+    // A kept list of three made-up plugins, as a scan would have left them: an instrument and two effects. Nothing
+    // is loaded for it. Gives the list's file.
+    fs::path madeUpKinds (const fs::path& settings)
+    {
+        fs::create_directories (settings);
+        const auto entry = [&] (const std::string& name, const std::string& category, bool instrument)
+        {
+            const auto file = settings / (name + ".vst3");
+            { std::ofstream (file) << "a plugin"; }
+            const auto utf8 = file.u8string();
+            const std::string path (utf8.begin(), utf8.end());
+            const std::string description = "<PLUGIN name=\"" + name + "\" format=\"VST3\" category=\"" + category + "\" manufacturer=\"Nobody &amp; Sons\" version=\"1\" file=\"" + path
+                                            + "\" uniqueId=\"1\" isInstrument=\"" + (instrument ? "1" : "0") + "\" fileTime=\"0\" infoUpdateTime=\"0\" numInputs=\"2\" numOutputs=\"2\" isShell=\"0\" hasARAExtension=\"0\" uid=\"1\"/>";
+            return std::pair<std::string, json> { path, { { "stamp", gk::PluginLibrary::stampOf (file) },
+                                                          { "plugins", json::array ({ { { "id", "VST3-" + name + "-1-1" }, { "name", name }, { "maker", "Nobody & Sons" }, { "description", description }, { "parameters", 0 } } }) } } };
+        };
+        json files = json::object();
+
+        for (const auto& [path, one] : { entry ("Made Up Keys", "Instrument|Synth", true), entry ("Made Up Squash", "Fx|EQ|Dynamics", false), entry ("Made Up Plain", "Fx", false) })
+            files[path] = one;
+
+        { std::ofstream (settings / "plugins.json", std::ios::binary) << json { { "version", 3 }, { "files", files }, { "blocked", json::object() }, { "choices", json::object() } }.dump(); }
+        return settings / "plugins.json";
+    }
+
     // A copy of the test plugin under another name. By its name it misbehaves: see tests/test_plugin.
     fs::path copyOfPlugin (const fs::path& folder, const std::string& name)
     {
@@ -323,33 +348,8 @@ TEST_CASE ("a scan beside everything else: the good plugin is found, the one tha
 
     SECTION ("the list says which plugins are instruments, from what each says of itself")
     {
-        // Made-up plugins in a kept list, as a scan would have left them: nothing is loaded for this
-        const auto settings = scratch.path / "kinds";
-        fs::create_directories (settings);
-        const auto file = [&] (const std::string& name)
-        {
-            const auto path = settings / (name + ".vst3");
-            { std::ofstream (path) << "a plugin"; }
-            const auto utf8 = path.u8string();
-            return std::string (utf8.begin(), utf8.end());
-        };
-        const auto entry = [&] (const std::string& name, const std::string& category, bool instrument)
-        {
-            const auto path = file (name);
-            const std::string description = "<PLUGIN name=\"" + name + "\" format=\"VST3\" category=\"" + category + "\" manufacturer=\"Nobody &amp; Sons\" version=\"1\" file=\"" + path
-                                            + "\" uniqueId=\"1\" isInstrument=\"" + (instrument ? "1" : "0") + "\" fileTime=\"0\" infoUpdateTime=\"0\" numInputs=\"2\" numOutputs=\"2\" isShell=\"0\" hasARAExtension=\"0\" uid=\"1\"/>";
-            return std::pair<std::string, json> { path, { { "stamp", gk::PluginLibrary::stampOf (settings / (name + ".vst3")) },
-                                                          { "plugins", json::array ({ { { "id", "VST3-" + name + "-1-1" }, { "name", name }, { "maker", "Nobody & Sons" }, { "description", description }, { "parameters", 0 } } }) } } };
-        };
-        json files = json::object();
-
-        for (const auto& [path, one] : { entry ("Made Up Keys", "Instrument|Synth", true), entry ("Made Up Squash", "Fx|EQ|Dynamics", false), entry ("Made Up Plain", "Fx", false) })
-            files[path] = one;
-
-        { std::ofstream (settings / "plugins.json", std::ios::binary) << json { { "version", 3 }, { "files", files }, { "blocked", json::object() }, { "choices", json::object() } }.dump(); }
-
         gk::Host host;
-        REQUIRE (host.usePluginLibrary (settings / "plugins.json").ok);
+        REQUIRE (host.usePluginLibrary (madeUpKinds (scratch.path / "kinds")).ok);
         const auto listed = host.pluginLibrary();
         REQUIRE (listed["plugins"].size() == 3);
         CHECK (listed["plugins"][0]["name"] == "Made Up Keys");
@@ -1361,6 +1361,38 @@ TEST_CASE ("an agent uses a third-party plugin only when the user has said so, a
     const auto bundled = link.ok ("plugin.getParameters", { { "pluginId", eq } }, agent);
     CHECK_FALSE (bundled.contains ("profile"));
     CHECK_FALSE (bundled["parameters"].empty());
+}
+
+TEST_CASE ("an instrument is not offered to an agent: the user's word for it is refused, and taking the word back is not")
+{
+    Link link (gk::Device::clock);
+    REQUIRE (link.host.usePluginLibrary (madeUpKinds (link.scratch.path / "kinds")).ok);
+    const std::string keys = "VST3-Made Up Keys-1-1", squash = "VST3-Made Up Squash-1-1";
+
+    const auto use = link.refused ("plugin.setProfile", { { "plugin", keys }, { "aiMayUse", true } });
+    CHECK (use["code"] == "UNSUPPORTED");
+    CHECK (use["at"] == "/aiMayUse");
+    CHECK (contains (use["message"].get<std::string>(), "is an instrument, and an agent is offered effects only"));
+    const auto look = link.refused ("plugin.setProfile", { { "plugin", keys }, { "aiMayLook", true } });
+    CHECK (look["code"] == "UNSUPPORTED");
+    CHECK (look["at"] == "/aiMayLook");
+
+    // Nothing of a refused command holds
+    const auto both = link.refused ("plugin.setProfile", { { "plugin", keys }, { "aiMayUse", false }, { "aiMayLook", true } });
+    CHECK (both["at"] == "/aiMayLook");
+    auto profile = link.ok ("plugin.getProfile", { { "plugin", keys } })["profile"];
+    CHECK (profile["aiMayUse"] == false);
+    CHECK (profile["aiMayLook"] == false);
+
+    // Taking the word back is always taken, and the user's own words on the plugin are theirs to give
+    profile = link.ok ("plugin.setProfile", { { "plugin", keys }, { "aiMayUse", false }, { "aiMayLook", false }, { "words", { { "plugin", "My organ" } } } })["profile"];
+    CHECK (profile["aiMayUse"] == false);
+
+    // An effect is as before
+    CHECK (link.ok ("plugin.setProfile", { { "plugin", squash }, { "aiMayUse", true }, { "aiMayLook", true } })["profile"]["aiMayUse"] == true);
+
+    for (const auto& plugin : link.ok ("plugin.list")["plugins"])
+        CHECK (plugin["aiMayUse"] == (plugin["id"] == squash));
 }
 
 // The plan's check for profiles, with the plugin the owner chose for trying a real one. It is not in the repository

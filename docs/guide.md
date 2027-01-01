@@ -56,6 +56,8 @@ Your audio never leaves the computer. What is sent to the model is text: measure
 
 Settings, "Plugins": a scan finds your VST3 effects, each tested in a process of its own first. The AI uses one only after you switch it on there. The effects that come with Groovekeeper are always there.
 
+Instruments are found too, and listed apart under "Show them". The AI works on recorded sound, so it is offered effects only. What counts as an instrument is what the plugin says of itself.
+
 A plugin says little about what its settings do, so the app can find out for the AI in two ways:
 
 - **Listening.** "Listen" plays test sounds through the plugin while one setting at a time is moved, and measures what changes: level, tone, how much loud sound is held back, and so on. The list then says what the plugin was heard to do, and the AI is told. It happens beside the app, without a sound card: nothing is heard, your song is not touched, and nothing leaves the computer. If the plugin's file changes later, the list says "Changed since" and offers to listen again.

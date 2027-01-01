@@ -327,6 +327,39 @@ describe.skipIf(!engineProgram || !testPluginFolder || !built)('the settings, in
     await app.evaluate(({ BrowserWindow }, shownView) => BrowserWindow.getAllWindows()[0]!.webContents.send('gk:flow', shownView), view);
     await until('the settings at rest again', listening, (now) => now.length === 3);
 
+    // Instruments apart: what each plugin says of its kind is under its name, and instruments are not in the list
+    // of effects. They are counted in a line below it, and shown on asking, without a switch.
+    const kinds: FlowView = {
+      ...view,
+      screen: {
+        ...(view.screen as Extract<FlowView['screen'], { at: 'settings' }>),
+        plugins: [
+          { name: 'Glue Bus', maker: 'Northfield Audio', kind: 'effect', category: 'Dynamics', state: 'ready', reason: null, aiMayUse: true, aiMayLook: false, settings: 14, shown: 7, learned: { heard: ['level', 'dynamics'], settings: 7, at: '2026-12-30T19:04:00Z', stale: false }, listening: null },
+          { name: 'Paper Organ', maker: 'Greyfield', kind: 'instrument', category: 'Synth', state: 'ready', reason: null, aiMayUse: false, aiMayLook: false, settings: 212, shown: null, learned: null, listening: null },
+          { name: 'Sample Shelf', maker: 'Northfield Audio', kind: 'instrument', category: null, state: 'ready', reason: null, aiMayUse: false, aiMayLook: false, settings: 4000, shown: null, learned: null, listening: null },
+          { name: 'Tilt', maker: 'Greyfield', kind: 'effect', category: 'EQ, Filter', state: 'ready', reason: null, aiMayUse: false, aiMayLook: false, settings: 12, shown: null, learned: null, listening: null },
+          { name: 'Vintage Plate', maker: 'Greyfield', kind: 'effect', category: 'Reverb', state: 'ready', reason: null, aiMayUse: true, aiMayLook: false, settings: 31, shown: 9, learned: null, listening: null },
+          { name: 'Wire Tools', maker: 'Lone Bench', kind: 'effect', category: null, state: 'ready', reason: null, aiMayUse: false, aiMayLook: false, settings: 2100, shown: null, learned: null, listening: null },
+        ],
+        scan: { state: 'done', looked: 6, found: 6, blocked: 0, skipped: 0, message: null },
+      },
+    };
+    await app.evaluate(({ BrowserWindow }, shownView) => BrowserWindow.getAllWindows()[0]!.webContents.send('gk:flow', shownView), kinds);
+    const names = (): Promise<string[]> => rows().locator('.w-two > b').allTextContents();
+    await until('the effects alone to be listed', names, (now) => now.length === 4);
+    await expect(names()).resolves.toEqual(['Glue Bus', 'Tilt', 'Vintage Plate', 'Wire Tools']);
+    await expect(rows().locator('.w-two > .mut').allTextContents()).resolves.toEqual(['Northfield Audio \u00b7 Dynamics', 'Greyfield \u00b7 EQ, Filter', 'Greyfield \u00b7 Reverb', 'Lone Bench']);
+    await expect(page.locator('[data-gk="instruments"] .mut').textContent()).resolves.toBe('2 instruments were found too. The AI works on recorded sound, so it is offered effects only.');
+    await looksAsKept(page, 'settings-kinds', '[data-gk="page"]');
+    await button('Show them').click();
+    await until('the instruments to be listed', names, (now) => now.length === 6);
+    await expect(names()).resolves.toEqual(['Glue Bus', 'Tilt', 'Vintage Plate', 'Wire Tools', 'Paper Organ', 'Sample Shelf']);
+    await looksAsKept(page, 'settings-kinds-open', '[data-gk="page"]');
+    await button('Hide them').click();
+    await until('the instruments to be hidden again', names, (now) => now.length === 4);
+    await app.evaluate(({ BrowserWindow }, shownView) => BrowserWindow.getAllWindows()[0]!.webContents.send('gk:flow', shownView), view);
+    await until('the settings at rest once more', listening, (now) => now.length === 3);
+
     // The main process is on its welcome page: what is pressed on a page it did not show is not taken
     await page.locator('select[data-gk="audio-rate"]').selectOption('96000');
     await button('Play a test tone').click();

@@ -27,6 +27,7 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
   const runsOn = useStore((view) => view.agent)?.runsOn ?? { use: 'claude-code' as const, hasKey: false, canKeep: false, held: null };
   const [typedKey, setTypedKey] = useState('');
   const [on, setOn] = useState<string>(SECTIONS[0]);
+  const [instrumentsShown, setInstrumentsShown] = useState(false);
   const audio = screen.audio;
   const running = screen.scan.state === 'running';
   const blocked = screen.plugins.filter((one) => one.state === 'blocked').length;
@@ -72,6 +73,14 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
   };
   const toListen = screen.plugins.filter((one) => one.state === 'ready' && one.aiMayUse && (!one.learned || one.learned.stale)).length;
 
+  // An instrument makes sound from notes. The AI works on recorded sound and is offered effects only, so
+  // instruments are listed apart and have no switch. What is pressed names a plugin by its place in the whole list.
+  const listed = screen.plugins.map((plugin, index) => ({ plugin, index }));
+  const effects = listed.filter(({ plugin }) => plugin.kind !== 'instrument');
+  const instruments = listed.filter(({ plugin }) => plugin.kind === 'instrument');
+  // Who made it and, where the plugin says so, what kind of effect or instrument it is
+  const under = (plugin: PluginRow): string => [plugin.maker, plugin.category].filter((one) => one).join(' \u00b7 ');
+
   const row = (plugin: PluginRow, index: number): TableRow => {
     if (plugin.state === 'blocked') {
       return {
@@ -90,7 +99,8 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
     }
     return {
       cells: [
-        two(plugin.name, plugin.maker),
+        // With its kind beside the maker the line can be longer than the column: it is then shown whole, on two lines
+        two(plugin.name, under(plugin), plugin.category !== null),
         <Tag kind="ok">Ready</Tag>,
         listened(plugin, index),
         <span className="pg-stack">
@@ -176,10 +186,27 @@ export function Settings({ screen }: { screen: Extract<Screen, { at: 'settings' 
       <section className="w-col">
         <div className="w-set" data-gk="set-plugins">
           <h2 className="w-h2">Plugins</h2>
-          {screen.plugins.length ? (
-            <Table head={['VST3 effect', 'State', 'What it does', 'The AI may use it']} columns="minmax(0,1fr) 128px minmax(0,1.5fr) 132px" rows={screen.plugins.map(row)} />
+          {effects.length ? (
+            <Table head={['VST3 effect', 'State', 'What it does', 'The AI may use it']} columns="minmax(0,1fr) 128px minmax(0,1.5fr) 132px" rows={effects.map(({ plugin, index }) => row(plugin, index))} />
           ) : (
             <p className="mut">{'No VST3 effects are known yet. A scan finds the ones on this computer.'}</p>
+          )}
+          {instruments.length > 0 && (
+            <div className="w-row" data-gk="instruments">
+              <Button small icon={instrumentsShown ? 'chevron-down' : 'chevron-right'} onPress={() => setInstrumentsShown(!instrumentsShown)}>
+                {instrumentsShown ? 'Hide them' : 'Show them'}
+              </Button>
+              <span className="mut small">
+                {`${instruments.length === 1 ? '1 instrument was found too.' : `${instruments.length} instruments were found too.`} The AI works on recorded sound, so it is offered effects only.`}
+              </span>
+            </div>
+          )}
+          {instruments.length > 0 && instrumentsShown && (
+            <Table
+              head={['VST3 instrument', '']}
+              columns="minmax(0,1fr) 200px"
+              rows={instruments.map(({ plugin }) => ({ state: 'off' as const, cells: [two(plugin.name, under(plugin), plugin.category !== null), <span className="mut small">Not offered to the AI</span>] }))}
+            />
           )}
           <div className="w-row">
             {running ? (

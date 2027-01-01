@@ -369,6 +369,9 @@ public:
     /// nothing is changed, if the plugin is not known or, with its id in `unknown`, has no such parameter.
     /// `problem`: it holds for this run, but could not be written to the library's file.
     bool choosePluginProfile (const std::string& plugin, std::optional<bool> aiMayUse, const std::map<std::string, bool>& matters, std::string& unknown, std::string& problem);
+
+    // True for a scanned plugin that says of itself that it is an instrument: it makes sound from notes
+    bool pluginIsInstrument (const std::string& plugin) const;
     /// The user's say on whether an agent may be given pictures of a plugin's window. As choosePluginProfile.
     bool letPluginBeLookedAt (const std::string& plugin, bool mayLook, std::string& problem);
     /// The user's own words on a plugin and on its parameters, kept with it. As choosePluginProfile.

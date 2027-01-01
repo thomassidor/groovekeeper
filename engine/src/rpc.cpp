@@ -1247,6 +1247,13 @@ json Rpc::engineCommand (const std::string& command, const json& params)
             if (params["meta"]["source"] != "user")
                 refuse ("UNSUPPORTED", "Only the user says which plugins an agent may use or be given pictures of, which of their parameters matter, and what is to be said of them.", { { "at", "/meta/source" } });
 
+            // An agent works on recorded sound. An instrument makes sound from notes, which no agent writes, so it
+            // is not offered one. Switching it off again is always taken, so an older choice can be undone.
+            if (host.pluginIsInstrument (plugin))
+                for (const auto* word : { "aiMayUse", "aiMayLook" })
+                    if (params.value (word, false))
+                        refuse ("UNSUPPORTED", "The plugin " + plugin + " is an instrument, and an agent is offered effects only. plugin.list says of each plugin which of the two it is.", { { "at", std::string ("/") + word } });
+
             std::string unknown, problem;
             const auto matters = params.value ("matters", json::object()).get<std::map<std::string, bool>>();
 
