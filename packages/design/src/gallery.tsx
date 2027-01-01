@@ -95,7 +95,7 @@ const missingRole = <Input kind="select" error placeholder="Choose a role" />;
 export const gallery: GalleryGroup[] = [
   {
     name: 'Button',
-    why: 'One filled button per screen: the thing to do next. Never in the signal colour.',
+    why: 'One filled button per screen: the thing to do next. In the accent colour, never in the signal colour.',
     cells: [
       { label: 'Primary', body: <Button kind="primary" icon="check">Approve mix</Button> },
       { label: 'Primary, hover', body: <Button kind="primary" shown="hover">Approve mix</Button> },

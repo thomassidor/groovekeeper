@@ -25,7 +25,7 @@ const SHORT = {
   bg: 'color.ground.base', panel: 'color.ground.panel', raised: 'color.ground.raised', sunken: 'color.ground.sunken',
   text: 'color.text.primary', muted: 'color.text.muted', onsignal: 'color.text.onSignal', onlight: 'color.text.onLight',
   line: 'color.line.divider', faint: 'color.line.faint', outline: 'color.line.outline', focus: 'color.line.focus',
-  signal: 'color.signal.default', ok: 'color.status.ok', warn: 'color.status.warn', danger: 'color.status.danger',
+  signal: 'color.signal.default', accent: 'color.accent.default', ok: 'color.status.ok', warn: 'color.status.warn', danger: 'color.status.danger',
   'm-level': 'color.audio.meterLevel', 'm-hot': 'color.audio.meterHot', 'm-clip': 'color.audio.meterClip', 'm-mark': 'color.audio.meterMark',
   before: 'color.audio.before', after: 'color.audio.after', auto: 'color.audio.automation', playhead: 'color.audio.playhead',
   'f-text': 'font.family.text', 'f-data': 'font.family.data',
@@ -304,22 +304,22 @@ ${signCss}
 .tk-neutral{--tk:$color.track.neutral;--clip:$color.clip.neutral}
 
 .c-btn{height:$z-control;padding:0 $sp4;display:inline-flex;align-items:center;justify-content:center;gap:$sp3;border:$thin solid $outline;color:$text;font-family:$f-data;font-size:$s-label;font-weight:$w-bold;letter-spacing:$t-label;text-transform:uppercase;white-space:nowrap;flex:none}
-.c-btn.is-primary,.c-btn.is-on{background:$text;border-color:$text;color:$bg}
+.c-btn.is-primary,.c-btn.is-on{background:$accent;border-color:$accent;color:$bg}
 .c-btn.is-quiet{border-color:transparent;padding:0 $sp2;text-decoration:underline;text-underline-offset:3px}
 .c-btn.is-danger{border-color:$danger;color:$danger}
 .c-btn.is-hover{background:$raised}
-.c-btn.is-primary.is-hover{background:$text;text-decoration:underline;text-underline-offset:3px}
+.c-btn.is-primary.is-hover{background:$accent;text-decoration:underline;text-underline-offset:3px}
 .c-btn.is-focus,.c-sw.is-focus i,.c-in.is-focus,.c-choice.is-focus,.c-check.is-focus i,.c-seg.is-focus{outline:$thick solid $focus;outline-offset:2px}
 .c-btn.is-disabled{background:none;border:$thin dashed $outline;color:$muted;text-decoration:none}
 .c-btn.is-icon{width:$z-control;padding:0}
 .c-btn.is-small{height:$z-small;min-width:$z-small;padding:0 $sp2;gap:$sp2;font-weight:$w-regular;color:$muted}
 .c-btn.is-small.is-on{color:$bg}
-.c-link{text-decoration:underline;text-underline-offset:3px;font-size:$s-small;white-space:nowrap}
+.c-link{color:$accent;text-decoration:underline;text-underline-offset:3px;font-size:$s-small;white-space:nowrap}
 
 .c-sw{display:inline-flex;align-items:center;gap:$sp3;font-size:$s-small;white-space:nowrap;flex:none}
 .c-sw i{width:28px;height:14px;border:$thin solid $outline;position:relative;flex:none}
 .c-sw i::after{content:"";position:absolute;left:2px;top:2px;width:8px;height:8px;background:$outline}
-.c-sw.is-on i{background:$text;border-color:$text}
+.c-sw.is-on i{background:$accent;border-color:$accent}
 .c-sw.is-on i::after{left:auto;right:2px;background:$bg}
 .c-sw.is-disabled{color:$muted}
 .c-sw.is-disabled i{border-style:dashed;background:none}
@@ -341,19 +341,19 @@ ${signCss}
 .c-choice .dot{width:12px;height:12px;border:$thin solid $outline;margin-top:3px}
 .c-choice-t{font-weight:$w-strong;display:flex;align-items:center;gap:$sp3}
 .c-choice p{font-size:$s-small;color:$muted}
-.c-choice.is-on{background:$raised;border-color:$text}
-.c-choice.is-on .dot{background:$text;border-color:$text;box-shadow:inset 0 0 0 2px $raised}
+.c-choice.is-on{background:$raised;border-color:$accent}
+.c-choice.is-on .dot{background:$accent;border-color:$accent;box-shadow:inset 0 0 0 2px $raised}
 .c-choice.is-disabled{border-style:dashed}
 .c-choice.is-disabled .c-choice-t{color:$muted}
 .c-check{display:inline-flex;align-items:center;gap:$sp3;white-space:nowrap}
 .c-check i{width:14px;height:14px;border:$thin solid $outline;display:grid;place-items:center;flex:none}
-.c-check.is-on i{background:$text;border-color:$text;color:$bg}
+.c-check.is-on i{background:$accent;border-color:$accent;color:$bg}
 .c-check.is-disabled{color:$muted}
 .c-check.is-disabled i{border-style:dashed}
 .c-seg{display:inline-flex;border:$thin solid $outline;flex:none}
 .c-seg-item{height:26px;padding:0 $sp4;display:flex;align-items:center;font-family:$f-data;font-size:$s-label;letter-spacing:$t-label;text-transform:uppercase;white-space:nowrap}
 .c-seg-item+.c-seg-item{border-left:$thin solid $outline}
-.c-seg-item.is-on{background:$text;color:$bg;font-weight:$w-bold}
+.c-seg-item.is-on{background:$accent;color:$bg;font-weight:$w-bold}
 .c-seg.is-disabled{border-style:dashed;color:$muted}
 
 .c-tag{display:inline-flex;align-items:center;gap:$sp2;height:18px;padding:0 6px;border:$thin solid $line;font-family:$f-data;font-size:$s-label;letter-spacing:$t-label;text-transform:uppercase;white-space:nowrap;color:$muted;font-weight:$w-regular;flex:none}
@@ -485,6 +485,6 @@ ${signCss}
 .c-table-row.is-off{color:$muted}
 .c-tabs{display:flex;flex-direction:column}
 .c-tab{height:36px;display:flex;align-items:center;gap:$sp3;padding:0 $sp4;border-left:$thick solid transparent;color:$muted}
-.c-tab.is-on{background:$raised;border-left-color:$text;color:$text;font-weight:$w-strong}
+.c-tab.is-on{background:$raised;border-left-color:$accent;color:$text;font-weight:$w-strong}
 .c-tab .c-tag{margin-left:auto}
 `);

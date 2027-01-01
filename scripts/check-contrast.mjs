@@ -18,13 +18,14 @@ for (const [g, bg] of grounds) {
   add(`text.primary on ground.${g}`, c.text.primary, bg, TEXT);
   add(`text.muted on ground.${g}`, c.text.muted, bg, TEXT);
   add(`signal as text on ground.${g}`, c.signal.default, bg, TEXT);
+  add(`accent as text on ground.${g}`, c.accent.default, bg, TEXT);
   for (const [s, fg] of Object.entries(c.status)) add(`status.${s} as text on ground.${g}`, fg, bg, TEXT);
   add(`line.outline on ground.${g}`, c.line.outline, bg, SIGN);
   add(`line.focus on ground.${g}`, c.line.focus, bg, SIGN);
   for (const [t, fg] of Object.entries(c.track)) add(`track.${t} as a sign on ground.${g}`, fg, bg, SIGN);
 }
 add('text.onSignal on signal', c.text.onSignal, c.signal.default, TEXT);
-add('ground.base on text.primary (a control that is on)', c.ground.base, c.text.primary, TEXT);
+add('ground.base on accent (the main button, a control that is on)', c.ground.base, c.accent.default, TEXT);
 add('text.onLight on light.ground', c.text.onLight, c.light.ground, TEXT);
 
 const sunken = c.ground.sunken;

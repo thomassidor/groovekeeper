@@ -14,7 +14,7 @@ export const SIGNAL_LIMIT = 0.08;
 
 export function report() {
   const track = Object.entries(tokens.color.track);
-  const others = [['signal', tokens.color.signal.default], ...Object.entries(tokens.color.status).map(([k, x]) => [`status.${k}`, x])];
+  const others = [['signal', tokens.color.signal.default], ['accent', tokens.color.accent.default], ...Object.entries(tokens.color.status).map(([k, x]) => [`status.${k}`, x])];
   const rows = [];
   for (const vision of visions) {
     let closest = { d: Infinity };
@@ -36,7 +36,7 @@ export function report() {
         const d = difference(simulate(others[i][1], vision), simulate(others[j][1], vision));
         if (d < st.d) st = { d, pair: `${others[i][0]} and ${others[j][0]}` };
       }
-    rows.push({ vision, what: 'signal and status colours', ...st, min: LIMITS[vision] });
+    rows.push({ vision, what: 'signal, accent and status colours', ...st, min: LIMITS[vision] });
   }
   return rows;
 }

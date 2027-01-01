@@ -360,13 +360,14 @@ export const screensCss = tk(`
 .c-step{display:flex;align-items:center;gap:$sp3;font-family:$f-data;font-size:$s-label;letter-spacing:$t-label;text-transform:uppercase;color:$muted;white-space:nowrap}
 .c-step .num{width:18px;height:18px;display:grid;place-items:center;border:$thin solid $line}
 .c-step.is-on{color:$text;font-weight:$w-bold}
-.c-step.is-on .num{background:$text;border-color:$text;color:$bg}
+.c-step.is-on .num{background:$accent;border-color:$accent;color:$bg}
 .c-step.is-done .num{border-color:$outline;color:$text}
 .c-action{display:flex;align-items:center;gap:$sp5;padding:$sp5;border:$thin solid $outline}
 .c-action>div{flex:1;min-width:0}
 .c-action b{font-size:$s-title}
 .c-action p{color:$muted}
-.c-action.is-hover{background:$raised}
+.c-action>svg:first-child{color:$accent}
+.c-action.is-hover{background:$raised;border-color:$accent}
 .c-action.is-focus,.c-drop.is-focus{outline:$thick solid $focus;outline-offset:2px}
 .c-drop{display:flex;align-items:center;gap:$sp3;padding:$sp4 $sp5;color:$muted;border:$thin solid $line}
 .c-drop.is-over{border-color:$text;color:$text;background:$raised}

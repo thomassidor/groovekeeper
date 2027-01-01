@@ -27,6 +27,9 @@ export const tokens = {
     signal: {
       default: '#C8F23A',
     },
+    accent: {
+      default: '#9486FF',
+    },
     status: {
       ok: '#56D3A8',
       warn: '#FFB340',

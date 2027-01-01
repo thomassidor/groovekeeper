@@ -39,7 +39,8 @@ Everything follows from the grid. Shapes are square. Things sit on whole pixels.
 3. Grounds go from `sunken` (where the music is drawn, and where text is typed) through `base` and `panel` to `raised` (hover, selection). A thing is lifted by a lighter ground and a 1 px line, never by a shadow.
 4. Text is `primary` or `muted`. There is no third grey for text.
 5. Status colours are `ok` (green), `warn` (amber) and `danger` (red). **A status colour never stands alone:** it always comes with a sign and a word.
-6. Contrast: text at least 4.5 : 1 against the ground it is on, signs and outlines at least 3 : 1. `scripts/check-contrast.mjs` tests every pair in use (174 of them), including clips on tinted lanes.
+6. Contrast: text at least 4.5 : 1 against the ground it is on, signs and outlines at least 3 : 1. `scripts/check-contrast.mjs` tests every pair in use (178 of them), including clips on tinted lanes.
+7. **The accent colour is what is yours to press, or what you switched on.** `color.accent.default`, violet `#9486FF`: the one filled button of a screen, a link, a switch, tick or choice that is on, the step you are at, and the icon of a big choice. It is never a state of the music or of the AI and never a status, it is never drawn where the music is drawn (lanes, graphs, meters), and no track is shown in it. Text on it is `ground.base`.
 7. No colour outside the tokens. No gradients. Opacity only through the four `opacity` tokens.
 
 ### Track colours
@@ -142,7 +143,7 @@ Each is drawn in the page with every state listed here. A screen may not use a c
 
 Rules that hold across them:
 
-1. One filled button per screen: the thing to do next. It is the text colour, never the signal colour.
+1. One filled button per screen: the thing to do next. It is the accent colour, never the signal colour.
 2. Solo and mute are for listening only and are not part of the project or the export. "As is" locks a track against the AI.
 3. A tooltip names a thing. A toast says something happened and goes away. A banner stays until the thing is dealt with. A dialog asks before something that cannot be undone.
 4. A plugin crash and a plan limit are banners in the agent panel, because that is where the user looks to see what the AI is doing.
@@ -191,7 +192,7 @@ Numbered, in the order they were made. A decision is changed by adding a new one
 
 1. **Direction B, Offbeat.** *The owner's choice, 2026-12-28, "as it stands, not a mix".* The other directions' typefaces and material were removed from the repository; they remain in git history at the tag `m1-directions`.
 2. **Dark only.** *SPEC Appendix B.* One light token exists for showing the mark on white.
-3. **The signal colour has one meaning.** *SPEC Appendix B.* To keep it, the primary button is the text colour, selection is a lighter ground, and success is green.
+3. **The signal colour has one meaning.** *SPEC Appendix B.* To keep it, the primary button is the accent colour (until 2027-01-01 the text colour), selection is a lighter ground, and success is green.
 4. **The mark keeps its softened corners (1.5 of 48 units) while everything else is square.** *Why:* the owner approved the mark as drawn in the directions page. The softening is not visible under about 48 px and keeps the mark from looking like a table at large sizes.
 5. **A type scale of seven sizes: 11, 12, 13, 16, 20, 28, 40.** *Why:* the directions page set sizes one by one. A short scale can be checked, and 11 px is the smallest size at which Space Mono capitals stay clear.
 6. **"Waiting for approval" is amber and an outlined square, not the signal colour.** *Why:* when a stage waits, the AI is not working. Amber is the colour for "this needs you". In the directions page the waiting sign was not yet separated from the working one.
@@ -201,6 +202,7 @@ Numbered, in the order they were made. A decision is changed by adding a new one
 10. **Track colours come from a search, not from taste.** *Why:* twelve colours that stay apart under three kinds of colour blindness, and all stay duller than the signal, cannot be picked by eye. The search and its limits are in the repository, so the set can be redone if a limit changes.
 11. **A colour from Ableton becomes the nearest of the twelve, with lightness counted half; a grey becomes the neutral.** *Why:* the user's colours carry meaning (all drums red), so hue is kept; an exact colour could fail contrast or look like the signal. Not yet tried on the colours of a real Live Set.
 11a. **A track without a colour is shown in the colour of its role, not in grey** (2027-01-01, after the owner said the app's pictures were almost all grey and needed colour). *Why:* the approved timeline is drawn in track colours, but no import set any, so every real project came in grey. By role, a song reads at a glance without anyone having coloured it; a colour the project keeps for a track still comes first. Mine, and the owner's to change. Colours from a Live Set are still not carried over.
+11b. **An accent colour, violet, for what is pressed and what is on** (2027-01-01, decided by the owner from mock-ups: "Yes, build the violet accent"). *Why:* with a white main button and white switches, every screen without tracks (welcome, settings, the brief) was grey, and the owner asked for colour. Violet and not the lime, because the lime on every button would no longer say "the AI is working". `#9486FF` reads at 5.4 : 1 or more on every ground, is 0.097 or more in OKLab from every track colour for normal sight, and stays apart from the signal and the status colours under the three kinds of colour blindness (`check-contrast`, `check-tracks`). Under tritanopia it comes close to the neutral track colour (0.046), which is why no track is ever shown in it. This departs from the design approved on 2026-12-28, on the owner's word.
 12. **Bus waveforms at 80 % and no clip body.** *Why:* a bus is a sum, so it should look different from a recording. 72 % failed contrast on a measured lane for two colours; 80 % passes.
 13. **Lucide for icons, restyled when drawn.** *Why:* the largest of the sets with a plain open licence, active, with an even 2-unit line. Its rounded line ends are replaced with flat ones so the icons match the square shapes. The files stay as published, so an update is a copy.
 14. **The AI state signs are our own.** *Why:* no icon set has them, and they should come from the mark.
@@ -218,7 +220,7 @@ Numbered, in the order they were made. A decision is changed by adding a new one
 | Script | Confirms |
 |---|---|
 | `check-tokens` | The generated CSS and TypeScript match `tokens.json`; every token says what it is for; fonts have licences |
-| `check-contrast` | 174 colour pairs meet 4.5 : 1 for text and 3 : 1 for signs and outlines |
+| `check-contrast` | 178 colour pairs meet 4.5 : 1 for text and 3 : 1 for signs and outlines |
 | `check-tracks` | 12 track colours stay apart for four kinds of vision, stay duller than the signal, and the outside-colour rule works |
 | `check-brand` | The 24 brand files match the generator; the `.ico` and `.icns` hold the sizes they should; the mark holds at 16 px and in one colour |
 | `check-identity` | The page is up to date, loads nothing, uses only token colours, token font sizes and the bundled typefaces; all 14 screens are there at both sizes; no screen uses a component or state the gallery lacks; the signal colour appears in no screen but "AI working" |
