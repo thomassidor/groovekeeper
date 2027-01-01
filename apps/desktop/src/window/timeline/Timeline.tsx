@@ -1,6 +1,6 @@
 // The timeline's panel with what the engine has: the track names with their switches, and beside them the lanes,
 // painted on a canvas (packages/design). It is read-only. A click moves playback there; the wheel scrolls, and
-// with Ctrl it zooms about the pointer; solo and mute are for listening only, "as is" keeps the AI off a track.
+// zooms about the pointer over the song and scrolls the tracks over their names; solo and mute are for listening only, "as is" keeps the AI off a track.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import {
   Button,
@@ -181,9 +181,10 @@ export function Timeline({ children }: { children?: ReactNode }) {
     setLooking((before) => ({ ...before, pxPerBeat: next.pxPerBeat <= least ? null : next.pxPerBeat, scrollX: Math.min(most, next.scrollX) }));
   };
 
-  // The wheel: up and down through the tracks, sideways (or with Shift) through the song, with Ctrl in and out.
-  // Asked for by hand, since the page must be told not to scroll or zoom itself. Over the track names as over the
-  // lanes: the rows are the same ones.
+  // The wheel: over the song it zooms in and out about the pointer, over the track names (or with Alt) it goes up
+  // and down through the tracks; sideways, or with Shift, it goes through the song. With Ctrl it zooms wherever it
+  // is, which is also what a pinch on a trackpad sends. Asked for by hand, since the page must be told not to
+  // scroll or zoom itself.
   useEffect(() => {
     const element = lanes.current;
     const panel = element?.closest('.w-tl') ?? element;
@@ -193,9 +194,14 @@ export function Timeline({ children }: { children?: ReactNode }) {
       event.preventDefault();
       leftAlone.current = performance.now();
       const step = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? now.current.frame.rowHeight : 1;
-      if (event.ctrlKey || event.metaKey) zoomBy(Math.exp(-event.deltaY * step * 0.0025), Math.max(0, event.clientX - element.getBoundingClientRect().left));
+      const left = element.getBoundingClientRect().left;
+      const zoom = (): void => zoomBy(Math.exp(-event.deltaY * step * 0.0025), Math.max(0, event.clientX - left));
+      if (event.ctrlKey || event.metaKey) zoom();
       else if (event.shiftKey) scrollBy((event.deltaY + event.deltaX) * step, 0);
-      else scrollBy(event.deltaX * step, event.deltaY * step);
+      else if (event.altKey || event.clientX < left) scrollBy(event.deltaX * step, event.deltaY * step);
+      // Over the song: a turn that is more sideways than not goes through it, any other zooms
+      else if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) scrollBy(event.deltaX * step, 0);
+      else zoom();
     };
     panel.addEventListener('wheel', onWheel, { passive: false });
     return () => panel.removeEventListener('wheel', onWheel);

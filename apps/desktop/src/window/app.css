@@ -457,6 +457,10 @@ button.w-brand:hover .w-proj {
   text-underline-offset: var(--gk-space-2);
 }
 
+button.w-brand:hover > .ic {
+  color: var(--gk-color-text-primary);
+}
+
 /* A track's name while it is being changed */
 .c-tr-rename {
   flex: 1;

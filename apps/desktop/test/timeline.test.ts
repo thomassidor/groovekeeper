@@ -98,6 +98,11 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     }), (inside) => inside);
   };
   const box = async (): Promise<{ x: number; y: number; width: number; height: number }> => (await canvas().boundingBox())!;
+  /** The pointer over the track names, where the wheel goes through the tracks. */
+  const overNames = async (): Promise<void> => {
+    const lanes = await box();
+    await page.mouse.move(lanes.x - 80, lanes.y + 300);
+  };
 
   async function until<T>(what: string, read: () => Promise<T>, wanted: (value: T) => boolean, timeout = 15000): Promise<T> {
     const end = Date.now() + timeout;
@@ -325,9 +330,9 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     }
   });
 
-  test('the wheel goes through the tracks, and the names go with their rows', async () => {
+  test('the wheel over the names goes through the tracks, and the names go with their rows', async () => {
     const lanes = await box();
-    await page.mouse.move(lanes.x + 300, lanes.y + 300);
+    await overNames();
     const first = async (): Promise<number> => (await header('Kick').boundingBox())!.y;
     const before = await first();
     await page.mouse.wheel(0, 99);
@@ -348,12 +353,33 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     expect(await first()).toBe(before);
   });
 
-  test('the wheel with Ctrl zooms about the pointer; sideways, or with Shift, it goes through the song', async () => {
+  test('the wheel over the song zooms about the pointer, as it does with Ctrl anywhere; sideways, or with Shift, it goes through the song', async () => {
     const lanes = await box();
     const fit = await number('px-per-beat');
     const pointer = 500;
     const beatUnder = async (): Promise<number> => (pointer + (await number('scroll-x'))) / (await number('px-per-beat'));
     const before = await beatUnder();
+
+    // The plain wheel over the lanes: in, about the pointer, and the tracks stay where they are
+    await page.mouse.move(lanes.x + pointer, lanes.y + 200);
+    await page.mouse.wheel(0, -200);
+    await until('zoomed in by the wheel alone', () => number('px-per-beat'), (zoom) => zoom > fit * 1.5);
+    expect(await number('px-per-beat')).toBeCloseTo(fit * Math.exp(0.5), 2);
+    expect(Math.abs((await beatUnder()) - before)).toBeLessThan(1 / (await number('px-per-beat')));
+    expect(await number('scroll-y')).toBe(0);
+    // Over the ruler too, and out again
+    await page.mouse.move(lanes.x + pointer, lanes.y + 20);
+    await page.mouse.wheel(0, 200);
+    await until('zoomed out again', () => number('px-per-beat'), (zoom) => Math.abs(zoom - fit) < 1e-3);
+    // With Alt the wheel goes through the tracks over the lanes as well
+    await page.mouse.move(lanes.x + pointer, lanes.y + 200);
+    await page.keyboard.down('Alt');
+    await page.mouse.wheel(0, 66);
+    await page.keyboard.up('Alt');
+    await until('two rows scrolled away', () => number('scroll-y'), (y) => y === 66);
+    await overNames();
+    await page.mouse.wheel(0, -66);
+    await until('back at the top', () => number('scroll-y'), (y) => y === 0);
 
     await page.mouse.move(lanes.x + pointer, lanes.y + 200);
     await page.keyboard.down('Control');
@@ -584,7 +610,7 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
       const [row, lanes] = [(await header(name).boundingBox())!, await box()];
       return row.y >= lanes.y + 68 - 0.5 && row.y + row.height <= lanes.y + lanes.height + 0.5;
     };
-    await page.mouse.move(400, 300);
+    await overNames();
     await page.mouse.wheel(0, -5000);
     await until('the first tracks in view', () => number('scroll-y'), (y) => y === 0);
     await canvas().focus();
@@ -614,6 +640,7 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     expect(await pickedName()).toBe('Master');
 
     await page.keyboard.press('Escape');
+    await overNames();
     await page.mouse.wheel(0, -5000);
     await until('the first tracks in view again', () => number('scroll-y'), (y) => y === 0);
   });
@@ -676,6 +703,7 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
   });
 
   test('a track is given another name where its name stands: a double click, the name, Enter; Escape leaves it', async () => {
+    await overNames();
     await page.mouse.wheel(0, -4000);
     await header('Snare').locator('.c-tr-name').dblclick();
     const field = page.getByRole('textbox', { name: 'The name of Snare' });

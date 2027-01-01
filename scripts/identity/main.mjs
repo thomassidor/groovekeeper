@@ -1,7 +1,7 @@
 // The main window (SPEC section 11) in six states: idle, the AI working,
 // waiting for approval, A/B, a plugin crash, and a plan limit reached.
 import { smallMarkSvg } from '../brand/art.mjs';
-import { activity, banner, button, card, f, input, kv, lab, link, message, meter, num, say, seg, sign, stages, stateBlock, tag, tk, toast, toggle, tooltip, trackHeader, v, STATES } from './kit.mjs';
+import { activity, banner, button, card, f, icon, input, kv, lab, link, message, meter, num, say, seg, sign, stages, stateBlock, tag, tk, toast, toggle, tooltip, trackHeader, v, STATES } from './kit.mjs';
 import { eqDemo, eqHz, spectrumDemo, spectrumHz } from './curves.mjs';
 import { SONG, levelAt, tracks } from './song.mjs';
 import { layout, timeline } from './timeline.mjs';
@@ -69,7 +69,7 @@ export function spectrumGraph(w, h, { mode = 'now', band = '11', both = true, se
 export function topBar(L, s) {
   const t = s.transport;
   return `<header class="w-top">
-    <div class="w-brand">${mark(24, s.stages.some((x) => x[1] === 'now'))}<span class="w-proj">${SONG.name}</span></div>
+    <div class="w-brand">${mark(24, s.stages.some((x) => x[1] === 'now'))}<span class="w-proj">${SONG.name}</span>${icon('chevron-down', 12)}</div>
     <div class="w-transport" role="group" aria-label="Transport">${button('', { ic: 'play', state: t === 'play' ? 'on' : '', title: 'Play' })}${button('', { ic: 'square', title: 'Stop' })}${button('', { ic: 'repeat', state: s.loop ? 'on' : '', title: 'Loop' })}</div>
     <div class="w-pos">${num(s.bar, 'big')}${lab('bar')}</div>
     <div class="w-pos">${num(s.time, 'big')}${lab(`of ${SONG.length}`)}</div>
@@ -315,6 +315,7 @@ export const mainCss = tk(`
 .w-loud{align-content:center}
 .w-brand{display:flex;align-items:center;gap:9px;width:calc(var(--head) - 32px);flex:none}
 .w-proj{font-size:$s-title;font-weight:$w-strong;line-height:1;white-space:nowrap}
+.w-brand>.ic{flex:none;margin-left:-4px;color:$muted}
 .w-transport{display:flex;gap:$sp2}
 .w-pos{display:flex;flex-direction:column;gap:3px}
 .w-pos .big{font-size:$s-title;line-height:1}

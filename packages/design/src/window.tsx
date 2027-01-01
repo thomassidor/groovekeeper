@@ -3,7 +3,7 @@
 // tests hold them against each other. They show what they are given and say what was pressed: where it comes from
 // and what a press does is the app's business (apps/desktop/src/window).
 import type { CSSProperties, FocusEvent, KeyboardEvent, ReactNode, Ref } from 'react';
-import { Button, Lab, Meter, Num, Sign, Stages, Switch, type Stage } from './components.tsx';
+import { Button, Icon, Lab, Meter, Num, Sign, Stages, Switch, type Stage } from './components.tsx';
 import { mark, stateWords } from './icons.ts';
 
 /** The mark, as the top bar has it: one colour. Its late square lights up only while the AI works. */
@@ -103,6 +103,8 @@ export function TopBar({ name, working, playing = false, looping = false, bar, t
     <>
       <Mark working={working} />
       <span className="w-proj" data-gk="project-name" title={hints && !onMenu ? name : undefined}>{name}</span>
+      {/* The sign that the name opens a menu */}
+      <Icon name="chevron-down" size={12} />
     </>
   );
   return (

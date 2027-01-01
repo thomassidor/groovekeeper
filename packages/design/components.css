@@ -254,6 +254,7 @@
 .w-loud{align-content:center}
 .w-brand{display:flex;align-items:center;gap:9px;width:calc(var(--head) - 32px);flex:none}
 .w-proj{font-size:var(--gk-font-size-title);font-weight:var(--gk-font-weight-strong);line-height:1;white-space:nowrap}
+.w-brand>.ic{flex:none;margin-left:-4px;color:var(--gk-color-text-muted)}
 .w-transport{display:flex;gap:var(--gk-space-2)}
 .w-pos{display:flex;flex-direction:column;gap:3px}
 .w-pos .big{font-size:var(--gk-font-size-title);line-height:1}
