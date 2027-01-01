@@ -189,6 +189,8 @@ export class Session {
   private readonly options: SessionOptions;
   private readonly engine: AgentEngine;
   private readonly rounds = new Map<string, number>();
+  /** By device id: the last picture of its window that was given, to tell a window that has not drawn again. */
+  private readonly looked = new Map<string, string>();
   private said: string[] = [];
   private carried: string[] = [];
   /** The revision at which the model last saw the whole project. null: it has not looked yet. */
@@ -945,7 +947,15 @@ export class Session {
           await this.engine.command('plugin.openWindow', { meta: this.meta, pluginId: got.plugin.id });
           // A plugin draws a moment after its window opened or a value changed, and the engine does not wait inside a command
           await new Promise((resolve) => setTimeout(resolve, this.options.drawMs ?? 500));
-          const { picture } = await this.engine.command('plugin.picture', { meta: this.meta, pluginId: got.plugin.id });
+          let { picture } = await this.engine.command('plugin.picture', { meta: this.meta, pluginId: got.plugin.id });
+          // The same picture as at the last look, to the pixel: most likely the plugin has not drawn again yet after
+          // a change (some only look at their values a few times a second, and later on a busy computer). Once more,
+          // after a longer while; if nothing changed, that is what it is.
+          if (this.looked.get(got.plugin.id) === picture.data) {
+            await new Promise((resolve) => setTimeout(resolve, 2 * (this.options.drawMs ?? 500)));
+            ({ picture } = await this.engine.command('plugin.picture', { meta: this.meta, pluginId: got.plugin.id }));
+          }
+          this.looked.set(got.plugin.id, picture.data);
           return { text: `The window of "${profile.name}" (${got.plugin.id} on ${got.trackId}) as it is drawn now, ${picture.width} by ${picture.height} pixels. Its window is open on the user's screen.`, picture };
         },
       );

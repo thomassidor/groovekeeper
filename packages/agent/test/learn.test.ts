@@ -212,6 +212,10 @@ describe.skipIf(!engineProgram || !testPluginFolder)('learning a third-party plu
     await client.command('plugin.setParameters', { meta: user, pluginId: device.id, parameters: { [by('Drive').id]: '19.2 dB' } });
     const moved = await look();
     expect(moved.image!.data).not.toBe(looked.image!.data);
+    // Nothing changed: the same picture comes only after one more try, for a window that might not have drawn again yet
+    const started = Date.now();
+    const still = await look();
+    if (still.image!.data === moved.image!.data) expect(Date.now() - started).toBeGreaterThan(1400);
     await client.command('history.undo', { meta: user });
     await client.command('plugin.openWindow', { meta: user, pluginId: device.id, open: false });
     // The stages that put none of the user's plugins on a track have no such tool
