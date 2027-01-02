@@ -198,6 +198,7 @@ const isMoment = (one: unknown): one is Moment =>
   Array.isArray(one.undo) &&
   one.undo.every(isStep) &&
   (one.pan === undefined || (isObject(one.pan) && isText(one.pan.trackId) && [one.pan.fromBeat, one.pan.toBeat, one.pan.value].every((value) => typeof value === 'number' && Number.isFinite(value)))) &&
+  (one.copies === undefined || (Array.isArray(one.copies) && one.copies.every((copy) => isObject(copy) && isText(copy.clipId) && isText(copy.trackId)))) &&
   typeof one.revision === 'number' &&
   isText(one.at);
 

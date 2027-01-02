@@ -68,7 +68,11 @@ export function timelineDefs(size, { locked = ['lead'] } = {}) {
     }
   });
   for (const s of sections.slice(1)) clips += `<path class="tl-line" d="M${x(s.start)} ${L.rulerH}V${H}"/>`;
-  for (let bar = 5; bar <= SONG.bars; bar += 4) if (!sections.some((s) => s.start === bar)) clips += `<path class="tl-grid" d="M${x(bar)} ${L.rulerH}V${H}"/>`;
+  // A dotted line every few bars: as the canvas has it (gridBars in packages/design/src/timeline/scene.ts), the
+  // smallest of 1, 2, 4, 8 … bars that leaves the lines at least 28 pixels apart
+  let every = 1;
+  while (every * ppb < 28) every *= 2;
+  for (let bar = 1 + every; bar <= SONG.bars; bar += every) if (!sections.some((s) => s.start === bar)) clips += `<path class="tl-grid" d="M${x(bar)} ${L.rulerH}V${H}"/>`;
   return `<svg class="tl-defs" width="0" height="0" aria-hidden="true"><defs><symbol id="tl-lanes-${size}" viewBox="0 0 ${W} ${H}">${lanes}</symbol><symbol id="tl-clips-${size}" viewBox="0 0 ${W} ${H}">${clips}</symbol></defs></svg>`;
 }
 

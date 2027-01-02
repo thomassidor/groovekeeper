@@ -261,7 +261,8 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
       return { whole: made.getSize(), page: made.getContentSize(), menus: made.isMenuBarVisible() };
     });
     expect(frame.whole).toEqual(frame.page);
-    expect(frame.menus).toBe(false);
+    // (A Mac has its menus in the system's bar at the top of the screen, whatever the window is like)
+    if (process.platform !== 'darwin') expect(frame.menus).toBe(false);
 
     // The bar is what the window is moved by. What is pressed or pointed at in it is not.
     const region = (selector: string): Promise<string> => page.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).getPropertyValue('app-region')`) as Promise<string>;
@@ -325,8 +326,11 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
       return { ...window.getBounds(), visible: window.isVisible(), focused: window.isFocused(), minimised: window.isMinimized() };
     });
     // Beyond the edge of any screen, shown (so that it is drawn as it is for a person), and not the window with the keys
-    expect(at.x + at.width).toBeLessThan(-5000);
-    expect(at.y + at.height).toBeLessThan(-5000);
+    // (A Mac keeps a window on a screen whatever place it is given: there only the rest holds)
+    if (process.platform !== 'darwin') {
+      expect(at.x + at.width).toBeLessThan(-5000);
+      expect(at.y + at.height).toBeLessThan(-5000);
+    }
     expect(at).toMatchObject({ visible: true, focused: false, minimised: false });
     // To the page it is in sight and in focus, so it draws and takes keys as it does for a person
     expect(await page.evaluate('document.visibilityState + " " + document.hasFocus()')).toBe('visible true');

@@ -562,6 +562,44 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     expect(director.progress.moments).toEqual([]);
   }, 240000);
 
+  test("a fader moved later takes the copies of its track with it; the Flair tracks' own fader does not", async () => {
+    const arrange = new Session({ engine: client, stage: 'arrange', runId: newRunId(), flair: 'plenty' });
+    const thrown = await call(arrange, 'add_moment', { section_id: sections[1], move: 'throw', track_id: ids.Bass, why: 'The last note echoes into the chorus.' });
+    expect(thrown.isError, thrown.text).toBe(false);
+    // The moment knows which track its copy was taken from
+    const moment = arrange.moments.at(-1)!;
+    expect(moment.copies).toEqual([{ clipId: expect.stringMatching(/^clp_/), trackId: ids.Bass }]);
+    const copy = async () => (await project()).tracks.flatMap((track) => track.clips).find((clip) => clip.id === moment.copies![0]!.clipId)!;
+    const was = (await copy()).gainDb;
+    const bass = (await project()).tracks.find((track) => track.id === ids.Bass)!;
+
+    // Mix turns the bass down 4 dB: its echo would be 4 dB too loud against it, so the copy goes down with it, in
+    // the same step, and the moment would put it in again as it is now
+    const mix = new Session({ engine: client, stage: 'mix', runId: newRunId(), moments: arrange.moments });
+    const goal = { measure: 'true_peak_db', of: 'mix', direction: 'down' };
+    const steps = (await client.command('history.list', { meta: user, limit: 1 })).entries[0]!.revision;
+    const down = await call(mix, 'edit_mix', { reason: 'The bass comes down four dB.', goal, commands: [{ command: 'track.setVolume', params: { trackId: ids.Bass, volumeDb: bass.volumeDb - 4 } }] });
+    expect(down.isError, down.text).toBe(false);
+    expect(down.text).toContain('The copy a moment made of this sound went with the fader, so it is as loud against its track as before.');
+    expect((await copy()).gainDb).toBe(was - 4);
+    expect((await client.command('history.list', { meta: user, limit: 1 })).entries[0]!.revision).toBe(steps + 1);
+    expect(mix.moments.at(-1)!.apply.find((step) => step.command === 'clip.add')!.params.gainDb).toBe(was - 4);
+
+    // The fader of the track the echoes are on is how loud the echoes are: nothing makes up for that
+    const echo = (await project()).tracks.find((track) => track.name === flairTracks.echo)!;
+    const quieter = await call(mix, 'edit_mix', { reason: 'The echoes a little down.', goal, commands: [{ command: 'track.setVolume', params: { trackId: echo.id, volumeDb: echo.volumeDb - 2 } }] });
+    expect(quieter.isError, quieter.text).toBe(false);
+    expect(quieter.text).not.toContain('with the fader');
+    expect((await copy()).gainDb).toBe(was - 4);
+
+    // As it was
+    expect((await call(arrange, 'remove_moment', { moment_id: moment.id })).isError).toBe(false);
+    await client.command('batch.apply', { meta: user, commands: [
+      { command: 'track.setVolume', params: { trackId: ids.Bass!, volumeDb: bass.volumeDb } },
+      { command: 'track.setVolume', params: { trackId: echo.id, volumeDb: echo.volumeDb } },
+    ] });
+  }, 120000);
+
   test('moments in the same clip come out newest first, and a lift comes off the gain the clip has by then', async () => {
     // Sections of a bar, so that two changes lie in one clip
     for (const id of sections) await client.command('section.delete', { meta: user, sectionId: id });

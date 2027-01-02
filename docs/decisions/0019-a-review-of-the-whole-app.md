@@ -61,7 +61,14 @@ The owner asked for a code review of each part of the app, and for what it found
 - An import report is cut to what the engine's message limit takes, and says how many lines it left off; a name cut in the middle of a sign is no longer sent.
 - A Live Set made to hold millions of devices, locators, take lanes or sends is not read to its end; a switch's automation counts as automation.
 
+## Afterwards (2027-01-02)
+
+- **Two sounds of the sample folder with one name and one size** (a hit in each of two packs) were taken for one once the first was in the project. The second now comes in under its name with where it lies.
+- The Sounds tab showed a forgotten folder's list for a moment. Seen as a test that failed now and then in CI.
+
 ## Not done
+
+- **The key is still kept with the calls Electron now calls old** (`safeStorage.encryptString` and its two companions; a notice at start says so). The new ones answer later, which changes how a key is kept and read back, and that can only be tried with a real key: the owner's to try.
 
 - Nothing was found that needed a change to the project format, the command layer's shape, or the licence.
 - The review read code. It did not listen, and it did not run the app on a Mac.

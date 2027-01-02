@@ -85,7 +85,8 @@ function Sounds() {
         </span>
       </div>
       {scanning && scanning.of > 0 && <Progress done={Math.floor((12 * scanning.done) / scanning.of)} total={12} />}
-      {rows.length > 0 && !scanning && (
+      {/* No folder, no list: the rows of a folder that was just forgotten are asked for anew, which takes a moment */}
+      {rows.length > 0 && !scanning && sounds.folder && (
         <>
           <div className="w-row" data-gk="sound-kinds">
             <Segments items={Object.keys(KINDS_SHOWN)} on={shown} onChange={(to) => setShown(to as keyof typeof KINDS_SHOWN)} />

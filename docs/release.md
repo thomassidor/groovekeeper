@@ -10,6 +10,8 @@ Groovekeeper is put together for the system the build runs on: Windows and Linux
 | Linux, 64-bit | `Groovekeeper-<version>-linux-x86_64.AppImage` | Nowhere: it is one file that runs. |
 | Linux, 64-bit | `Groovekeeper-<version>-linux-amd64.deb` | `/opt/Groovekeeper`, with an entry in the menu. |
 
+The setup program on Windows also puts a shortcut on the desktop and tells the system that a project's `.groovekeeper` file opens in the app ([why there is such a file](decisions/0018-a-file-to-open-a-project-by.md)). The .deb registers the file type too.
+
 Each holds the app, Electron, and the engine program. Nothing else has to be installed to open, play and export a project. For the AI the person needs their own Claude Code, signed in, or their own API key, as `docs/guide.md` says.
 
 ## How
@@ -30,6 +32,8 @@ To make the installers, electron-builder fetches its own helpers once: NSIS on W
 ## In CI
 
 Every run of the `engine` job makes the installers for its system after the tests have passed. It then runs one as a person would: the setup program on Windows, without questions, and the .deb on Linux. The app that was installed is started with a scripted model in place of Claude (`apps/desktop/test/packaged.test.ts`): it has to come up with the engine that came with it, open a project that plays, and run a stage of the AI. The installers are kept for 14 days as `installers-<system>`.
+
+On Windows CI then looks at what the setup program told the system: that a `.groovekeeper` file is opened by the installed program, that the shortcut is on the desktop, and that opening such a file as a double-click does starts the app with it.
 
 The same test runs on the folder:
 

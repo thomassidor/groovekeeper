@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { EngineClient, startEngine, type Project, type RunningEngine } from '../../protocol/src/index.ts';
 import { engineProgram } from '../../protocol/test/find-engine.ts';
 import { newRunId, recordedTempo, Session, tempoWords, type Stage } from '../src/index.ts';
+import { flairTracks } from '../src/moments.ts';
 import { songSeconds } from '../src/say.ts';
 import { call, makeSong, user, type Song } from './song.ts';
 
@@ -123,5 +124,15 @@ describe.skipIf(!engineProgram)('Prepare puts the project at the tempo of its re
     expect(refused).toMatchObject({ isError: true });
     expect(refused.text).toBe('"Voice" is left as it is by the user, and a change of tempo changes how fast it plays. Nothing was changed: say in finish_stage that the tempo is off, and by how much.');
     expect((await project()).tempoMap).toEqual([{ beat: 0, bpm: 120 }]);
+    await client.command('track.setLocked', { meta: user, trackId: song.voice, locked: false });
+
+    // Nor where a moment stands in the song: what it put in was made for the tempo there is
+    const flair = (await client.command('track.create', { meta: user, kind: 'audio', name: flairTracks.echo })).track.id;
+    const copy = (await client.command('clip.add', { meta: user, trackId: flair, assetId: (await project()).assets[0]!.id, at: { beats: 8 } })).clip.id;
+    const built = await call(session('prepare'), 'set_tempo', { reason: 'The recordings were made at 90 and played too fast.' });
+    expect(built).toMatchObject({ isError: true, text: expect.stringContaining('The song has moments in it, and they were built for the tempo it has') });
+    expect((await project()).tempoMap).toEqual([{ beat: 0, bpm: 120 }]);
+    await client.command('clip.delete', { meta: user, clipId: copy });
+    await client.command('track.setLocked', { meta: user, trackId: song.voice, locked: true });
   });
 });

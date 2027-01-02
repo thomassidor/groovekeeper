@@ -180,6 +180,18 @@ describe.skipIf(!engineProgram)('the sample folder', () => {
       const off = await call(strict, 'add_moment', { section_id: sections[1], move: 'sample', sample_id: id('Pad'), why: 'A chord under the change.' });
       expect(off.text).toContain('"Pad" is in A minor, and the song in D major: a sound with a pitch is used only where its key fits.');
       expect((await project()).assets.some((asset) => asset.name === 'Pad')).toBe(false);
+
+      // Two sounds of the folder with one name and one size (a hit in each of two packs) are two sounds in the
+      // project: the second comes in under its name with where it lies, and is not taken for the first
+      mkdirSync(join(folder, 'Pack two'));
+      writeSound(join(folder, 'Pack two', 'Boom.wav'), 3, (t) => 0.6 * Math.exp(-t / 0.2) * Math.sin(2 * Math.PI * 70 * t));
+      const first = samples.find((sample) => sample.name === 'Boom')!;
+      const second: Sample = { ...first, id: sampleId('Pack two/Boom.wav'), file: 'Pack two/Boom.wav' };
+      const twins = new Session({ engine: client, stage: 'arrange', runId: newRunId(), flair: 'plenty', samples: { folder, samples: [...samples, second] } });
+      const placed = await call(twins, 'add_moment', { section_id: sections[1], move: 'sample', sample_id: second.id, why: 'The chorus opens with the other hit.' });
+      expect(placed.text, placed.text).not.toContain('Nothing was changed');
+      expect(placed.isError).toBe(false);
+      expect((await project()).assets.filter((asset) => asset.name.startsWith('Boom')).map((asset) => asset.name).sort()).toEqual(['Boom', 'Boom (Pack two)']);
     }
   }, 120000);
 

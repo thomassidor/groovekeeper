@@ -109,6 +109,11 @@ export interface Moment {
   undo: Step[];
   /** A double: the stretch of the track that is moved to one side while its second recording plays on the other. */
   pan?: PanStretch;
+  /**
+   * The copies it put on a Flair track, each with the track its sound was taken from. A copy does not go through
+   * that track's fader, so its gain makes up for it: when the fader is moved later, the copy's gain follows.
+   */
+  copies?: Array<{ clipId: string; trackId: string }>;
   /** The project's revision after the step that put it in: where it stands in the list of what was done. */
   revision: number;
   at: string;
@@ -204,6 +209,8 @@ interface Built {
   words: string;
   /** A double: the stretch of the track that moves to one side. Its steps are not in apply and undo: `panSteps` gives them. */
   pan?: PanStretch;
+  /** The copies made on Flair tracks, each with the track its clip is on: see `Moment.copies`. */
+  copies?: Array<{ clipId: string; trackId: string }>;
 }
 
 // The pan moves to its side over this many beats before the stretch, and back over as many at its end: no click
@@ -314,6 +321,8 @@ class Build {
   readonly per: number;
   readonly project: Project;
   readonly id: (prefix: string) => string;
+  /** The copies made on Flair tracks, each with the track its clip is on. */
+  readonly copies: Array<{ clipId: string; trackId: string }> = [];
   private readonly made = new Map<string, string>();
 
   constructor(project: Project, id: (prefix: string) => string) {
@@ -388,6 +397,11 @@ class Build {
     return Math.max(-100, Math.min(24, Math.round((clip.gainDb + more + this.level(own?.id) - there) * 10) / 10));
   }
 
+  private copied(clip: Clip, id: string): void {
+    const own = this.project.tracks.find((one) => one.clips.some((other) => other.id === clip.id));
+    if (own) this.copies.push({ clipId: id, trackId: own.id });
+  }
+
   /**
    * A copy of what a clip plays from one beat to another, on another track, moved later by `shift` beats. The copy
    * is the clip whole, stretched as it is, and then cut to the stretch: so it plays just what the clip plays there.
@@ -399,6 +413,7 @@ class Build {
     const id = this.id('clp');
     // Of another recording of the same part: the same stretch of it, which lies `laterSeconds` further into its file
     const later = other?.laterSeconds ?? 0;
+    this.copied(clip, id);
     this.apply.push({ command: 'clip.add', params: { trackId: toTrackId, assetId: other?.assetId ?? clip.assetId, at: { beats: round(clip.startBeats + shift) }, offsetSeconds: round(clip.offsetSeconds + later), lengthSeconds: clip.lengthSeconds, gainDb: this.gainThere(clip, toTrackId), id } });
     const stretch = clip.stretch?.markers && later ? { ...clip.stretch, markers: clip.stretch.markers.map((marker) => ({ ...marker, seconds: round(marker.seconds + later) })) } : clip.stretch;
     if (stretch) this.apply.push({ command: 'clip.setStretch', params: { clipId: id, stretch } });
@@ -423,6 +438,7 @@ class Build {
     const b = Math.min(to, span.toBeat);
     const offset = span.sourceAt(a);
     const id = this.id('clp');
+    this.copied(clip, id);
     const at = until - (b - from);
     this.apply.push({ command: 'clip.add', params: { trackId: toTrackId, assetId: clip.assetId, at: { beats: round(at) }, offsetSeconds: round(offset), lengthSeconds: round(span.sourceAt(b) - offset), gainDb, id } });
     if (clip.stretch) this.apply.push({ command: 'clip.setStretch', params: { clipId: id, stretch: clip.stretch } });
@@ -636,6 +652,50 @@ export function madeOf(project: Project, spec: MoveSpec): { recipe: SoundRecipe;
 
 export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string) => string = newId, given: Given = {}): Built {
   const build = new Build(project, id);
+  const built = moveOf(build, project, spec, given);
+  return build.copies.length ? { ...built, copies: build.copies } : built;
+}
+
+/**
+ * The gains the copies of standing moments get when faders are moved: a copy on a Flair track was made as loud as
+ * its clip is through its own track's fader and those of the buses it plays into. Where an edit moves one of those
+ * (and the copy does not play through the same one), the copy moves by as much. A fader of the Flair tracks
+ * themselves is meant for the copies, and is not made up for.
+ */
+export function copiesFollow(project: Project, moments: readonly Moment[], edits: readonly Step[]): Array<{ moment: Moment; clipId: string; gainDb: number }> {
+  const moved = new Map<string, number>();
+  for (const edit of edits) {
+    if (edit.command !== 'track.setVolume' || typeof edit.params.volumeDb !== 'number') continue;
+    const track = project.tracks.find((one) => one.id === edit.params.trackId);
+    if (track && track.kind !== 'master') moved.set(track.id, edit.params.volumeDb - track.volumeDb);
+  }
+  if (!moved.size) return [];
+  const chain = (from: string): string[] => {
+    const ids: string[] = [];
+    for (let id: string | null | undefined = from; id && !ids.includes(id); ) {
+      const track = project.tracks.find((one) => one.id === id);
+      if (!track || track.kind === 'master') break;
+      ids.push(id);
+      id = track.outputTrackId;
+    }
+    return ids;
+  };
+  const follow: Array<{ moment: Moment; clipId: string; gainDb: number }> = [];
+  for (const moment of standing(moments)) {
+    for (const copy of moment.copies ?? []) {
+      const on = project.tracks.find((track) => track.clips.some((clip) => clip.id === copy.clipId));
+      const clip = on?.clips.find((one) => one.id === copy.clipId);
+      if (!on || !clip) continue;
+      const shared = new Set(chain(on.id));
+      const by = chain(copy.trackId).reduce((sum, id) => sum + (shared.has(id) ? 0 : (moved.get(id) ?? 0)), 0);
+      const gainDb = Math.max(-100, Math.min(24, Math.round((clip.gainDb + by) * 10) / 10));
+      if (gainDb !== clip.gainDb) follow.push({ moment, clipId: copy.clipId, gainDb });
+    }
+  }
+  return follow;
+}
+
+function moveOf(build: Build, project: Project, spec: MoveSpec, given: Given): Built {
   const { per } = build;
   const sections = [...project.sections].sort((a, b) => a.startBar - b.startBar);
   const section = sections.find((one) => one.id === spec.section_id) ?? no(`There is no section ${spec.section_id}. get_moments lists the changes of section with the id of the section each leads into.`);
@@ -703,7 +763,7 @@ export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string)
       const room = build.tempo.secondsAt(at) - build.tempo.secondsAt(from);
       const there = variant.lengthSeconds - skip;
       if (there < 0.1) no(`"${variant.name}" is ${variant.lengthSeconds.toFixed(1)} seconds long: nothing of it is left from ${skip} seconds on.`);
-      const clipId = id('clp');
+      const clipId = build.id('clp');
       const to = build.flair('dry');
       const seconds = Math.min(room, there);
       build.apply.push(
@@ -810,7 +870,7 @@ export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string)
       // (Not one that is laid over whole bars: it begins on a bar line, which is there)
       const starts = tempo.secondsAt(at) - lead * ratio;
       const skipped = !bars && starts < 0 ? -starts / ratio : 0;
-      const clipId = id('clp');
+      const clipId = build.id('clp');
       const to = build.flair('dry');
       // Sounds from a folder come at any level: its top goes to 10 dB under full scale, and the mix takes it from there
       const gainDb = Math.max(-24, Math.min(12, Math.round((-10 - sample.peakDb) * 10) / 10));
@@ -912,7 +972,7 @@ export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string)
       const { recipe, sound, bars } = madeOf(project, spec);
       const assetId = given.made?.assetId ?? no('The sound has not been made yet.');
       const before = sound === 'riser';
-      const clipId = id('clp');
+      const clipId = build.id('clp');
       const to = build.flair('dry');
       // The engine makes it with its top 3 dB under full scale: it goes to 10 under, and the mix takes it from there
       build.apply.push({ command: 'clip.add', params: { trackId: to, assetId, at: { beats: round(before ? at - bars * per : at) }, offsetSeconds: 0, lengthSeconds: recipe.seconds, gainDb: -7, id: clipId } });

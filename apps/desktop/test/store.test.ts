@@ -499,6 +499,8 @@ describe('the window\'s store', () => {
     expect(store.get().measuring).toBe(true);
     expect(m.engine.asked.filter((name) => name.startsWith('analyze.'))).toEqual([]);
     await wait(80);
+    // (On a slow machine the answer can be a moment behind the clock: waited for, and not for long)
+    for (let waited = 0; waited < 2000 && store.get().measuring; waited += 10) await wait(10);
     expect(m.engine.asked.filter((name) => name.startsWith('analyze.'))).toEqual(['analyze.mix']);
     expect(store.get().measured.mix).toMatchObject({ revision: 1, analysis: { loudness: { integratedLufs: -14.2 } } });
     expect(store.get().measuring).toBe(false);

@@ -198,7 +198,7 @@ struct Outlines::Impl
             return "none";
 
         const auto time = std::filesystem::last_write_time (audio, problem);
-        return std::to_string (size) + "/" + (problem ? std::string ("?") : std::to_string (time.time_since_epoch().count()));
+        return std::to_string (size) + "/" + (problem ? std::string ("?") : std::to_string (static_cast<long long> (time.time_since_epoch().count())));   // a wider number on macOS, which to_string does not take
     }
     int made = 0;
     bool over = false;

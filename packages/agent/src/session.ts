@@ -28,7 +28,7 @@ import {
   type Waiting,
 } from './measure.ts';
 import { heardAt, pluginText } from './learn.ts';
-import { brightWords, buildMove, changesOf, doublePlan, glitchKinds, inTheWay, madeOf, madeSounds, moveHelp, MoveError, momentEffects, momentsText, movesFor, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Given, type Moment, type MoveSpec, type SoundRecipe, type Tightness } from './moments.ts';
+import { brightWords, buildMove, copiesFollow, flairTracks, changesOf, doublePlan, glitchKinds, inTheWay, madeOf, madeSounds, moveHelp, MoveError, momentEffects, momentsText, movesFor, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Given, type Moment, type MoveSpec, type SoundRecipe, type Tightness } from './moments.ts';
 import { samplesText, type SampleSource } from './samples.ts';
 import { analysisText, beatsPerBar, clock, comparisonText, maskingText, partsText, projectText, songSeconds, trackText, unusedVariants, type MeasureDetail } from './say.ts';
 import { recordedTempo, tempoWords } from './tempo.ts';
@@ -422,7 +422,6 @@ export class Session {
     }
   }
 
-  /** Copies a sound of the user's folder into the project, unless it is there from an earlier move. Gives its asset. */
   /** The asset of a made sound: the one the project has of the same recipe, or a new one from the engine. */
   private async make(project: Project, made: { recipe: SoundRecipe; name: string }): Promise<string> {
     const same = JSON.stringify(made.recipe, Object.keys(made.recipe).sort());
@@ -432,11 +431,16 @@ export class Session {
     return result.asset.id;
   }
 
-  private async bring(project: Project, folder: string, sample: SampleSource['samples'][number]): Promise<string> {
-    // (The engine names what it copies in by the file's name without its ending)
-    const there = project.assets.find((asset) => asset.name === sample.name && asset.bytes === sample.bytes);
+  /** Copies a sound of the user's folder into the project, unless it is there from an earlier move. Gives its asset. */
+  private async bring(project: Project, source: SampleSource, sample: SampleSource['samples'][number]): Promise<string> {
+    // A project knows a sound it was given by its name and its size. Two files of the folder that share both (a
+    // "Kick" in each of two packs) would be taken for one: such a sound comes in under its name with where it lies.
+    const twin = source.samples.some((other) => other.id !== sample.id && other.name === sample.name && other.bytes === sample.bytes);
+    const inside = sample.file.split('/').slice(0, -1).join('/') || 'top of the folder';
+    const name = twin ? `${sample.name.slice(0, 120)} (${inside.slice(-70)})` : sample.name;
+    const there = project.assets.find((asset) => asset.name === name && asset.bytes === sample.bytes);
     if (there) return there.id;
-    const brought = await this.engine.command('asset.import', { meta: { ...this.meta, reason: `Copied in from the sample folder: ${sample.name}` }, path: join(folder, ...sample.file.split('/')) });
+    const brought = await this.engine.command('asset.import', { meta: { ...this.meta, reason: `Copied in from the sample folder: ${sample.name}` }, path: join(source.folder, ...sample.file.split('/')), name });
     if (this.seen !== null && this.seen === project.revision) this.seen = brought.revision;
     return brought.asset.id;
   }
@@ -685,6 +689,11 @@ export class Session {
       refuse(`This goes beyond a small move: ${big.join('; ')}. Stay within ${smallMoves.eqDb} dB of EQ, ${smallMoves.compressionDb} dB of compression and ${Math.round(stretchLimit * 100)}% of stretch, or send it again with "why_further" saying why this case needs more.`);
     }
 
+    // A fader moved under a moment's copy: the copy's gain goes with it, in the same step, so that it is measured,
+    // kept and taken back with the edit
+    const follow = pair ? [] : copiesFollow(project, this.moments, edits);
+    const sent = follow.length ? [...edits, ...follow.map((one) => ({ command: 'clip.setGain', params: { clipId: one.clipId, gainDb: one.gainDb } }))] : edits;
+
     let before: number | null;
     try {
       before = await goalValue(this.engine, this.meta, goal, this.untilStopped);
@@ -729,7 +738,7 @@ export class Session {
         const set = await this.engine.command('plugin.setParameters', { ...(edits[0]!.params as Omit<Commands['plugin.setParameters']['params'], 'meta'>), meta });
         applied = { revision: set.revision, results: [set] };
       } else {
-        applied = await this.engine.command('batch.apply', { meta, commands: edits });
+        applied = await this.engine.command('batch.apply', { meta, commands: sent });
       }
 
       // From here on nothing is thrown: the edit may be in the project, and whatever fails after it, the edit is
@@ -793,6 +802,15 @@ export class Session {
         }
       }
 
+      // The copies that followed a fader are as the moment would put them in again
+      if (follow.length && !back) {
+        for (const one of follow) {
+          const put = one.moment.apply.find((step) => step.command === 'clip.add' && step.params.id === one.clipId);
+          if (put) put.params = { ...put.params, gainDb: one.gainDb };
+        }
+        this.toldOfMoments();
+      }
+
       const action: Action = {
         n: this.actions.length + 1,
         runId: this.options.runId,
@@ -833,13 +851,14 @@ export class Session {
       applied.results.forEach((result, index) => {
         for (const kind of ['track', 'plugin', 'clip', 'section'] as const) {
           const thing = (result as Record<string, { id?: string } | undefined>)[kind];
-          if (thing?.id && /\.(create|insert|add|split)$/.test(edits[index]!.command)) made.push(`${kind} ${thing.id}`);
+          if (thing?.id && /\.(create|insert|add|split)$/.test(edits[index]?.command ?? '')) made.push(`${kind} ${thing.id}`);
         }
       });
       const moved = before !== null && after === null ? `${fixed(before)} before, and nothing sounds there now` : before === null || after === null ? 'there is nothing to compare: one of the two could not be measured' : `${fixed(before)} before, ${fixed(after)} after`;
       // An edit that left its goal where it was is kept, and said to have done nothing for it
       const still = before !== null && after !== null && fixed(before) === fixed(after);
-      return [`Kept${still ? ', but the goal did not move' : ''}. ${inWords}: ${moved}.`, ...(made.length ? [`New: ${made.join(', ')}.`] : []), ...stale, count].join('\n');
+      const followed = follow.length ? [`${follow.length === 1 ? 'The copy a moment made of this sound went' : `${follow.length} copies that moments made of these sounds went`} with the fader, so ${follow.length === 1 ? 'it is' : 'they are'} as loud against ${follow.length === 1 ? 'its' : 'their'} track as before.`] : [];
+      return [`Kept${still ? ', but the goal did not move' : ''}. ${inWords}: ${moved}.`, ...(made.length ? [`New: ${made.join(', ')}.`] : []), ...followed, ...stale, count].join('\n');
     } finally {
       try {
         this.options.onWorking?.(null);
@@ -1222,7 +1241,7 @@ export class Session {
               if (sample) {
                 // Built once with no asset, so that a sound that can't be used is not copied into the project
                 buildMove(project, input, newId, { sample: { sample, assetId: 'ast_000000000000' } });
-                given.sample = { sample, assetId: await this.bring(project, sounds!.folder, sample) };
+                given.sample = { sample, assetId: await this.bring(project, sounds!, sample) };
               }
             }
             // A sound of the app's own is made by the engine from its recipe: once for the same recipe
@@ -1240,7 +1259,7 @@ export class Session {
           // Its own change: the model has seen the project up to here as far as it had before
           if (this.seen !== null && (this.seen === project.revision || this.seen === now.revision)) this.seen = done.revision;
           // In the list as soon as it is in the song: measuring it can be stopped, and the moment is there all the same
-          const moment: Moment = { id: newId('mom'), sectionId: section.id, sectionName: section.name, bar: section.startBar, move: input.move, words: built.words, why: input.why, state: 'proposed', stepBefore: change!.step, stepAfter: null, apply: built.apply, undo: built.undo, ...(built.pan ? { pan: built.pan } : {}), revision: done.revision, at: new Date().toISOString() };
+          const moment: Moment = { id: newId('mom'), sectionId: section.id, sectionName: section.name, bar: section.startBar, move: input.move, words: built.words, why: input.why, state: 'proposed', stepBefore: change!.step, stepAfter: null, apply: built.apply, undo: built.undo, ...(built.pan ? { pan: built.pan } : {}), ...(built.copies ? { copies: built.copies } : {}), revision: done.revision, at: new Date().toISOString() };
           this.moments.push(moment);
           this.toldOfMoments();
           const after = changesOf(await this.project(), await this.mixOrNone()).find((one) => one.section.id === section.id)?.step ?? null;
@@ -1325,6 +1344,12 @@ export class Session {
           if (!found.tempo) return refuse(`${found.why} Nothing was changed.`);
           const locked = project.tracks.filter((track) => track.locked && track.clips.length);
           if (locked.length) return refuse(`${locked.map((track) => `"${track.name}"`).join(', ')} ${locked.length === 1 ? 'is' : 'are'} left as ${locked.length === 1 ? 'it is' : 'they are'} by the user, and a change of tempo changes how fast ${locked.length === 1 ? 'it plays' : 'they play'}. Nothing was changed: say in finish_stage that the tempo is off, and by how much.`);
+          // What a moment put in was made for the tempo there was: a riser of so many seconds, an echo of a beat, a
+          // copy cut at a bar. At another tempo it would lie off the bar, and it is not made again.
+          const flair = new Set<string>(Object.values(flairTracks));
+          const made = new Set(project.assets.filter((asset) => asset.made).map((asset) => asset.id));
+          const built = standing(this.moments).length > 0 || project.tracks.some((track) => track.clips.length > 0 && (flair.has(track.name) || track.clips.some((clip) => made.has(clip.assetId))));
+          if (built) return refuse('The song has moments in it, and they were built for the tempo it has: at another they would lie off the bar. Nothing was changed: say in finish_stage that the tempo is off and by how much, and that going back to before Arrange and running Prepare again puts it right.');
           const done = await this.engine.command('project.setTempo', { meta: { ...this.meta, reason: input.reason }, bpm: found.tempo.bpm });
           // Its own change: the model has seen the project up to here as far as it had before
           if (this.seen !== null && this.seen === project.revision) this.seen = done.revision;

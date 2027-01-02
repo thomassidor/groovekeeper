@@ -100,7 +100,9 @@ jobs:
       # The app as it is installed, made for this system from what was just built and tested. An installer is then
       # run as a person would run it, and the app it installed is started once, with a scripted model in place of
       # Claude. Nothing is signed (docs/release.md). The AppImage is made and not started.
+      # (None is made for macOS yet: docs/release.md)
       - name: Make the installers
+        if: runner.os != 'macOS'
         run: npm run installers
       - name: Install the .deb and start what it installed (Linux, on a display that is not there)
         if: runner.os == 'Linux'
@@ -111,7 +113,7 @@ jobs:
           GK_PACKAGED: /opt/Groovekeeper/groovekeeper
       # Without a window and without questions (/S), into a folder of the build's own (/D, which has to come last)
       - name: Run the setup program and start what it installed
-        if: runner.os != 'Linux'
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $setup = (Get-ChildItem apps/desktop/dist/installers/Groovekeeper-*-win-x64.exe).FullName
@@ -120,7 +122,30 @@ jobs:
           if (-not (Test-Path "$to\Groovekeeper.exe")) { throw "The setup program did not install the app to $to." }
           $env:GK_PACKAGED = "$to\Groovekeeper.exe"
           npx vitest run apps/desktop/test/packaged.test.ts
+          if ($LASTEXITCODE -ne 0) { throw "The installed app failed its test." }
+
+          # What the setup program told the system: a project's file opens in the app, and a shortcut is on the desktop
+          $class = (Get-Item 'HKCU:\Software\Classes\.groovekeeper').GetValue('')
+          $opens = (Get-Item "HKCU:\Software\Classes\$class\shell\open\command").GetValue('')
+          if ($opens -notlike '*Groovekeeper.exe*%1*') { throw "A .groovekeeper file is opened by: $opens" }
+          $shortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Groovekeeper.lnk'
+          if (-not (Test-Path $shortcut)) { throw "There is no shortcut at $shortcut." }
+
+          # And a double-click, as the system does it: the app is started with the file as its last word. (What
+          # the app does with that word is held by apps/desktop/test/one-copy.test.ts.) On the clock: no sound.
+          $env:GK_ENGINE_DEVICE = 'clock'
+          $file = Join-Path $env:RUNNER_TEMP 'Double click.groovekeeper'
+          Set-Content -Path $file -Value 'A project file.'
+          Start-Process -FilePath $file
+          $started = $null
+          for ($waited = 0; $waited -lt 60 -and -not $started; $waited++) {
+            Start-Sleep -Seconds 1
+            $started = Get-CimInstance Win32_Process -Filter "Name = 'Groovekeeper.exe'" | Where-Object { $_.CommandLine -like '*Double click.groovekeeper*' }
+          }
+          if (-not $started) { throw 'A double-click on a .groovekeeper file did not start the app with it.' }
+          Get-Process -Name 'Groovekeeper', 'groovekeeper-engine' -ErrorAction SilentlyContinue | Stop-Process -Force
       - name: Keep the installers
+        if: runner.os != 'macOS'
         uses: actions/upload-artifact@v7
         with:
           name: installers-${{ matrix.os }}
