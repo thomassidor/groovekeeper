@@ -149,6 +149,25 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     expect(flair(then, flairTracks.space)).toEqual([[6, 3, 1], [12, 2, 2], [12, 2, 2]]);
   }, 120000);
 
+  test('a clip that ends a hair past the beat does not count as playing on: no move cuts or copies the sliver', async () => {
+    // Clips cut on a beat have a length in seconds, rounded: they end a few millionths of a second off it. Here
+    // every first clip (beats 0 to 8) reaches 16 millionths of a second into the chorus
+    const before = await project();
+    const off: Project = { ...before, tracks: before.tracks.map((track) => ({ ...track, clips: track.clips.map((clip) => (clip.startBeats === 0 ? { ...clip, lengthSeconds: clip.lengthSeconds + 0.000016 } : clip)) })) };
+    // A drop-out of the last beat before the chorus: each clip is trimmed at its end. Not cut in three, which the
+    // engine refuses within a thousandth of a second of a clip's edge
+    const out = buildMove(off, { move: 'drop_out', section_id: sections[1]! });
+    expect(out.apply.map((step) => step.command).filter((command) => command !== 'clip.setFades')).toEqual(['clip.trim', 'clip.trim', 'clip.trim']);
+    expect(out.apply.filter((step) => step.command === 'clip.trim').map((step) => step.params.end)).toEqual([{ beats: 7 }, { beats: 7 }, { beats: 7 }]);
+    // A tail of the last bar before the outro copies what plays in that bar, and the chorus's clip only: on the
+    // project with the slivers as on the one without, the same steps
+    const steps = (of: Project): unknown => buildMove(of, { move: 'tail', section_id: sections[2]!, track_ids: [ids.Vocals!] }, () => 'id').apply;
+    expect(steps(off)).toEqual(steps(before));
+    // And a lift through the chorus lifts the chorus's clip, not the one that ends where it begins
+    const lift = buildMove(off, { move: 'lift', section_id: sections[1]!, track_ids: [ids.Vocals!] });
+    expect(lift.apply).toHaveLength(1);
+  });
+
   test('a move that changes next to nothing in the mix is taken out again, and the model is told why; one that is heard comes back with what it changed', async () => {
     const before = await project();
     const session = new Session({ engine: client, stage: 'arrange', runId: newRunId(), flair: 'plenty' });

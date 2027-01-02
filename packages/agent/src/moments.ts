@@ -194,6 +194,13 @@ const letters = '0123456789abcdefghijklmnopqrstuvwxyz';
 export const newId = (prefix: string): string => `${prefix}_${Array.from({ length: 12 }, () => letters[Math.floor(Math.random() * letters.length)]).join('')}`;
 
 const eps = 1e-6;
+/**
+ * A hundredth of a beat: what a clip may reach into a stretch, or past its end, and still count as not playing
+ * there. Clips that were cut on a beat end a few millionths of a second off it (a length in seconds, rounded), and
+ * the engine cuts no clip within a thousandth of a second of its edge: a move that took such a sliver for sound
+ * failed on it (two in the owner's run of 2027-01-02, and a double that copied one).
+ */
+const hair = 0.01;
 // How long before a section a glitch goes off, and a closed filter lets go. The engine moves an effect's number every
 // 64 samples, so a point is heard up to a millisecond and a half after its beat: these land before the section. The
 // filter takes a few milliseconds more to open.
@@ -494,7 +501,7 @@ class Build {
   playing(track: Track, from: number, to: number): Clip[] {
     return track.clips.filter((clip) => {
       const span = this.span(clip);
-      return span.fromBeat < to - eps && span.toBeat > from + eps;
+      return Math.min(span.toBeat, to) - Math.max(span.fromBeat, from) > hair;
     });
   }
 
@@ -503,8 +510,9 @@ class Build {
     const clips = this.playing(track, from, to);
     for (const clip of clips) {
       const span = this.span(clip);
-      const before = span.fromBeat < from - eps;
-      const after = span.toBeat > to + eps;
+      // (A sliver of the clip before the stretch or after it goes with what is taken out: it could not be cut off)
+      const before = span.fromBeat < from - hair;
+      const after = span.toBeat > to + hair;
       const fades = { clipId: clip.id, fadeInSeconds: clip.fadeInSeconds, fadeOutSeconds: clip.fadeOutSeconds };
       if (before && after) {
         // The middle goes: the clip is cut in three, and the last third is a clip of its own from here on
