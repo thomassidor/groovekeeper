@@ -211,6 +211,9 @@ describe.skipIf(!engineProgram || !testPluginFolder)('third-party plugins in a p
 
     await run.client.command('plugin.openWindow', { meta: user, pluginId });
     await drawn();
+    // (On a slow machine of CI the window had not drawn within that moment, once: "a picture with nothing in it".
+    // The caller gives it another moment, as whoever looks at a window would.)
+    for (let tries = 0; tries < 10 && (await refusal(user))?.message.includes('nothing in it'); tries++) await drawn();
     const first = (await picture(user)).picture;
     expect(first.mediaType).toBe('image/png');
     const png = Buffer.from(first.data, 'base64');

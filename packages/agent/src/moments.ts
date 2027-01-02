@@ -695,6 +695,63 @@ export function copiesFollow(project: Project, moments: readonly Moment[], edits
   return follow;
 }
 
+/**
+ * The moves that add a sound of their own to the song: an echo, a reverb that rings out, a swell, a sound that was
+ * made or brought in. Such a sound is made as loud as the one track it was taken from, and one track is far under
+ * a full mix: in a real run every one of them was 18 to 27 dB under the mix where it played, and the user heard
+ * none of them. So what a move added is measured against the mix at its own place, and lifted until it is heard.
+ */
+export const addedSound: readonly Move[] = ['throw', 'tail', 'swell', 'sample', 'made'];
+/** How far under the mix's loudest 0.4 seconds there an added sound's own loudest 0.4 seconds may be. */
+export const heardUnderDb = 7;
+/** The most a sound is lifted for that: what is further down was next to nothing to begin with. */
+export const mostLiftDb = 15;
+
+export interface AddedSound {
+  /** What is measured: the Flair bus where the clips play into it, or else their track. */
+  trackId: string;
+  clips: Array<{ clipId: string; gainDb: number }>;
+  /** The stretch it sounds in: from its first clip to the end of its last, and on while an echo or a reverb rings. */
+  fromSeconds: number;
+  toSeconds: number;
+}
+
+export function addedSoundOf(project: Project, moment: Pick<Moment, 'move' | 'apply'>): AddedSound | null {
+  if (!addedSound.includes(moment.move)) return null;
+  const added = new Set(moment.apply.flatMap((step) => (step.command === 'clip.add' && idOf(step, 'id') ? [idOf(step, 'id')!] : [])));
+  const tempo = new Tempo(project.tempoMap);
+  const on: Track[] = [];
+  const clips: AddedSound['clips'] = [];
+  let from = Infinity;
+  let to = 0;
+  let songEnds = 0;
+  for (const track of project.tracks) {
+    for (const clip of track.clips) {
+      const span = clipSpan(clip, tempo);
+      songEnds = Math.max(songEnds, tempo.secondsAt(span.toBeat));
+      if (track.kind !== 'audio' || !isFlair(track) || !added.has(clip.id)) continue;
+      if (!on.includes(track)) on.push(track);
+      clips.push({ clipId: clip.id, gainDb: clip.gainDb });
+      from = Math.min(from, tempo.secondsAt(span.fromBeat));
+      to = Math.max(to, tempo.secondsAt(span.toBeat));
+    }
+  }
+  if (!clips.length) return null;
+  // An echo and a reverb ring on after the clip; no further than the song goes
+  to = Math.max(to, Math.min(to + (moment.move === 'throw' || moment.move === 'tail' ? 2 : 0.5), songEnds));
+  // (A measurement takes half a second at least)
+  if (to - from < 0.6) from = Math.max(0, to - 0.6);
+  const bus = project.tracks.find((track) => track.kind === 'bus' && track.name === flairBus);
+  return { trackId: bus && on.every((track) => track.outputTrackId === bus.id) ? bus.id : on[0]!.id, clips, fromSeconds: round(from), toSeconds: round(to) };
+}
+
+/** By how much an added sound is lifted, from the loudest 0.4 seconds of the mix there and of the sound alone. 0: it is heard, or there is nothing to go by. */
+export function liftToBeHeard(mixDb: number | null, ownDb: number | null): number {
+  if (mixDb === null || ownDb === null) return 0;
+  const lift = mixDb - heardUnderDb - ownDb;
+  return lift < 1 ? 0 : Math.min(mostLiftDb, Math.round(lift * 10) / 10);
+}
+
 function moveOf(build: Build, project: Project, spec: MoveSpec, given: Given): Built {
   const { per } = build;
   const sections = [...project.sections].sort((a, b) => a.startBar - b.startBar);

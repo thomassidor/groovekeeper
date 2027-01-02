@@ -11,6 +11,7 @@ import type { Job } from '../../../../packages/protocol/src/generated.ts';
 import type { SoundRow } from '../agent-view.ts';
 import type { AgentAction, AgentView, Answer, Bridge, EngineEvent, EngineState, FlowAction, FlowView, FromPage, Levels, Meter } from './bridge.ts';
 import { nothingMeasured, stageAtWork, wantKey, wanted, withMeasured, type Measured } from './measured.ts';
+import { inShownOrder, shownOrder, type Shown } from './track-order.ts';
 
 export interface View {
   engine: EngineState | null;
@@ -255,6 +256,14 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
     void measureNow();
   };
 
+  // The project as the window shows it: its tracks in the order of track-order.ts. `order` says where each shown
+  // track is in the engine's own list.
+  let order: Shown[] = [];
+  const shown = (project: Project | null): Project | null => {
+    order = project ? shownOrder(project.tracks) : [];
+    return project ? inShownOrder(project, order) : null;
+  };
+
   // Another project than the one before: the levels, the clip mark and what was measured are the other one's, and
   // are not shown for this one. (A measurement that is still on its way is of the other one too: its answer is
   // held against the project it was asked for, in measureNow.)
@@ -281,12 +290,13 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
     } else {
       mirror = await ProjectMirror.follow(source);
       // A picked track that is no longer there is no longer picked
-      mirror.onChange((project) => {
+      mirror.onChange((engines) => {
+        const project = shown(engines);
         set({ project, ...(view.selected && !project?.tracks.some((track) => track.id === view.selected) ? { selected: null } : {}), ...ofAnother(project) });
         void readHistory();
         measureAgain(true);
       });
-      set({ project: mirror.project, ...ofAnother(mirror.project) });
+      set({ project: shown(mirror.project), ...ofAnother(mirror.project) });
     }
     measureAgain(true);
     await Promise.all([readTransport(), readHistory()]);
@@ -318,8 +328,11 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
   bridge.onMeter((meter) => set({ ...(view.transport?.playing ? { meter } : {}), peakDb: Math.max(view.peakDb ?? -Infinity, meter.peakDb[0], meter.peakDb[1]) }));
   // A frame that comes after the stop is not shown: nothing plays. A level falls 3 dB a frame at most (60 dB a
   // second), a band 2 dB. How alike the two sides are goes a fifth of the way to each new value, as a needle would.
-  bridge.onLevels((levels) => {
+  bridge.onLevels((engines) => {
     if (!view.transport?.playing) return;
+    // The engine counts the tracks as the project has them; the window shows them in its own order
+    const sorted = order.length === engines.peakDb.length;
+    const levels = sorted ? { ...engines, peakDb: order.map((one) => engines.peakDb[one.index]!), bandsDb: order.map((one) => engines.bandsDb[one.index] ?? []) } : engines;
     const had = view.levels;
     const same = had && had.peakDb.length === levels.peakDb.length;
     set({

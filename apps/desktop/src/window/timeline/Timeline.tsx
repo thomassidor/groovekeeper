@@ -19,6 +19,7 @@ import {
 } from '../../../../../packages/design/src/index.ts';
 import type { Listening } from '../../../../../packages/protocol/src/generated.ts';
 import { trackColours } from '../colours.ts';
+import { shownOrder } from '../track-order.ts';
 import { theStore, useStore } from '../use-store.ts';
 import type { View } from '../store.ts';
 import { inputAsks } from '../agent/words.ts';
@@ -504,11 +505,14 @@ export function Timeline({ children }: { children?: ReactNode }) {
   // For the rows' level lines, which follow a volume curve to where playback stands: the song's tempo as it is now
   const beatsAt = useRef((seconds: number): number => seconds);
   beatsAt.current = (at) => (song ? song.tempo.beatsAt(at) : 0);
+  // How deep each track stands under a bus it plays into (the store has them in the order they are shown in)
+  const depths = useMemo(() => (tracks ? shownOrder(tracks).map((one) => one.depth) : []), [tracks]);
   const headers = useMemo(
     () =>
       tracks?.map((track, index) => (
         <TrackHeader
           key={track.id}
+          depth={depths[index]}
           levelLine={<TrackSet index={index} beatsAt={beatsAt} />}
           meter={<TrackLevel index={index} />}
           name={track.name}
@@ -531,7 +535,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
         />
       )) ?? null,
     // (`listen` reads what is wanted and the store when it is pressed)
-    [tracks, colours, shown, selected, can, store, atWork],
+    [tracks, depths, colours, shown, selected, can, store, atWork],
   );
 
   // A track's level over the song is a line across its row. One on every row is a picture full of lines, so it

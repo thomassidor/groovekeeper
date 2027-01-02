@@ -144,7 +144,8 @@
 .c-stage.is-now .c-stage-note,.c-stage.is-waiting .c-stage-note,.c-stage.is-paused .c-stage-note{color:var(--gk-color-text-primary)}
 .c-stage.is-todo .c-stage-name{color:var(--gk-color-text-muted)}
 
-.c-tr{position:relative;height:var(--row);display:flex;align-items:center;gap:4px;padding:0 var(--gk-space-3) 0 7px;border-bottom:var(--gk-border-thin) solid var(--gk-color-line-faint)}
+/* (--in: how deep the track stands under a bus it plays into, 0 where it plays into none) */
+.c-tr{position:relative;height:var(--row);display:flex;align-items:center;gap:4px;padding:0 var(--gk-space-3) 0 calc(7px + var(--in,0)*var(--gk-space-4));border-bottom:var(--gk-border-thin) solid var(--gk-color-line-faint)}
 .c-tr-sw{width:8px;height:8px;background:var(--tk);flex:none;margin-right:3px}
 .c-tr-sw.is-hollow{background:none;border:1.5px solid var(--tk)}
 .c-tr-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}

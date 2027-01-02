@@ -11,7 +11,7 @@ import { engineProgram } from '../../protocol/test/find-engine.ts';
 import { Director, newRunId, presets, Session, type Stage } from '../src/index.ts';
 import { byTheBook } from '../src/scripted.ts';
 import { measureTrack } from '../src/measure.ts';
-import { buildMove, changesOf, flairBus, flairTracks, isFlair, momentsText, mostMoments, MoveError, type Moment } from '../src/moments.ts';
+import { addedSoundOf, buildMove, changesOf, flairBus, flairTracks, heardUnderDb, isFlair, liftToBeHeard, momentsText, mostLiftDb, mostMoments, MoveError, stepsOf, type Moment } from '../src/moments.ts';
 import { call, user, writeSound } from './song.ts';
 
 describe.skipIf(!engineProgram)('moments: the moves at the changes of section', () => {
@@ -147,6 +147,42 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     expect(then.tracks.filter((track) => isFlair(track)).map((track) => track.name).sort()).toEqual(['Flair', 'Flair echo', 'Flair space']);
     expect(flair(then, flairTracks.echo)).toEqual([]);
     expect(flair(then, flairTracks.space)).toEqual([[6, 3, 1], [12, 2, 2], [12, 2, 2]]);
+  }, 120000);
+
+  test('what a move adds is made to be heard: measured against the mix where it plays, and lifted when it is far under it', async () => {
+    // A voice far down in the mix: its tail, made as loud as the voice is there, would be heard by no one
+    await client.command('track.setVolume', { meta: user, trackId: ids.Vocals!, volumeDb: -30 });
+    const session = new Session({ engine: client, stage: 'arrange', runId: newRunId(), flair: 'plenty' });
+    const quiet = await call(session, 'add_moment', { section_id: sections[2], move: 'tail', track_ids: [ids.Vocals], why: 'The voice rings out.' });
+    const said = /What it added was ([\d.]+) dB under the mix there, too quiet to be heard: it was lifted ([\d.]+) dB, and is about ([\d.]+) dB under the mix now\./.exec(quiet.text);
+    expect(said, quiet.text).not.toBeNull();
+    const [under, lift, now] = said!.slice(1).map(Number) as [number, number, number];
+    expect(under).toBeGreaterThan(heardUnderDb + 1);
+    expect(lift).toBe(Math.min(mostLiftDb, Math.round((under - heardUnderDb) * 10) / 10));
+    expect(now).toBeCloseTo(under - lift, 1);
+    // The copy was made at the voice's own level, and stands that much higher now
+    const after = await project();
+    const copy = after.tracks.find((track) => track.name === flairTracks.space)!.clips[0]!;
+    expect(copy.gainDb).toBeCloseTo(-30 + lift, 1);
+    // It is part of the moment: put in again, it is as loud as it was made to be; and it is heard that much more
+    const moment = session.moments[0]!;
+    expect(stepsOf(after, moment, 'in').filter((step) => step.command === 'clip.add').map((step) => step.params.gainDb)).toEqual([copy.gainDb]);
+    const sound = addedSoundOf(after, moment)!;
+    expect(sound.clips).toEqual([{ clipId: copy.id, gainDb: copy.gainDb }]);
+    expect(sound.trackId).toBe(after.tracks.find((track) => track.name === flairBus)!.id);
+    // (The last bar before bar 5 is copied to where it is: 6 to 8 seconds, and two more while it rings)
+    expect([sound.fromSeconds, sound.toSeconds]).toEqual([6, 10]);
+    // The model goes on from there: the lift was the app's own step
+    expect((await call(session, 'remove_moment', { moment_id: moment.id })).isError).toBeFalsy();
+    expect((await project()).tracks.find((track) => track.name === flairTracks.space)!.clips).toEqual([]);
+
+    // What is heard is left as it was made; what takes nothing from a track has nothing to lift
+    expect(liftToBeHeard(-14, -20.5)).toBe(0);
+    expect(liftToBeHeard(-14, -22)).toBe(1);
+    expect(liftToBeHeard(-14, -60)).toBe(mostLiftDb);
+    expect(liftToBeHeard(null, -30)).toBe(0);
+    expect(liftToBeHeard(-14, null)).toBe(0);
+    expect(addedSoundOf(after, { move: 'drop_out', apply: moment.apply })).toBeNull();
   }, 120000);
 
   test('a glitch: the last beat or bar of a track through a device in the track itself, and out again', async () => {

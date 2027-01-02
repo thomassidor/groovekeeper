@@ -16,6 +16,8 @@ export interface SongTrack {
   /** A track colour: "01" to "12", or "neutral". */
   colour: string;
   kind: 'audio' | 'bus' | 'return' | 'master';
+  /** How deep it stands under a bus it plays into: 1 for a track of a bus. */
+  depth?: number;
   /** The keys of the sections it plays in. */
   on?: string;
   /** For a bus, a return or the master: the tracks it sums. */

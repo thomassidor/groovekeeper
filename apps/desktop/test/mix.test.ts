@@ -128,7 +128,8 @@ describe.skipIf(!engineProgram || !built)('the check of M4: a script of commands
     }
 
     // ---- what the window shows at the end
-    await expect(trackNames()).resolves.toEqual(['Kick', 'Snare', 'Bass', 'Guitar', 'Keys', 'Lead vocal', 'Drums', 'Room', 'Master']);
+    // (As the window shows them: the bus above its tracks, the return by the master)
+    await expect(trackNames()).resolves.toEqual(['Drums', 'Kick', 'Snare', 'Bass', 'Guitar', 'Keys', 'Lead vocal', 'Room', 'Master']);
     // The song went on through every change that was made while it played
     expect(whilePlaying.length).toBeGreaterThan(8);
     expect(whilePlaying.every(Boolean)).toBe(true);

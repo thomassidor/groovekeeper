@@ -93,6 +93,7 @@ describe('the timeline\'s panel is its drawing: the track names and their switch
           kind={track.kind}
           colour={track.colour}
           state={scene.states?.[track.id]}
+          depth={track.depth}
           locked={track.id === 'lead'}
           selected={track.id === scene.selected && scene.states?.[track.id] !== 'now'}
           solo={scene.solo === track.id}

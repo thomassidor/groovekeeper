@@ -133,7 +133,7 @@ Each is drawn in the page with every state listed here. A screen may not use a c
 | Activity item | now, changed, waiting, kept, reverted, paused, failed |
 | Stage progress | kept, now, waiting, paused, failed, to come |
 | Steps, action, drop area, task, note | step: done, current; drop area: with files over it; task: done, doing, problem, failed, to come |
-| Track header | audio, bus, return, master; selected, changing now, changed, failed, left as is, solo, muted; with a meter |
+| Track header | audio, bus, return, master; selected, changing now, changed, failed, left as is, solo, muted; with a meter; indented under the bus it plays into |
 | Clip, automation lane | plain, on a track left as is, bus, changing now; automation: plain, being written |
 | Timeline | sections, bar numbers, lanes, playhead, loop, the bars being measured |
 | Device card | normal, changing now, bypassed, not installed, stopped working; graph card |

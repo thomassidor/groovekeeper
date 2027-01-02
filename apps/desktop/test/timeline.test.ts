@@ -227,7 +227,14 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
   test('it shows the whole song: every track by name, the lanes beside them, nothing gone wrong', async () => {
     const names = await page.locator('.w-tl-rows .c-tr-name').allTextContents();
     expect(names).toHaveLength(32);
-    expect(names.slice(0, 10)).toEqual(['Kick', 'Snare', 'Hat', 'Tom', 'Overheads L', 'Overheads R', 'Room', 'Clap', 'Drums', 'Bass DI']);
+    // A bus stands above the tracks that play into it; the return is at the foot, by the master
+    expect(names.slice(0, 10)).toEqual(['Drums', 'Kick', 'Snare', 'Hat', 'Tom', 'Overheads L', 'Overheads R', 'Room', 'Clap', 'Bass DI']);
+    expect(names.slice(10, 17)).toEqual(['Bass amp', 'Guitars', 'Guitar L', 'Guitar R', 'Guitar lead', 'Acoustic', 'Keys']);
+    // The tracks of a bus are indented under it, and no other
+    const indent = (name: string): Promise<number> =>
+      page.evaluate(`parseFloat(getComputedStyle([...document.querySelectorAll('.w-tl-rows .c-tr')].find((row) => row.querySelector('.c-tr-name').textContent === ${JSON.stringify(name)})).paddingLeft)`);
+    expect(await indent('Kick')).toBeGreaterThan(await indent('Drums'));
+    expect([await indent('Bass DI'), await indent('Reverb'), await indent('Master')]).toEqual(Array(3).fill(await indent('Drums')));
     expect(names.slice(-2)).toEqual(['Reverb', 'Master']);
     expect(clips).toBeGreaterThan(200);
     expect(await canvas().getAttribute('aria-label')).toBe('The timeline of Harbour Lights: 32 tracks, 8 sections. Click to move playback. With the keys: left and right move it a bar, up and down pick a track, plus and minus zoom, 0 shows the whole song, C writes a note for the AI where playback stands.');
@@ -303,7 +310,7 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     expect(await picked()).toEqual([fifth]);
     // Another lane: that one's track. Escape: none.
     await page.mouse.click(lanes.x + 356, lanes.y + 68 + 10);
-    await until('the first track picked', picked, (names) => names.join() === 'Kick');
+    await until('the first track picked', picked, (names) => names.join() === 'Drums');
     await page.keyboard.press('Escape');
     await until('none picked', picked, (names) => names.length === 0);
   });
@@ -629,16 +636,16 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
 
     // Down, with none picked: the first. Then on, past the foot of what is in view
     await page.keyboard.press('ArrowDown');
-    await until('the first track picked', pickedName, (name) => name === 'Kick');
+    await until('the first track picked', pickedName, (name) => name === 'Drums');
     for (let i = 0; i < 15; i++) await page.keyboard.press('ArrowDown');
-    await until('the sixteenth track picked', pickedName, (name) => name === 'Guitars');
+    await until('the sixteenth track picked', pickedName, (name) => name === 'Acoustic');
     // Sixteen rows of 33 pixels, in lanes that are 444 pixels high under the ruler
     await until('it brought into view', () => number('scroll-y'), (y) => y === 16 * 33 - 444);
-    expect(await inView('Guitars')).toBe(true);
+    expect(await inView('Acoustic')).toBe(true);
 
     // Up again, to the first and no further
     for (let i = 0; i < 17; i++) await page.keyboard.press('ArrowUp');
-    await until('the first track again', pickedName, (name) => name === 'Kick');
+    await until('the first track again', pickedName, (name) => name === 'Drums');
     await until('and in view', () => number('scroll-y'), (y) => y === 0);
 
     await page.keyboard.press('Escape');

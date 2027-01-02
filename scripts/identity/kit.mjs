@@ -263,7 +263,7 @@ export function trackHeader(t, { withMeter = false, withPan = false } = {}) {
   const st = t.state ? `<span class="c-tr-state" title="${STATES[t.state]}">${sign(t.state, 13)}</span>` : '';
   const lock = t.kind === 'master' ? '<span class="c-tr-nolock"></span>' : toggle('', { on: !!t.locked, title: `Leave ${t.name} as is` });
   const level = `${t.db === undefined ? '' : levelLine(t.db)}${withPan && t.pan !== undefined ? panMark(t.pan) : ''}${withMeter ? meter(t.level ?? 0.5, { w: 40, h: 4, cls: 'c-tr-meter' }) : ''}`;
-  return `<div class="${cls}" role="group" aria-label="${esc(t.kind === 'audio' ? t.name : `${t.name}, ${t.kind}`)}"${t.selected ? ' aria-current="true"' : ''}>${swatch}<span class="c-tr-name">${esc(t.name)}</span>${kind}${st}<span class="c-tr-sp"></span>${level}${button('S', { small: true, state: t.solo ? 'on' : '', title: 'Solo, for listening only' })}${button('M', { small: true, state: t.muted ? 'on' : '', title: 'Mute, for listening only' })}${lock}</div>`;
+  return `<div class="${cls}"${t.depth ? ` style="--in:${t.depth}"` : ''} role="group" aria-label="${esc(t.kind === 'audio' ? t.name : `${t.name}, ${t.kind}`)}"${t.selected ? ' aria-current="true"' : ''}>${swatch}<span class="c-tr-name">${esc(t.name)}</span>${kind}${st}<span class="c-tr-sp"></span>${level}${button('S', { small: true, state: t.solo ? 'on' : '', title: 'Solo, for listening only' })}${button('M', { small: true, state: t.muted ? 'on' : '', title: 'Mute, for listening only' })}${lock}</div>`;
 }
 
 // A device on the selected track. state: '' | now | bypassed | missing | crashed.
@@ -462,7 +462,8 @@ ${signCss}
 .c-stage.is-now .c-stage-note,.c-stage.is-waiting .c-stage-note,.c-stage.is-paused .c-stage-note{color:$text}
 .c-stage.is-todo .c-stage-name{color:$muted}
 
-.c-tr{position:relative;height:var(--row);display:flex;align-items:center;gap:4px;padding:0 $sp3 0 7px;border-bottom:$thin solid $faint}
+/* (--in: how deep the track stands under a bus it plays into, 0 where it plays into none) */
+.c-tr{position:relative;height:var(--row);display:flex;align-items:center;gap:4px;padding:0 $sp3 0 calc(7px + var(--in,0)*$sp4);border-bottom:$thin solid $faint}
 .c-tr-sw{width:8px;height:8px;background:var(--tk);flex:none;margin-right:3px}
 .c-tr-sw.is-hollow{background:none;border:1.5px solid var(--tk)}
 .c-tr-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}

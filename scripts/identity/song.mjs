@@ -14,15 +14,17 @@ export const sections = [
 ];
 
 // colour: a track colour token, 01 to 12 or neutral.
+// A bus stands above the tracks that play into it, and those are indented under it (depth); the return stands at
+// the bottom, by the master.
 export const tracks = [
-  { id: 'kick', name: 'Kick', colour: '02', kind: 'audio', wave: 'hits', on: 'V1 C1 V2 C2 C3 O', level: 0.7, db: -6.0, pan: 0 },
-  { id: 'snare', name: 'Snare', colour: '02', kind: 'audio', wave: 'hits', on: 'V1 C1 V2 C2 C3 O', level: 0.66, db: -7.5, pan: 0 },
-  { id: 'oh', name: 'Overheads', colour: '02', kind: 'audio', wave: 'wash', on: 'V1 C1 V2 C2 B C3 O', level: 0.5, db: -12.0, pan: 0 },
   { id: 'drums', name: 'Drums', colour: '02', kind: 'bus', children: ['kick', 'snare', 'oh'], level: 0.72, db: -3.0, pan: 0 },
+  { id: 'kick', name: 'Kick', colour: '02', kind: 'audio', depth: 1, wave: 'hits', on: 'V1 C1 V2 C2 C3 O', level: 0.7, db: -6.0, pan: 0 },
+  { id: 'snare', name: 'Snare', colour: '02', kind: 'audio', depth: 1, wave: 'hits', on: 'V1 C1 V2 C2 C3 O', level: 0.66, db: -7.5, pan: 0 },
+  { id: 'oh', name: 'Overheads', colour: '02', kind: 'audio', depth: 1, wave: 'wash', on: 'V1 C1 V2 C2 B C3 O', level: 0.5, db: -12.0, pan: 0 },
   { id: 'bass', name: 'Bass', colour: '05', kind: 'audio', wave: 'sustain', on: 'V1 C1 V2 C2 B C3 O', level: 0.64, db: -8.0, pan: 0 },
-  { id: 'gl', name: 'Guitar L', colour: '08', kind: 'audio', wave: 'dense', on: 'I V1 C1 V2 C2 C3 O', level: 0.58, db: -10.5, pan: -0.7 },
-  { id: 'gr', name: 'Guitar R', colour: '08', kind: 'audio', wave: 'dense', on: 'C1 V2 C2 C3', level: 0.56, db: -10.5, pan: 0.7 },
   { id: 'gtrs', name: 'Guitars', colour: '08', kind: 'bus', children: ['gl', 'gr'], level: 0.62, db: -4.5, pan: 0 },
+  { id: 'gl', name: 'Guitar L', colour: '08', kind: 'audio', depth: 1, wave: 'dense', on: 'I V1 C1 V2 C2 C3 O', level: 0.58, db: -10.5, pan: -0.7 },
+  { id: 'gr', name: 'Guitar R', colour: '08', kind: 'audio', depth: 1, wave: 'dense', on: 'C1 V2 C2 C3', level: 0.56, db: -10.5, pan: 0.7 },
   { id: 'lead', name: 'Lead guitar', colour: '06', kind: 'audio', wave: 'soft', on: 'I C2 B C3', level: 0.4, db: -9.0, pan: 0.2 },
   { id: 'wurli', name: 'Wurlitzer', colour: '10', kind: 'audio', wave: 'soft', on: 'I V1 V2 B O', level: 0.38, db: -14.0, pan: -0.3 },
   { id: 'vox', name: 'Lead vocal', colour: '11', kind: 'audio', wave: 'phrases', on: 'V1 C1 V2 C2 B C3', automation: true, level: 0.68, db: -5.0, pan: 0 },

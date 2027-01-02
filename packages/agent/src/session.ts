@@ -28,7 +28,7 @@ import {
   type Waiting,
 } from './measure.ts';
 import { heardAt, pluginText } from './learn.ts';
-import { brightWords, buildMove, copiesFollow, flairTracks, changesOf, doublePlan, glitchKinds, inTheWay, madeOf, madeSounds, moveHelp, MoveError, momentEffects, momentsText, movesFor, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Given, type Moment, type MoveSpec, type SoundRecipe, type Tightness } from './moments.ts';
+import { addedSoundOf, brightWords, buildMove, copiesFollow, liftToBeHeard, flairTracks, changesOf, doublePlan, glitchKinds, inTheWay, madeOf, madeSounds, moveHelp, MoveError, momentEffects, momentsText, movesFor, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Given, type Moment, type MoveSpec, type SoundRecipe, type Tightness } from './moments.ts';
 import { samplesText, type SampleSource } from './samples.ts';
 import { analysisText, beatsPerBar, clock, comparisonText, maskingText, partsText, projectText, songSeconds, trackText, unusedVariants, type MeasureDetail } from './say.ts';
 import { recordedTempo, tempoWords } from './tempo.ts';
@@ -317,6 +317,45 @@ export class Session {
       if (!(error instanceof MeasureError) || this.stopped) throw error;
       return null;
     }
+  }
+
+  /**
+   * A sound that a moment added is made to be heard: it is measured against the mix at its own place, and its
+   * clips are lifted where it is too far under it (see `addedSound` in moments.ts). What was found, in words for
+   * the model. The lift is part of the moment: it is put in again as loud as it was made here.
+   */
+  private async madeHeard(moment: Moment): Promise<string> {
+    const project = await this.project();
+    const sound = addedSoundOf(project, moment);
+    if (!sound) return '';
+    const range = { from: { seconds: sound.fromSeconds }, to: { seconds: sound.toSeconds } };
+    let mix: number | null;
+    let own: number | null;
+    try {
+      mix = (await measureMix(this.engine, this.meta, range, null, this.untilStopped)).loudness.momentaryMaxLufs;
+      own = (await measureTrack(this.engine, this.meta, sound.trackId, 'output', range, this.untilStopped)).loudness.momentaryMaxLufs;
+    } catch (error) {
+      // Not measured: the moment is in as it was made
+      if (!(error instanceof MeasureError) || this.stopped) throw error;
+      return '';
+    }
+    if (own === null) return ' What it added makes no sound there.';
+    if (mix === null) return '';
+    const under = Math.round((mix - own) * 10) / 10;
+    const lift = liftToBeHeard(mix, own);
+    if (!lift) return ` What it added is ${under <= 0 ? 'as loud as the mix' : `${under} dB under the mix`} there, at its loudest.`;
+    const gains = sound.clips.map((clip) => ({ clipId: clip.clipId, gainDb: Math.max(-100, Math.min(24, Math.round((clip.gainDb + lift) * 10) / 10)) }));
+    const done = await this.engine.command('batch.apply', {
+      meta: { ...this.meta, reason: `What was added is lifted ${lift} dB: it was ${under} dB under the mix there, too quiet to be heard`, baseRevision: project.revision },
+      commands: gains.map((params) => ({ command: 'clip.setGain' as const, params })),
+    });
+    if (this.seen !== null && this.seen === project.revision) this.seen = done.revision;
+    for (const step of moment.apply) {
+      const gain = step.command === 'clip.add' ? gains.find((one) => one.clipId === step.params.id) : undefined;
+      if (gain) step.params.gainDb = gain.gainDb;
+    }
+    moment.revision = done.revision;
+    return ` What it added was ${under} dB under the mix there, too quiet to be heard: it was lifted ${lift} dB, and is about ${Math.round((under - lift) * 10) / 10} dB under the mix now.`;
   }
 
   /** Arrange with the arrangement kept: only the moments are the stage's work. */
@@ -1277,10 +1316,11 @@ export class Session {
           const moment: Moment = { id: newId('mom'), sectionId: section.id, sectionName: section.name, bar: section.startBar, move: input.move, words: built.words, why: input.why, state: 'proposed', stepBefore: change!.step, stepAfter: null, apply: built.apply, undo: built.undo, ...(built.pan ? { pan: built.pan } : {}), ...(built.copies ? { copies: built.copies } : {}), revision: done.revision, at: new Date().toISOString() };
           this.moments.push(moment);
           this.toldOfMoments();
+          const heard = await this.madeHeard(moment);
           const after = changesOf(await this.project(), await this.mixOrNone()).find((one) => one.section.id === section.id)?.step ?? null;
           moment.stepAfter = after;
           this.toldOfMoments();
-          return `${moment.id} is in. ${built.words} The step into "${section.name}": ${stepWords(moment.stepBefore)} before, ${stepWords(after)} with it. The user will keep it or drop it.`;
+          return `${moment.id} is in. ${built.words}${heard} The step into "${section.name}": ${stepWords(moment.stepBefore)} before, ${stepWords(after)} with it. The user will keep it or drop it.`;
         },
       );
 

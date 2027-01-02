@@ -606,6 +606,8 @@ export interface TrackHeaderProps {
   colour: string;
   /** What the AI is doing to it, or did. */
   state?: AiState;
+  /** How deep it stands under a bus it plays into: 1 for a track of a bus, 0 or nothing for one that plays into none. */
+  depth?: number;
   /** Left as is: the AI does not touch it. */
   locked?: boolean;
   solo?: boolean;
@@ -674,7 +676,7 @@ export function PanMark({ pan }: { pan: number }) {
 }
 
 /** A track's name on the left of its lane. Solo and mute are for listening only; "as is" locks it against the AI. */
-export function TrackHeader({ name, kind, colour, state, locked, solo, muted, selected, volumeDb, pan, levelLine, level, withMeter, meter, hints, tabStop, onSolo, onMute, onLock, onSelect, onRename }: TrackHeaderProps) {
+export function TrackHeader({ name, kind, colour, state, depth, locked, solo, muted, selected, volumeDb, pan, levelLine, level, withMeter, meter, hints, tabStop, onSolo, onMute, onLock, onSelect, onRename }: TrackHeaderProps) {
   const noSolo = hints && kind === 'master';
   // The name as it is being typed, while it is being changed
   const [typed, setTyped] = useState<string | null>(null);
@@ -707,6 +709,7 @@ export function TrackHeader({ name, kind, colour, state, locked, solo, muted, se
     <div
       ref={row}
       className={cx('c-tr', kind !== 'audio' && 'is-bus', state && `is-${state}`, locked && 'is-locked', selected && 'is-selected', muted && 'is-muted')}
+      style={depth ? ({ '--in': depth } as CSSProperties) : undefined}
       // To a screen reader: one thing with the track's name, which holds its buttons, and says so when it is the picked one
       role="group"
       aria-label={kind === 'audio' ? name : `${name}, ${kind}`}
