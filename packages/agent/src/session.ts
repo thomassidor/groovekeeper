@@ -30,7 +30,8 @@ import {
 import { heardAt, pluginText } from './learn.ts';
 import { brightWords, buildMove, changesOf, doublePlan, glitchKinds, madeOf, madeSounds, moveHelp, MoveError, momentsText, movesFor, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Given, type Moment, type MoveSpec, type SoundRecipe, type Tightness } from './moments.ts';
 import { samplesText, type SampleSource } from './samples.ts';
-import { analysisText, beatsPerBar, comparisonText, maskingText, partsText, projectText, trackText, unusedVariants, type MeasureDetail } from './say.ts';
+import { analysisText, beatsPerBar, clock, comparisonText, maskingText, partsText, projectText, songSeconds, trackText, unusedVariants, type MeasureDetail } from './say.ts';
+import { recordedTempo, tempoWords } from './tempo.ts';
 import {
   allowed,
   editToolDoes,
@@ -985,7 +986,10 @@ export class Session {
     add('get_project', 'The project in a screenful: tempo, key, brief, sections, and every track in a line with its id, level, routing and devices. Start here.', object({}), async () => {
       const project = await this.project();
       this.seen = project.revision;
-      return projectText(project);
+      // Where the project is not at the tempo of its recordings, that is said first of all
+      const recorded = recordedTempo(project).tempo;
+      const tempo = recorded ? `TEMPO: ${tempoWords(recorded)} ${this.stage === 'prepare' ? `set_tempo puts the project at ${recorded.bpm} bpm.` : 'The Prepare stage can put that right.'}\n` : '';
+      return `${tempo}${projectText(project)}`;
     });
 
     add(
@@ -1289,6 +1293,24 @@ export class Session {
         (input: { reason: string; goal: Record<string, unknown>; commands: EditCommand[]; why_further?: string }) => this.edit(tool, input),
       );
     }
+
+    if (this.stage === 'prepare')
+      add(
+        'set_tempo',
+        'Puts the project at the tempo its recordings were made at. Only where get_project says, under TEMPO, that the two disagree: a Set saved at one tempo while the music was played at another, so that every recording runs too slowly or too fast. The app reads the tempo from the clips\' warp markers: you give none. Every clip stays on its bar and plays as it was recorded. Do this before anything else, and measure after it: what was measured before was at the wrong speed. Leave it where the brief asks for the song slowed down or sped up.',
+        object({ reason: { type: 'string', minLength: 8, maxLength: 200, description: 'One plain line for the person watching.' } }, ['reason']),
+        async (input: { reason: string }) => {
+          const project = await this.project();
+          const found = recordedTempo(project);
+          if (!found.tempo) return refuse(`${found.why} Nothing was changed.`);
+          const locked = project.tracks.filter((track) => track.locked && track.clips.length);
+          if (locked.length) return refuse(`${locked.map((track) => `"${track.name}"`).join(', ')} ${locked.length === 1 ? 'is' : 'are'} left as ${locked.length === 1 ? 'it is' : 'they are'} by the user, and a change of tempo changes how fast ${locked.length === 1 ? 'it plays' : 'they play'}. Nothing was changed: say in finish_stage that the tempo is off, and by how much.`);
+          const done = await this.engine.command('project.setTempo', { meta: { ...this.meta, reason: input.reason }, bpm: found.tempo.bpm });
+          // Its own change: the model has seen the project up to here as far as it had before
+          if (this.seen !== null && this.seen === project.revision) this.seen = done.revision;
+          return `The project is at ${found.tempo.bpm} bpm now; it was at ${found.tempo.projectBpm}. Every clip is on the bar it was on, and the recordings play as they were made. The song is ${clock(songSeconds(await this.project()))} long now. Say so in your summary: the person did not ask for it.`;
+        },
+      );
 
     add(
       'ask_user',

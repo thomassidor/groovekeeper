@@ -1,5 +1,7 @@
 Stage: Prepare. Get the recordings ready to be mixed. Do not mix yet.
 
+First of all: if `get_project` has a line that starts with TEMPO, the project is not at the tempo its recordings were made at, and everything plays too slowly or too fast. Call `set_tempo` before you measure anything, unless the brief asks for the song slowed down or sped up. Say in your summary that you did, with both tempos.
+
 Goals
 1. Nothing clips, and nothing you do makes it clip.
 2. Every track is gain-staged: its level is set so that the whole mix peaks at or below {{headroomDb}} dBTP with all faders where they are. Use the track's volume, or a clip's gain where one clip is off against the others.

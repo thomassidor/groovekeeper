@@ -25,6 +25,7 @@ export {
   type MasterTarget,
   type Stage,
 } from './stages.ts';
+export { recordedTempo, tempoWords, type RecordedTempo } from './tempo.ts';
 export { goalKey, goalMeasures, goalText, jobDone, MeasureError, usualQuietMs, type AgentEngine, type Goal, type GoalMeasure, type Waiting } from './measure.ts';
 export { analysisText, barOf, clock, comparisonText, maskingText, projectText, songSeconds, trackText } from './say.ts';
 export { commandLine, effectText, effectsList } from './protocol-text.ts';

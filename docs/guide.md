@@ -25,7 +25,7 @@ Which tracks the AI must leave alone is not chosen here but in the timeline, whe
 
 ## The stages
 
-1. **Prepare**: levels are brought in line, so that the mix has room.
+1. **Prepare**: levels are brought in line, so that the mix has room. If the project is not at the tempo its recordings were made at (a Set saved at 84 while the music was played at 120), Prepare first puts the project at the recordings' tempo, and says so. Every clip stays on its bar; you can undo it like any step.
 2. **Arrange**: sections, and which variant of each part plays in them. Left out when you keep the arrangement, unless you picked flair: then it adds the moments only.
 3. **Mix**: balance, EQ, compression, space.
 4. **Master**: loudness and ceiling, on the master track only.

@@ -87,7 +87,7 @@ describe.skipIf(!engineProgram)('the MCP server', () => {
     expect(names).toEqual([
       'begin_stage', 'get_stage_instructions', 'get_plugin_profiles',
       'get_project', 'get_track', 'get_parts', 'get_effect', 'look_at_plugin', 'measure', 'compare', 'get_actions',
-      'edit_mix', 'edit_plugins', 'edit_automation', 'edit_clips', 'finish_stage', 'edit_sections',
+      'edit_mix', 'edit_plugins', 'edit_automation', 'edit_clips', 'finish_stage', 'edit_sections', 'set_tempo',
     ]);
     const offered = (tools as Array<{ name: string; inputSchema: any }>).filter((one) => one.name.startsWith('edit_')).flatMap((one) => one.inputSchema.properties.commands.items.properties.command.enum as string[]);
     expect(offered).toContain('clip.add');

@@ -50,7 +50,7 @@ describe.skipIf(!engineProgram)("the agent's tools", () => {
   test('each stage is offered its own tools, described from the protocol', () => {
     const names = (stage: Stage): string[] => session(stage).tools().map((tool) => tool.name);
     const reading = ['get_project', 'get_track', 'get_parts', 'get_effect', 'measure', 'compare', 'get_actions'];
-    expect(names('prepare')).toEqual([...reading, 'edit_mix', 'edit_plugins', 'edit_clips', 'ask_user', 'finish_stage']);
+    expect(names('prepare')).toEqual([...reading, 'edit_mix', 'edit_plugins', 'edit_clips', 'set_tempo', 'ask_user', 'finish_stage']);
     // Where the user's own plugins can be put on a track, one can be looked at
     const looking = reading.flatMap((name) => (name === 'get_effect' ? [name, 'look_at_plugin'] : [name]));
     expect(names('mix')).toEqual([...looking, 'edit_mix', 'edit_plugins', 'edit_automation', 'edit_clips', 'ask_user', 'finish_stage']);

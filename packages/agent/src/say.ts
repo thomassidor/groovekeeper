@@ -1,5 +1,6 @@
 // What the tools answer, as short plain text: the project, and what was measured. A model reads this, so it is
 // compact, keeps to real units, and names every track and device by its id.
+import { clipSpan, Tempo } from '../../protocol/src/time.ts';
 import { EFFECTS, type Analysis, type AutomationLane, type Comparison, type Masking, type Project, type Track } from '../../protocol/src/generated.ts';
 
 const one = (value: number): string => (Math.round(value * 10) / 10).toFixed(1);
@@ -66,13 +67,10 @@ function trackLine(track: Track, project: Project): string {
 
 /** How long the song is: to the end of its last clip. */
 export function songSeconds(project: Project): number {
+  const tempo = new Tempo(project.tempoMap);
   let end = 0;
-  for (const track of project.tracks) {
-    for (const clip of track.clips) {
-      const ratio = clip.stretch?.timeRatio ?? 1;
-      end = Math.max(end, secondsAt(project, clip.startBeats) + clip.lengthSeconds * ratio);
-    }
-  }
+  // Where a clip ends follows from its stretch too: one with warp markers ends on a beat, whatever the tempo is
+  for (const track of project.tracks) for (const clip of track.clips) end = Math.max(end, tempo.secondsAt(clipSpan(clip, tempo).toBeat));
   return end;
 }
 
