@@ -560,6 +560,10 @@ ol {
 .lanes.is-panning .c-timeline {
   cursor: grabbing;
 }
+/* Over an end of the loop, in the ruler, and while it is dragged: it goes sideways */
+.lanes.is-loop-end .c-timeline {
+  cursor: ew-resize;
+}
 .lanes .tl-note-line {
   position: absolute;
   top: 0;

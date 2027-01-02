@@ -473,6 +473,63 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     expect(pageErrors).toEqual([]);
   });
 
+  test('the loop\u2019s ends are moved by a drag in the ruler: each by itself, to whole bars, and no further than the other end', async () => {
+    const lanes = await box();
+    const perBeat = await number('px-per-beat');
+    const xOf = (beat: number): number => lanes.x + beat * perBeat;
+    const loop = async (): Promise<[number, number] | null> => {
+      const now = (await transport()).loop;
+      // (The engine keeps its places to the sample: a bar line can be a hair off)
+      return now ? [Math.round(now.fromBeats * 1e3) / 1e3, Math.round(now.toBeats * 1e3) / 1e3] : null;
+    };
+    const cursor = (): Promise<string> => page.evaluate("getComputedStyle(document.querySelector('[data-gk=timeline]')).cursor");
+    await canvas().focus();
+    await page.keyboard.press('Escape');
+    const stood = await number('playhead-beat');
+    // Bars 9 to 24: beats 32 to 96
+    await done('transport.setLoop', { loop: { from: { beats: 32 }, to: { beats: 96 } } });
+    await until('the loop shown', () => canvas().getAttribute('data-loop'), (shown) => shown === '32 to 96');
+
+    // Over an end, in the ruler, the pointer says it goes sideways; elsewhere it does not
+    await page.mouse.move(xOf(96) + 2, lanes.y + 30);
+    await until('the pointer over the end', cursor, (now) => now === 'ew-resize');
+    await page.mouse.move(xOf(64), lanes.y + 30);
+    await until('the pointer off it', cursor, (now) => now !== 'ew-resize');
+
+    // The end, dragged to just short of bar 33's line (beat 128): it goes to that line. Shown while it is dragged,
+    // and the engine is told when it is let go
+    await page.mouse.move(xOf(96) + 2, lanes.y + 30);
+    await page.mouse.down();
+    await page.mouse.move(xOf(110), lanes.y + 40, { steps: 3 });
+    await page.mouse.move(xOf(127), lanes.y + 200, { steps: 3 });
+    await until('the loop shown where it would be', () => canvas().getAttribute('data-loop'), (shown) => shown === '32 to 128');
+    expect(await loop()).toEqual([32, 96]);
+    await page.mouse.up();
+    await until('the loop to end at bar 33', loop, (now) => now?.join() === '32,128');
+    // The start, dragged past the end: it stops a bar before it
+    await page.mouse.move(xOf(32) - 2, lanes.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(xOf(200), lanes.y + 10, { steps: 4 });
+    await page.mouse.up();
+    await until('the loop to be its last bar', loop, (now) => now?.join() === '124,128');
+    // And back to the start of the song, where it stops
+    await page.mouse.move(xOf(124), lanes.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(lanes.x - 300, lanes.y + 10, { steps: 4 });
+    await page.mouse.up();
+    await until('the loop from the start', loop, (now) => now?.join() === '0,128');
+    expect(await canvas().getAttribute('data-loop')).toBe('0 to 128');
+
+    // None of it moved playback or the picture, picked a track or opened a note
+    expect(await number('playhead-beat')).toBe(stood);
+    expect([await number('scroll-x'), await number('scroll-y')]).toEqual([0, 0]);
+    expect(await page.locator('.w-tl-rows .c-tr.is-selected').count()).toBe(0);
+    expect(await page.locator('[data-gk="note"]').count()).toBe(0);
+    await done('transport.setLoop', { loop: null });
+    await until('no loop', () => canvas().getAttribute('data-loop'), (shown) => shown === '');
+    expect(pageErrors).toEqual([]);
+  });
+
   test('with the timeline in focus the keys move playback by bars and zoom; Space still plays', async () => {
     await done('transport.seek', { at: { bar: 10, beat: 3 } });
     await canvas().focus();

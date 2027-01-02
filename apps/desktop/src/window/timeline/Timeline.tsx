@@ -36,6 +36,8 @@ import { songOf } from './scene.ts';
 const mostPxPerBeat = 96;
 // After the user has scrolled, the picture stays where they put it for this long before it follows playback again
 const leaveAloneMs = 2500;
+/** How near an end of the loop the pointer has to be, in pixels, to take hold of it. */
+const loopGrip = 6;
 // Between two frames of the engine's meter (20 a second) the playhead goes on by itself, but never far
 const mostGuessedSeconds = 0.1;
 // How tall a row can be made, in pixels. Between them it goes in steps of about a third.
@@ -279,6 +281,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
     const beat = beatAtX({ pxPerBeat, scrollX }, event.clientX - box.left);
     const at = event.clientY - box.top < size.ruler && song ? song.sections.findIndex((section) => beat >= section.startBeat && beat < section.startBeat + section.lengthBeats) : -1;
     setOver(at < 0 ? null : at);
+    setOverEnd(endAt(event.clientX - box.left, event.clientY - box.top) !== null);
   };
   const overSection = over !== null ? (project?.sections[over] ?? null) : null;
   const readWords = overSection ? sectionLoudness(mix, overSection.id) : null;
@@ -348,9 +351,50 @@ export function Timeline({ children }: { children?: ReactNode }) {
     window.addEventListener('mousemove', moved);
     window.addEventListener('mouseup', ended);
   };
+  // ---- the loop's two ends are moved by a drag in the ruler, each by itself and to whole bars (the owner,
+  // 2027-01-02: "I want to be able to change loop start and stop points (by dragging the handles)"). While it is
+  // dragged the loop is shown where it would be; the engine is told when the button is let go.
+  const [loopDrag, setLoopDrag] = useState<{ fromBeat: number; toBeat: number } | null>(null);
+  const [overEnd, setOverEnd] = useState(false);
+  // (The engine keeps its places to the sample: a bar line can be a hair off)
+  const whole = (beats: number): number => Math.round(beats * 1e6) / 1e6;
+  const loopNow = loopDrag ?? (transport?.loop ? { fromBeat: whole(transport.loop.fromBeats), toBeat: whole(transport.loop.toBeats) } : null);
+  const endAt = (x: number, y: number): 'from' | 'to' | null => {
+    if (!loopNow || y < 0 || y >= size.ruler) return null;
+    const [a, b] = [Math.abs(xOfBeat({ pxPerBeat, scrollX }, loopNow.fromBeat) - x), Math.abs(xOfBeat({ pxPerBeat, scrollX }, loopNow.toBeat) - x)];
+    // (Where the two are close together, the nearer one)
+    return a <= loopGrip && a <= b ? 'from' : b <= loopGrip ? 'to' : null;
+  };
+  const moveEnd = (end: 'from' | 'to', left: number): void => {
+    if (!song || !loopNow) return;
+    const per = song.beatsPerBar;
+    const start = loopNow;
+    const last = Math.max(start.toBeat, Math.ceil(song.lengthBeats / per) * per);
+    let next = start;
+    const moved = (at: globalThis.MouseEvent): void => {
+      const bar = Math.round(beatAtX(seen.current, at.clientX - left) / per) * per;
+      // A loop is a bar long at the least, and no end passes the other
+      next = end === 'from' ? { fromBeat: Math.max(0, Math.min(start.toBeat - per, bar)), toBeat: start.toBeat } : { fromBeat: start.fromBeat, toBeat: Math.max(start.fromBeat + per, Math.min(last, bar)) };
+      dragged.current = true;
+      setLoopDrag(next);
+    };
+    const ended = (): void => {
+      window.removeEventListener('mousemove', moved);
+      window.removeEventListener('mouseup', ended);
+      // Released outside the lanes there is no click to take the mark away
+      setTimeout(() => void (dragged.current = false), 0);
+      if (next.fromBeat === start.fromBeat && next.toBeat === start.toBeat) return setLoopDrag(null);
+      void store.command('transport.setLoop', { loop: { from: { beats: next.fromBeat }, to: { beats: next.toBeat } } }).finally(() => setLoopDrag(null));
+    };
+    window.addEventListener('mousemove', moved);
+    window.addEventListener('mouseup', ended);
+  };
   const onMouseDown = (event: MouseEvent<HTMLCanvasElement>): void => {
     if (event.button !== 0 || !song || !project) return;
     dragged.current = false;
+    const place = event.currentTarget.getBoundingClientRect();
+    const end = can ? endAt(event.clientX - place.left, event.clientY - place.top) : null;
+    if (end) return moveEnd(end, place.left);
     if (!noting) return pan(event);
     const box = event.currentTarget.getBoundingClientRect();
     const row = rowAtY({ rulerHeight: size.ruler, rowHeight, scrollY, rows: lined }, event.clientY - box.top);
@@ -598,7 +642,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
           beatsPerBar: song.beatsPerBar,
           sections: song.sections,
           playheadBeat,
-          loop: transport?.loop ? { fromBeat: transport.loop.fromBeats, toBeat: transport.loop.toBeats } : null,
+          loop: loopNow,
           // The row the AI is changing this moment has the brackets round it. (Which bars it measures is not told.)
           measuring: null,
           now: nowRow >= 0 ? nowRow : null,
@@ -626,7 +670,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
       rowsEnds={{ lower: rowHeight <= lowestRow, taller: rowHeight >= tallestRow, fit: rows === 'fit' }}
       rowHeight={rows === null ? undefined : rowHeight}
     >
-      <div ref={lanes} className={`lanes${noting ? ' is-noting' : ''}${panning ? ' is-panning' : ''}`} data-noting={noting ? '' : undefined}>
+      <div ref={lanes} className={`lanes${noting ? ' is-noting' : ''}${panning ? ' is-panning' : ''}${loopDrag || (overEnd && can) ? ' is-loop-end' : ''}`} data-noting={noting ? '' : undefined}>
         {scene && project ? (
           <TimelineCanvas
             scene={scene}
@@ -635,11 +679,12 @@ export function Timeline({ children }: { children?: ReactNode }) {
             onClick={onClick}
             onMouseDown={onMouseDown}
             onMouseMove={onMove}
-            onMouseLeave={() => setOver(null)}
+            onMouseLeave={() => (setOver(null), setOverEnd(false))}
             onContextMenu={onContextMenu}
             onKeyDown={onKeyDown}
             data-gk="timeline"
             data-px-per-beat={pxPerBeat.toFixed(4)}
+            data-loop={loopNow ? `${loopNow.fromBeat} to ${loopNow.toBeat}` : ''}
             data-scroll-x={Math.round(scrollX)}
             data-scroll-y={Math.round(scrollY)}
             data-playhead-beat={playheadBeat.toFixed(3)}
