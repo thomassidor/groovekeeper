@@ -1549,7 +1549,7 @@ TEST_CASE ("a third-party plugin on a track: one a scan found, kept with its nam
     {
         gk::ProjectHost bare (song.schemas, withProbe());
         const auto listed = bare.execute ("plugin.list", with (json::object(), user)).result;
-        CHECK (listed["effects"].size() == 11);
+        CHECK (listed["effects"].size() == 12);
         REQUIRE (listed["plugins"].size() == 2);
         CHECK (listed["plugins"][0] == pretendPlugins()["plugins"][0]);
         REQUIRE (listed["blocked"].size() == 1);

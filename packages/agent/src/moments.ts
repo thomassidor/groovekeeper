@@ -17,11 +17,11 @@ export interface Step {
   params: Record<string, unknown>;
 }
 
-export type Move = 'drop_out' | 'throw' | 'tail' | 'fill' | 'stutter' | 'swell' | 'lift' | 'double' | 'sample' | 'made' | 'glitch';
+export type Move = 'drop_out' | 'throw' | 'tail' | 'fill' | 'stutter' | 'swell' | 'lift' | 'double' | 'sample' | 'made' | 'glitch' | 'filter';
 /** "sample" is offered only where the user has a folder of sounds: see `movesFor`. */
-export const moves: Move[] = ['drop_out', 'throw', 'tail', 'fill', 'stutter', 'swell', 'lift', 'double', 'sample', 'made', 'glitch'];
+export const moves: Move[] = ['drop_out', 'throw', 'tail', 'fill', 'stutter', 'swell', 'lift', 'double', 'sample', 'made', 'glitch', 'filter'];
 export const movesFor = (samples: boolean): Move[] => moves.filter((move) => samples || move !== 'sample');
-export const moveNames: Record<Move, string> = { drop_out: 'Drop-out', throw: 'Throw', tail: 'Tail', fill: 'Fill', stutter: 'Stutter', swell: 'Swell', lift: 'Lift', double: 'Double', sample: 'Sample', made: 'Made sound', glitch: 'Glitch' };
+export const moveNames: Record<Move, string> = { drop_out: 'Drop-out', throw: 'Throw', tail: 'Tail', fill: 'Fill', stutter: 'Stutter', swell: 'Swell', lift: 'Lift', double: 'Double', sample: 'Sample', made: 'Made sound', glitch: 'Glitch', filter: 'Filter' };
 
 /** What the glitch device does to the last beat or bar before a section, as the model names it. */
 export const glitchKinds = ['repeat', 'tape_stop', 'crush'] as const;
@@ -51,6 +51,7 @@ export interface MoveSpec {
   from_seconds?: number;
   slice?: '1/8' | '1/16' | '1/32';
   glitch?: GlitchKind;
+  filter?: 'close' | 'open';
   gain_db?: number;
   sample_id?: string;
   sound?: MadeSound;
@@ -79,6 +80,7 @@ export const moveHelp: Record<Move, string> = {
   sample: 'sample: one of the user\'s own sounds (get_samples lists them) is put at the change, its top on the section\'s first beat: a riser leads up to it and is stretched a little to whole bars, an impact lands on it, a downer falls away from it. "sample_id". A sound with a pitch is used only where its key fits the song\'s.',
   made: 'made: a sound the app makes itself, for a change the song has nothing of its own for. "sound": "riser" (noise that gets louder and brighter over the bars before the section, up to its first beat), "downer" (the other way round, falling away from the first beat), "sub_drop" (one low note that falls from the first beat) or "impact" (a thump under a burst of noise on the first beat). "bars": 1, 2, 4 or 8 (a riser and a downer 2 if left out, an impact 2, a sub drop 1). "bright": "dull", "middle" (usual) or "bright": how bright a riser ends and the others begin. "tone": true builds a riser or a downer on the song\'s key note instead of noise alone; a sub drop and an impact follow the key by themselves.',
   glitch: 'glitch: the last beat or bar of one to four tracks before the section goes through the glitch device, in place of what they played there. "track_ids"; "glitch": "repeat" (their first slice again and again: "slice" "1/8", "1/16" (usual) or "1/32"), "tape_stop" (they slow down to a standstill, like a tape that is stopped, just before the section lands) or "crush" (they get coarse and gritty); "length": "beat" (usual) or "bar".',
+  filter: 'filter: the last bar or two of one to four tracks before the section goes through a low-pass filter, in place of what they played there. "track_ids"; "filter": "close" (they get duller and duller until the section lands: into a quieter section, or before one that should hit) or "open" (they begin dull and clear up into the section); "bars": 1 (usual) or 2.',
   lift: 'lift: one to four tracks play a little louder through the section. "track_ids"; "gain_db" from 0.5 to 3 (1.5 if left out).',
 };
 
@@ -159,6 +161,11 @@ export const flairTracks = {
   stopBeat: 'Flair tape stop',
   stopBar: 'Flair tape stop, a bar',
   crush: 'Flair crush',
+  // The filter sweep: a track for each way and length
+  close1: 'Flair filter close',
+  close2: 'Flair filter close, 2 bars',
+  open1: 'Flair filter open',
+  open2: 'Flair filter open, 2 bars',
 } as const;
 type FlairTrack = keyof typeof flairTracks;
 
@@ -292,8 +299,15 @@ class Build {
       id = this.id('trk');
       this.made.set(name, id);
       this.apply.push({ command: 'track.create', params: { kind: 'audio', name, id } }, { command: 'track.routeTo', params: { trackId: id, outputTrackId: bus } });
-      // A tape that stops over a bar: as many beats as the song's bars have
-      const effect = which === 'stopBar' ? { type: 'glitch', parameters: { mode: 'tapeStop', stopBeats: Math.min(8, this.per) } } : flairEffects[which];
+      // What runs over bars takes as many beats as the song's bars have
+      const sweeps: Partial<Record<FlairTrack, [string, number]>> = { close1: ['close', 1], close2: ['close', 2], open1: ['open', 1], open2: ['open', 2] };
+      const sweep = sweeps[which];
+      const effect =
+        which === 'stopBar'
+          ? { type: 'glitch', parameters: { mode: 'tapeStop', stopBeats: Math.min(8, this.per) } }
+          : sweep
+            ? { type: 'sweep', parameters: { direction: sweep[0], beats: Math.min(16, sweep[1] * this.per), lowHz: 250 } }
+            : flairEffects[which];
       if (effect) this.apply.push({ command: 'plugin.insert', params: { trackId: id, type: effect.type, parameters: effect.parameters } });
       const pan = flairPans[which];
       if (pan !== undefined) this.apply.push({ command: 'track.setPan', params: { trackId: id, pan } });
@@ -723,6 +737,33 @@ export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string)
             ? `${who} ${one ? 'slows' : 'slow'} to a standstill over ${last}, like a tape that is stopped`
             : `${who} ${one ? 'is' : 'are'} crushed to a coarse sound through ${last}`;
       return { apply: build.apply, undo: build.undo, words: `Glitch: ${words}.` };
+    }
+
+    case 'filter': {
+      const way = spec.filter === 'close' || spec.filter === 'open' ? spec.filter : no('A filter needs "filter": "close" or "open".');
+      const ids = spec.track_ids?.length ? spec.track_ids : spec.track_id ? [spec.track_id] : no('A filter needs "track_ids": the one to four tracks whose last bar or two go through it.');
+      if (ids.length > 4) no('A filter takes four tracks at most.');
+      const bars = spec.bars ?? 1;
+      if (bars !== 1 && bars !== 2) no('For a filter "bars" is 1 or 2.');
+      const beats = bars * per;
+      const from = at - beats;
+      if (from < -eps) no(`There ${bars === 1 ? 'is not a bar' : 'are not two bars'} before ${into} for a filter.`);
+      const tracks = [...new Set(ids)].map((one) => build.track(one, 'A filter'));
+      for (const track of tracks) {
+        if (track.locked) no(`"${track.name}" is left as it is by the user: a filter would cut into it. Pick another track or another move.`);
+        // The sweep begins where the sound does: a track that comes in later would be swept from there
+        if (!build.playing(track, from, from + 0.01).length) no(`"${track.name}" does not play at the start of the last ${lengthWords(beats, per)} before ${into}: the filter would have nothing to begin on.`);
+      }
+      const to = build.flair(way === 'close' ? (bars === 1 ? 'close1' : 'close2') : bars === 1 ? 'open1' : 'open2');
+      // The copies are made of the clips as they are, before the cut is
+      for (const track of tracks) for (const clip of build.playing(track, from, at)) build.copy(clip, to, from, at);
+      for (const track of tracks) build.cut(track, from, at);
+      const names = tracks.map((track) => `"${track.name}"`);
+      const who = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+      const one = names.length === 1;
+      const last = `the last ${lengthWords(beats, per)} before ${into}`;
+      const words = way === 'close' ? `${who} ${one ? 'gets' : 'get'} duller and duller over ${last}, as a filter closes` : `${who} ${one ? 'begins' : 'begin'} dull and ${one ? 'clears' : 'clear'} over ${last}, as a filter opens`;
+      return { apply: build.apply, undo: build.undo, words: `Filter: ${words}.` };
     }
 
     case 'made': {

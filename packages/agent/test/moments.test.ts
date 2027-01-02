@@ -218,6 +218,66 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     expect(own(await project())).toEqual(own(before));
   }, 120000);
 
+  test('a filter: the last bar or two of a track through a filter that closes or opens, and out again', async () => {
+    const before = await project();
+    const device = (now: Project, name: string): unknown => now.tracks.find((track) => track.name === name)?.plugins.map((plugin) => [plugin.type, plugin.parameters.direction, plugin.parameters.beats, plugin.parameters.lowHz]);
+    // The level of a track over the bar before the outro: before its device, and after
+    const level = async (name: string, where: 'source' | 'output'): Promise<number> => {
+      const now = await project();
+      return (await measureTrack(client, user, now.tracks.find((track) => track.name === name)!.id, where, { from: { beats: 12 }, to: { beats: 16 } })).dynamics.rmsDb ?? -200;
+    };
+
+    // The vocals are a tone of 1000 Hz. A filter that closes to 250 Hz over the bar before the outro lets it through
+    // for the first two thirds of the bar, until it has come down to the tone, and takes it away after: over the
+    // whole bar that is between half a dB and 3 dB less than went in
+    const close = buildMove(before, { move: 'filter', section_id: sections[2]!, filter: 'close', track_ids: [ids.Vocals!] });
+    expect(close.words).toBe('Filter: "Vocals" gets duller and duller over the last bar before "Outro", as a filter closes.');
+    await client.command('batch.apply', { meta: user, commands: close.apply });
+    let now = await project();
+    expect(flair(now, flairTracks.close1)).toEqual([[12, 2, 2]]);
+    expect(device(now, flairTracks.close1)).toEqual([['sweep', 'close', 4, 250]]);
+    expect(now.tracks.find((track) => track.name === flairTracks.close1)!.outputTrackId).toBe(now.tracks.find((track) => track.name === flairBus)!.id);
+    expect(now.tracks.find((track) => track.name === 'Vocals')!.clips.map((clip) => +clip.lengthSeconds.toFixed(3))).toEqual([4, 2, 4]);
+    const went = await level(flairTracks.close1, 'source');
+    const came = await level(flairTracks.close1, 'output');
+    expect(went).toBeGreaterThan(-60);
+    expect(came).toBeLessThan(went - 0.5);
+    expect(came).toBeGreaterThan(went - 3);
+    await client.command('batch.apply', { meta: user, commands: close.undo });
+    expect(own(await project())).toEqual(own(before));
+
+    // Two tracks open up over two bars into the chorus: the whole verse here
+    const open = buildMove(await project(), { move: 'filter', section_id: sections[1]!, filter: 'open', bars: 2, track_ids: [ids.Drums!, ids.Bass!] });
+    expect(open.words).toBe('Filter: "Drums" and "Bass" begin dull and clear over the last two bars before "Chorus", as a filter opens.');
+    await client.command('batch.apply', { meta: user, commands: open.apply });
+    now = await project();
+    expect(flair(now, flairTracks.open2)).toEqual([[0, 0, 4], [0, 0, 4]]);
+    expect(device(now, flairTracks.open2)).toEqual([['sweep', 'open', 8, 250]]);
+    await client.command('batch.apply', { meta: user, commands: open.undo });
+    expect(own(await project())).toEqual(own(before));
+
+    // What can't be
+    const said = (spec: Parameters<typeof buildMove>[1]): string => {
+      try {
+        buildMove(before, spec);
+        return 'built';
+      } catch (error) {
+        return error instanceof MoveError ? error.message : String(error);
+      }
+    };
+    expect(said({ move: 'filter', section_id: sections[1]!, track_ids: [ids.Drums!] })).toBe('A filter needs "filter": "close" or "open".');
+    expect(said({ move: 'filter', section_id: sections[1]!, filter: 'open', bars: 4, track_ids: [ids.Drums!] })).toBe('For a filter "bars" is 1 or 2.');
+    expect(said({ move: 'filter', section_id: sections[1]!, filter: 'close' })).toBe('A filter needs "track_ids": the one to four tracks whose last bar or two go through it.');
+
+    // Through the session it is a moment like the others
+    const session = new Session({ engine: client, stage: 'arrange', runId: newRunId(), flair: 'plenty' });
+    const added = await call(session, 'add_moment', { section_id: sections[2], move: 'filter', filter: 'close', track_ids: [ids.Drums], why: 'The outro is quieter: the drums close down into it.' });
+    expect(added.isError).toBe(false);
+    expect(added.text).toContain('Filter: "Drums" gets duller and duller over the last bar before "Outro", as a filter closes.');
+    expect((await call(session, 'remove_moment', { moment_id: /mom_[0-9a-z]{12}/.exec(added.text)![0] })).isError).toBe(false);
+    expect(own(await project())).toEqual(own(before));
+  }, 120000);
+
   test('a fill, a stutter and a lift, each as it says, and each out again', async () => {
     const before = await project();
     const vocals = before.parts.find((part) => part.name === 'Vocals')!;

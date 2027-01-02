@@ -188,6 +188,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
     await insert('Reverb', 'reverb', { decaySeconds: 2.4 });
     await insert('Reverb', 'delay', { note: '1/8 dotted', feedbackPercent: 25 });
     await insert('Reverb', 'glitch', { mode: 'tapeStop', stopBeats: 2 });
+    await insert('Reverb', 'sweep', { direction: 'open', beats: 8 });
     await insert('Master', 'limiter', { ceilingDb: -1 });
 
     await client.command('track.routeTo', { meta: user, trackId: ids['Lead vocal']!, outputTrackId: ids.Vocals! });
@@ -341,7 +342,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('the detail panel, with a s
       }
     }
     expect([...seen].sort()).toEqual(EFFECTS.map((effect) => effect.type).filter((type) => type !== 'eq' || seen.has('eq')).sort());
-    expect(seen.size).toBe(11);
+    expect(seen.size).toBe(12);
     expect(running.pageErrors).toEqual([]);
   });
 

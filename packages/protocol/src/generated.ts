@@ -2893,6 +2893,41 @@ export const EFFECTS: EffectInfo[] = [
         "default": 6000
       }
     ]
+  },
+  {
+    "type": "sweep",
+    "name": "Filter sweep",
+    "summary": "For a moment at a change of section, on a track that is silent the rest of the time. From where a sound begins after silence, a low-pass filter closes over a number of beats, so the sound gets duller and duller, or opens, so it begins dull and clears.",
+    "parameters": [
+      {
+        "id": "direction",
+        "name": "Direction",
+        "kind": "choice",
+        "choices": [
+          "close",
+          "open"
+        ],
+        "default": "close"
+      },
+      {
+        "id": "beats",
+        "name": "Over",
+        "kind": "number",
+        "unit": "beats",
+        "min": 0.25,
+        "max": 16,
+        "default": 4
+      },
+      {
+        "id": "lowHz",
+        "name": "Closed at",
+        "kind": "number",
+        "unit": "Hz",
+        "min": 100,
+        "max": 2000,
+        "default": 250
+      }
+    ]
   }
 ];
 

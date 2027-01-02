@@ -1076,7 +1076,7 @@ TEST_CASE ("the limiter in a project sounds as it does by hand, and is in its pl
     }
 }
 
-TEST_CASE ("the glitch in a project: each clip on its track is a sound that begins after silence")
+TEST_CASE ("the glitch and the filter sweep in a project: each clip on their track is a sound that begins after silence")
 {
     Song song;
     song.run ("project.setTempo", { { "bpm", 120 } });
@@ -1129,6 +1129,16 @@ TEST_CASE ("the glitch in a project: each clip on its track is a sound that begi
         song.run ("plugin.setParameters", { { "pluginId", plugin }, { "parameters", crush } });
         const auto crushed = expectedOf (crush);
         CHECK (worst (song.render(), { { &crushed } }) < exact);
+    }
+
+    SECTION ("a filter that closes over each clip's beat, as by hand")
+    {
+        const json set = { { "direction", "close" }, { "beats", 1 }, { "lowHz", 300 } };
+        song.run ("plugin.insert", { { "trackId", track }, { "type", "sweep" }, { "parameters", set } });
+        const auto heard = song.render();
+        const auto expected = byHand ("sweep", dry, dry, set, 1.0, 120);
+        CHECK (worst (heard, { { &expected } }) < exact);
+        CHECK (worst (heard, { { &dry } }) > 0.1);
     }
 }
 

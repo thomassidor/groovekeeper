@@ -1178,6 +1178,7 @@ export class Session {
             from_seconds: { type: 'number', minimum: 0 },
             slice: { enum: ['1/8', '1/16', '1/32'] },
             glitch: { enum: [...glitchKinds] },
+            filter: { enum: ['close', 'open'] },
             gain_db: { type: 'number', minimum: 0.5, maximum: 3 },
             ...(sounds ? { sample_id: { type: 'string' } } : {}),
           },

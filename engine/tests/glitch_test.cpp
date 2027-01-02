@@ -1,4 +1,4 @@
-// The glitch: what it does to a sound that begins after silence, measured on the effect by itself.
+// The glitch and the filter sweep: what each does to a sound that begins after silence, measured on the effect by itself.
 #include "effects/effect.h"
 #include "project_commands.h"
 
@@ -20,9 +20,19 @@ namespace
     // A beat at 120 quarter notes a minute
     const int beat = 24000;
 
+    std::unique_ptr<gk::Effect> made (const std::string& type, const json& set, int channels = 1);
+
     std::unique_ptr<gk::Effect> glitch (const json& set, int channels = 1)
     {
-        const auto* table = gk::bundledEffect ("glitch");
+        auto one = made ("glitch", set, channels);
+        // What it does comes out 4 ms late, which it says: 192 samples
+        REQUIRE (one->latencyFrames() == 192);
+        return one;
+    }
+
+    std::unique_ptr<gk::Effect> made (const std::string& type, const json& set, int channels)
+    {
+        const auto* table = gk::bundledEffect (type);
         REQUIRE (table != nullptr);
         json values = json::object();
 
@@ -35,12 +45,12 @@ namespace
             values[id] = value;
         }
 
-        auto made = gk::makeEffect ("glitch");
-        REQUIRE (made != nullptr);
-        made->set (gk::Parameters (*table, values));
-        made->prepare (rate, channels);
-        made->tempo (120);
-        return made;
+        auto one = gk::makeEffect (type);
+        REQUIRE (one != nullptr);
+        one->set (gk::Parameters (*table, values));
+        one->prepare (rate, channels);
+        one->tempo (120);
+        return one;
     }
 
     // Silence, then noise that is never zero, then silence
@@ -66,14 +76,14 @@ namespace
         return all;
     }
 
-    // What it does comes out 4 ms late, which it says: 192 samples
+    // How late the glitch is: what the tests with two sides take off by hand
     const int late = 192;
 
-    // What comes out, put back in its place as the engine does
+    // What comes out, put back in its place as the engine does for an effect that is late
     std::vector<float> through (gk::Effect& e, std::vector<float> mono, int block = 512)
     {
-        REQUIRE (e.latencyFrames() == late);
-        mono.resize (mono.size() + late, 0.0f);
+        const auto by = e.latencyFrames();
+        mono.resize (mono.size() + static_cast<std::size_t> (by), 0.0f);
 
         for (std::size_t at = 0; at < mono.size(); at += static_cast<std::size_t> (block))
         {
@@ -81,7 +91,7 @@ namespace
             e.process (channels, 1, static_cast<int> (std::min (mono.size() - at, static_cast<std::size_t> (block))));
         }
 
-        mono.erase (mono.begin(), mono.begin() + late);
+        mono.erase (mono.begin(), mono.begin() + by);
         return mono;
     }
 
@@ -288,3 +298,77 @@ TEST_CASE ("the glitch makes a sound coarse: few bits, and each sample held for 
             CHECK (plain[i] == Approx (in[i]).margin (1.0 / 32768.0));
     }
 }
+
+namespace
+{
+    double rms (const std::vector<float>& samples, int from, int to)
+    {
+        double sum = 0;
+
+        for (int i = from; i < to; ++i)
+            sum += static_cast<double> (samples[static_cast<std::size_t> (i)]) * samples[static_cast<std::size_t> (i)];
+
+        return std::sqrt (sum / std::max (1, to - from));
+    }
+}
+
+TEST_CASE ("the filter sweep closes over its beats from where a sound begins, or opens")
+{
+    const int before = 700;
+    const auto hiss = burst (before, beat, 3000);
+
+    SECTION ("closing: noise gets duller and quieter, all the way")
+    {
+        const auto out = through (*made ("sweep", { { "direction", "close" }, { "beats", 1 }, { "lowHz", 250 } }), hiss);
+        CHECK (peak (out, 0, before) == 0.0);
+        // Open, it is nearly the sound itself; at the end what is left is what noise has under 250 Hz
+        CHECK (rms (out, before, before + 1500) == Approx (rms (hiss, before, before + 1500)).epsilon (0.2));
+        CHECK (rms (out, before + beat - 1500, before + beat) < 0.2 * rms (hiss, before, before + 1500));
+        CHECK (crossings (out, before, before + 3000) > 8 * crossings (out, before + beat - 3000, before + beat));
+        // And in between it is in between
+        CHECK (crossings (out, before + 10500, before + 13500) < crossings (out, before, before + 3000));
+        CHECK (crossings (out, before + 10500, before + 13500) > crossings (out, before + beat - 3000, before + beat));
+        // In blocks of any length it is the same
+        CHECK (through (*made ("sweep", { { "direction", "close" }, { "beats", 1 }, { "lowHz", 250 } }), hiss, 53) == out);
+    }
+
+    SECTION ("opening: it begins dull and ends as the sound")
+    {
+        const auto out = through (*made ("sweep", { { "direction", "open" }, { "beats", 1 }, { "lowHz", 250 } }), hiss);
+        CHECK (rms (out, before, before + 1500) < 0.25 * rms (hiss, before, before + 1500));
+        CHECK (rms (out, before + beat - 1500, before + beat) == Approx (rms (hiss, before + beat - 1500, before + beat)).epsilon (0.2));
+        CHECK (crossings (out, before + beat - 3000, before + beat) > 8 * crossings (out, before, before + 3000));
+    }
+
+    SECTION ("where it is moves evenly in pitch, over beats at the song's tempo")
+    {
+        // A tone of 1000 Hz for two beats. Closed at 250 Hz the filter is two octaves under it: 24 dB down,
+        // from the end of the first beat on.
+        const auto in = tone (before, 2 * beat, 2000, 1000.0);
+        const auto closed = through (*made ("sweep", { { "direction", "close" }, { "beats", 1 }, { "lowHz", 250 } }), in);
+        CHECK (peak (closed, before, before + 2000) == Approx (0.5).margin (0.03));
+        CHECK (peak (closed, before + beat + 2000, before + 2 * beat) == Approx (0.5 * std::pow (10.0, -24.0 / 20.0)).margin (0.004));
+        // Half way through the beat it is at about 2.2 kHz, and the tone is as it was
+        CHECK (peak (closed, before + beat / 2 - 500, before + beat / 2) > 0.45);
+
+        // At 60 a beat is twice as long: after the same time it is half way, at about 2.2 kHz, and the tone passes
+        auto slow = made ("sweep", { { "direction", "close" }, { "beats", 1 }, { "lowHz", 250 } });
+        slow->tempo (60);
+        const auto half = through (*slow, in);
+        CHECK (peak (half, before + beat - 1000, before + beat) > 0.4);
+    }
+
+    SECTION ("the next sound after silence begins it again, and it stays where it got to until then")
+    {
+        auto twice = burst (before, 2 * beat, 1000);
+        const auto second = burst (0, beat, 500, 11);
+        twice.insert (twice.end(), second.begin(), second.end());
+        const auto out = through (*made ("sweep", { { "direction", "close" }, { "beats", 1 }, { "lowHz", 250 } }), twice);
+        // The first sound is two beats long: through the second beat it stays closed
+        CHECK (rms (out, before + beat + 3000, before + 2 * beat) < 0.2 * rms (twice, before, before + 1500));
+        // The second sound begins open again
+        const auto start = before + 2 * beat + 1000;
+        CHECK (rms (out, start, start + 1500) == Approx (rms (twice, start, start + 1500)).epsilon (0.2));
+    }
+}
+

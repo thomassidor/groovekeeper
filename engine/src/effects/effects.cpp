@@ -10,6 +10,7 @@
 #include "reverb.h"
 #include "saturation.h"
 #include "stereo_width.h"
+#include "sweep.h"
 
 #include <algorithm>
 #include <cmath>
@@ -175,6 +176,9 @@ std::unique_ptr<Effect> makeEffect (const std::string& type)
 
     if (type == "glitch")
         return std::make_unique<Glitch>();
+
+    if (type == "sweep")
+        return std::make_unique<Sweep>();
 
     return nullptr;
 }
