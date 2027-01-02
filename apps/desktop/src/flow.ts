@@ -201,10 +201,31 @@ export class Flow {
 
   /** Opens the project in a folder, as when the app is started on one. */
   async openFolder(folder: string): Promise<void> {
-    if (!isProject(folder)) throw new Error(`"${basename(folder)}" is not a Groovekeeper project: there is no project.json in it.`);
-    const { project } = await this.deps.command('project.open', { meta: user, folder });
-    this.opened(folder, project.name, project.source ?? null);
-    this.show({ screen: { at: 'project' }, problem: null });
+    try {
+      if (!isProject(folder)) throw new Error(`"${basename(folder)}" is not a Groovekeeper project: there is no project.json in it.`);
+      const { project } = await this.deps.command('project.open', { meta: user, folder });
+      this.opened(folder, project.name, project.source ?? null);
+      this.show({ screen: { at: 'project' }, problem: null });
+    } catch (error) {
+      this.notOpening();
+      throw error;
+    }
+  }
+
+  /**
+   * A project is on its way in from the page a song is started from: the app was started on it, or its file was
+   * double-clicked. That page is not shown in between, as if the project had not been asked for: the window says
+   * which project it is opening.
+   */
+  opening(folder: string): void {
+    if (this.screen.at !== 'welcome' || !isProject(folder)) return;
+    const name = this.recent.find((one) => one.folder === folder)?.name ?? basename(folder);
+    this.show({ screen: { at: 'opening', name } });
+  }
+
+  /** It did not come to that: back to where a song is started from. */
+  notOpening(): void {
+    if (this.screen.at === 'opening') this.show({ screen: { at: 'welcome' } });
   }
 
   /**
@@ -218,6 +239,7 @@ export class Flow {
     if (aiAtWork) return this.show({ problem: `"${name}" was not opened: the AI is at work on the project that is open. Stop it first, then open the other one.` });
     this.busy = true;
     try {
+      this.opening(folder);
       await this.openFolder(folder);
     } catch (error) {
       this.show({ problem: words(error) });

@@ -372,6 +372,7 @@ async function startEngine(): Promise<void> {
     if (folder) await flow?.openFolder(folder);
   } catch {
     // the state already says what went wrong, and the window shows it
+    flow?.notOpening();
   }
 }
 
@@ -477,6 +478,9 @@ const begin = async (): Promise<void> => {
     const made = window;
     made.on('resize', () => made.setTitleBarOverlay(systemButtons()));
   }
+  // Started on a project: the window's first page says so, and not that a song can be started
+  const asked = process.env.GK_OPEN_PROJECT || askedEarly || askedFor;
+  if (asked) flow?.opening(asked);
   await window.loadFile(page);
   void startEngine();
 };

@@ -568,6 +568,35 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     screen('project');
     expect(flow.view.open).toBe('Tin Roof');
     expect((await projectNow()).name).toBe('Tin Roof');
+    // On its way in, the window says which project it is opening: the page a song is started from is not shown
+    // first, as if no project had been asked for. So it is when the app is started on a project, and from that page.
+    const onTheWay: unknown[] = [];
+    meddle = async (name) => {
+      if (name === 'project.open') onTheWay.push(flow.view.screen);
+    };
+    flow = newFlow();
+    flow.opening(kite);
+    expect(screen('opening').name).toBe('Paper Kite');
+    await flow.openFolder(kite);
+    screen('project');
+    await flow.act({ do: 'welcome' });
+    screen('welcome');
+    await flow.openAsked(roof);
+    screen('project');
+    expect(onTheWay).toEqual([{ at: 'opening', name: 'Paper Kite' }, { at: 'opening', name: 'Tin Roof' }]);
+    // One that does not open leaves that page again, and a folder that is no project never gets it
+    meddle = async (name) => {
+      if (name === 'project.open') throw new Error('The disk went away.');
+    };
+    flow = newFlow();
+    flow.opening(kite);
+    await expect(flow.openFolder(kite)).rejects.toThrow('The disk went away.');
+    screen('welcome');
+    flow.opening(join(scratch, 'projects'));
+    screen('welcome');
+    meddle = null;
+    await flow.openAsked(roof);
+    screen('project');
     // Not while the AI is at work on the open one: said, and the open one stays
     await flow.openAsked(kite, true);
     expect(flow.view.problem).toBe('"Paper Kite" was not opened: the AI is at work on the project that is open. Stop it first, then open the other one.');

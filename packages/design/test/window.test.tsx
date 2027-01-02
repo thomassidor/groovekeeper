@@ -70,10 +70,13 @@ describe('the top bar is its drawing', () => {
     });
   }
 
-  test('the mark lights its late square only while the AI works', () => {
+  test('the mark has its late square in the signal colour, as the logo has it, and that square pulses only while the AI works', () => {
     const lit = (markup: string): number => (markup.match(/signal-default/g) ?? []).length;
-    expect(lit(renderToStaticMarkup(<Mark />))).toBe(0);
+    const pulses = (markup: string): number => (markup.match(/gk-pulse/g) ?? []).length;
+    expect(lit(renderToStaticMarkup(<Mark />))).toBe(1);
+    expect(pulses(renderToStaticMarkup(<Mark />))).toBe(0);
     expect(lit(renderToStaticMarkup(<Mark working />))).toBe(1);
+    expect(pulses(renderToStaticMarkup(<Mark working />))).toBe(1);
     expect(renderToStaticMarkup(<Mark />).match(/<rect /g)).toHaveLength(9);
   });
 });

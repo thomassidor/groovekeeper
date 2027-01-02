@@ -177,6 +177,37 @@ ol {
   height: 100%;
 }
 
+/* The moment until a project that was asked for is there: its name in the middle of the window, under the three
+   squares with the late one on its way. Over the whole page, so the middle is the window's; it takes no click. */
+.pg-opening {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--gk-space-4);
+  padding: var(--gk-space-7);
+  text-align: center;
+  pointer-events: none;
+}
+
+.pg-opening-art {
+  fill: var(--gk-color-text-primary);
+  margin-bottom: var(--gk-space-3);
+}
+
+.pg-opening-art .is-late {
+  fill: var(--gk-color-signal-default);
+}
+
+.pg-opening .w-h1 {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* A page that lies over the main window (the brief). The main window stays under it as it was, not seen and not
    reached: what is not visible takes no click and no key. */
 .pg.pg-over {
@@ -446,8 +477,11 @@ ol {
   margin-right: var(--gk-system-right, 0);
 }
 
-/* The mark and the project's name are a button in the app: it opens the menu */
-button.w-brand {
+/* The mark and the project's name are a button in the app: it opens the menu. It is as wide as they are, and no
+   wider than the place kept for them: the empty stretch beside a short name opens nothing. */
+.w-brand-menu {
+  width: auto;
+  max-width: 100%;
   padding: 0;
   border: 0;
   background: none;
@@ -458,17 +492,17 @@ button.w-brand {
   min-width: 0;
 }
 
-button.w-brand .w-proj {
+.w-brand-menu .w-proj {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-button.w-brand:hover .w-proj {
+.w-brand-menu:hover .w-proj {
   text-decoration: underline;
   text-underline-offset: var(--gk-space-2);
 }
 
-button.w-brand:hover > .ic {
+.w-brand-menu:hover > .ic {
   color: var(--gk-color-text-primary);
 }
 

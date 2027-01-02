@@ -35,7 +35,7 @@ Everything follows from the grid. Shapes are square. Things sit on whole pixels.
 ## 2. Colour
 
 1. **Dark only.** There is no light theme. The one light colour, `color.light.ground`, exists so the mark can be shown and checked on white.
-2. **The signal colour means "the AI is working on this", and nothing else.** `color.signal.default`, lime `#C8F23A`. It is never a button, a link, a selection, a success or a brand decoration. Inside the app the mark itself is one colour, and its late square lights up only while the AI works; the lime square belongs to the app icon and to the mark outside the app.
+2. **The signal colour means "the AI is working on this", and nothing else.** `color.signal.default`, lime `#C8F23A`. It is never a button, a link, a selection, a success or a brand decoration. The one thing beside it that is lime is the mark's late square: the logo is the logo wherever it stands, inside the app too (the owner, 2027-01-02). While the AI works that square pulses.
 3. Grounds go from `sunken` (where the music is drawn, and where text is typed) through `base` and `panel` to `raised` (hover, selection). A thing is lifted by a lighter ground and a 1 px line, never by a shadow.
 4. Text is `primary` or `muted`. There is no third grey for text.
 5. Status colours are `ok` (green), `warn` (amber) and `danger` (red). **A status colour never stands alone:** it always comes with a sign and a word.
@@ -81,7 +81,7 @@ Each state is a shape and a word. The shapes are built from the mark's square on
 
 1. Where the AI is at work it is shown in every place at once: the row in the activity list, the track, the stage, the device card, and **corner brackets** round the lane and the bars being measured in the timeline.
 2. The brackets are the only frame in the signal colour. They are 2 px and mark what is being changed, never what is selected.
-3. In the top bar the mark is one colour, and its late square is lit only while the AI works.
+3. In the top bar the mark has its late square in the signal colour, as the logo has it everywhere. While the AI works that square pulses.
 4. An action in the activity list always says three things: what (track and device), why (one sentence), and what was measured (before and after).
 5. A kept action can be shown and undone from its row.
 
@@ -212,7 +212,7 @@ Numbered, in the order they were made. A decision is changed by adding a new one
 15. **Crash and plan-limit messages are banners in the agent panel.** *Why:* a dialog would cover the project at the moment the user most wants to see that it is intact.
 16. **Labels are capitals by style, in the data face.** *Why:* they separate labels from values at 11 px without a second grey.
 17. **The identity page is generated and checked.** *Why:* "uses only the tokens" is then true by construction and also tested. The page's colour-blindness figure shows computed colours and is the one region left out of that test.
-18. **Inside the app the mark is one colour; its late square is lit only while the AI works.** *Why:* a lime square in the corner of every window would be the signal colour with no AI at work. This way the mark is the first place that says the AI is on.
+18. **The mark is the same on every page: the same size, in the same place, its late square lime.** While the AI works that square pulses. *Why:* it was one colour inside the app, lit only while the AI worked, so that lime never stood without an AI at work. On first use the owner saw two logos, a large one in the main window and a smaller one on the other pages, neither with the square that makes it the logo, and asked for one with the green square (2027-01-02). The mark is still the first place that says the AI is on: by moving.
 19. **Icons bundled now include some for later screens** (57 bundled, 29 in use). *Why:* they were chosen together so the set is even. Unused ones can be dropped when the interface is built.
 20. **The owner approved the finished system on 2026-12-28**, as it stands, after seeing the page and the screens. *What it covers:* everything in this file and in `identity.html` at the tag `m1-approved`. The points under "Not checked by a script" stay open and were named when approval was asked.
 

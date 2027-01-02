@@ -86,6 +86,19 @@ describe.skipIf(!engineProgram || !built)('one running copy of the app', () => {
     const file = join(project, `Paper Boat${projectFileEnding}`);
     writeFileSync(file, 'A project file.\n');
 
+    // Which pages the window shows from here on, in their order
+    // (As words: the test is not written for a page, and knows no document)
+    await running.page.evaluate(`(() => {
+      const shown = [];
+      window.gkShown = shown;
+      const note = () => {
+        const at = document.querySelector('[data-gk="page"]')?.getAttribute('data-at') ?? (document.querySelector('[data-gk="frame"]') ? 'project' : '');
+        if (at && shown.at(-1) !== at) shown.push(at);
+      };
+      note();
+      new MutationObserver(note).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-at'] });
+    })()`);
+
     // As the system starts the app when the file is double-clicked: the file is the last word
     const second = spawn(electronProgram(), [appFolder, `--user-data-dir=${join(folder, 'user')}`, file], {
       stdio: 'ignore',
@@ -106,6 +119,8 @@ describe.skipIf(!engineProgram || !built)('one running copy of the app', () => {
     await running.page.locator('[data-gk="project-name"]').waitFor({ timeout: 30000 });
     await until('the project to be named', () => running.page.locator('[data-gk="project-name"]').textContent(), (name) => name === 'Paper Boat');
     expect(await running.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
+    // On the way it said which project it was opening
+    expect(await running.page.evaluate('window.gkShown')).toEqual(['welcome', 'opening', 'project']);
     expect(readdirSync(project).filter((one) => one.endsWith(projectFileEnding))).toEqual([`Paper Boat${projectFileEnding}`]);
     expect(running.pageErrors).toEqual([]);
   }, 120000);

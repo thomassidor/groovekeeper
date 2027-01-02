@@ -6,12 +6,12 @@ import type { CSSProperties, FocusEvent, KeyboardEvent, ReactNode, Ref } from 'r
 import { Button, Icon, Lab, Meter, Num, Sign, Stages, Switch, type Stage } from './components.tsx';
 import { mark, stateWords } from './icons.ts';
 
-/** The mark, as the top bar has it: one colour. Its late square lights up only while the AI works. */
+/** The mark, as the top bar has it: its late square in the signal colour, as the logo has it. While the AI works that square pulses. */
 export function Mark({ working = false }: { working?: boolean }) {
   return (
     <svg xmlns="http://www.w3.org/2000/svg" className="mark" width={mark.tile} height={mark.tile} viewBox={`0 0 ${mark.tile} ${mark.tile}`} aria-hidden="true" shapeRendering="crispEdges">
       {mark.squares.map(([x, y, late]) => (
-        <rect key={`${x} ${y}`} x={x} y={y} width={mark.square} height={mark.square} fill={late && working ? 'var(--gk-color-signal-default)' : 'var(--gk-color-text-primary)'} />
+        <rect key={`${x} ${y}`} x={x} y={y} width={mark.square} height={mark.square} className={late && working ? 'gk-pulse' : undefined} fill={late ? 'var(--gk-color-signal-default)' : 'var(--gk-color-text-primary)'} />
       ))}
     </svg>
   );
@@ -110,9 +110,12 @@ export function TopBar({ name, working, playing = false, looping = false, bar, t
   return (
     <header className="w-top" ref={frame}>
       {onMenu ? (
+        // The button is as wide as the mark, the name and the sign: the rest of the place kept for them, up to the
+        // transport, opens nothing (and is where the window is moved by)
+        <div className="w-brand">
         <button
           type="button"
-          className="w-brand"
+          className="w-brand w-brand-menu"
           aria-haspopup="menu"
           title={`${name}. Menu: open or import, export, settings`}
           onClick={(event) => {
@@ -122,6 +125,7 @@ export function TopBar({ name, working, playing = false, looping = false, bar, t
         >
           {brand}
         </button>
+        </div>
       ) : (
         <div className="w-brand">{brand}</div>
       )}

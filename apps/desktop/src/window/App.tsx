@@ -17,7 +17,7 @@ import { Export } from './pages/Export.tsx';
 import { Plugin } from './pages/Plugin.tsx';
 import { Settings } from './pages/Settings.tsx';
 import { CheckFiles, OpenSet, Report, Working } from './pages/Import.tsx';
-import { Welcome } from './pages/Welcome.tsx';
+import { Opening, Welcome } from './pages/Welcome.tsx';
 import { Timeline } from './timeline/Timeline.tsx';
 import { TopBar } from './TopBar.tsx';
 import { theStore, useStore } from './use-store.ts';
@@ -162,6 +162,7 @@ export function App() {
   return (
     <div className={`gk pg ${wide ? 'is-wide' : 'is-compact'}`} data-gk="page" data-at={screen.at}>
       {screen.at === 'welcome' && <Welcome flow={flow} over={over} />}
+      {screen.at === 'opening' && <Opening name={screen.name} />}
       {screen.at === 'files' && <CheckFiles screen={screen} flow={flow} />}
       {screen.at === 'set' && <OpenSet screen={screen} />}
       {screen.at === 'working' && <Working screen={screen} />}

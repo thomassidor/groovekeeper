@@ -160,6 +160,8 @@ export interface ScanView {
 
 export type Screen =
   | { at: 'welcome' }
+  /** A project that was asked for is on its way: the app was started on it, or its file was double-clicked. */
+  | { at: 'opening'; name: string }
   | {
       at: 'settings';
       audio: AudioView;

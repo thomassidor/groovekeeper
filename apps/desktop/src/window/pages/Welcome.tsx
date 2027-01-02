@@ -8,6 +8,30 @@ import { opened } from './words.ts';
 
 const FROM = { ableton: 'Ableton project', files: 'Audio files' } as const;
 
+/**
+ * In place of the page below when a project was asked for from outside the window (the app was started on it, or
+ * its file was double-clicked): the moment until the project is there. No way to start a song is offered that the
+ * project would then take away.
+ */
+export function Opening({ name }: { name: string }) {
+  return (
+    <Page bar={<Space />}>
+      <section className="pg-opening" data-gk="opening" role="status">
+        {/* The mark's three squares in a row, the late one on its way: the design's sign for "on its way" */}
+        <svg className="pg-opening-art" width="76" height="20" viewBox="0 0 38 10" aria-hidden="true" shapeRendering="crispEdges">
+          <rect x="0" y="1" width="8" height="8" />
+          <rect x="13" y="1" width="8" height="8" />
+          <rect className="gk-late is-late" x="26" y="1" width="8" height="8" />
+        </svg>
+        <h1 className="w-h1" title={name}>
+          {name}
+        </h1>
+        <p className="mut">Opening the project</p>
+      </section>
+    </Page>
+  );
+}
+
 export function Welcome({ flow, over }: { flow: FlowView; over: boolean }) {
   const act = theStore().act;
   return (

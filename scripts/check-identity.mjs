@@ -80,14 +80,16 @@ const used = inventory(part('mockups'));
 const notShown = [...used].filter((x) => !gallery.has(x));
 if (notShown.length) problems.push(`in a mock-up but not in the component gallery: ${notShown.join(', ')}`);
 
-// 7. The signal colour appears only where the AI is working.
+// 7. The signal colour appears only where the AI is working, and in the logo: the late square of the mark is lime
+// wherever the mark stands (docs/design.md, rule 18), so the mark and the lockup are left out of what is looked at.
+const LOGO = /<svg [^>]*class="(?:mark|lockup)"[^>]*>.*?<\/svg>/gs;
 const SIGNAL = list.find((t) => t.path === 'color.signal.default').value;
 const SIGNAL_MARKS = /\b(sg-now|c-bracket|tl-measure|tl-meas|g-now|g-tag|dt-now|is-ai)\b|class="[^"]*\bc-(act|card|tr|stage)\b[^"]*\bis-now\b/;
 for (const id of SCREENS.filter((s) => s !== 'main-working')) {
   for (const size of ['compact', 'wide']) {
     const start = html.indexOf(`id="${id}-${size}"`);
     const end = html.indexOf('<div class="shot"', start);
-    const chunk = html.slice(start, end === -1 ? html.indexOf('</main>') : end);
+    const chunk = html.slice(start, end === -1 ? html.indexOf('</main>') : end).replace(LOGO, '');
     const hit = chunk.match(SIGNAL_MARKS) ?? chunk.match(new RegExp(`--gk-color-signal-default|${SIGNAL}`, 'i'));
     if (hit) problems.push(`${id} (${size}) uses the signal colour (${hit[0].slice(0, 40)}), but the AI is not working there`);
   }

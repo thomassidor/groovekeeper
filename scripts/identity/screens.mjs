@@ -6,7 +6,9 @@ import { SONG } from './song.mjs';
 
 const M = '\u2212';
 const cx = (...n) => n.filter(Boolean).join(' ');
-export const lockup = (h = 26) => lockupSvg({ height: h, line: v('text'), point: v('text') });
+// As high as the top bar's mark is, so that its squares are the same size, and with the late square in the
+// signal colour, as the mark has it everywhere: one logo on every page.
+export const lockup = (h = 24) => lockupSvg({ height: h, line: v('text'), point: v('signal') });
 
 // ---------------------------------------------------------------- pieces used only on these screens
 
@@ -309,7 +311,8 @@ export const settings = () =>
 
 export const screensCss = tk(`
 .w-page{width:100%;height:100%;display:flex;flex-direction:column;background:$bg;overflow:hidden}
-.w-bar{height:var(--top);flex:none;display:flex;align-items:center;gap:$sp5;padding:0 $sp5;background:$panel;border-bottom:$thin solid $line}
+/* (11px on the left: with the 4px of clear space the lockup has around it, its mark begins where the main window's does) */
+.w-bar{height:var(--top);flex:none;display:flex;align-items:center;gap:$sp5;padding:0 $sp5 0 11px;background:$panel;border-bottom:$thin solid $line}
 .w-title{font-size:$s-title;font-weight:$w-strong}
 .w-sp{flex:1}
 .w-body{flex:1;min-height:0;width:100%;max-width:1440px;margin:0 auto;padding:$sp7;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:$sp7;align-content:start}

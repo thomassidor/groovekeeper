@@ -288,6 +288,18 @@ describe('a project as the timeline shows it', () => {
     expect(rows[6]!.clips[0]!.level(1, 1.5)).toBeCloseTo(0.3, 2);
     // What has nothing playing into it has nothing to show
     expect(song([track('trk_bus', 'bus'), track('trk_m', 'master')]).rows.map((row) => row.clips.length)).toEqual([0, 0]);
+
+    // A row is drawn as tall as its loudest place needs to come near the top: a quiet sum is not a flat line. The
+    // bus reaches the top by itself and is drawn as it is; the return comes to 0.4 and the master to 0.64, and are
+    // drawn taller by what that lacks. What plays on into the master is not made louder by it (the levels above).
+    const gain = (row: number): number => (rows[row]!.waveGain as () => number)();
+    expect(gain(4)).toBe(1);
+    expect(gain(5)).toBeCloseTo(0.9 / 0.4, 2);
+    expect(gain(6)).toBeCloseTo(0.9 / Math.hypot(0.5, 0.4), 2);
+    // A single quiet recording was drawn so before; and never more than 40 dB taller, which would draw the hiss
+    const quiet = song([track('trk_a', 'audio', { clips: one('ast_a'), volumeDb: -60, outputTrackId: null }), track('trk_m', 'master')]).rows;
+    expect((quiet[0]!.waveGain as () => number)()).toBeCloseTo(0.9 / 0.6, 2);
+    expect((quiet[1]!.waveGain as () => number)()).toBe(100);
   });
 
   test('a sum of many loud tracks is not cut off into one block: it is drawn smaller as a whole, and keeps its shape', () => {

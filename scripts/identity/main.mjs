@@ -8,7 +8,11 @@ import { layout, timeline } from './timeline.mjs';
 
 const M = '\u2212'; // a real minus sign
 // The mark in the top bar is one colour. Its late square lights up only while the AI works.
-const mark = (size, working) => smallMarkSvg(size, { line: v('text'), point: v(working ? 'signal' : 'text') });
+// The late square is in the signal colour, as the logo has it. While the AI works it pulses.
+const mark = (size, working) => {
+  const svg = smallMarkSvg(size, { line: v('text'), point: v('signal') });
+  return working ? svg.replace(`fill="${v('signal')}"`, `class="gk-pulse" fill="${v('signal')}"`) : svg;
+};
 
 // ---------------------------------------------------------------- graphs
 

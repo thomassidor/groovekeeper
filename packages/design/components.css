@@ -328,7 +328,8 @@
 .ag-btns{display:flex;gap:var(--gk-space-3);position:relative}
 .ag-btns .c-btn{flex:1}
 .w-page{width:100%;height:100%;display:flex;flex-direction:column;background:var(--gk-color-ground-base);overflow:hidden}
-.w-bar{height:var(--top);flex:none;display:flex;align-items:center;gap:var(--gk-space-5);padding:0 var(--gk-space-5);background:var(--gk-color-ground-panel);border-bottom:var(--gk-border-thin) solid var(--gk-color-line-divider)}
+/* (11px on the left: with the 4px of clear space the lockup has around it, its mark begins where the main window's does) */
+.w-bar{height:var(--top);flex:none;display:flex;align-items:center;gap:var(--gk-space-5);padding:0 var(--gk-space-5) 0 11px;background:var(--gk-color-ground-panel);border-bottom:var(--gk-border-thin) solid var(--gk-color-line-divider)}
 .w-title{font-size:var(--gk-font-size-title);font-weight:var(--gk-font-weight-strong)}
 .w-sp{flex:1}
 .w-body{flex:1;min-height:0;width:100%;max-width:1440px;margin:0 auto;padding:var(--gk-space-7);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--gk-space-7);align-content:start}

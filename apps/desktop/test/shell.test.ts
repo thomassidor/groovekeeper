@@ -267,7 +267,9 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
     // The bar is what the window is moved by. What is pressed or pointed at in it is not.
     const region = (selector: string): Promise<string> => page.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(selector)})).getPropertyValue('app-region')`) as Promise<string>;
     expect(await region('.w-top')).toBe('drag');
-    for (const part of ['.w-top .w-brand', '.w-top .w-transport .c-btn', '.w-top .c-stages', '.w-top > .c-btn', '.w-top [data-gk="peak"]']) expect(await region(part), part).toBe('no-drag');
+    // (The place kept for the project's name is wider than a short name: beside the name it moves the window too)
+    expect(await region('.w-top .w-brand')).toBe('drag');
+    for (const part of ['.w-top .w-brand-menu', '.w-top .w-transport .c-btn', '.w-top .c-stages', '.w-top > .c-btn', '.w-top [data-gk="peak"]']) expect(await region(part), part).toBe('no-drag');
 
     // The system's buttons (minimise, maximise, close) stand in a corner of the bar, and the bar keeps clear of
     // them: on the right, or on a Mac the left
@@ -307,7 +309,14 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
         kept.gkPopped = { items: this.items.map((item) => (item.type === 'separator' ? '-' : item.role ? String(item.role) : `${item.id} ${item.accelerator ?? ''}`.trim())), at: [options?.x ?? -1, options?.y ?? -1] };
       };
     });
-    const name = page.locator('.w-top .w-brand');
+    const name = page.locator('.w-top .w-brand-menu');
+    // The button is the mark, the name and the sign, and no wider: the empty stretch up to the transport opens nothing
+    const place = (await page.locator('.w-top > .w-brand').boundingBox())!;
+    const pressed = (await name.boundingBox())!;
+    expect(pressed.width).toBeLessThan(place.width - 20);
+    await page.mouse.click(place.x + place.width - 8, place.y + place.height / 2);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(await app.evaluate(() => (globalThis as unknown as { gkPopped?: unknown }).gkPopped ?? null)).toBeNull();
     expect(await name.getAttribute('aria-haspopup')).toBe('menu');
     expect(await name.getAttribute('title')).toBe('Night Drive. Menu: open or import, export, settings');
     await name.click();
@@ -344,7 +353,7 @@ describe.skipIf(!engineProgram)('the app with its engine', () => {
       page.evaluate(`(() => { const one = document.querySelector(${JSON.stringify(selector)}); return one ? getComputedStyle(one).cursor + ' ' + getComputedStyle(one).userSelect : 'none there'; })()`) as Promise<string>;
     // What is pressed: a link in the AI's panel, the Note button and its words, a row's S and its switch, the menu
     // under the project's name, the button of the panel
-    for (const pressed of ['.w-agent .c-link', '.w-tl-zoom .c-btn', '.w-tl-zoom .c-btn svg', '.w-tl-rows .c-tr .c-btn', '.w-tl-rows .c-tr .c-sw', 'button.w-brand', '.ag-now .c-btn'])
+    for (const pressed of ['.w-agent .c-link', '.w-tl-zoom .c-btn', '.w-tl-zoom .c-btn svg', '.w-tl-rows .c-tr .c-btn', '.w-tl-rows .c-tr .c-sw', '.w-brand-menu', '.ag-now .c-btn'])
       expect(await pointer(pressed), pressed).toBe('pointer none');
     // What is only shown, and is no text to mark: a track's name, a label, a stage that can't be gone to, the
     // level of a track, the timeline (a click in it moves playback, as in any such program: no hand for that)

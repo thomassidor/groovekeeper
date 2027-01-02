@@ -66,6 +66,10 @@ export interface Outlines {
 }
 
 const gainOf = (db: number): number => (db <= -100 ? 0 : 10 ** (db / 20));
+
+/** A sum as one waveform, which also says how high its loudest place comes: a quiet sum is drawn taller by that. */
+type Sum = TimelineClip & { loudest: () => number };
+const isSum = (clip: TimelineClip): clip is Sum => typeof (clip as Partial<Sum>).loudest === 'function';
 // In how many steps a sum is looked through for its fullest place
 const coarseSteps = 256;
 
@@ -81,7 +85,7 @@ const coarseSteps = 256;
  * A column of it asks every source, so what was worked out is kept for as long as the columns are the same ones:
  * until the zoom changes or another outline has come.
  */
-function sumOf(sources: Array<{ clips: readonly TimelineClip[]; gain: number }>, outlines: Outlines): TimelineClip | null {
+function sumOf(sources: Array<{ clips: readonly TimelineClip[]; gain: number }>, outlines: Outlines): Sum | null {
   const all = sources.flatMap((source) => source.clips);
   if (all.length === 0) return null;
   const fromBeat = Math.min(...all.map((clip) => clip.fromBeat));
@@ -101,21 +105,23 @@ function sumOf(sources: Array<{ clips: readonly TimelineClip[]; gain: number }>,
   // so nothing finer is fuller). Only where the sources could come to more than the top at all; and anew when
   // another outline has come.
   const canGoOver = Math.sqrt(sources.reduce((sum, source) => sum + source.gain ** 2, 0)) > 1 + 1e-9;
-  let fullest = 1;
-  let fullestFor = -1;
-  const fullestPlace = (): number => {
-    if (!canGoOver) return 1;
-    if (fullestFor !== outlines.arrived) {
-      fullestFor = outlines.arrived;
-      fullest = 1;
+  // (The same look through the sum finds how far under the top a quiet one stays: see loudest)
+  let most = 0;
+  let mostFor = -1;
+  const mostPlace = (): number => {
+    if (mostFor !== outlines.arrived) {
+      mostFor = outlines.arrived;
+      most = 0;
       const step = (toBeat - fromBeat) / coarseSteps;
-      for (let i = 0; i < coarseSteps && step > 0; i++) fullest = Math.max(fullest, Math.sqrt(powerOf(fromBeat + i * step, fromBeat + (i + 1) * step)));
+      for (let i = 0; i < coarseSteps && step > 0; i++) most = Math.max(most, Math.sqrt(powerOf(fromBeat + i * step, fromBeat + (i + 1) * step)));
     }
-    return fullest;
+    return most;
   };
+  const fullestPlace = (): number => (canGoOver ? Math.max(1, mostPlace()) : 1);
   return {
     fromBeat,
     toBeat,
+    loudest: () => Math.min(1, mostPlace()),
     level: (from, to) => {
       const wide = to - from;
       // (The width of a column differs in its last digits from one column to the next: it is not that which changed)
@@ -210,9 +216,12 @@ export function songOf(project: Project, outlines: Outlines): Song {
     // is nearly as tall as the row: the shape is what is looked for here, and the levels are read in the detail.
     // Never more than 40 dB taller, which would make a shape of the hiss of an empty track. Worked out when the
     // row is painted: an outline is asked for when its clip first comes into sight, and not before.
+    // So it is for a bus, a return and the master: the sum of a quiet song, or of one quiet track, was a flat line
+    // that showed nothing of the song (the owner, 2027-01-02). What plays on into another sum is not made louder by
+    // it: only the row's own drawing is.
     const waveGain = (): number => {
       let loudest = 0;
-      for (const clip of clips) loudest = Math.max(loudest, clip.level(clip.fromBeat, clip.toBeat));
+      for (const clip of clips) loudest = Math.max(loudest, isSum(clip) ? clip.loudest() : clip.level(clip.fromBeat, clip.toBeat));
       return loudest > 0 && loudest < 0.9 ? Math.min(100, 0.9 / loudest) : 1;
     };
     return {
@@ -220,7 +229,7 @@ export function songOf(project: Project, outlines: Outlines): Song {
       bus: track.kind !== 'audio',
       locked: track.locked,
       clips,
-      ...(track.kind === 'audio' ? { waveGain } : {}),
+      waveGain,
       automation: lane ? curveOf(lane, lengthBeats) : null,
     };
   });
