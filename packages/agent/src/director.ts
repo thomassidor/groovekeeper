@@ -9,7 +9,7 @@ import { goalMeasures, type AgentEngine } from './measure.ts';
 import { runStage, writeWhole, type Backend, type RunOutcome } from './run.ts';
 import type { Action, Check, EditCommand, ReportedProblem, Session } from './session.ts';
 import { EngineError } from '../../protocol/src/client.ts';
-import { moveNames, moves, standing, stepsOf, type Moment } from './moments.ts';
+import { inTheWay, moveNames, moves, standing, stepsOf, type Moment } from './moments.ts';
 import type { SampleSource } from './samples.ts';
 import { editTools, flairFor, flairs, presets, stageNames, stages, usualLimits, type Arrangement, type EditTool, type Flair, type Limits, type MasterTarget, type Stage } from './stages.ts';
 
@@ -48,6 +48,8 @@ export interface StageProgress {
   runs: number;
   /** The checkpoint left when the stage finished. */
   checkpointId: string | null;
+  /** The moments that were in the song at that checkpoint, by id. null: not known (a project from before this was kept). */
+  momentsIn: string[] | null;
 }
 
 export interface ChatLine {
@@ -98,6 +100,8 @@ export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface DirectorOptions {
   engine: AgentEngine;
+  /** How long a run waits for the engine's answer to one command, and how long once Stop was pressed. Without it: 900 and 15 seconds. */
+  engineAnswersWithin?: { seconds: number; secondsAfterStop: number };
   /** What the model runs on. A function is asked when a run begins: the user may have changed it in Settings. */
   backend: Backend | (() => Backend);
   /** api: makes the client for a run, with the user's key. Asked when a run begins, and the client is not kept. */
@@ -137,6 +141,7 @@ const freshStage = (stage: Stage, status: StageStatus = 'todo'): StageProgress =
   costUsd: null,
   runs: 0,
   checkpointId: null,
+  momentsIn: null,
 });
 
 //======================================================================================================================
@@ -229,6 +234,7 @@ function stageFrom(kept: unknown, fresh: StageProgress): StageProgress {
     costUsd: typeof kept.costUsd === 'number' && Number.isFinite(kept.costUsd) ? kept.costUsd : null,
     runs: numberOr(kept.runs, 0),
     checkpointId: textOrNull(kept.checkpointId),
+    momentsIn: Array.isArray(kept.momentsIn) && kept.momentsIn.every((one) => typeof one === 'string') ? (kept.momentsIn as string[]) : null,
   };
 }
 
@@ -488,11 +494,19 @@ export class Director {
     const engine = this.options.engine;
     const say = (words: string): void => this.chat({ from: 'app', kind: 'note', words, stage: 'arrange' });
     const send = async (way: 'in' | 'out', reason: string): Promise<boolean> => {
+      // A moment made later in the same clip counts on the song as this one left it: that one goes first
+      const later = inTheWay(moment, this.state.moments, way);
+      if (later) {
+        const name = `the ${(later.words.split(':')[0] ?? moveNames[later.move]).toLowerCase()} at bar ${later.bar}`;
+        say(`${way === 'in' ? 'It can\u2019t be put in again' : 'It can\u2019t be taken out'} yet: ${name} was made after it, in the same clip. Drop that one first.`);
+        return false;
+      }
       try {
-        // A double's pan is worked out against the track's pan line as it is now
-        const project = moment.pan ? (await engine.command('project.getState', { meta: { source: 'user' }, detail: 'full' })).project : null;
-        const commands = project ? stepsOf(project, moment, way) : way === 'in' ? moment.apply : moment.undo;
-        await engine.command('batch.apply', { meta: { source: 'user', reason }, commands });
+        // What is sent is worked out against the project as it is now: a double's pan line, a lift's gain
+        const { project } = await engine.command('project.getState', { meta: { source: 'user' }, detail: 'full' });
+        const done = await engine.command('batch.apply', { meta: { source: 'user', reason }, commands: stepsOf(project!, moment, way) });
+        // Put in again, it stands after all that was made since
+        if (way === 'in') moment.revision = done.revision;
         return true;
       } catch (error) {
         if (!(error instanceof EngineError)) throw error;
@@ -504,10 +518,25 @@ export class Director {
     if (what === 'keep') {
       if (moment.state !== 'proposed') return;
       moment.state = 'kept';
+      // The stage that is at work holds its own list: it is told too, so that it does not take the moment out
+      const held = this.session?.moments.find((one) => one.id === id);
+      if (held) held.state = 'kept';
       this.changed();
       return;
     }
-    if (this.busy) return;
+    if (this.busy || this.momentsUnderWay.has(id)) return;
+    // Pressed twice: the second press finds the first still on its way to the engine, and is not a second step
+    this.momentsUnderWay.add(id);
+    try {
+      await this.momentNow(moment, what, word, send, say);
+    } finally {
+      this.momentsUnderWay.delete(id);
+    }
+  }
+
+  private readonly momentsUnderWay = new Set<string>();
+
+  private async momentNow(moment: Moment, what: 'drop' | 'back' | 'another', word: string, send: (way: 'in' | 'out', reason: string) => Promise<boolean>, say: (words: string) => void): Promise<void> {
     if (what === 'back') {
       if (moment.state !== 'dropped') return;
       const there = standing(this.state.moments).find((one) => one.sectionId === moment.sectionId);
@@ -543,12 +572,36 @@ export class Director {
     const before = this.state.stages.slice(0, at).findLast((one) => one.checkpointId !== null);
     const checkpointId = before?.checkpointId ?? this.state.startCheckpointId;
     if (!checkpointId) return;
-    await this.options.engine.command('history.restore', { meta: { source: 'user', reason: `Back to before ${stageNames[to]}.` }, checkpointId });
+    const engine = this.options.engine;
+    await engine.command('history.restore', { meta: { source: 'user', reason: `Back to before ${stageNames[to]}.` }, checkpointId });
     for (const one of this.state.stages.slice(at)) {
       if (one.status !== 'skipped') Object.assign(one, freshStage(one.stage));
     }
     // The project is as it was before Arrange: what that stage added is gone with it
     if (at <= stages.indexOf('arrange')) this.state.moments = [];
+    // After Arrange: the moments are in the song as they were at that checkpoint. One the user dropped since is
+    // taken out again, and one they put in again since is put in, so the song is what the list says it is.
+    else if (before?.momentsIn) {
+      const were = new Set(before.momentsIn);
+      const out = this.state.moments.filter((one) => one.state === 'dropped' && were.has(one.id)).sort((a, b) => b.revision - a.revision);
+      const into = this.state.moments.filter((one) => one.state !== 'dropped' && !were.has(one.id)).sort((a, b) => a.revision - b.revision);
+      try {
+        for (const [way, list] of [['out', out], ['in', into]] as const) {
+          for (const one of list) {
+            const { project } = await engine.command('project.getState', { meta: { source: 'user' }, detail: 'full' });
+            const done = await engine.command('batch.apply', { meta: { source: 'user', reason: `${way === 'out' ? 'Dropped' : 'Put in again'}: ${one.words}` }, commands: stepsOf(project!, one, way) });
+            if (way === 'in') one.revision = done.revision;
+          }
+        }
+        if (out.length || into.length) {
+          before.checkpointId = (await engine.command('history.checkpoint', { meta: { source: 'user' }, name: `After ${stageNames[before.stage]}` })).checkpoint.id;
+          before.momentsIn = standing(this.state.moments).map((one) => one.id);
+        }
+      } catch (error) {
+        if (!(error instanceof EngineError)) throw error;
+        this.chat({ from: 'app', kind: 'note', words: `A moment could not be set as the list shows it: ${error.message} Look at the moments before you go on.`, stage: to });
+      }
+    }
     this.toSay = [];
     this.chat({ from: 'app', kind: 'note', words: `Back to before ${stageNames[to]}. The project is as it was then.`, stage: to });
     this.changed();
@@ -586,8 +639,9 @@ export class Director {
   private async runOn(): Promise<void> {
     const { engine } = this.options;
     if (!this.state.started) {
-      this.state.started = true;
+      // (Begun only once the way back is there: without this checkpoint "back to before" would do nothing)
       this.state.startCheckpointId = (await engine.command('history.checkpoint', { meta: { source: 'agent' }, name: 'Before the AI' })).checkpoint.id;
+      this.state.started = true;
     }
     for (;;) {
       const stage = this.current;
@@ -620,8 +674,34 @@ export class Director {
       this.changed();
 
       const backend = typeof this.options.backend === 'function' ? this.options.backend() : this.options.backend;
+      const signal = this.stopper.signal;
+      const answers = this.options.engineAnswersWithin ?? { seconds: 900, secondsAfterStop: 15 };
+      // An engine that has stopped answering (a plugin stuck in it) does not hold the run for ever: a command is
+      // given up after a quarter of an hour, and a short while after Stop was pressed
+      const bounded: AgentEngine = {
+        command: (name, params) =>
+          new Promise((resolve, reject) => {
+            const giveUp = (): void => reject(new Error('The engine did not answer. Close the app and open it again if this stays so.'));
+            const late = setTimeout(giveUp, answers.seconds * 1000);
+            let afterStop: ReturnType<typeof setTimeout> | null = null;
+            const onStop = (): void => {
+              afterStop = setTimeout(giveUp, answers.secondsAfterStop * 1000);
+            };
+            if (signal.aborted) onStop();
+            else signal.addEventListener('abort', onStop, { once: true });
+            const over = (): void => {
+              clearTimeout(late);
+              if (afterStop) clearTimeout(afterStop);
+              signal.removeEventListener('abort', onStop);
+            };
+            engine.command(name, params).then(
+              (result) => (over(), resolve(result)),
+              (error: unknown) => (over(), reject(error)),
+            );
+          }),
+      };
       const run = await runStage({
-        engine,
+        engine: bounded,
         stage: stage.stage,
         backend,
         ...(backend === 'api' ? { client: await this.options.client?.() } : {}),
@@ -637,7 +717,9 @@ export class Director {
         momentsOnly: this.state.arrangement === 'keep',
         moments: this.state.moments,
         onMoments: (moments) => {
-          this.state.moments = moments;
+          // What the user pressed while the stage was at work stays: a moment they kept is kept
+          const kept = new Set(this.state.moments.filter((one) => one.state === 'kept').map((one) => one.id));
+          this.state.moments = moments.map((one) => (kept.has(one.id) && one.state === 'proposed' ? { ...one, state: 'kept' } : one));
           this.changed();
         },
         earlier: stage.actions,
@@ -691,6 +773,7 @@ export class Director {
         stage.unfinished = ended.unfinished;
         stage.checks = ended.checks;
         stage.checkpointId = (await engine.command('history.checkpoint', { meta: { source: 'agent', runId: run.runId }, name: `After ${name}` })).checkpoint.id;
+        stage.momentsIn = standing(this.state.moments).map((one) => one.id);
         this.chat({ from: 'agent', kind: 'summary', words: ended.unfinished ? `${ended.summary}\n\nNot reached: ${ended.unfinished}` : ended.summary, stage: stage.stage, needsEar: ended.needsEar, problems: ended.problems });
         // Words that came too late are feedback on the finished stage: it runs once more with them
         if (this.toSay.length) {

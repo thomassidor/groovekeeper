@@ -895,6 +895,8 @@ export interface Commands {
       project: ProjectSummary;
       /** How many commands were taken from the log because the project file was older than the log. */
       recovered: number;
+      /** Sounds the engine made whose files were gone and could not be made again, by name. Left out when there are none. */
+      notMade?: Array<string>;
     };
   };
   /** The project, at the level of detail asked for. */
@@ -2841,8 +2843,16 @@ export const EFFECTS: EffectInfo[] = [
   {
     "type": "glitch",
     "name": "Glitch",
-    "summary": "For a moment at a change of section, on a track that is silent the rest of the time. It waits for a sound after silence, and repeats its first slice, slows it to a standstill like a tape that is stopped, or makes it coarse. With nothing going in, nothing comes out.",
+    "summary": "For a moment at a change of section: first among a track's effects, with On drawn as automation. While On is above a half it repeats the first slice of what goes in, slows it to a standstill like a tape that is stopped, or makes it coarse. Otherwise the sound passes as it is.",
     "parameters": [
+      {
+        "id": "on",
+        "name": "On",
+        "kind": "number",
+        "min": 0,
+        "max": 1,
+        "default": 0
+      },
       {
         "id": "mode",
         "name": "What it does",
@@ -2897,26 +2907,15 @@ export const EFFECTS: EffectInfo[] = [
   {
     "type": "sweep",
     "name": "Filter sweep",
-    "summary": "For a moment at a change of section, on a track that is silent the rest of the time. From where a sound begins after silence, a low-pass filter closes over a number of beats, so the sound gets duller and duller, or opens, so it begins dull and clears.",
+    "summary": "A low-pass filter with one number for where it is: at 0 the sound passes as it is, at 1 it is closed down to its lowest. Drawn as automation over the last bar or two before a section, the sound gets duller and duller until the section lands, or begins dull and clears.",
     "parameters": [
       {
-        "id": "direction",
-        "name": "Direction",
-        "kind": "choice",
-        "choices": [
-          "close",
-          "open"
-        ],
-        "default": "close"
-      },
-      {
-        "id": "beats",
-        "name": "Over",
+        "id": "amount",
+        "name": "Amount",
         "kind": "number",
-        "unit": "beats",
-        "min": 0.25,
-        "max": 16,
-        "default": 4
+        "min": 0,
+        "max": 1,
+        "default": 0
       },
       {
         "id": "lowHz",

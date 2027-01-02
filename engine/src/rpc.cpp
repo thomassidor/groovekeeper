@@ -817,8 +817,21 @@ json Rpc::startMeasuring (std::unique_ptr<Measuring> next)
     for (auto& take : next->takes)
     {
         // What was measured of this sound before
+        // (Only one that has all that is read of it later: a file cut short, or of an earlier make, is measured again)
+        const auto whole = [] (const json& reading)
+        {
+            if (! reading.is_object())
+                return false;
+
+            for (const auto* key : { "seconds", "loudness", "peaks", "dynamics", "spectrum", "bands", "stereo" })
+                if (! reading.contains (key))
+                    return false;
+
+            return reading["stereo"].is_object() && reading["stereo"].contains ("correlation") && reading["stereo"].contains ("monoLossDb");
+        };
+
         if (std::ifstream in (folder / (take.key + ".json"), std::ios::binary); in)
-            if (auto reading = json::parse (in, nullptr, false); reading.is_object() && reading.contains ("spectrum") && reading.contains ("bands"))
+            if (auto reading = json::parse (in, nullptr, false); whole (reading))
             {
                 take.reading = std::move (reading);
                 take.kept = true;
@@ -840,9 +853,24 @@ json Rpc::startMeasuring (std::unique_ptr<Measuring> next)
     return { { "job", *job (id) } };
 }
 
+// A fault on the way (a sound too large for the memory there is, a reading that does not hold what it should) ends
+// the job as failed. Left standing it would be "running" for good, and every render after it refused as busy.
+void Rpc::measureNext()
+{
+    try
+    {
+        measureNextOrThrow();
+    }
+    catch (const std::exception& fault)
+    {
+        if (measuring != nullptr)
+            endMeasuring ("failed", std::string ("It could not be measured: ") + fault.what());
+    }
+}
+
 // The next sound that has no reading yet is rendered, or read if it is a file. With none left, the job ends with
 // the answer.
-void Rpc::measureNext()
+void Rpc::measureNextOrThrow()
 {
     auto& m = *measuring;
     const auto id = m.job;
@@ -939,10 +967,32 @@ void Rpc::measureNext()
                 ~Over() { flag->store (true); }
             } sayWhenOver { over };
 
-            auto reading = readingOf ({ audio->samples.data(), audio->frames(), audio->channels, audio->sampleRate }, sections, timingAndKey, bars);
+            json reading;
+            std::string fault;
+
+            // (A thread that lets a fault out ends the engine)
+            try
+            {
+                reading = readingOf ({ audio->samples.data(), audio->frames(), audio->channels, audio->sampleRate }, sections, timingAndKey, bars);
+            }
+            catch (const std::exception& thrown)
+            {
+                fault = std::string ("It could not be measured: ") + thrown.what();
+            }
 
             if (stillAlive.expired())
                 return;
+
+            if (! fault.empty())
+            {
+                over->store (true);
+                host.post ([this, id, fault, stillAlive]
+                {
+                    if (! stillAlive.expired() && measuring != nullptr && measuring->job == id)
+                        endMeasuring ("failed", fault);
+                });
+                return;
+            }
 
             // Before what was found is passed on: the next sound's thread starts from there, and joins this one
             over->store (true);
@@ -2288,6 +2338,12 @@ std::string Rpc::handle (const std::string& message)
             // Another project: what was for listening to the one before is gone
             if (outcome.opened)
             {
+                // A sound the engine made is made again when its file is gone, and is the same sound: a new file
+                // with an old name is not a changed recording here
+                for (const auto& asset : project.state()["assets"])
+                    if (asset.contains ("made"))
+                        host.sameSoundAgain (project.folder() / pathOf (asset["file"].get<std::string>()));
+
                 listenSolo.clear();
                 listenMute.clear();
                 host.clearLoop();

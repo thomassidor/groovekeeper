@@ -7,7 +7,7 @@
 //
 // What these add to the drawings: they can be pressed, by mouse and by keyboard. A part that is given something to
 // do can be reached with Tab, and Enter or Space does it. A part that is "not now" can't be reached and does nothing.
-import { useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { icons, signs, stateWords, type AiState, type IconName } from './icons.ts';
 
 type ClassName = string | false | null | undefined;
@@ -678,10 +678,23 @@ export function TrackHeader({ name, kind, colour, state, locked, solo, muted, se
   const noSolo = hints && kind === 'master';
   // The name as it is being typed, while it is being changed
   const [typed, setTyped] = useState<string | null>(null);
-  const rename = (keep: boolean): void => {
-    const next = typed?.trim();
+  const row = useRef<HTMLDivElement>(null);
+  // The field ends once: Escape takes it away, which it also loses the focus by, and that is not a second word
+  const ended = useRef(false);
+  useEffect(() => {
+    if (typed !== null) ended.current = false;
+  }, [typed !== null]);
+  const rename = (keep: boolean, byKey = false): void => {
+    if (typed === null || ended.current) return;
+    ended.current = true;
+    const next = typed.trim();
     setTyped(null);
     if (keep && next && next !== name) onRename?.(next);
+    // Ended by a key, the keys stay with the row: its F2 and its buttons are reached from where one was. (Ended by
+    // a press somewhere else, they are where that press put them.)
+    if (!byKey) return;
+    const button = row.current?.querySelector<HTMLElement>('[tabindex="0"]');
+    requestAnimationFrame(() => (button ?? row.current)?.focus());
   };
   // A press on one of the row's buttons or on its switch is never a press on the row, also when that one can't
   // be pressed now: the master's S does not pick the master
@@ -692,6 +705,7 @@ export function TrackHeader({ name, kind, colour, state, locked, solo, muted, se
     : undefined;
   return (
     <div
+      ref={row}
       className={cx('c-tr', kind !== 'audio' && 'is-bus', state && `is-${state}`, locked && 'is-locked', selected && 'is-selected', muted && 'is-muted')}
       // To a screen reader: one thing with the track's name, which holds its buttons, and says so when it is the picked one
       role="group"
@@ -722,8 +736,8 @@ export function TrackHeader({ name, kind, colour, state, locked, solo, muted, se
           // The keys are the field's own while it is there: none of them moves playback or goes to another row
           onKeyDown={(event) => {
             event.stopPropagation();
-            if (event.key === 'Enter') rename(true);
-            if (event.key === 'Escape') rename(false);
+            if (event.key === 'Enter') rename(true, true);
+            if (event.key === 'Escape') rename(false, true);
           }}
           onBlur={() => rename(true)}
         />
@@ -812,7 +826,7 @@ export function Tooltip({ children, keys }: { children: string; keys?: string })
 /** Asks before something that cannot be undone. */
 export function Dialog({ title, children, buttons, danger }: { title: string; children: ReactNode; buttons: ReactNode; danger?: boolean }) {
   return (
-    <div className={cx('c-dialog', danger && 'is-danger')} role="dialog" aria-label={title}>
+    <div className={cx('c-dialog', danger && 'is-danger')} role="dialog" aria-modal="true" aria-label={title}>
       <h3>{title}</h3>
       <div className="c-dialog-body">{children}</div>
       <div className="c-dialog-btns">{buttons}</div>

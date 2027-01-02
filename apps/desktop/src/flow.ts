@@ -6,6 +6,7 @@
 // Nothing in here needs Electron: the dialog and the engine are handed in, and the tests run it under Node.
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { leaveProjectFile } from './project-file.ts';
 import { listStems, matchStems, planLiveSetImport, readLiveSet, runLiveSetImport, type LiveSetSummary } from '../../../packages/ableton-import/src/index.ts';
 import { AUDIO_ENDINGS, ROLE_NAMES, listFiles, propose, runFileImport, type Proposal } from '../../../packages/file-import/src/index.ts';
 import type { AudioDevices, Commands, EngineClient, PluginProfile } from '../../../packages/protocol/src/index.ts';
@@ -151,6 +152,8 @@ export class Flow {
   private learn: LearnView = { running: false, items: [] };
   /** The plugin whose own page is open: what the engine calls it, its profile as last read, and which of its settings the page shows. */
   private pluginOpen: { id: string; profile: PluginProfile; shown: Set<string> } | null = null;
+  /** The plugin whose page was open last, its row, and when the page was left (null while it is open). */
+  private pluginLast: { open: { id: string; profile: PluginProfile; shown: Set<string> }; row: number; leftAt: number | null } | null = null;
   /** The user's words on a plugin, as they are being kept: one after the other, and before anything else is taken. */
   private wording: Promise<void> = Promise.resolve();
   /** Kept beside the page: a scan goes on when the settings are closed. */
@@ -202,6 +205,25 @@ export class Flow {
     const { project } = await this.deps.command('project.open', { meta: user, folder });
     this.opened(folder, project.name, project.source ?? null);
     this.show({ screen: { at: 'project' }, problem: null });
+  }
+
+  /**
+   * A project that was asked for from outside the window: by a double-click on its file, or by the words the app
+   * was started with. It is opened unless something runs here that it would cut off, and that is said.
+   */
+  async openAsked(folder: string, aiAtWork = false): Promise<void> {
+    if (this.open?.folder === folder && this.screen.at === 'project') return;
+    const name = basename(folder);
+    if (this.busy) return this.show({ problem: `"${name}" was not opened: something is still running here. Open it again when that has ended.` });
+    if (aiAtWork) return this.show({ problem: `"${name}" was not opened: the AI is at work on the project that is open. Stop it first, then open the other one.` });
+    this.busy = true;
+    try {
+      await this.openFolder(folder);
+    } catch (error) {
+      this.show({ problem: words(error) });
+    } finally {
+      this.busy = false;
+    }
   }
 
   /** What was dropped on the window: a folder, a Live Set, or audio files. */
@@ -431,12 +453,14 @@ export class Flow {
         const { profile } = await this.deps.command('plugin.getProfile', { meta: user, plugin: row.id });
         // The settings the AI is shown. The rest are there when they are asked for.
         this.pluginOpen = { id: row.id, profile, shown: new Set(profile.parameters.filter((one) => one.matters).map((one) => one.id)) };
+        this.pluginLast = { open: this.pluginOpen, row: asked.row, leftAt: null };
         this.read(row, profile);
         return this.show({ screen: this.pluginScreen(), problem: null });
       }
       case 'plugin-close': {
         if (at !== 'plugin') return;
         this.pluginOpen = null;
+        if (this.pluginLast) this.pluginLast.leftAt = Date.now();
         // A scan may have ended meanwhile
         this.keep(await this.readPlugins());
         return this.show({ screen: this.settingsScreen(), problem: null });
@@ -517,8 +541,12 @@ export class Flow {
 
   /** The user's words on the open plugin or on one of its settings: kept with it by the engine. */
   private keepWords(asked: Extract<FlowAction, { do: 'plugin-words' }>): Promise<void> {
-    const open = this.pluginOpen;
-    if (this.screen.at !== 'plugin' || !open || typeof asked.words !== 'string') return Promise.resolve();
+    // Words typed just before the page was left (Escape, the menu) come a moment after it: they name the plugin's
+    // row, and are still kept with that plugin
+    const last = this.pluginLast;
+    const justLeft = last !== null && last.leftAt !== null && Date.now() - last.leftAt < 5000 && asked.row === last.row;
+    const open = this.screen.at === 'plugin' ? this.pluginOpen : justLeft ? last.open : null;
+    if (!open || typeof asked.words !== 'string') return Promise.resolve();
     const parameter = asked.setting === null ? null : open.profile.parameters.find((one) => one.id === asked.setting && open.shown.has(one.id));
     if (parameter === undefined) return Promise.resolve();
     const said = parameter ? { parameters: { [parameter.id]: asked.words.trim().slice(0, 300) } } : { plugin: asked.words.trim().slice(0, 600) };
@@ -939,6 +967,8 @@ export class Flow {
 
   private opened(folder: string, name: string, from: 'ableton' | 'files' | null): void {
     this.open = { folder, name };
+    // The file the project is opened by from the file manager, if it is not there yet
+    leaveProjectFile(folder, name);
     this.recent = [{ folder, name, from, opened: new Date().toISOString() }, ...this.recent.filter((one) => one.folder !== folder)].slice(0, RECENT_KEPT);
     this.writeRecent();
   }

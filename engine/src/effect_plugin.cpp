@@ -79,9 +79,19 @@ void EffectPlugin::initialise (const tracktion::PluginInitialisationInfo& info)
     }
 }
 
+void EffectPlugin::setEnabled (bool on)
+{
+    // While it is off it is not run, so its echoes, tails and levels stand still: they are from another time
+    if (on && ! isEnabled())
+        switchedOn.store (true);
+
+    Plugin::setEnabled (on);
+}
+
 void EffectPlugin::reset()
 {
     next = nowhere;
+    songNext = nowhere;
 
     if (effect != nullptr)
         effect->reset();
@@ -101,6 +111,13 @@ void EffectPlugin::applyToBuffer (const tracktion::PluginRenderContext& context)
         channels[i] = buffer.getWritePointer (i, context.bufferStartSample);
 
     const juce::ScopedNoDenormals noDenormals;
+
+    if (switchedOn.exchange (false))
+    {
+        effect->reset();
+        next = nowhere;
+        songNext = nowhere;
+    }
 
     // New values from the engine's thread, if some wait. A plain number that is another now goes there in steps
     // from what was heard, unless nothing was heard yet or the song stands still.
@@ -144,6 +161,15 @@ void EffectPlugin::applyToBuffer (const tracktion::PluginRenderContext& context)
     {
         place->set (context.editTime.getStart());
         effect->tempo (place->getTempo());
+    }
+
+    // Whether the song plays, and on from the last block: for an effect that does something at a place in the song
+    if (effect->followsSong() && rate > 0)
+    {
+        const auto at = std::llround (context.editTime.getStart().inSeconds() * rate);
+        // (Within two samples: the time comes as seconds, and a sample more or less is no move to another place)
+        effect->song (context.isPlaying, context.isPlaying && songNext != nowhere && std::llabs (at - songNext) <= 2);
+        songNext = context.isPlaying ? at + context.bufferNumSamples : nowhere;
     }
 
     // With a track to listen to, Tracktion puts that track's sound on the channels after ours
@@ -255,7 +281,8 @@ void EffectPlugin::getChannelNames (juce::StringArray* ins, juce::StringArray* o
 
 double EffectPlugin::getLatencySeconds()
 {
-    return effect != nullptr && rate > 0 ? effect->latencyFrames() / rate : 0.0;
+    // One that is switched off is not run, and so is not late: the others are not to wait for it
+    return effect != nullptr && rate > 0 && isEnabled() ? effect->latencyFrames() / rate : 0.0;
 }
 
 //==============================================================================

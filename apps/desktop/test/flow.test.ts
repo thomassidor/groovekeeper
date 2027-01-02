@@ -2,7 +2,7 @@
 // made-up folder of recordings and a made-up Ableton project, each to a project that plays, the list of projects
 // that were open, the import report, and the export. And the settings: a scan of a made-up folder of plugins.
 // The system's dialog is a list of answers here.
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -13,6 +13,7 @@ import { EngineClient, startEngine, type Project, type RunningEngine } from '../
 import { engineProgram, testPluginFolder } from '../../../packages/protocol/test/find-engine.ts';
 import { writeTone } from '../../../packages/protocol/test/tone.ts';
 import { Flow, LEFT_OUT, safeName } from '../src/flow.ts';
+import { folderFromArgs, projectFileEnding } from '../src/project-file.ts';
 import type { LearnAction } from '../src/learn-view.ts';
 import type { FlowView, Screen } from '../src/flow-view.ts';
 
@@ -548,6 +549,37 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     screen('welcome');
   });
 
+  test('a project asked for from outside the window: its file is in its folder, and a double-click on it opens the project', async () => {
+    // Every project that was opened here has the file it is opened by, named after it, and only one
+    const kite = join(scratch, 'projects', 'Paper Kite');
+    const roof = join(scratch, 'projects', 'Tin Roof');
+    expect(readdirSync(kite).filter((one) => one.endsWith(projectFileEnding))).toEqual([`Paper Kite${projectFileEnding}`]);
+    expect(readdirSync(roof).filter((one) => one.endsWith(projectFileEnding))).toEqual([`Tin Roof${projectFileEnding}`]);
+    // What the app is started with when the file is double-clicked names the project's folder
+    expect(folderFromArgs(['apps/desktop', join(kite, `Paper Kite${projectFileEnding}`)])).toBe(kite);
+
+    // From the welcome page, and from another project
+    flow = newFlow();
+    await flow.openAsked(kite);
+    screen('project');
+    expect(flow.view.open).toBe('Paper Kite');
+    expect((await projectNow()).name).toBe('Paper Kite');
+    await flow.openAsked(roof);
+    screen('project');
+    expect(flow.view.open).toBe('Tin Roof');
+    expect((await projectNow()).name).toBe('Tin Roof');
+    // Not while the AI is at work on the open one: said, and the open one stays
+    await flow.openAsked(kite, true);
+    expect(flow.view.problem).toBe('"Paper Kite" was not opened: the AI is at work on the project that is open. Stop it first, then open the other one.');
+    expect(flow.view.open).toBe('Tin Roof');
+    expect((await projectNow()).name).toBe('Tin Roof');
+    // A folder that is no project is said too
+    await flow.openAsked(join(scratch, 'projects'));
+    expect(flow.view.problem).toBe('"projects" is not a Groovekeeper project: there is no project.json in it.');
+    expect(flow.view.open).toBe('Tin Roof');
+    await flow.act({ do: 'dismiss' });
+  });
+
   test('what is dropped on the window: a project, an Ableton project, a Set, a folder of recordings, or audio files', async () => {
     await flow.act({ do: 'dismiss' });
     await flow.dropped([join(scratch, 'projects', 'Tin Roof')]);
@@ -738,6 +770,12 @@ describe.skipIf(!engineProgram)('the way into a project and out of it, with the 
     // Words for a page that is not open are not taken
     await flow.act({ do: 'plugin-words', setting: null, words: 'Not here' });
     expect((await profileNow()).words).toBe('A made-up gain.');
+    // …but for those typed just before it was left, which come a moment after and name its row
+    await flow.act({ do: 'plugin-words', setting: null, words: 'Typed, then Escape.', row: 5 });
+    expect((await profileNow()).words).toBe('A made-up gain.');
+    await flow.act({ do: 'plugin-words', setting: null, words: 'Typed, then Escape.', row: 0 });
+    expect((await profileNow()).words).toBe('Typed, then Escape.');
+    await flow.act({ do: 'plugin-words', setting: null, words: 'A made-up gain.', row: 0 });
     // Opened again, they are there. What listening finds is read into the open page, and the words stay.
     await flow.act({ do: 'plugin-open', row: 0 });
     expect(page().words).toBe('A made-up gain.');

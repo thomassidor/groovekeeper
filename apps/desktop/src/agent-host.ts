@@ -2,7 +2,7 @@
 // the user's Claude Code, and what the window asks of both. The window sees none of the model's side: it is told
 // where the work stands and says what the user pressed.
 import { CLIS, createLlm, onPath, type FakeScript } from 'keeperkit/llm';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Director, presets, sampleKinds, scanSamples, stageNames, startMcpServer, type AgentEngine, type McpServer, type Progress, type Sample, type Stage } from '../../../packages/agent/src/index.ts';
@@ -76,6 +76,12 @@ export function findClaude(env: NodeJS.ProcessEnv = process.env): string | null 
   return places.find((place) => existsSync(place)) ?? null;
 }
 
+/** A file written beside its name and put under it when it is whole: cut off in the middle, the old one stays. */
+function writeWhole(file: string, text: string): void {
+  writeFileSync(`${file}.new`, text);
+  renameSync(`${file}.new`, file);
+}
+
 export class AgentHost {
   private readonly deps: AgentHostDeps;
   private director: Director | null = null;
@@ -126,7 +132,7 @@ export class AgentHost {
     this.soundsVersion += 1;
     if (!this.deps.userData) return;
     mkdirSync(this.deps.userData, { recursive: true });
-    writeFileSync(join(this.deps.userData, 'sounds.json'), `${JSON.stringify(this.sounds)}\n`);
+    writeWhole(join(this.deps.userData, 'sounds.json'), `${JSON.stringify(this.sounds)}\n`);
   }
 
   /** The sounds of the folder, as the settings page lists them. Asked for apart from the view: there can be thousands. */
@@ -175,6 +181,8 @@ export class AgentHost {
       this.scanning = null;
       this.tell();
     }
+    // Another folder was chosen while this one was scanned: that one has not been looked at yet
+    if (this.sounds.folder && this.sounds.folder !== folder && !this.sounds.scannedAt) await this.scanSounds();
   }
 
   private async actOnSounds(action: Extract<AgentAction, { do: 'sounds-folder' | 'sounds-scan' | 'sounds-stop' | 'sounds-forget' | 'sound-kind' }>): Promise<void> {
@@ -221,9 +229,12 @@ export class AgentHost {
     const key = typeof given === 'string' ? given.trim() : '';
     const file = this.keyFile;
     if (!file || !this.deps.secrets?.available() || key.length < 8 || key.length > 400 || /\s/.test(key)) return;
+    // Made before the old one goes: if the new key can't be kept, the old one stays
+    const kept = this.deps.secrets.encrypt(key);
     mkdirSync(this.deps.userData!, { recursive: true });
-    rmSync(file, { force: true });
-    writeFileSync(file, this.deps.secrets.encrypt(key), { mode: 0o600, flag: 'wx' });
+    rmSync(`${file}.new`, { force: true });
+    writeFileSync(`${file}.new`, kept, { mode: 0o600, flag: 'wx' });
+    renameSync(`${file}.new`, file);
     this.held = null;
   }
 
@@ -257,14 +268,15 @@ export class AgentHost {
 
   private keep(): void {
     mkdirSync(this.deps.userData!, { recursive: true });
-    writeFileSync(join(this.deps.userData!, 'agent.json'), `${JSON.stringify({ use: this.use, model: this.model, effort: this.effort, ...this.limits })}\n`);
+    writeWhole(join(this.deps.userData!, 'agent.json'), `${JSON.stringify({ use: this.use, model: this.model, effort: this.effort, ...this.limits })}\n`);
   }
 
   private async client(): Promise<unknown> {
     const key = this.deps.secrets!.decrypt(readFileSync(this.keyFile!));
     if (this.deps.makeClient) return this.deps.makeClient(key);
     const { default: Anthropic } = await import('@anthropic-ai/sdk');
-    return new Anthropic({ apiKey: key });
+    // Named here, so that an address in the environment (set for another tool) does not get the user's key
+    return new Anthropic({ apiKey: key, baseURL: 'https://api.anthropic.com' });
   }
 
   /** The project that is open, by its folder. null: none. A director is made for each, and reads where its work stood. */
@@ -541,6 +553,16 @@ export class AgentHost {
   }
 
   /** Stops what is under way, as the app closes. */
+  /**
+   * The project is about to be let go of, or another opened: the AI's work on this one is stopped and seen to its
+   * end first, so that nothing of it reaches the other. Not waited for longer than twenty seconds.
+   */
+  async leave(): Promise<void> {
+    if (!this.director?.busy) return;
+    this.director.stop();
+    await Promise.race([this.director.settled(), new Promise((done) => setTimeout(done, 20000))]);
+  }
+
   async shutdown(): Promise<void> {
     if (this.outside) await this.setOutside(false).catch(() => undefined);
     this.director?.stop();

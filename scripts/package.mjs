@@ -122,8 +122,11 @@ const made = await pack({
     afterPack: ({ appOutDir }) => rmSync(join(appOutDir, 'resources', 'default_app.asar'), { force: true }),
     // The words in ${} are the tool's own, filled in by it
     artifactName: 'Groovekeeper-${version}-${os}-${arch}.${ext}',
+    // A project's file (the app leaves one in every project's folder) is opened with the app: a double-click on it
+    // starts the app on that project. The installer tells the system so.
+    fileAssociations: [{ ext: 'groovekeeper', name: 'Groovekeeper project', description: 'Groovekeeper project', role: 'Editor', mimeType: 'application/x-groovekeeper-project', ...(windows ? { icon: join(icons, 'groovekeeper.ico') } : {}) }],
     win: { icon: join(icons, 'groovekeeper.ico'), signAndEditExecutable: !plain },
-    nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, license: join(root, 'LICENSE') },
+    nsis: { oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true, createDesktopShortcut: true, license: join(root, 'LICENSE') },
     linux: {
       icon: join(icons, 'png', 'groovekeeper-512.png'),
       executableName: 'groovekeeper',

@@ -10,6 +10,11 @@ const MOST_TRACKS = 5000;
 const MOST_CLIPS = 500_000;
 const MOST_SAMPLES = 100_000;
 const MOST_SKIPPED_KINDS = 10_000;
+// Of these a real set holds tens or hundreds. A file made to hold millions is not read to its end.
+const MOST_DEVICES = 50_000;
+const MOST_LOCATORS = 20_000;
+const MOST_LANES = 50_000;
+const MOST_SENDS = 100_000;
 import {
   AUDIO_CLIP_CHILDREN, CLIP_ELEMENTS, CLIP_LISTS, FILE_REF_CHILDREN, LIVE_SET_CHILDREN, MAIN_TRACK_ELEMENTS,
   PLUGIN_INFO_ELEMENTS, PLUGIN_NAME_ELEMENTS, ROOT, ROOT_CHILDREN, TRACK_CHILDREN, TRACK_ELEMENTS, deviceKind,
@@ -129,7 +134,7 @@ export class Collector {
   #panTarget: number | null = null;
   /** False while reading a frozen track's rendered clip: its file goes into the list of rendered files. */
   #countSample = true;
-  readonly #counted = { tracks: 0, clips: 0, samples: 0 };
+  readonly #counted = { tracks: 0, clips: 0, samples: 0, devices: 0, locators: 0, 'take lanes': 0, sends: 0 };
   #fileRef: SampleReference | null = null;
 
   /** The devices that are open, outermost first, with the depth each opened at. */
@@ -153,7 +158,7 @@ export class Collector {
   }
 
   /** A Live Set holds hundreds of tracks and thousands of clips at most. A file with far more is made up to fill the memory. */
-  #count(what: 'tracks' | 'clips' | 'samples', most: number): void {
+  #count(what: 'tracks' | 'clips' | 'samples' | 'devices' | 'locators' | 'take lanes' | 'sends', most: number): void {
     if (++this.#counted[what] > most) throw new LiveSetError('too-large', `The file holds more than ${most.toLocaleString('en-US')} ${what}. A Live Set does not.`);
   }
 
@@ -261,7 +266,7 @@ export class Collector {
     switch (path) {
       case 'Name/EffectiveName': track.name = attributes.Value ?? ''; break;
       case 'Name/UserName': this.#userName = attributes.Value ?? ''; break;
-      case TAKE_LANE: track.takeLanes.push((this.#lane = { name: '', clips: [] })); break;
+      case TAKE_LANE: this.#count('take lanes', MOST_LANES); track.takeLanes.push((this.#lane = { name: '', clips: [] })); break;
       case `${TAKE_LANE}/Name`: if (this.#lane) this.#lane.name = attributes.Value ?? ''; break;
       case ENVELOPE: this.#envelope = { target: null, points: 0, lowest: Infinity, highest: -Infinity, events: [] }; break;
       case 'DeviceChain/Mixer/Volume/AutomationTarget': this.#volumeTarget = number(attributes.Id); break;
@@ -269,7 +274,7 @@ export class Collector {
       case 'DeviceChain/Mixer/Volume/Manual': track.mixer.volume = number(attributes.Value); break;
       case 'DeviceChain/Mixer/Pan/Manual': track.mixer.pan = number(attributes.Value); break;
       case 'DeviceChain/Mixer/Speaker/Manual': track.mixer.on = truth(attributes.Value); break;
-      case SEND: track.mixer.sends.push({ level: null, active: null }); break;
+      case SEND: this.#count('sends', MOST_SENDS); track.mixer.sends.push({ level: null, active: null }); break;
       case `${SEND}/Send/Manual`: { const send = track.mixer.sends.at(-1); if (send) send.level = number(attributes.Value); break; }
       case `${SEND}/Active`: { const send = track.mixer.sends.at(-1); if (send) send.active = truth(attributes.Value); break; }
       case `${ENVELOPE}/EnvelopeTarget/PointeeId`: if (this.#envelope) this.#envelope.target = number(attributes.Value); break;
@@ -281,7 +286,8 @@ export class Collector {
   }
 
   #point(attributes: Attributes): void {
-    const value = number(attributes.Value);
+    // (A switch's line holds "true" and "false": on and off, which change something as much as a number does)
+    const value = number(attributes.Value) ?? (attributes.Value === 'true' ? 1 : attributes.Value === 'false' ? 0 : null);
     const envelope = this.#envelope;
     if (value === null || !envelope) return;
     envelope.points++;
@@ -419,6 +425,7 @@ export class Collector {
     if (parent === 'Devices' && (!inner || open[depth - 3]?.endsWith('DeviceChain'))) {
       const kind = deviceKind(name);
       const device: Device = { kind, element: name, depth: this.#devices.length, plugin: kind === 'plugin' ? { format: 'unknown', name: null } : null };
+      this.#count('devices', MOST_DEVICES);
       this.#track!.devices.push(device);
       this.#devices.push({ device, depth });
       // Only a rack holds other devices, and only a plugin has a name to read.
@@ -446,6 +453,7 @@ export class Collector {
     } else if (depth === 5) {
       if (name !== 'Locator') return this.#skip(`Locators/${name}`, depth);
       this.#locator = { name: '', time: null };
+      this.#count('locators', MOST_LOCATORS);
       this.#result.locators.push(this.#locator);
     } else {
       if (name === 'Name' && this.#locator) this.#locator.name = attributes.Value ?? '';

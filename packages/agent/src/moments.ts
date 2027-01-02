@@ -4,8 +4,10 @@
 // model at work, and what a move does is the same every time.
 //
 // What a move adds sits on the Flair tracks, which play into one bus: muting that bus gives the song without what
-// was added. A move that takes something away from the song's own tracks (a drop-out, the cut under a stutter) or
-// changes their clips (a lift) is not on those tracks: dropping the moment puts it back.
+// was added. A move that takes something away from the song's own tracks (a drop-out) or changes what they play
+// there (a lift, a stutter, a glitch, a filter) is not on those tracks: dropping the moment puts it back. A stutter's
+// slices are clips of the track itself, and a glitch or a filter is a device at the head of the track's own effects
+// with a line drawn for the moment: so what they make goes through the track's effects, its fader and its pan.
 import type { Analysis, Clip, Commands, Part, Project, Section, Track, Variant } from '../../protocol/src/generated.ts';
 import { clipSpan, Tempo, type ClipSpan } from '../../protocol/src/time.ts';
 import { beatsPerBar } from './say.ts';
@@ -74,13 +76,13 @@ export const moveHelp: Record<Move, string> = {
   throw: 'throw: the last bit of one track before the section is sent into an echo or a reverb that rings on over the change. "track_id"; "length_beats" from 0.5 to 4 (1 if left out); "effect": "echo" (usual) or "reverb".',
   tail: 'tail: for a step down. The last beat or bar of one to four tracks rings out in a long reverb over the start of the quieter section, so that the loud one does not just stop. "track_ids"; "length": "bar" (usual) or "beat".',
   fill: 'fill: a recording that is used nowhere plays in the last bar or two before the section. "variant_id"; "bars": 1 (usual) or 2; "from_seconds": where in the recording it starts, 0 if left out.',
-  stutter: 'stutter: one track repeats a short slice in the last beat or two before the section, in place of what it played there. "track_id"; "slice": "1/8" (usual) or "1/16"; "length_beats": 1 (usual) or 2.',
+  stutter: 'stutter: one track repeats a short slice in the last beat or two before the section, in place of what it played there, through its own effects and pan. "track_id"; "slice": "1/8" (usual) or "1/16"; "length_beats": 1 (usual) or 2.',
   swell: 'swell: what one track plays first in the section is turned round and swells up to the section\'s first beat, pulling into its entry: a voice\'s first word, a hit, a chord. "track_id"; "length_beats" from 1 to 8 (one bar if left out); "effect": "reverb" lets it swell in a long reverb instead of dry.',
   double: 'double: through the section a second recording of one track\'s part plays beside the one that is there, the one to the left and the other to the right: the part gets wide. "track_id", and in "variant_id" another variant of the same part (get_parts lists them). The app compares the two first and refuses a pair that is not played tightly enough; a section that comes back can be doubled each time.',
   sample: 'sample: one of the user\'s own sounds (get_samples lists them) is put at the change, its top on the section\'s first beat: a riser leads up to it and is stretched a little to whole bars, an impact lands on it, a downer falls away from it. "sample_id". A sound with a pitch is used only where its key fits the song\'s.',
   made: 'made: a sound the app makes itself, for a change the song has nothing of its own for. "sound": "riser" (noise that gets louder and brighter over the bars before the section, up to its first beat), "downer" (the other way round, falling away from the first beat), "sub_drop" (one low note that falls from the first beat) or "impact" (a thump under a burst of noise on the first beat). "bars": 1, 2, 4 or 8 (a riser and a downer 2 if left out, an impact 2, a sub drop 1). "bright": "dull", "middle" (usual) or "bright": how bright a riser ends and the others begin. "tone": true builds a riser or a downer on the song\'s key note instead of noise alone; a sub drop and an impact follow the key by themselves.',
-  glitch: 'glitch: the last beat or bar of one to four tracks before the section goes through the glitch device, in place of what they played there. "track_ids"; "glitch": "repeat" (their first slice again and again: "slice" "1/8", "1/16" (usual) or "1/32"), "tape_stop" (they slow down to a standstill, like a tape that is stopped, just before the section lands) or "crush" (they get coarse and gritty); "length": "beat" (usual) or "bar".',
-  filter: 'filter: the last bar or two of one to four tracks before the section goes through a low-pass filter, in place of what they played there. "track_ids"; "filter": "close" (they get duller and duller until the section lands: into a quieter section, or before one that should hit) or "open" (they begin dull and clear up into the section); "bars": 1 (usual) or 2.',
+  glitch: 'glitch: the last beat or bar of one to four tracks before the section goes through a glitch device at the head of each track\'s own effects, in place of what they played there. "track_ids"; "glitch": "repeat" (their first slice again and again: "slice" "1/8", "1/16" (usual) or "1/32"), "tape_stop" (they slow down to a standstill, like a tape that is stopped, just before the section lands) or "crush" (they get coarse and gritty); "length": "beat" (usual) or "bar".',
+  filter: 'filter: the last bar or two of one to four tracks before the section goes through a low-pass filter at the head of each track\'s own effects, in place of what they played there. "track_ids"; "filter": "close" (they get duller and duller until the section lands: into a quieter section, or before one that should hit) or "open" (they begin dull and clear up into the section); "bars": 1 (usual) or 2.',
   lift: 'lift: one to four tracks play a little louder through the section. "track_ids"; "gain_db" from 0.5 to 3 (1.5 if left out).',
 };
 
@@ -154,35 +156,27 @@ export const flairTracks = {
   space: 'Flair space',
   left: 'Flair left',
   right: 'Flair right',
-  // The glitch device: a track for each thing it does, since one device does one thing
-  repeat8: 'Flair repeat 1/8',
-  repeat16: 'Flair repeat 1/16',
-  repeat32: 'Flair repeat 1/32',
-  stopBeat: 'Flair tape stop',
-  stopBar: 'Flair tape stop, a bar',
-  crush: 'Flair crush',
-  // The filter sweep: a track for each way and length
-  close1: 'Flair filter close',
-  close2: 'Flair filter close, 2 bars',
-  open1: 'Flair filter open',
-  open2: 'Flair filter open, 2 bars',
 } as const;
 type FlairTrack = keyof typeof flairTracks;
 
+// Tracks that a glitch or a filter was copied to before those two worked in the track itself. A project made then
+// may still have them: they stay Flair tracks.
+const formerFlair = ['Flair repeat 1/8', 'Flair repeat 1/16', 'Flair repeat 1/32', 'Flair tape stop', 'Flair tape stop, a bar', 'Flair crush', 'Flair filter close', 'Flair filter close, 2 bars', 'Flair filter open', 'Flair filter open, 2 bars'];
+
 /** A track that holds what moves add, or the bus they play into. */
-export const isFlair = (track: Pick<Track, 'name'>): boolean => track.name === flairBus || (Object.values(flairTracks) as string[]).includes(track.name);
+export const isFlair = (track: Pick<Track, 'name'>): boolean => track.name === flairBus || (Object.values(flairTracks) as string[]).includes(track.name) || formerFlair.includes(track.name);
+
+/**
+ * The effects that belong to a moment: the glitch and the filter sweep. A move puts one at the head of a track's own
+ * effects, with a line drawn for the moment, so that what it makes goes through the track's effects, fader and pan.
+ * A stage does not put them in, set them or take them out: the moment is kept or dropped as a whole.
+ */
+export const momentEffects = ['glitch', 'sweep'];
 
 /** What sits on the echo and the space track: the effect alone is heard, since the sound itself plays on its own track. */
 const flairEffects: Partial<Record<FlairTrack, { type: string; parameters: Record<string, number | boolean | string> }>> = {
   echo: { type: 'delay', parameters: { sync: true, note: '1/4', feedbackPercent: 45, lowCutHz: 200, highCutHz: 6000, mixPercent: 100 } },
   space: { type: 'reverb', parameters: { preDelayMs: 20, decaySeconds: 3.5, sizePercent: 70, mixPercent: 100 } },
-  // The glitch waits for a sound after silence: on these tracks that is where a move's clips begin. It is on for
-  // the beat or the bar those clips are long, and silent with the Flair bus.
-  repeat8: { type: 'glitch', parameters: { mode: 'repeat', slice: '1/8' } },
-  repeat16: { type: 'glitch', parameters: { mode: 'repeat', slice: '1/16' } },
-  repeat32: { type: 'glitch', parameters: { mode: 'repeat', slice: '1/32' } },
-  stopBeat: { type: 'glitch', parameters: { mode: 'tapeStop', stopBeats: 1 } },
-  crush: { type: 'glitch', parameters: { mode: 'crush', bits: 6, holdHz: 6000 } },
 };
 
 /** Where the tracks of a doubled part's second recording sit. */
@@ -193,6 +187,11 @@ const letters = '0123456789abcdefghijklmnopqrstuvwxyz';
 export const newId = (prefix: string): string => `${prefix}_${Array.from({ length: 12 }, () => letters[Math.floor(Math.random() * letters.length)]).join('')}`;
 
 const eps = 1e-6;
+// How long before a section a glitch goes off, and a closed filter lets go. The engine moves an effect's number every
+// 64 samples, so a point is heard up to a millisecond and a half after its beat: these land before the section. The
+// filter takes a few milliseconds more to open.
+const glitchEarly = 0.0015;
+const sweepEarly = 0.006;
 // Short enough not to be heard as a fade, long enough that a cut does not click
 const cutFade = 0.005;
 const round = (beats: number): number => Math.round(beats * 1e6) / 1e6;
@@ -246,9 +245,65 @@ export function panSteps(project: Project, pan: PanStretch, way: 'in' | 'out'): 
   return [{ command: 'automation.setPoints', params: { trackId: track.id, target, points } }];
 }
 
+const idOf = (step: Step, key: string): string | null => (typeof step.params[key] === 'string' ? (step.params[key] as string) : null);
+
 /** The steps that put a moment in, or take it out, as the project is now. */
-export const stepsOf = (project: Project, moment: Pick<Moment, 'apply' | 'undo' | 'pan'>, way: 'in' | 'out'): Step[] =>
-  way === 'in' ? [...moment.apply, ...(moment.pan ? panSteps(project, moment.pan, 'in') : [])] : [...(moment.pan ? panSteps(project, moment.pan, 'out') : []), ...moment.undo];
+export function stepsOf(project: Project, moment: Pick<Moment, 'apply' | 'undo' | 'pan'>, way: 'in' | 'out'): Step[] {
+  if (way === 'in') {
+    // A Flair track the moment made is not taken out with it: put in again, the moment finds it there, as it was
+    // set up then
+    const there = new Set(project.tracks.map((track) => track.id));
+    const made = new Set(moment.apply.flatMap((step) => (step.command === 'track.create' && there.has(idOf(step, 'id') ?? '') ? [idOf(step, 'id')!] : [])));
+    const setsUp = (step: Step): boolean =>
+      (step.command === 'track.create' && made.has(idOf(step, 'id') ?? '')) || (['track.routeTo', 'plugin.insert', 'track.setPan'].includes(step.command) && made.has(idOf(step, 'trackId') ?? ''));
+    return [...moment.apply.filter((step) => !setsUp(step)), ...(moment.pan ? panSteps(project, moment.pan, 'in') : [])];
+  }
+  const clips = new Map(project.tracks.flatMap((track) => track.clips.map((clip) => [clip.id, clip] as const)));
+  const undo = moment.undo.flatMap((step): Step[] => {
+    const clip = clips.get(idOf(step, 'clipId') ?? '');
+    const put = moment.apply.filter((one) => one.command === step.command && idOf(one, 'clipId') === idOf(step, 'clipId'));
+    if (!clip || !put.length) return [step];
+    // A lift is taken off the gain the clip has now: what a later stage did to it since stays
+    if (step.command === 'clip.setGain') {
+      const lifted = (put.at(-1)!.params.gainDb as number) - (step.params.gainDb as number);
+      return [{ command: step.command, params: { ...step.params, gainDb: Math.max(-100, Math.min(24, Math.round((clip.gainDb - lifted) * 10) / 10)) } }];
+    }
+    // A fade the move set comes back only if it is still as the move set it
+    if (step.command === 'clip.setFades') {
+      const params = { ...step.params };
+      for (const key of ['fadeInSeconds', 'fadeOutSeconds'] as const) {
+        const set = put.findLast((one) => typeof one.params[key] === 'number')?.params[key] as number | undefined;
+        if (set !== undefined && Math.abs(clip[key] - set) > 1e-6) delete params[key];
+      }
+      return 'fadeInSeconds' in params || 'fadeOutSeconds' in params ? [{ command: step.command, params }] : [];
+    }
+    return [step];
+  });
+  return [...(moment.pan ? panSteps(project, moment.pan, 'out') : []), ...undo];
+}
+
+// The steps that change which clips there are, and where they begin and end
+const shaping = ['clip.split', 'clip.trim', 'clip.delete', 'clip.add'];
+const shaped = (steps: readonly Step[]): string[] =>
+  steps.flatMap((step) => (shaping.includes(step.command) ? [idOf(step, 'clipId'), idOf(step, 'newId'), step.command === 'clip.add' ? idOf(step, 'id') : null].filter((id): id is string => id !== null) : []));
+
+/**
+ * A moment that stands in the way of taking another out, or of putting it in again: one that was made later and
+ * cut, split or took out a clip this one's steps name. Its own steps count on the song as this one left it, so it
+ * goes first. null: nothing is in the way.
+ */
+export function inTheWay(moment: Moment, all: readonly Moment[], way: 'in' | 'out'): Moment | null {
+  const steps = way === 'in' ? moment.apply : moment.undo;
+  const mine = new Set(shaped(steps));
+  // A lifted clip that was split since: its other piece would keep the lift
+  const lifted = new Set(way === 'out' ? steps.flatMap((step) => (step.command === 'clip.setGain' ? [idOf(step, 'clipId')!] : [])) : []);
+  for (const other of standing(all)) {
+    if (other.id === moment.id || other.revision <= moment.revision) continue;
+    if (shaped([...other.apply, ...other.undo]).some((id) => mine.has(id))) return other;
+    if (other.apply.some((step) => step.command === 'clip.split' && lifted.has(idOf(step, 'clipId') ?? ''))) return other;
+  }
+  return null;
+}
 
 /** The sums of one build: the project as it is, and the Flair tracks that are made on the way. */
 class Build {
@@ -299,15 +354,7 @@ class Build {
       id = this.id('trk');
       this.made.set(name, id);
       this.apply.push({ command: 'track.create', params: { kind: 'audio', name, id } }, { command: 'track.routeTo', params: { trackId: id, outputTrackId: bus } });
-      // What runs over bars takes as many beats as the song's bars have
-      const sweeps: Partial<Record<FlairTrack, [string, number]>> = { close1: ['close', 1], close2: ['close', 2], open1: ['open', 1], open2: ['open', 2] };
-      const sweep = sweeps[which];
-      const effect =
-        which === 'stopBar'
-          ? { type: 'glitch', parameters: { mode: 'tapeStop', stopBeats: Math.min(8, this.per) } }
-          : sweep
-            ? { type: 'sweep', parameters: { direction: sweep[0], beats: Math.min(16, sweep[1] * this.per), lowHz: 250 } }
-            : flairEffects[which];
+      const effect = flairEffects[which];
       if (effect) this.apply.push({ command: 'plugin.insert', params: { trackId: id, type: effect.type, parameters: effect.parameters } });
       const pan = flairPans[which];
       if (pan !== undefined) this.apply.push({ command: 'track.setPan', params: { trackId: id, pan } });
@@ -385,6 +432,46 @@ class Build {
     return id;
   }
 
+  /**
+   * What a clip plays from one beat to another, as a clip of its own on the clip's own track, at another beat. It
+   * goes through the track's effects, fader and pan as the clip does.
+   */
+  piece(clip: Clip, track: Track, from: number, to: number, at: number, fade: number): string {
+    const span = this.span(clip);
+    const a = span.sourceAt(Math.max(from, span.fromBeat));
+    const b = span.sourceAt(Math.min(to, span.toBeat));
+    const id = this.id('clp');
+    // (A clip that plays backwards: its later beat is earlier in the file)
+    this.apply.push({ command: 'clip.add', params: { trackId: track.id, assetId: clip.assetId, at: { beats: round(at) }, offsetSeconds: round(Math.min(a, b)), lengthSeconds: round(Math.abs(b - a)), gainDb: clip.gainDb, id } });
+    if (clip.stretch) this.apply.push({ command: 'clip.setStretch', params: { clipId: id, stretch: clip.stretch } });
+    if (clip.reversed) this.apply.push({ command: 'clip.setReversed', params: { clipId: id, reversed: true } });
+    const seconds = this.tempo.secondsAt(at + to - from) - this.tempo.secondsAt(at);
+    const f = Math.min(fade, seconds / 4);
+    this.apply.push({ command: 'clip.setFades', params: { clipId: id, fadeInSeconds: f, fadeOutSeconds: f } });
+    this.undo.unshift({ command: 'clip.delete', params: { clipId: id } });
+    return id;
+  }
+
+  /** The beat that lies some seconds before another. */
+  before(beat: number, seconds: number): number {
+    return round(this.tempo.beatsAt(this.tempo.secondsAt(beat) - seconds));
+  }
+
+  /**
+   * A moment's device: an effect at the head of a track's own effects, with a line for one of its numbers. Outside
+   * the line's stretch the number is at rest, and the device lets the sound pass as it is. Taking the device out
+   * takes its line with it.
+   */
+  device(track: Track, type: string, parameters: Record<string, number | boolean | string>, parameterId: string, points: Array<{ beat: number; value: number }>): string {
+    const id = this.id('plg');
+    this.apply.push(
+      { command: 'plugin.insert', params: { trackId: track.id, type, index: 0, parameters, id } },
+      { command: 'automation.setPoints', params: { trackId: track.id, target: { kind: 'parameter', pluginId: id, parameterId }, points: points.map((point) => ({ beat: round(point.beat), value: point.value })) } },
+    );
+    this.undo.unshift({ command: 'plugin.remove', params: { pluginId: id } });
+    return id;
+  }
+
   /** The clips of a track that play somewhere from one beat to another. */
   playing(track: Track, from: number, to: number): Clip[] {
     return track.clips.filter((clip) => {
@@ -412,18 +499,20 @@ class Build {
           { command: 'clip.setFades', params: { clipId: clip.id, fadeOutSeconds: cutFade } },
           { command: 'clip.setFades', params: { clipId: rest, fadeInSeconds: cutFade } },
         );
-        this.undo.unshift({ command: 'clip.delete', params: { clipId: rest } }, { command: 'clip.trim', params: { clipId: clip.id, end: { beats: round(span.toBeat) } } }, { command: 'clip.setFades', params: fades });
+        // (The clip's own end, not rounded: a rounded one can lie a hair past the end of its file, and is refused)
+        this.undo.unshift({ command: 'clip.delete', params: { clipId: rest } }, { command: 'clip.trim', params: { clipId: clip.id, end: { beats: span.toBeat } } }, { command: 'clip.setFades', params: fades });
       } else if (before) {
         this.apply.push({ command: 'clip.trim', params: { clipId: clip.id, end: { beats: round(from) } } }, { command: 'clip.setFades', params: { clipId: clip.id, fadeOutSeconds: cutFade } });
-        this.undo.unshift({ command: 'clip.trim', params: { clipId: clip.id, end: { beats: round(span.toBeat) } } }, { command: 'clip.setFades', params: fades });
+        this.undo.unshift({ command: 'clip.trim', params: { clipId: clip.id, end: { beats: span.toBeat } } }, { command: 'clip.setFades', params: fades });
       } else if (after) {
         this.apply.push({ command: 'clip.trim', params: { clipId: clip.id, start: { beats: round(to) } } }, { command: 'clip.setFades', params: { clipId: clip.id, fadeInSeconds: cutFade } });
-        this.undo.unshift({ command: 'clip.trim', params: { clipId: clip.id, start: { beats: round(span.fromBeat) } } }, { command: 'clip.setFades', params: fades });
+        this.undo.unshift({ command: 'clip.trim', params: { clipId: clip.id, start: { beats: span.fromBeat } } }, { command: 'clip.setFades', params: fades });
       } else {
         // The whole clip lies in the stretch: it goes, and comes back as it was
         this.apply.push({ command: 'clip.delete', params: { clipId: clip.id } });
         const back: Step[] = [{ command: 'clip.add', params: { trackId: track.id, assetId: clip.assetId, at: { beats: clip.startBeats }, offsetSeconds: clip.offsetSeconds, lengthSeconds: clip.lengthSeconds, gainDb: clip.gainDb, id: clip.id } }];
         if (clip.stretch) back.push({ command: 'clip.setStretch', params: { clipId: clip.id, stretch: clip.stretch } });
+        if (clip.reversed) back.push({ command: 'clip.setReversed', params: { clipId: clip.id, reversed: true } });
         back.push({ command: 'clip.setFades', params: fades });
         this.undo.unshift(...back);
       }
@@ -633,10 +722,10 @@ export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string)
       const from = at - beats;
       const source = build.playing(track, from, from + slice)[0];
       if (!source) return no(`"${track.name}" does not play at the start of the last ${lengthWords(beats, per)} before ${into}: there is nothing to repeat.`);
-      const to = build.flair('dry');
-      // The copies are made of the clip as it is, before the cut is
-      for (let k = 0; k < beats / slice; k++) build.copy(source, to, from, from + slice, k * slice, 0.003);
+      // In the track itself, so that the slices go through its effects, its fader and its pan as the sound did.
+      // They are made of the clip as it is in the project now: the cut does not change what they are made of.
       build.cut(track, from, at);
+      for (let k = 0; k < beats / slice; k++) build.piece(source, track, from, from + slice, from + k * slice, 0.003);
       return { apply: build.apply, undo: build.undo, words: `Stutter: "${track.name}" repeats ${slice === 0.5 ? 'an eighth' : slice === 0.25 ? 'a sixteenth' : 'a thirty-second'} through the last ${lengthWords(beats, per)} before ${into}.` };
     }
 
@@ -744,21 +833,31 @@ export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string)
       if (from < -eps) no(`There is not ${bar ? 'a bar' : 'a beat'} before ${into} for a glitch.`);
       const tracks = [...new Set(ids)].map((one) => build.track(one, 'A glitch'));
       for (const track of tracks) {
-        if (track.locked) no(`"${track.name}" is left as it is by the user: a glitch would cut into it. Pick another track or another move.`);
+        if (track.locked) no(`"${track.name}" is left as it is by the user: a glitch would change what it plays. Pick another track or another move.`);
         if (!build.playing(track, from, at).length) no(`"${track.name}" does not play in the last ${lengthWords(beats, per)} before ${into}: there is nothing to put through the glitch.`);
       }
-      const which = kind === 'repeat' ? (spec.slice === '1/8' ? 'repeat8' : spec.slice === '1/32' ? 'repeat32' : 'repeat16') : kind === 'tape_stop' ? (bar ? 'stopBar' : 'stopBeat') : 'crush';
-      const to = build.flair(which);
-      // The copies are made of the clips as they are, before the cut is
-      for (const track of tracks) for (const clip of build.playing(track, from, at)) build.copy(clip, to, from, at);
-      for (const track of tracks) build.cut(track, from, at);
+      const slice = spec.slice === '1/8' ? '1/8' : spec.slice === '1/32' ? '1/32' : '1/16';
+      const set: Record<string, number | string> =
+        kind === 'repeat' ? { mode: 'repeat', slice, on: 0 } : kind === 'tape_stop' ? { mode: 'tapeStop', stopBeats: Math.min(8, beats), on: 0 } : { mode: 'crush', bits: 6, holdHz: 6000, on: 0 };
+      // A device in each track itself, on for the stretch: what it makes goes through the track's effects, fader and
+      // pan. It goes off a moment before the section, since the engine moves a number every millisecond or so and
+      // the section's first sound is not to be caught in it.
+      const off = build.before(at, glitchEarly);
+      for (const track of tracks) {
+        build.device(track, 'glitch', set, 'on', [
+          { beat: from, value: 0 },
+          { beat: from, value: 1 },
+          { beat: off, value: 1 },
+          { beat: off, value: 0 },
+        ]);
+      }
       const names = tracks.map((track) => `"${track.name}"`);
       const who = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
       const one = names.length === 1;
       const last = `the last ${lengthWords(beats, per)} before ${into}`;
       const words =
         kind === 'repeat'
-          ? `${who} ${one ? 'repeats' : 'repeat'} ${which === 'repeat8' ? 'an eighth' : which === 'repeat16' ? 'a sixteenth' : 'a thirty-second'} through ${last}`
+          ? `${who} ${one ? 'repeats' : 'repeat'} ${slice === '1/8' ? 'an eighth' : slice === '1/16' ? 'a sixteenth' : 'a thirty-second'} through ${last}`
           : kind === 'tape_stop'
             ? `${who} ${one ? 'slows' : 'slow'} to a standstill over ${last}, like a tape that is stopped`
             : `${who} ${one ? 'is' : 'are'} crushed to a coarse sound through ${last}`;
@@ -776,14 +875,31 @@ export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string)
       if (from < -eps) no(`There ${bars === 1 ? 'is not a bar' : 'are not two bars'} before ${into} for a filter.`);
       const tracks = [...new Set(ids)].map((one) => build.track(one, 'A filter'));
       for (const track of tracks) {
-        if (track.locked) no(`"${track.name}" is left as it is by the user: a filter would cut into it. Pick another track or another move.`);
-        // The sweep begins where the sound does: a track that comes in later would be swept from there
-        if (!build.playing(track, from, from + 0.01).length) no(`"${track.name}" does not play at the start of the last ${lengthWords(beats, per)} before ${into}: the filter would have nothing to begin on.`);
+        if (track.locked) no(`"${track.name}" is left as it is by the user: a filter would change what it plays. Pick another track or another move.`);
+        if (!build.playing(track, from, at).length) no(`"${track.name}" does not play in the last ${lengthWords(beats, per)} before ${into}: there is nothing for the filter to close on.`);
       }
-      const to = build.flair(way === 'close' ? (bars === 1 ? 'close1' : 'close2') : bars === 1 ? 'open1' : 'open2');
-      // The copies are made of the clips as they are, before the cut is
-      for (const track of tracks) for (const clip of build.playing(track, from, at)) build.copy(clip, to, from, at);
-      for (const track of tracks) build.cut(track, from, at);
+      // A filter in each track itself, with its amount drawn over the stretch: 0 is open, 1 closed. Closing, it lets
+      // go a few milliseconds before the section, so that it is open where the section's first sound comes.
+      const letGo = build.before(at, sweepEarly);
+      for (const track of tracks) {
+        build.device(
+          track,
+          'sweep',
+          { amount: 0, lowHz: 250 },
+          'amount',
+          way === 'close'
+            ? [
+                { beat: from, value: 0 },
+                { beat: letGo, value: 1 },
+                { beat: letGo, value: 0 },
+              ]
+            : [
+                { beat: from, value: 0 },
+                { beat: from, value: 1 },
+                { beat: at, value: 0 },
+              ],
+        );
+      }
       const names = tracks.map((track) => `"${track.name}"`);
       const who = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
       const one = names.length === 1;

@@ -165,6 +165,7 @@ private:
     void joinMeasurersThatAreOver();
     nlohmann::json startMeasuring (std::unique_ptr<Measuring>);
     void measureNext();
+    void measureNextOrThrow();
     void measured (const std::string& job, std::size_t take, nlohmann::json reading);
     void endMeasuring (const std::string& stage, const std::string& why);
     void giveWay();

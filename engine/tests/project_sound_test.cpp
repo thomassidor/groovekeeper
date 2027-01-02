@@ -1076,72 +1076,6 @@ TEST_CASE ("the limiter in a project sounds as it does by hand, and is in its pl
     }
 }
 
-TEST_CASE ("the glitch and the filter sweep in a project: each clip on their track is a sound that begins after silence")
-{
-    Song song;
-    song.run ("project.setTempo", { { "bpm", 120 } });
-    const auto sound = noise (2.0, 2);
-    const auto id = song.asset ("hits", sound);
-    const auto track = song.track ("Flair repeat 1/16");
-    // Two clips of a beat, which is half a second: one second in, and three
-    song.clip (track, id, { { "beats", 2 } }, { { "offsetSeconds", 0.3 }, { "lengthSeconds", 0.5 } });
-    song.clip (track, id, { { "beats", 6 } }, { { "offsetSeconds", 1.0 }, { "lengthSeconds", 0.5 } });
-
-    // What the track plays without the device: silence, with the two pieces in it
-    auto dry = steady (3.5, 0.0f);
-    std::copy (sound.samples.begin() + 14400 * 2, sound.samples.begin() + 38400 * 2, dry.samples.begin() + 48000 * 2);
-    std::copy (sound.samples.begin() + 48000 * 2, sound.samples.begin() + 72000 * 2, dry.samples.begin() + 144000 * 2);
-    CHECK (worst (song.render(), { { &dry } }) < exact);
-
-    // The device is 4 ms late and the engine puts it back: by hand, what comes out is moved 192 samples earlier
-    const auto expectedOf = [&] (const json& set)
-    {
-        auto padded = dry;
-        padded.samples.resize (padded.samples.size() + 192 * 2, 0.0f);
-        auto made = byHand ("glitch", padded, padded, set, 1.0, 120);
-        made.samples.erase (made.samples.begin(), made.samples.begin() + 192 * 2);
-        return made;
-    };
-
-    SECTION ("a repeat: the first sixteenth of each clip, four times, and silence between the two")
-    {
-        const json set = { { "mode", "repeat" }, { "slice", "1/16" } };
-        song.run ("plugin.insert", { { "trackId", track }, { "type", "glitch" }, { "parameters", set } });
-        const auto heard = song.render();
-        const auto expected = expectedOf (set);
-        CHECK (worst (heard, { { &expected } }) < exact);
-        // It is not the sound as it was: the second sixteenth of the first clip is its first again
-        CHECK (worst (heard, { { &dry } }) > 0.1);
-        CHECK (heard.samples[(48000 + 6000 + 3000) * 2] == Approx (sound.samples[(14400 + 3000) * 2]).margin (exact));
-        // And the second clip repeats its own first sixteenth, not the first clip's
-        CHECK (heard.samples[(144000 + 18000 + 3000) * 2] == Approx (sound.samples[(48000 + 3000) * 2]).margin (exact));
-    }
-
-    SECTION ("a tape stop and a crush, as by hand")
-    {
-        const json stop = { { "mode", "tapeStop" }, { "stopBeats", 1 } };
-        const auto plugin = song.run ("plugin.insert", { { "trackId", track }, { "type", "glitch" }, { "parameters", stop } })["plugin"]["id"].get<std::string>();
-        const auto stopped = expectedOf (stop);
-        CHECK (worst (song.render(), { { &stopped } }) < exact);
-        CHECK (worst (song.render(), { { &dry } }) > 0.1);
-
-        const json crush = { { "mode", "crush" }, { "bits", 4 }, { "holdHz", 6000 } };
-        song.run ("plugin.setParameters", { { "pluginId", plugin }, { "parameters", crush } });
-        const auto crushed = expectedOf (crush);
-        CHECK (worst (song.render(), { { &crushed } }) < exact);
-    }
-
-    SECTION ("a filter that closes over each clip's beat, as by hand")
-    {
-        const json set = { { "direction", "close" }, { "beats", 1 }, { "lowHz", 300 } };
-        song.run ("plugin.insert", { { "trackId", track }, { "type", "sweep" }, { "parameters", set } });
-        const auto heard = song.render();
-        const auto expected = byHand ("sweep", dry, dry, set, 1.0, 120);
-        CHECK (worst (heard, { { &expected } }) < exact);
-        CHECK (worst (heard, { { &dry } }) > 0.1);
-    }
-}
-
 TEST_CASE ("the delay in a project is on the beat, also through a change of tempo")
 {
     Song song;
@@ -3137,5 +3071,133 @@ TEST_CASE ("probe: the way a track's level takes from one value to the next", "[
             std::cout << played[i] << " ";
 
         std::cout << std::endl;
+    }
+}
+
+TEST_CASE ("the glitch and the filter sweep in a project: in the track itself, each where its number's line says")
+{
+    Song song;
+    song.run ("project.setTempo", { { "bpm", 120 } });
+    const auto sound = noise (3.5, 2);
+    const auto track = song.track ("Drums");
+    song.clip (track, song.asset ("drums", sound));
+    CHECK (worst (song.render(), { { &sound } }) < exact);
+
+    const auto defaults = [] (const std::string& type, const json& set)
+    {
+        json values = json::object();
+
+        for (const auto& row : (*gk::bundledEffect (type))["parameters"])
+            values[row["id"].get<std::string>()] = set.value (row["id"].get<std::string>(), row["default"]);
+
+        return values;
+    };
+    const auto put = [&] (const std::string& type, const json& set, const char* parameter, const json& lane)
+    {
+        const auto id = song.run ("plugin.insert", { { "trackId", track }, { "type", type }, { "index", 0 }, { "parameters", set } })["plugin"]["id"].get<std::string>();
+        song.run ("automation.setPoints", { { "trackId", track }, { "target", { { "kind", "parameter" }, { "pluginId", id }, { "parameterId", parameter } } }, { "points", lane } });
+        return id;
+    };
+    // On for the third beat: a second in, for half a second. Both are whole steps of 64 samples.
+    const auto third = points ({ { 2, 0 }, { 2, 1 }, { 3, 1 }, { 3, 0 } });
+    // The glitch is 2 ms late and the engine puts it back: by hand, what comes out is moved 96 samples earlier
+    const auto glitched = [&] (const json& set)
+    {
+        const gk::Timeline timeline (song.project.state());
+        auto padded = sound;
+        padded.samples.resize (padded.samples.size() + 96 * 2, 0.0f);
+        auto made = byHandAutomated ("glitch", padded, defaults ("glitch", set), "on", third, timeline);
+        made.samples.erase (made.samples.begin(), made.samples.begin() + 96 * 2);
+        return made;
+    };
+
+    SECTION ("a repeat: the first sixteenth of the beat four times, and the sound itself before and after")
+    {
+        const json set = { { "mode", "repeat" }, { "slice", "1/16" } };
+        put ("glitch", set, "on", third);
+        const auto heard = song.render();
+        CHECK (song.lastProblems.empty());
+        const auto expected = glitched (set);
+        CHECK (worst (heard, { { &expected } }) < exact);
+        CHECK (worst (heard, { { &sound } }) > 0.1);
+        // The second sixteenth of the beat is its first again
+        CHECK (heard.samples[(48000 + 6000 + 3000) * 2] == Approx (sound.samples[(48000 + 3000) * 2]).margin (exact));
+        // Before the beat and from the next one on it is the sound
+        CHECK (heard.samples[40000 * 2] == Approx (sound.samples[40000 * 2]).margin (exact));
+        CHECK (heard.samples[72000 * 2] == Approx (sound.samples[72000 * 2]).margin (exact));
+        CHECK (heard.samples[90000 * 2 + 1] == Approx (sound.samples[90000 * 2 + 1]).margin (exact));
+    }
+
+    SECTION ("what it makes goes where the track is panned, and through the effects behind it")
+    {
+        put ("glitch", { { "mode", "repeat" }, { "slice", "1/16" } }, "on", third);
+        song.run ("track.setPan", { { "trackId", track }, { "pan", -1 } });
+        const auto left = song.render();
+        double leftMost = 0, rightMost = 0;
+
+        for (std::size_t f = 48000; f < 72000; ++f)
+        {
+            leftMost = std::max (leftMost, static_cast<double> (std::abs (left.samples[f * 2])));
+            rightMost = std::max (rightMost, static_cast<double> (std::abs (left.samples[f * 2 + 1])));
+        }
+
+        CHECK (leftMost > 0.1);
+        CHECK (rightMost < exact);
+
+        // An EQ behind it that takes nearly everything away takes the repeats away too
+        song.run ("track.setPan", { { "trackId", track }, { "pan", 0 } });
+        const auto before = song.render();
+        song.run ("plugin.insert", { { "trackId", track }, { "type", "eq" }, { "parameters", { { "lowPass.on", true }, { "lowPass.frequencyHz", 200 } } } });
+        const auto dulled = song.render();
+        double was = 0, is = 0;
+
+        for (std::size_t f = 54000; f < 72000; ++f)
+        {
+            was += static_cast<double> (before.samples[f * 2]) * before.samples[f * 2];
+            is += static_cast<double> (dulled.samples[f * 2]) * dulled.samples[f * 2];
+        }
+
+        CHECK (is < 0.1 * was);
+    }
+
+    SECTION ("a tape stop and a crush, as by hand")
+    {
+        const json stop = { { "mode", "tapeStop" }, { "stopBeats", 1 } };
+        const auto plugin = put ("glitch", stop, "on", third);
+        const auto stopped = glitched (stop);
+        CHECK (worst (song.render(), { { &stopped } }) < exact);
+        CHECK (worst (song.render(), { { &sound } }) > 0.1);
+
+        const json crush = { { "mode", "crush" }, { "bits", 4 }, { "holdHz", 6000 } };
+        song.run ("plugin.setParameters", { { "pluginId", plugin }, { "parameters", crush } });
+        const auto crushed = glitched (crush);
+        CHECK (worst (song.render(), { { &crushed } }) < exact);
+    }
+
+    SECTION ("a filter that closes over the beat and lets go, as by hand")
+    {
+        const json set = { { "lowHz", 300 } };
+        const auto closing = points ({ { 2, 0 }, { 3, 1 }, { 3, 0 } });
+        put ("sweep", set, "amount", closing);
+        const auto heard = song.render();
+        CHECK (song.lastProblems.empty());
+        const gk::Timeline timeline (song.project.state());
+        const auto expected = byHandAutomated ("sweep", sound, defaults ("sweep", set), "amount", closing, timeline);
+        CHECK (worst (heard, { { &expected } }) < exact);
+        CHECK (worst (heard, { { &sound } }) > 0.1);
+        CHECK (heard.samples[40000 * 2] == Approx (sound.samples[40000 * 2]).margin (exact));
+        CHECK (heard.samples[80000 * 2] == Approx (sound.samples[80000 * 2]).margin (exact));
+    }
+
+    SECTION ("taking the device away takes its line away, and the track is as it was")
+    {
+        const auto id = put ("glitch", { { "mode", "tapeStop" } }, "on", third);
+        song.run ("plugin.remove", { { "pluginId", id } });
+
+        for (const auto& one : song.project.state()["tracks"])
+            if (one["id"] == track)
+                CHECK (one.value ("automation", json::array()).empty());
+
+        CHECK (worst (song.render(), { { &sound } }) < exact);
     }
 }

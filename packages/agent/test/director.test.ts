@@ -411,6 +411,34 @@ describe.skipIf(!engineProgram)('the stages, one after another', () => {
     expect(statuses(director.progress)).toBe('prepare done, arrange skipped, mix done, master done');
   });
 
+  test('an engine that stops answering does not hold the run for ever: Stop ends it, and so does the time limit', async () => {
+    let hangs = false;
+    let reached = 0;
+    const engine = hooked(client, async (name) => {
+      if (!hangs || name === 'history.checkpoint') return;
+      reached += 1;
+      await new Promise(() => {});
+    });
+    const director = new Director({ engine, backend: 'fake', runsFolder: runs, script: byTheBook, engineAnswersWithin: { seconds: 900, secondsAfterStop: 0.2 } });
+    hangs = true;
+    director.start();
+    while (reached === 0) await new Promise((resolve) => setTimeout(resolve, 5));
+    director.stop();
+    await director.settled();
+    expect(director.busy).toBe(false);
+    expect(director.progress.stages[0]!.status).not.toBe('done');
+
+    // Without Stop: the command is given up when its time is over
+    const second = new Director({ engine, backend: 'fake', runsFolder: runs, script: byTheBook, engineAnswersWithin: { seconds: 0.3, secondsAfterStop: 15 } });
+    reached = 0;
+    second.start();
+    await second.settled();
+    expect(reached).toBeGreaterThan(0);
+    expect(second.busy).toBe(false);
+    expect(second.progress.stages[0]!.status).not.toBe('done');
+    hangs = false;
+  }, 60000);
+
   test('a file of where the work stands that is not what the app writes does not stop the project from opening', async () => {
     mkdirSync(runs, { recursive: true });
     const file = join(runs, 'progress.json');

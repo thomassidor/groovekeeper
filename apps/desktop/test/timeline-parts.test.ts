@@ -439,7 +439,10 @@ describe.skipIf(!engineProgram)('the window\'s sums are the engine\'s', () => {
     expect(back.sourceAt(back.fromBeat)).toBeCloseTo(1.25 + 8.5, 6);
     expect(back.sourceAt(back.toBeat)).toBeCloseTo(1.25, 6);
     const middle = (span.fromBeat + span.toBeat) / 2;
-    expect(back.sourceAt(middle)).toBeCloseTo(2 * 1.25 + 8.5 - span.sourceAt(middle), 6);
+    // Turned round in time: a quarter of the way in, it plays what it played a quarter before its end
+    const quarter = tempo.beatsAt(tempo.secondsAt(span.fromBeat) + (tempo.secondsAt(span.toBeat) - tempo.secondsAt(span.fromBeat)) / 4);
+    const threeQuarters = tempo.beatsAt(tempo.secondsAt(span.fromBeat) + ((tempo.secondsAt(span.toBeat) - tempo.secondsAt(span.fromBeat)) * 3) / 4);
+    expect(back.sourceAt(quarter)).toBeCloseTo(span.sourceAt(threeQuarters), 6);
     // It can't be cut while it is: the engine says what to do instead
     await expect(client.command('clip.split', { meta: user, clipId: placed.id, at: { beats: middle } })).rejects.toMatchObject({ reason: 'UNSUPPORTED' });
     // The right way round again, the field is gone from the clip

@@ -1224,3 +1224,106 @@ TEST_CASE ("a long log stays quick to write and to open")
     CHECK (perCommand < 100.0);      // SPEC section 12: a command to a visible change in under 100 ms
     CHECK (ms (t1, t2) < 3000.0);    // SPEC section 12: a project opens in under 3 seconds
 }
+
+TEST_CASE ("a project that can't be opened, or made, leaves the one that is open as it is")
+{
+    const gk::Schemas& schemas = gkt::sharedSchemas();
+    Scratch first, second;
+    {
+        gk::ProjectHost maker (schemas);
+        create (maker, second.path);
+    }
+
+    gk::ProjectHost host (schemas);
+    create (host, first.path);
+    brief (host, "The one that is open.");
+    const auto before = host.state();
+
+    // The other project's file is damaged: it names a file outside its own folder
+    {
+        std::ifstream in (second.path / "project.json", std::ios::binary);
+        auto project = json::parse (in);
+        in.close();
+        project["assets"] = json::array ({ { { "id", "ast_000000000001" }, { "file", "audio/../../../elsewhere.wav" }, { "name", "elsewhere" }, { "sampleRate", 48000 }, { "channels", 2 },
+                                               { "lengthSeconds", 1.0 }, { "bytes", 10 },
+                                               { "made", { { "kind", "impact" }, { "seconds", 1.0 }, { "bright", 0.5 }, { "toneHz", 0 }, { "seed", 1 } } } } });
+        std::ofstream (second.path / "project.json", std::ios::binary | std::ios::trunc) << project.dump();
+    }
+
+    const auto outside = second.path.parent_path().parent_path() / "elsewhere.wav";
+    const auto error = refusal ([&] { host.execute ("project.open", { { "meta", user }, { "folder", text (second.path) } }); });
+    CHECK (error.code == "IO");
+    CHECK (error.message.find ("outside its folder") != std::string::npos);
+    // Nothing was written there, and the project that was open is open, and takes changes
+    CHECK_FALSE (fs::exists (outside));
+    REQUIRE (host.isOpen());
+    CHECK (host.state() == before);
+    CHECK_NOTHROW (brief (host, "Still here."));
+
+    // The same for a project that can't be made: where something already is
+    CHECK (refusal ([&] { create (host, second.path); }).code == "EXISTS");
+    REQUIRE (host.isOpen());
+    CHECK (host.state()["brief"] == "Still here.");
+}
+
+TEST_CASE ("a log that names a step to take back that is not there is read, and takes nothing back to it")
+{
+    const gk::Schemas& schemas = gkt::sharedSchemas();
+    Scratch scratch;
+    {
+        gk::ProjectHost host (schemas, { .snapshotEvery = 1000 });
+        create (host, scratch.path);
+        brief (host, "one");
+        brief (host, "two");
+        host.execute ("history.undo", { { "meta", user } });
+    }
+
+    // The undo's line is damaged: it says it takes back step 999999
+    {
+        std::ifstream in (scratch.path / "commands.jsonl", std::ios::binary);
+        std::string log ((std::istreambuf_iterator<char> (in)), std::istreambuf_iterator<char>());
+        in.close();
+        const auto at = log.rfind ("\"undoes\":3");
+        REQUIRE (at != std::string::npos);
+        log.replace (at, 10, "\"undoes\":999999");
+        std::ofstream (scratch.path / "commands.jsonl", std::ios::binary | std::ios::trunc) << log;
+        fs::remove (scratch.path / "project.json");
+    }
+
+    gk::ProjectHost host (schemas);
+    CHECK_NOTHROW (host.execute ("project.open", { { "meta", user }, { "folder", text (scratch.path) } }));
+    CHECK (host.state()["brief"] == "one");
+    // Nothing is brought forward from a step that is not there, and what there is to take back is taken back
+    CHECK (refusal ([&] { host.execute ("history.redo", { { "meta", user } }); }).code == "NOTHING_TO_UNDO");
+    CHECK_NOTHROW (host.execute ("history.undo", { { "meta", user } }));
+}
+
+TEST_CASE ("a command based on a revision from before the project was opened is refused: what changed then is not known")
+{
+    const gk::Schemas& schemas = gkt::sharedSchemas();
+    Scratch scratch;
+    {
+        gk::ProjectHost host (schemas);
+        create (host, scratch.path);
+        brief (host, "first");                                                    // revision 2
+        host.execute ("project.setTempo", { { "meta", user }, { "bpm", 100 } });  // revision 3
+    }
+
+    gk::ProjectHost host (schemas);
+    host.execute ("project.open", { { "meta", user }, { "folder", text (scratch.path) } });
+    const auto conflict = refusal ([&] { brief (host, "mine", { { "source", "agent" }, { "baseRevision", 1 } }); });
+    CHECK (conflict.code == "CONFLICT");
+    CHECK (conflict.data["current"] == "first");
+    CHECK (host.state()["brief"] == "first");
+    // On the revision it was opened at, it goes through
+    CHECK_NOTHROW (brief (host, "mine", { { "source", "agent" }, { "baseRevision", 3 } }));
+}
+
+TEST_CASE ("warp markers far beyond any song are refused, whatever they add up to")
+{
+    const gk::Schemas& schemas = gkt::sharedSchemas();
+    CHECK (schemas.checkParams ("clip.setStretch", { { "meta", user }, { "clipId", "clp_000000000001" },
+                                                       { "stretch", { { "markers", json::array ({ { { "seconds", 0 }, { "beats", -1e308 } }, { { "seconds", 1 }, { "beats", 1e308 } } }) } } } }).has_value());
+    CHECK_FALSE (schemas.checkParams ("clip.setStretch", { { "meta", user }, { "clipId", "clp_000000000001" },
+                                                             { "stretch", { { "markers", json::array ({ { { "seconds", 0 }, { "beats", 0 } }, { { "seconds", 1 }, { "beats", 2 } } }) } } } }).has_value());
+}

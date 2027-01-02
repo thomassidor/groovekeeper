@@ -264,7 +264,7 @@ export type FlowAction =
   | { do: 'plugin-open'; row: number }
   | { do: 'plugin-close' }
   | { do: 'plugin-more' }
-  | { do: 'plugin-words'; setting: string | null; words: string }
+  | { do: 'plugin-words'; setting: string | null; words: string; /** The plugin's row: words typed just before its page was left are still its own. */ row?: number }
   | { do: 'plugin-matters'; setting: string; on: boolean }
   | { do: 'listen'; row: number }
   | { do: 'listen-all' }

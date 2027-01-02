@@ -87,7 +87,7 @@ describe.skipIf(!engineProgram)('the MCP server', () => {
     expect(names).toEqual([
       'begin_stage', 'get_stage_instructions', 'get_plugin_profiles',
       'get_project', 'get_track', 'get_parts', 'get_effect', 'look_at_plugin', 'measure', 'compare', 'get_actions',
-      'edit_mix', 'edit_plugins', 'edit_automation', 'edit_clips', 'finish_stage', 'edit_sections', 'set_tempo',
+      'edit_mix', 'edit_plugins', 'edit_automation', 'edit_clips', 'finish_stage', 'get_moments', 'add_moment', 'remove_moment', 'edit_sections', 'set_tempo',
     ]);
     const offered = (tools as Array<{ name: string; inputSchema: any }>).filter((one) => one.name.startsWith('edit_')).flatMap((one) => one.inputSchema.properties.commands.items.properties.command.enum as string[]);
     expect(offered).toContain('clip.add');
@@ -122,6 +122,13 @@ describe.skipIf(!engineProgram)('the MCP server', () => {
     expect(edit.text).toContain('before');
     expect((await project()).tracks.find((track) => track.id === song.guitar)!.volumeDb).toBe(-18);
     expect(actions.map((action) => [action.tool, action.outcome])).toEqual([['edit_mix', 'kept']]);
+
+    // Begun again while it is in hand, the stage goes on as it is: no second checkpoint, and its edits still count
+    expect((await tool('begin_stage', { stage: 'mix' })).text).toContain('Stage: Mix.');
+    expect((await project()).checkpoints.map((one) => one.name)).toEqual(['Before Mix, from outside']);
+    expect((await tool('get_actions')).text).toContain('1. Kept');
+    // The moment tools of Arrange are listed, and are not the Mix stage's
+    expect((await tool('get_moments')).text).toContain('The Mix stage has no get_moments.');
 
     // What another stage takes, what no stage takes, and what does not fit
     const other = await tool('edit_clips', { reason: 'A clip is added to the bass.', goal: { measure: 'problems', of: 'mix', direction: 'down' }, commands: [{ command: 'clip.add', params: {} }] });

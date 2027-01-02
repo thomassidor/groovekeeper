@@ -42,7 +42,8 @@ export function TopBar() {
       if (event.key !== ' ' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       // The timeline takes the arrow keys, not Space: with the timeline in focus Space still plays
       // (nor a list of choices, which Space opens)
-      if (event.target instanceof Element && event.target.closest('input, textarea, select, [tabindex]:not(canvas)')) return;
+      // (nor the menu's own button, which Space opens)
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, button, [tabindex]:not(canvas)')) return;
       // A page that lies over the main window (the brief) has the keys while it is there
       if (theStore().get().briefing) return;
       event.preventDefault();

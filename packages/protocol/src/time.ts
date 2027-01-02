@@ -41,9 +41,17 @@ export interface ClipSpan {
   sourceAt(beat: number): number;
 }
 
-/** A reversed clip plays its piece of the file from the end to the start: each place is as far from the other end. */
-const turned = (clip: Clip, span: ClipSpan): ClipSpan =>
-  clip.reversed ? { ...span, sourceAt: (beat) => 2 * clip.offsetSeconds + clip.lengthSeconds - span.sourceAt(beat) } : span;
+/**
+ * A reversed clip plays what it would play the right way round, from its end to its start: at each moment what
+ * would be heard as long before its end as that moment is after its start. It is turned round in time, as the engine
+ * does it (engine/src/host.cpp, the stretch job of a reversed clip), which with uneven markers or a change of tempo
+ * inside the clip is not the same as turning its piece of the file round.
+ */
+const turned = (clip: Clip, span: ClipSpan, tempo: Tempo): ClipSpan => {
+  if (!clip.reversed) return span;
+  const ends = tempo.secondsAt(span.fromBeat) + tempo.secondsAt(span.toBeat);
+  return { ...span, sourceAt: (beat) => span.sourceAt(tempo.beatsAt(ends - tempo.secondsAt(beat))) };
+};
 
 /**
  * Without a stretch a second of the file is a second on the timeline. With a time ratio it is that many seconds.
@@ -75,7 +83,7 @@ export function clipSpan(clip: Clip, tempo: Tempo): ClipSpan {
       fromBeat: clip.startBeats,
       toBeat: clip.startBeats + audioBeatAt(end) - beatAtOffset,
       sourceAt: (beat) => sourceAtAudioBeat(beat - clip.startBeats + beatAtOffset),
-    });
+    }, tempo);
   }
 
   const ratio = clip.stretch?.timeRatio ?? 1;
@@ -83,5 +91,5 @@ export function clipSpan(clip: Clip, tempo: Tempo): ClipSpan {
     fromBeat: clip.startBeats,
     toBeat: tempo.beatsAt(start + clip.lengthSeconds * ratio),
     sourceAt: (beat) => clip.offsetSeconds + (tempo.secondsAt(beat) - start) / ratio,
-  });
+  }, tempo);
 }

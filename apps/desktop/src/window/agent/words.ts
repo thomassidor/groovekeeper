@@ -157,8 +157,12 @@ export function stagesFor(agent: AgentView | null): Stage[] {
 
 // One decimal, as every level and loudness in the window has. What is counted from 0 to 1 (how much one track
 // covers another, how alike left and right are) would say nothing in one: it keeps two. A count has none.
-const number = (value: number | null, goal: string): string =>
-  value === null ? 'not measured' : value.toFixed(/covered by|correlation/.test(goal) ? 2 : /^how many/.test(goal) ? 0 : 1).replace('-', minus);
+const number = (value: number | null, goal: string): string => {
+  if (value === null) return 'not measured';
+  const shown = value.toFixed(/covered by|correlation/.test(goal) ? 2 : /^how many/.test(goal) ? 0 : 1);
+  // (What rounds to nothing has no sign)
+  return Number(shown) === 0 ? shown.replace('-', '') : shown.replace('-', minus);
+};
 
 /**
  * A sentence with levels in it, as the window shows it: each level with one decimal and a real minus sign, as every
@@ -178,7 +182,12 @@ export function measuredLine(action: ActionView): string {
   return `${goal}: ${number(action.before, action.goal)} before, ${number(action.after, action.goal)} after${action.outcome === 'reverted' ? '. Worse, so it was reverted.' : ''}`;
 }
 
-const lu = (step: number | null): string => (step === null ? 'not measured' : `${step > 0 ? '+' : step < 0 ? '\u2212' : ''}${Math.abs(step).toFixed(1)} LU`);
+const lu = (step: number | null): string => {
+  if (step === null) return 'not measured';
+  // The sign of what is shown: a step that rounds to nothing is "0.0 LU", neither up nor down
+  const shown = Number(step.toFixed(1));
+  return `${shown > 0 ? '+' : shown < 0 ? '\u2212' : ''}${Math.abs(shown).toFixed(1)} LU`;
+};
 
 /** Where a moment is: the section it leads into, and that section's bar. */
 export const momentWhere = (moment: Pick<MomentView, 'sectionName' | 'bar'>): string => `Into ${moment.sectionName} \u00b7 bar ${moment.bar}`;

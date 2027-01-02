@@ -2,7 +2,7 @@
 // it goes through the same log, undo and checks as everything else.
 import { randomInt } from 'node:crypto';
 import { resolve } from 'node:path';
-import { EngineError } from '../../protocol/src/index.ts';
+import { EngineError, fitReport, sendable } from '../../protocol/src/index.ts';
 import type { Commands, EngineClient, ImportReport, Meta, ReportItem } from '../../protocol/src/index.ts';
 import type { Proposal } from './propose.ts';
 
@@ -85,7 +85,9 @@ export async function runImport(client: Pick<EngineClient, 'command'>, plan: Imp
   return { revision };
 }
 
-const reportItem = (kind: string, name: string, note: string): ReportItem => ({ kind, name: name.slice(0, 300), note: note.slice(0, 600) });
+// (Cut by whole signs: half a pair of code units is no text the engine reads)
+const cut = (text: string, most: number): string => Array.from(sendable(text)).slice(0, most).join('');
+const reportItem = (kind: string, name: string, note: string): ReportItem => ({ kind, name: cut(name, 300), note: cut(note, 600) });
 const plural = (count: number, one: string): string => `${count} ${one}${count === 1 ? '' : 's'}`;
 
 /** How many files are sent to the engine at once. One that it can't take costs that many single tries. */
@@ -172,7 +174,7 @@ export async function runFileImport(
     ...parts.filter((part) => part.variants.length === 0).map((part) => reportItem('part', part.name, 'None of its files could be read.')),
     ...proposal.skipped.map((file) => reportItem('file', file.path, file.why)),
   ];
-  const report: ImportReport = { carriedOver, changed: [], leftOut: leftOut.slice(0, 5000) };
+  const report: ImportReport = fitReport({ carriedOver, changed: [], leftOut: leftOut.slice(0, 4999) });
   signal?.throwIfAborted();
   revision = (await client.command('project.setImportReport', { meta, report })).revision;
   return { revision, report };

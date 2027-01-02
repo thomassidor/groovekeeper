@@ -280,7 +280,7 @@ export function tooltip(text, { keys = '' } = {}) {
 }
 
 export function dialog(title, body, buttons, { kind = '' } = {}) {
-  return `<div class="${cx('c-dialog', states(kind))}" role="dialog" aria-label="${esc(title)}"><h3>${esc(title)}</h3><div class="c-dialog-body">${body}</div><div class="c-dialog-btns">${buttons.join('')}</div></div>`;
+  return `<div class="${cx('c-dialog', states(kind))}" role="dialog" aria-modal="true" aria-label="${esc(title)}"><h3>${esc(title)}</h3><div class="c-dialog-body">${body}</div><div class="c-dialog-btns">${buttons.join('')}</div></div>`;
 }
 
 export function toast(text, { kind = '', action = '' } = {}) {

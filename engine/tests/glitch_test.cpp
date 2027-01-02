@@ -1,4 +1,4 @@
-// The glitch and the filter sweep: what each does to a sound that begins after silence, measured on the effect by itself.
+// The glitch and the filter sweep: what each does to a sound while its number says so, measured on the effect by itself.
 #include "effects/effect.h"
 #include "project_commands.h"
 
@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <random>
 #include <vector>
@@ -20,38 +21,87 @@ namespace
     // A beat at 120 quarter notes a minute
     const int beat = 24000;
 
-    std::unique_ptr<gk::Effect> made (const std::string& type, const json& set, int channels = 1);
-
-    std::unique_ptr<gk::Effect> glitch (const json& set, int channels = 1)
+    // An effect with its numbers, so that one of them can be moved while it plays
+    struct Device
     {
-        auto one = made ("glitch", set, channels);
-        // What it does comes out 4 ms late, which it says: 192 samples
-        REQUIRE (one->latencyFrames() == 192);
-        return one;
-    }
+        std::unique_ptr<gk::Effect> effect;
+        const json* table = nullptr;
+        json values;
 
-    std::unique_ptr<gk::Effect> made (const std::string& type, const json& set, int channels)
-    {
-        const auto* table = gk::bundledEffect (type);
-        REQUIRE (table != nullptr);
-        json values = json::object();
-
-        for (const auto& row : (*table)["parameters"])
-            values[row["id"].get<std::string>()] = row["default"];
-
-        for (const auto& [id, value] : set.items())
+        void set (const char* id, const json& value)
         {
             REQUIRE (values.contains (id));
             values[id] = value;
+            effect->set (gk::Parameters (*table, values));
+        }
+    };
+
+    Device made (const std::string& type, const json& set, int channels = 1, double bpm = 120)
+    {
+        Device one;
+        one.table = gk::bundledEffect (type);
+        REQUIRE (one.table != nullptr);
+        one.values = json::object();
+
+        for (const auto& row : (*one.table)["parameters"])
+            one.values[row["id"].get<std::string>()] = row["default"];
+
+        for (const auto& [id, value] : set.items())
+        {
+            REQUIRE (one.values.contains (id));
+            one.values[id] = value;
         }
 
-        auto one = gk::makeEffect (type);
-        REQUIRE (one != nullptr);
-        one->set (gk::Parameters (*table, values));
-        one->prepare (rate, channels);
-        one->tempo (120);
+        one.effect = gk::makeEffect (type);
+        REQUIRE (one.effect != nullptr);
+        one.effect->set (gk::Parameters (*one.table, one.values));
+        one.effect->prepare (rate, channels);
+        one.effect->tempo (bpm);
         return one;
     }
+
+    // How late the glitch is, which it says: 2 ms, 96 samples
+    const int late = 96;
+
+    Device glitch (const json& set, int channels = 1, double bpm = 120)
+    {
+        auto one = made ("glitch", set, channels, bpm);
+        REQUIRE (one.effect->latencyFrames() == late);
+        return one;
+    }
+
+    // One number of a device at a sample: from there on it is that
+    struct At { int frame; double value; };
+
+    // What comes out, put back in its place as the engine does for an effect that is late. The number `id` is moved
+    // at the samples given, which are samples of what goes in.
+    std::vector<float> through (Device& d, std::vector<float> mono, const char* id = nullptr, std::vector<At> moves = {}, int block = 512)
+    {
+        const auto by = d.effect->latencyFrames();
+        mono.resize (mono.size() + static_cast<std::size_t> (by), 0.0f);
+        std::size_t next = 0;
+
+        for (std::size_t at = 0; at < mono.size();)
+        {
+            while (next < moves.size() && static_cast<std::size_t> (moves[next].frame) <= at)
+                d.set (id, moves[next++].value);
+
+            auto length = std::min (mono.size() - at, static_cast<std::size_t> (block));
+
+            if (next < moves.size())
+                length = std::min (length, static_cast<std::size_t> (moves[next].frame) - at);
+
+            float* channels[] = { mono.data() + at };
+            d.effect->process (channels, 1, static_cast<int> (length));
+            at += length;
+        }
+
+        mono.erase (mono.begin(), mono.begin() + by);
+        return mono;
+    }
+
+    // On from one sample to another
+    std::vector<At> on (int from, int to) { return { { from, 1.0 }, { to, 0.0 } }; }
 
     // Silence, then noise that is never zero, then silence
     std::vector<float> burst (int before, int frames, int after, unsigned seed = 3)
@@ -76,25 +126,6 @@ namespace
         return all;
     }
 
-    // How late the glitch is: what the tests with two sides take off by hand
-    const int late = 192;
-
-    // What comes out, put back in its place as the engine does for an effect that is late
-    std::vector<float> through (gk::Effect& e, std::vector<float> mono, int block = 512)
-    {
-        const auto by = e.latencyFrames();
-        mono.resize (mono.size() + static_cast<std::size_t> (by), 0.0f);
-
-        for (std::size_t at = 0; at < mono.size(); at += static_cast<std::size_t> (block))
-        {
-            float* channels[] = { mono.data() + at };
-            e.process (channels, 1, static_cast<int> (std::min (mono.size() - at, static_cast<std::size_t> (block))));
-        }
-
-        mono.erase (mono.begin(), mono.begin() + by);
-        return mono;
-    }
-
     int crossings (const std::vector<float>& samples, int from, int to)
     {
         int count = 0;
@@ -116,15 +147,19 @@ namespace
     }
 }
 
-TEST_CASE ("the glitch repeats the first slice of a sound for as long as sound goes in, and is silent otherwise")
+TEST_CASE ("the glitch lets the sound pass as it is until it is on, and repeats the first slice from there")
 {
     // A sixteenth at 120 is 6000 samples; the fades at a pass's ends are 2 ms, 96 samples
     const int slice = 6000, fade = 96, before = 1000;
-    const auto in = burst (before, beat, 5000);
-    const auto out = through (*glitch ({ { "mode", "repeat" }, { "slice", "1/16" } }), in);
+    // Sound all the way: before the beat, through it and after
+    const auto in = burst (0, before + beat + 5000, 0);
+    const json set = { { "mode", "repeat" }, { "slice", "1/16" } };
+    auto device = glitch (set);
+    const auto out = through (device, in, "on", on (before, before + beat));
 
-    // Nothing before the sound
-    CHECK (peak (out, 0, before) == 0.0);
+    // Before it is on, the sound itself
+    for (int j = 0; j < before; j += 3)
+        REQUIRE (out[static_cast<std::size_t> (j)] == in[static_cast<std::size_t> (j)]);
 
     // The first pass is the sound itself, fading out over its last 2 ms
     for (int j = 0; j < slice - fade; j += 7)
@@ -135,42 +170,40 @@ TEST_CASE ("the glitch repeats the first slice of a sound for as long as sound g
     // The three passes after it are the first slice again, and not what went in there
     for (int pass = 1; pass < 4; ++pass)
     {
-        for (int j = fade; j < slice - fade; j += 11)
+        for (int j = fade; j < slice - 2 * fade; j += 11)
             CHECK (out[static_cast<std::size_t> (before + pass * slice + j)] == in[static_cast<std::size_t> (before + j)]);
 
         // Each begins in a fade, so the seam does not click
         CHECK (std::abs (out[static_cast<std::size_t> (before + pass * slice)]) < 0.01);
     }
 
-    // The sound that went in is over, and with it the repeat: there is no tail
-    CHECK (peak (out, before + beat - 2 * fade, before + beat - fade) > 0.1);
-    CHECK (peak (out, before + beat, static_cast<int> (out.size())) == 0.0);
+    // Where it goes off the sound itself is there again, whole and at once
+    for (int j = 0; j < 5000; j += 3)
+        REQUIRE (out[static_cast<std::size_t> (before + beat + j)] == in[static_cast<std::size_t> (before + beat + j)]);
 
-    SECTION ("a sound that ends in the middle of a pass: the repeat ends there too, in a fade of 2 ms")
+    // Over the 2 ms before that, what the glitch made fades into the sound: half way it is half of each
+    // (What it made is the end of a pass there, which fades too: half of a half)
+    const auto half = static_cast<std::size_t> (before + beat - 48);
+    CHECK (out[half] == Approx ((47.0 / 96.0) * 0.5 * in[static_cast<std::size_t> (before + slice - 48)] + (49.0 / 96.0) * in[half]).margin (1.0e-5));
+
+    SECTION ("while it is off it does nothing at all")
     {
-        // 3000 samples short of the beat: half a slice into the fourth pass
-        const auto shortIn = burst (before, beat - 3000, 5000);
-        const auto heard = through (*glitch ({ { "mode", "repeat" }, { "slice", "1/16" } }), shortIn);
-        const auto end = before + beat - 3000;
-        // Up to 2 ms before the end it is the slice as it is
-        CHECK (heard[static_cast<std::size_t> (end - fade - 1)] == shortIn[static_cast<std::size_t> (before + 3000 - fade - 1)]);
-        // Then it falls in a straight line to nothing
-        CHECK (heard[static_cast<std::size_t> (end - fade / 2)] == Approx (0.5 * shortIn[static_cast<std::size_t> (before + 3000 - fade / 2)]).margin (0.02));
-        CHECK (std::abs (heard[static_cast<std::size_t> (end - 1)]) < 0.01);
-        CHECK (peak (heard, end, static_cast<int> (heard.size())) == 0.0);
+        auto off = glitch (set);
+        CHECK (through (off, in) == in);
     }
 
     SECTION ("it is the same in blocks of any length")
     {
-        CHECK (through (*glitch ({ { "mode", "repeat" }, { "slice", "1/16" } }), in, 37) == out);
-        CHECK (through (*glitch ({ { "mode", "repeat" }, { "slice", "1/16" } }), in, 4096) == out);
+        auto small = glitch (set);
+        CHECK (through (small, in, "on", on (before, before + beat), 37) == out);
+        auto large = glitch (set);
+        CHECK (through (large, in, "on", on (before, before + beat), 4096) == out);
     }
 
     SECTION ("the slice is a note value at the tempo of the song")
     {
-        auto slow = glitch ({ { "mode", "repeat" }, { "slice", "1/16" } });
-        slow->tempo (60);
-        const auto heard = through (*slow, in);
+        auto slow = glitch (set, 1, 60);
+        const auto heard = through (slow, in, "on", on (before, before + beat));
 
         // At 60 a sixteenth is 12000 samples: the second 6000 are still the sound itself
         for (int j = slice; j < 2 * slice - fade; j += 13)
@@ -180,48 +213,125 @@ TEST_CASE ("the glitch repeats the first slice of a sound for as long as sound g
             CHECK (heard[static_cast<std::size_t> (before + 2 * slice + j)] == in[static_cast<std::size_t> (before + j)]);
     }
 
-    SECTION ("a sound that begins after silence is a new beginning, with a slice of its own")
+    SECTION ("on a second time it begins again, with a slice of its own")
     {
-        auto twice = in;
-        const auto second = burst (0, beat, 2000, 9);
-        twice.insert (twice.end(), second.begin(), second.end());
-        const auto heard = through (*glitch ({ { "mode", "repeat" }, { "slice", "1/8" } }), twice);
-        const auto start = static_cast<int> (in.size());
+        auto twice = glitch ({ { "mode", "repeat" }, { "slice", "1/8" } });
+        const auto longer = burst (0, before + 3 * beat, 0, 9);
+        const int again = before + 2 * beat;
+        const auto heard = through (twice, longer, "on", { { before, 1.0 }, { before + beat, 0.0 }, { again, 1.0 }, { again + beat, 0.0 } });
 
-        for (int j = fade; j < 12000 - fade; j += 17)
-            CHECK (heard[static_cast<std::size_t> (start + 12000 + j)] == second[static_cast<std::size_t> (j)]);
+        for (int j = fade; j < 12000 - 2 * fade; j += 17)
+        {
+            CHECK (heard[static_cast<std::size_t> (before + 12000 + j)] == longer[static_cast<std::size_t> (before + j)]);
+            CHECK (heard[static_cast<std::size_t> (again + 12000 + j)] == longer[static_cast<std::size_t> (again + j)]);
+        }
+
+        // Between the two it is the sound
+        CHECK (heard[static_cast<std::size_t> (before + beat + 700)] == longer[static_cast<std::size_t> (before + beat + 700)]);
     }
 
-    SECTION ("both sides are one sound: the repeat begins where either does")
+    SECTION ("on from the first sample, as when the song is started in the middle of such a moment: it begins there")
     {
-        auto two = glitch ({ { "mode", "repeat" }, { "slice", "1/16" } }, 2);
+        auto from = glitch ({ { "mode", "repeat" }, { "slice", "1/16" }, { "on", 1 } });
+        const auto heard = through (from, in);
+
+        for (int j = fade; j < slice - fade; j += 23)
+            CHECK (heard[static_cast<std::size_t> (2 * slice + j)] == in[static_cast<std::size_t> (j)]);
+    }
+
+    SECTION ("each side repeats its own sound")
+    {
+        auto two = glitch (set, 2);
         auto left = in;
-        // The right side begins half a slice later
-        std::vector<float> right (in.size(), 0.0f);
-        std::copy (in.begin() + before, in.begin() + before + beat - 3000, right.begin() + before + 3000);
+        auto right = burst (0, static_cast<int> (in.size()), 0, 21);
         const auto rightIn = right;
         left.resize (left.size() + late, 0.0f);
         right.resize (right.size() + late, 0.0f);
-        float* channels[] = { left.data(), right.data() };
-        two->process (channels, 2, static_cast<int> (left.size()));
+        float* start[] = { left.data(), right.data() };
+        two.effect->process (start, 2, before);
+        two.set ("on", 1);
+        float* middle[] = { left.data() + before, right.data() + before };
+        two.effect->process (middle, 2, beat);
+        two.set ("on", 0);
+        float* rest[] = { left.data() + before + beat, right.data() + before + beat };
+        two.effect->process (rest, 2, static_cast<int> (left.size()) - before - beat);
         left.erase (left.begin(), left.begin() + late);
         right.erase (right.begin(), right.begin() + late);
         CHECK (left == out);
 
-        for (int j = 3000 + fade; j < slice - fade; j += 19)
+        for (int j = fade; j < slice - 2 * fade; j += 19)
             CHECK (right[static_cast<std::size_t> (before + 2 * slice + j)] == rightIn[static_cast<std::size_t> (before + j)]);
+    }
+}
+
+TEST_CASE ("the glitch is off while the song stands still, and begins again where the song goes on from another place")
+{
+    const int slice = 6000, fade = 96;
+    const auto in = burst (0, 4 * beat, 0, 5);
+    const auto feed = [&] (gk::Effect& effect, std::vector<float>& sound, int from, int frames)
+    {
+        float* channels[] = { sound.data() + from };
+        effect.process (channels, 1, frames);
+    };
+
+    SECTION ("a repeat does not go on sounding when the song is stopped in it")
+    {
+        auto device = glitch ({ { "mode", "repeat" }, { "slice", "1/16" }, { "on", 1 } });
+        auto sound = in;
+        device.effect->song (true, false);
+        feed (*device.effect, sound, 0, beat);
+        // Stopped: nothing goes in any more, and after the 2 ms that were on their way nothing comes out
+        std::fill (sound.begin() + beat, sound.end(), 0.0f);
+        device.effect->song (false, false);
+        feed (*device.effect, sound, beat, beat);
+        CHECK (peak (sound, beat + late, 2 * beat) == 0.0);
+    }
+
+    SECTION ("a tape that stood still runs again at the turn of a loop")
+    {
+        auto device = glitch ({ { "mode", "tapeStop" }, { "stopBeats", 1 }, { "on", 1 } });
+        auto sound = in;
+        device.effect->song (true, false);
+        feed (*device.effect, sound, 0, 2 * beat);
+        device.effect->song (true, true);
+        // It stands still through the second beat
+        CHECK (peak (sound, beat + late + 200, 2 * beat) == 0.0);
+        // The loop turns: the block does not go on from the last one
+        device.effect->song (true, false);
+        feed (*device.effect, sound, 2 * beat, 2 * beat);
+        // What was on its way out is gone, and the tape begins with the sound as it goes in there
+        CHECK (sound[static_cast<std::size_t> (2 * beat + late)] == in[static_cast<std::size_t> (2 * beat)]);
+        CHECK (peak (sound, 2 * beat + late, 2 * beat + 6000) > 0.2);
+    }
+
+    SECTION ("a repeat takes a new slice after a move to another place, and goes on undisturbed otherwise")
+    {
+        auto device = glitch ({ { "mode", "repeat" }, { "slice", "1/16" }, { "on", 1 } });
+        auto sound = in;
+        device.effect->song (true, false);
+        feed (*device.effect, sound, 0, beat);
+        device.effect->song (true, true);
+        feed (*device.effect, sound, beat, beat);
+        // Going on, the fifth pass is still the first slice (all of it comes out 2 ms late here)
+        CHECK (sound[static_cast<std::size_t> (beat + late + 3000)] == in[3000]);
+        device.effect->song (true, false);
+        feed (*device.effect, sound, 2 * beat, 2 * beat);
+        // After the move the slice is the one that begins there
+        CHECK (sound[static_cast<std::size_t> (2 * beat + late + slice + fade + 500)] == in[static_cast<std::size_t> (2 * beat + fade + 500)]);
     }
 }
 
 TEST_CASE ("the glitch stops a sound like a tape: its pitch falls to nothing over a number of beats")
 {
-    // A tone of 1000 Hz for two beats; the tape stops over one
-    const int before = 500;
-    const auto in = tone (before, 2 * beat, 4000, 1000.0);
-    const auto out = through (*glitch ({ { "mode", "tapeStop" }, { "stopBeats", 1 } }), in);
+    // A tone of 1000 Hz all the way; the tape stops over one beat, and it is on for two
+    const int before = 480;
+    const auto in = tone (0, before + 3 * beat, 0, 1000.0);
+    const json set = { { "mode", "tapeStop" }, { "stopBeats", 1 } };
+    auto device = glitch (set);
+    const auto out = through (device, in, "on", on (before, before + 2 * beat));
 
-    CHECK (peak (out, 0, before) == 0.0);
     // It begins as the sound itself
+    CHECK (out[static_cast<std::size_t> (before - 1)] == in[static_cast<std::size_t> (before - 1)]);
     CHECK (out[static_cast<std::size_t> (before)] == in[static_cast<std::size_t> (before)]);
     CHECK (out[static_cast<std::size_t> (before + 20)] == Approx (in[static_cast<std::size_t> (before + 20)]).margin (0.01));
 
@@ -233,35 +343,36 @@ TEST_CASE ("the glitch stops a sound like a tape: its pitch falls to nothing ove
     CHECK (peak (out, before + beat / 2, before + 3 * beat / 4) == Approx (0.5).margin (0.01));
     CHECK (peak (out, before + beat - 240, before + beat) < 0.06);
 
-    // Then it stands still, though the sound goes on going in
-    CHECK (peak (out, before + beat, static_cast<int> (out.size())) == 0.0);
+    // Then it stands still for as long as it is on, though the sound goes on going in
+    CHECK (peak (out, before + beat, before + 2 * beat - late) == 0.0);
+    // And where it goes off the sound is there again
+    CHECK (out[static_cast<std::size_t> (before + 2 * beat)] == in[static_cast<std::size_t> (before + 2 * beat)]);
+    CHECK (out[static_cast<std::size_t> (before + 2 * beat + 777)] == in[static_cast<std::size_t> (before + 2 * beat + 777)]);
 
     SECTION ("it is the same in blocks of any length, and nothing in it is not a number")
     {
-        CHECK (through (*glitch ({ { "mode", "tapeStop" }, { "stopBeats", 1 } }), in, 61) == out);
+        auto other = glitch (set);
+        CHECK (through (other, in, "on", on (before, before + 2 * beat), 61) == out);
 
         for (const auto sample : out)
             REQUIRE (std::isfinite (sample));
     }
 
-    SECTION ("the next sound after silence is played from the start again")
+    SECTION ("on again, it plays from there and stops again")
     {
-        auto twice = in;
-        const auto second = tone (0, beat, 100, 1000.0);
-        twice.insert (twice.end(), second.begin(), second.end());
-        const auto heard = through (*glitch ({ { "mode", "tapeStop" }, { "stopBeats", 1 } }), twice);
-        const auto start = static_cast<int> (in.size());
-        CHECK (heard[static_cast<std::size_t> (start)] == second[0]);
-        CHECK (crossings (heard, start, start + beat / 4) == Approx (0.875 * 250).margin (4));
+        auto twice = glitch (set);
+        const int again = before + 2 * beat + 4800;
+        const auto heard = through (twice, in, "on", { { before, 1.0 }, { before + 2 * beat, 0.0 }, { again, 1.0 } });
+        CHECK (heard[static_cast<std::size_t> (again)] == in[static_cast<std::size_t> (again)]);
+        CHECK (crossings (heard, again, again + beat / 4) == Approx (0.875 * 250).margin (4));
     }
 
     SECTION ("a stop that would take longer than it can keep is as long as it can keep")
     {
         // Eight beats at 20 are 24 seconds: it keeps 8, so it stops over 16
-        auto slow = glitch ({ { "mode", "tapeStop" }, { "stopBeats", 8 } });
-        slow->tempo (20);
-        const auto longIn = tone (100, static_cast<int> (17 * rate), 0, 200.0);
-        const auto heard = through (*slow, longIn, 4096);
+        auto slow = glitch ({ { "mode", "tapeStop" }, { "stopBeats", 8 }, { "on", 1 } }, 1, 20);
+        const auto longIn = tone (0, static_cast<int> (17 * rate), 0, 200.0);
+        const auto heard = through (slow, longIn, nullptr, {}, 4096);
         CHECK (peak (heard, static_cast<int> (8 * rate), static_cast<int> (9 * rate)) > 0.4);
         CHECK (peak (heard, static_cast<int> (16.2 * rate), static_cast<int> (17 * rate)) == 0.0);
     }
@@ -269,33 +380,47 @@ TEST_CASE ("the glitch stops a sound like a tape: its pitch falls to nothing ove
 
 TEST_CASE ("the glitch makes a sound coarse: few bits, and each sample held for several")
 {
-    const auto in = tone (300, beat, 2000, 220.0);
+    const int before = 300;
+    const auto in = tone (0, before + beat + 2000, 0, 220.0);
     // Four bits are sixteen levels: steps of an eighth. 6000 Hz at 48000 is every eighth sample.
-    const auto out = through (*glitch ({ { "mode", "crush" }, { "bits", 4 }, { "holdHz", 6000 } }), in);
+    auto device = glitch ({ { "mode", "crush" }, { "bits", 4 }, { "holdHz", 6000 } });
+    const auto out = through (device, in, "on", on (before, before + beat));
 
-    CHECK (peak (out, 0, 300) == 0.0);
+    for (int j = 0; j < before; ++j)
+        REQUIRE (out[static_cast<std::size_t> (j)] == in[static_cast<std::size_t> (j)]);
 
-    for (std::size_t i = 300; i < 300 + static_cast<std::size_t> (beat); ++i)
+    // (Up to the 2 ms in which it fades back into the sound)
+    const auto end = static_cast<std::size_t> (before + beat - late);
+
+    for (std::size_t i = static_cast<std::size_t> (before); i < end; ++i)
         REQUIRE (std::abs (out[i] * 8.0f - std::round (out[i] * 8.0f)) < 1.0e-6f);
 
     // Held: in a stretch of eight samples there is one value, and the next stretch has its own
     int changes = 0;
 
-    for (std::size_t i = 301; i < 300 + static_cast<std::size_t> (beat); ++i)
+    for (std::size_t i = static_cast<std::size_t> (before) + 1; i < end; ++i)
         changes += out[i] != out[i - 1] ? 1 : 0;
 
     CHECK (changes <= beat / 8);
     CHECK (changes > beat / 80);
-    CHECK (peak (out, 300, 300 + beat) == Approx (0.5).margin (0.01));
-    // Nothing goes in any more: nothing comes out, from one hold later on
-    CHECK (peak (out, 300 + beat + 8, static_cast<int> (out.size())) == 0.0);
+    CHECK (peak (out, before, before + beat - late) == Approx (0.5).margin (0.01));
+
+    for (int j = before + beat; j < before + beat + 2000; ++j)
+        REQUIRE (out[static_cast<std::size_t> (j)] == in[static_cast<std::size_t> (j)]);
 
     SECTION ("with all its bits and every sample it is the sound itself")
     {
-        const auto plain = through (*glitch ({ { "mode", "crush" }, { "bits", 16 }, { "holdHz", 48000 } }), in);
+        auto fine = glitch ({ { "mode", "crush" }, { "bits", 16 }, { "holdHz", 48000 }, { "on", 1 } });
+        const auto plain = through (fine, in);
 
         for (std::size_t i = 0; i < in.size(); i += 5)
             CHECK (plain[i] == Approx (in[i]).margin (1.0 / 32768.0));
+    }
+
+    SECTION ("silence stays silence")
+    {
+        auto quiet = glitch ({ { "mode", "crush" }, { "bits", 4 }, { "holdHz", 6000 }, { "on", 1 } });
+        CHECK (peak (through (quiet, std::vector<float> (5000, 0.0f)), 0, 5000) == 0.0);
     }
 }
 
@@ -310,65 +435,111 @@ namespace
 
         return std::sqrt (sum / std::max (1, to - from));
     }
+
+    // A line of the amount from one value to another over a stretch, in steps of 64 samples as the engine gives it
+    std::vector<At> line (int from, int to, double a, double b)
+    {
+        std::vector<At> moves;
+
+        for (int at = from; at < to; at += 64)
+            moves.push_back ({ at, a + (b - a) * (at - from) / static_cast<double> (to - from) });
+
+        moves.push_back ({ to, b });
+        return moves;
+    }
 }
 
-TEST_CASE ("the filter sweep closes over its beats from where a sound begins, or opens")
+TEST_CASE ("the filter sweep is where its amount says: open at 0, closed at 1, evenly in pitch between")
 {
-    const int before = 700;
-    const auto hiss = burst (before, beat, 3000);
+    const int before = 704;
+    const auto hiss = burst (0, before + beat + 3000, 0);
+    const json set = { { "lowHz", 250 } };
 
-    SECTION ("closing: noise gets duller and quieter, all the way")
+    SECTION ("at 0 it does nothing at all")
     {
-        const auto out = through (*made ("sweep", { { "direction", "close" }, { "beats", 1 }, { "lowHz", 250 } }), hiss);
-        CHECK (peak (out, 0, before) == 0.0);
-        // Open, it is nearly the sound itself; at the end what is left is what noise has under 250 Hz
+        auto open = made ("sweep", set);
+        CHECK (open.effect->latencyFrames() == 0);
+        CHECK (through (open, hiss) == hiss);
+    }
+
+    SECTION ("closing over a beat: noise gets duller and quieter, all the way, and is itself again after")
+    {
+        auto moves = line (before, before + beat, 0.0, 1.0);
+        moves.push_back ({ before + beat, 0.0 });
+        auto device = made ("sweep", set);
+        const auto out = through (device, hiss, "amount", moves);
+
+        for (int j = 0; j < before; j += 3)
+            REQUIRE (out[static_cast<std::size_t> (j)] == hiss[static_cast<std::size_t> (j)]);
+
+        // Nearly open it is nearly the sound itself; at the end what is left is what noise has under 250 Hz
         CHECK (rms (out, before, before + 1500) == Approx (rms (hiss, before, before + 1500)).epsilon (0.2));
         CHECK (rms (out, before + beat - 1500, before + beat) < 0.2 * rms (hiss, before, before + 1500));
         CHECK (crossings (out, before, before + 3000) > 8 * crossings (out, before + beat - 3000, before + beat));
         // And in between it is in between
         CHECK (crossings (out, before + 10500, before + 13500) < crossings (out, before, before + 3000));
         CHECK (crossings (out, before + 10500, before + 13500) > crossings (out, before + beat - 3000, before + beat));
+
+        // Back at 0 it opens within a few milliseconds, and then it is out of the way
+        CHECK (rms (out, before + beat + 480, before + beat + 1500) == Approx (rms (hiss, before + beat + 480, before + beat + 1500)).epsilon (0.1));
+
+        for (int j = before + beat + 2000; j < before + beat + 3000; ++j)
+            REQUIRE (out[static_cast<std::size_t> (j)] == hiss[static_cast<std::size_t> (j)]);
+
         // In blocks of any length it is the same
-        CHECK (through (*made ("sweep", { { "direction", "close" }, { "beats", 1 }, { "lowHz", 250 } }), hiss, 53) == out);
+        auto other = made ("sweep", set);
+        CHECK (through (other, hiss, "amount", moves, 53) == out);
     }
 
     SECTION ("opening: it begins dull and ends as the sound")
     {
-        const auto out = through (*made ("sweep", { { "direction", "open" }, { "beats", 1 }, { "lowHz", 250 } }), hiss);
-        CHECK (rms (out, before, before + 1500) < 0.25 * rms (hiss, before, before + 1500));
+        auto device = made ("sweep", set);
+        const auto out = through (device, hiss, "amount", line (before, before + beat, 1.0, 0.0));
+        CHECK (rms (out, before + 300, before + 1800) < 0.25 * rms (hiss, before + 300, before + 1800));
         CHECK (rms (out, before + beat - 1500, before + beat) == Approx (rms (hiss, before + beat - 1500, before + beat)).epsilon (0.2));
-        CHECK (crossings (out, before + beat - 3000, before + beat) > 8 * crossings (out, before, before + 3000));
+        CHECK (crossings (out, before + beat - 3000, before + beat) > 8 * crossings (out, before + 300, before + 3300));
     }
 
-    SECTION ("where it is moves evenly in pitch, over beats at the song's tempo")
+    SECTION ("a tone two octaves over where it is closed is 24 dB down; half way there the tone passes")
     {
-        // A tone of 1000 Hz for two beats. Closed at 250 Hz the filter is two octaves under it: 24 dB down,
-        // from the end of the first beat on.
-        const auto in = tone (before, 2 * beat, 2000, 1000.0);
-        const auto closed = through (*made ("sweep", { { "direction", "close" }, { "beats", 1 }, { "lowHz", 250 } }), in);
-        CHECK (peak (closed, before, before + 2000) == Approx (0.5).margin (0.03));
-        CHECK (peak (closed, before + beat + 2000, before + 2 * beat) == Approx (0.5 * std::pow (10.0, -24.0 / 20.0)).margin (0.004));
-        // Half way through the beat it is at about 2.2 kHz, and the tone is as it was
-        CHECK (peak (closed, before + beat / 2 - 500, before + beat / 2) > 0.45);
+        const auto in = tone (0, 2 * beat, 0, 1000.0);
+        auto closed = made ("sweep", { { "lowHz", 250 }, { "amount", 1 } });
+        const auto low = through (closed, in);
+        CHECK (peak (low, 4000, 2 * beat) == Approx (0.5 * std::pow (10.0, -24.0 / 20.0)).margin (0.004));
 
-        // At 60 a beat is twice as long: after the same time it is half way, at about 2.2 kHz, and the tone passes
-        auto slow = made ("sweep", { { "direction", "close" }, { "beats", 1 }, { "lowHz", 250 } });
-        slow->tempo (60);
-        const auto half = through (*slow, in);
-        CHECK (peak (half, before + beat - 1000, before + beat) > 0.4);
+        // Half way in pitch from 20 kHz to 250 Hz is about 2.2 kHz
+        auto halfWay = made ("sweep", { { "lowHz", 250 }, { "amount", 0.5 } });
+        const auto half = through (halfWay, in);
+        CHECK (peak (half, 4000, 2 * beat) > 0.45);
+        CHECK (peak (half, 4000, 2 * beat) < 0.6);
     }
 
-    SECTION ("the next sound after silence begins it again, and it stays where it got to until then")
+    SECTION ("a jump of the amount is followed in a few milliseconds, and does not click")
     {
-        auto twice = burst (before, 2 * beat, 1000);
-        const auto second = burst (0, beat, 500, 11);
-        twice.insert (twice.end(), second.begin(), second.end());
-        const auto out = through (*made ("sweep", { { "direction", "close" }, { "beats", 1 }, { "lowHz", 250 } }), twice);
-        // The first sound is two beats long: through the second beat it stays closed
-        CHECK (rms (out, before + beat + 3000, before + 2 * beat) < 0.2 * rms (twice, before, before + 1500));
-        // The second sound begins open again
-        const auto start = before + 2 * beat + 1000;
-        CHECK (rms (out, start, start + 1500) == Approx (rms (twice, start, start + 1500)).epsilon (0.2));
+        const auto in = tone (0, beat, 0, 1000.0);
+        auto device = made ("sweep", set);
+        const auto out = through (device, in, "amount", { { 6000, 1.0 } });
+        // Right at the jump it is still the sound
+        CHECK (out[6000] == Approx (in[6000]).margin (0.02));
+        double jump = 0;
+
+        // From one sample to the next it never moves further than the tone itself does: 0.065
+        for (std::size_t i = 5990; i < 6600; ++i)
+            jump = std::max (jump, std::abs (static_cast<double> (out[i]) - out[i - 1]));
+
+        CHECK (jump < 0.07);
+        // And 10 ms on it is closed
+        CHECK (peak (out, 6480, 12000) < 0.06);
+    }
+
+    SECTION ("nothing in it is not a number, whatever goes in")
+    {
+        auto odd = hiss;
+        odd[900] = std::numeric_limits<float>::quiet_NaN();
+        odd[901] = std::numeric_limits<float>::infinity();
+        auto device = made ("sweep", { { "lowHz", 100 }, { "amount", 0.7 } });
+
+        for (const auto sample : through (device, odd))
+            REQUIRE (std::isfinite (sample));
     }
 }
-

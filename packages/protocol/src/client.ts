@@ -208,6 +208,17 @@ export class EngineClient {
       return;
     }
 
+    // An error with no id: the engine could not read a message at all (too long, or no JSON), so it can't say which
+    // request that was. None of those that wait may be left waiting for good: they all end with the engine's words.
+    if (message.id === null && message.error) {
+      const words = typeof message.error.message === 'string' ? message.error.message : 'The engine could not read a message.';
+      const code = typeof message.error.code === 'number' ? message.error.code : -32700;
+      const all = [...this.waiting.values()];
+      this.waiting.clear();
+      for (const one of all) one.reject(new EngineError(code, words, {}));
+      return;
+    }
+
     if (typeof message.id !== 'number') return;
     const waiting = this.waiting.get(message.id);
     if (!waiting) return;

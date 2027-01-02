@@ -149,52 +149,66 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     expect(flair(then, flairTracks.space)).toEqual([[6, 3, 1], [12, 2, 2], [12, 2, 2]]);
   }, 120000);
 
-  test('a glitch: the last beat or bar of a track through the device, on a Flair track for what it does, and out again', async () => {
+  test('a glitch: the last beat or bar of a track through a device in the track itself, and out again', async () => {
     const before = await project();
-    const device = (now: Project, name: string): unknown => now.tracks.find((track) => track.name === name)?.plugins.map((plugin) => [plugin.type, plugin.parameters.mode, plugin.parameters.slice, plugin.parameters.stopBeats]);
+    const devices = (now: Project, name: string): unknown => now.tracks.find((track) => track.name === name)!.plugins.map((plugin) => [plugin.type, plugin.parameters.mode, plugin.parameters.slice, plugin.parameters.stopBeats, plugin.parameters.on]);
+    const lines = (now: Project, name: string): unknown => now.tracks.find((track) => track.name === name)!.automation.map((lane) => [lane.target.kind === 'parameter' ? lane.target.parameterId : lane.target.kind, lane.points.map((point) => [point.beat, point.value])]);
+    const flairs = (now: Project): string[] => now.tracks.filter((track) => isFlair(track)).map((track) => track.name);
     // How loud a track is from one beat to another, as the engine measures it
-    const heard = async (name: string, from: number, to: number): Promise<number | null> => {
+    const heard = async (name: string, from: number, to: number): Promise<number> => {
       const now = await project();
-      return (await measureTrack(client, user, now.tracks.find((track) => track.name === name)!.id, 'output', { from: { beats: from }, to: { beats: to } })).loudness.momentaryMaxLufs;
+      return (await measureTrack(client, user, now.tracks.find((track) => track.name === name)!.id, 'output', { from: { beats: from }, to: { beats: to } })).dynamics.rmsDb ?? -200;
     };
+    const plain = await heard('Drums', 7, 8);
+
+    // The drums have an EQ of their own: the device goes in ahead of it
+    const eq = (await client.command('plugin.insert', { meta: user, trackId: ids.Drums!, type: 'eq' })).plugin.id;
+    const start = await project();
 
     // The drums' last beat before the chorus repeats its first sixteenth
-    const repeat = buildMove(before, { move: 'glitch', section_id: sections[1]!, glitch: 'repeat', track_ids: [ids.Drums!] });
+    const repeat = buildMove(start, { move: 'glitch', section_id: sections[1]!, glitch: 'repeat', track_ids: [ids.Drums!] });
     expect(repeat.words).toBe('Glitch: "Drums" repeats a sixteenth through the last beat before "Chorus".');
     await client.command('batch.apply', { meta: user, commands: repeat.apply });
     let now = await project();
-    // The beat is on a track of the device's, which plays into the Flair bus, and is cut from the drums
-    expect(flair(now, flairTracks.repeat16)).toEqual([[7, 3.5, 0.5]]);
-    expect(device(now, flairTracks.repeat16)).toEqual([['glitch', 'repeat', '1/16', 1]]);
-    expect(now.tracks.find((track) => track.name === flairTracks.repeat16)!.outputTrackId).toBe(now.tracks.find((track) => track.name === flairBus)!.id);
-    expect(isFlair(now.tracks.find((track) => track.name === flairTracks.repeat16)!)).toBe(true);
-    expect(now.tracks.find((track) => track.name === 'Drums')!.clips.map((clip) => +clip.lengthSeconds.toFixed(3))).toEqual([3.5, 4, 4]);
-    // The device sounds for that beat, and only then
-    expect(await heard(flairTracks.repeat16, 6, 8)).toBeGreaterThan(-60);
-    const silent = await heard(flairTracks.repeat16, 8, 12);
-    expect(silent === null || silent < -100).toBe(true);
+    // The device is the first of the track's effects, off but for the beat: on at beat 7, off 1.5 ms before beat 8
+    expect(devices(now, 'Drums')).toEqual([['glitch', 'repeat', '1/16', 1, 0], ['eq', undefined, undefined, undefined, undefined]]);
+    expect(lines(now, 'Drums')).toEqual([['on', [[7, 0], [7, 1], [7.997, 1], [7.997, 0]]]]);
+    // No clip is touched and no track is made: the beat stays where its pan and its effects are
+    expect(own(now)).toEqual(own(start));
+    expect(flairs(now)).toEqual(flairs(start));
+    // It sounds for that beat, and the rest of the track is as it was
+    expect(await heard('Drums', 7, 8)).toBeGreaterThan(-60);
+    expect(await heard('Drums', 8, 12)).toBeCloseTo(await heard('Drums', 0, 4), 1);
     await client.command('batch.apply', { meta: user, commands: repeat.undo });
-    expect(own(await project())).toEqual(own(before));
-    expect(flair(await project(), flairTracks.repeat16)).toEqual([]);
+    now = await project();
+    expect(devices(now, 'Drums')).toEqual([['eq', undefined, undefined, undefined, undefined]]);
+    expect(lines(now, 'Drums')).toEqual([]);
+    expect(await heard('Drums', 7, 8)).toBeCloseTo(plain, 1);
+    await client.command('plugin.remove', { meta: user, pluginId: eq });
 
     // Two tracks slow to a standstill over the bar before the outro: a tape that stops over the four beats of a bar
     const stop = buildMove(await project(), { move: 'glitch', section_id: sections[2]!, glitch: 'tape_stop', length: 'bar', track_ids: [ids.Drums!, ids.Bass!] });
     expect(stop.words).toBe('Glitch: "Drums" and "Bass" slow to a standstill over the last bar before "Outro", like a tape that is stopped.');
     await client.command('batch.apply', { meta: user, commands: stop.apply });
     now = await project();
-    expect(flair(now, flairTracks.stopBar)).toEqual([[12, 2, 2], [12, 2, 2]]);
-    expect(device(now, flairTracks.stopBar)).toEqual([['glitch', 'tapeStop', '1/16', 4]]);
-    // It is heard as the bar begins, and stands still before the bar is over
-    expect(await heard(flairTracks.stopBar, 12, 14)).toBeGreaterThan(-60);
+    for (const name of ['Drums', 'Bass']) {
+      expect(devices(now, name), name).toEqual([['glitch', 'tapeStop', '1/16', 4, 0]]);
+      expect(lines(now, name), name).toEqual([['on', [[12, 0], [12, 1], [15.997, 1], [15.997, 0]]]]);
+    }
+    // It is heard as the bar begins (what the tape does to it is the engine's to test)
+    expect(await heard('Drums', 12, 13)).toBeGreaterThan(-60);
     await client.command('batch.apply', { meta: user, commands: stop.undo });
     expect(own(await project())).toEqual(own(before));
+    expect((await project()).tracks.flatMap((track) => track.plugins)).toEqual([]);
 
-    // A crush, and the repeat's other slices, each on its own track
-    expect(buildMove(before, { move: 'glitch', section_id: sections[1]!, glitch: 'crush', track_id: ids.Vocals! }).words).toBe('Glitch: "Vocals" is crushed to a coarse sound through the last beat before "Chorus".');
+    // A crush, and the repeat's other slices
+    const crush = buildMove(before, { move: 'glitch', section_id: sections[1]!, glitch: 'crush', track_id: ids.Vocals! });
+    expect(crush.words).toBe('Glitch: "Vocals" is crushed to a coarse sound through the last beat before "Chorus".');
+    expect(crush.apply[0]).toMatchObject({ command: 'plugin.insert', params: { trackId: ids.Vocals, type: 'glitch', index: 0, parameters: { mode: 'crush', bits: 6, holdHz: 6000, on: 0 } } });
     const eighth = buildMove(before, { move: 'glitch', section_id: sections[1]!, glitch: 'repeat', slice: '1/8', track_ids: [ids.Bass!] });
     expect(eighth.words).toBe('Glitch: "Bass" repeats an eighth through the last beat before "Chorus".');
-    expect(JSON.stringify(eighth.apply)).toContain(`"name":"${flairTracks.repeat8}"`);
-    expect(JSON.stringify(buildMove(before, { move: 'glitch', section_id: sections[1]!, glitch: 'tape_stop', track_ids: [ids.Bass!] }).apply)).toContain(`"name":"${flairTracks.stopBeat}"`);
+    expect(eighth.apply[0]).toMatchObject({ params: { parameters: { mode: 'repeat', slice: '1/8' } } });
+    expect(buildMove(before, { move: 'glitch', section_id: sections[1]!, glitch: 'tape_stop', track_ids: [ids.Bass!] }).apply[0]).toMatchObject({ params: { parameters: { mode: 'tapeStop', stopBeats: 1 } } });
 
     // What can't be
     const said = (spec: Parameters<typeof buildMove>[1]): string => {
@@ -213,18 +227,45 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     const added = await call(session, 'add_moment', { section_id: sections[1], move: 'glitch', glitch: 'repeat', slice: '1/32', track_ids: [ids.Drums], why: 'The drums stutter into the chorus.' });
     expect(added.isError).toBe(false);
     expect(added.text).toContain('Glitch: "Drums" repeats a thirty-second through the last beat before "Chorus".');
-    expect(flair(await project(), flairTracks.repeat32)).toEqual([[7, 3.5, 0.5]]);
+    now = await project();
+    expect(devices(now, 'Drums')).toEqual([['glitch', 'repeat', '1/32', 1, 0]]);
+    const deviceId = now.tracks.find((track) => track.name === 'Drums')!.plugins[0]!.id;
+
+    // A moment's device is the moment: no stage sets it, moves it, bypasses it or takes it out, or puts one in by hand
+    const mix = new Session({ engine: client, stage: 'mix', runId: newRunId() });
+    const goal = { measure: 'band_db', of: ids.Drums, hz: 100, direction: 'up' };
+    for (const commands of [
+      [{ command: 'plugin.remove', params: { pluginId: deviceId } }],
+      [{ command: 'plugin.bypass', params: { pluginId: deviceId, bypass: true } }],
+      [{ command: 'plugin.setParameters', params: { pluginId: deviceId, parameters: { on: 1 } } }],
+    ]) {
+      const refused = await call(mix, 'edit_plugins', { reason: 'Out of the way.', goal, commands });
+      expect(refused.isError, commands[0]!.command).toBe(true);
+      expect(refused.text).toContain(`${deviceId} is the glitch of a moment at a change of section`);
+    }
+    const line = await call(mix, 'edit_automation', { reason: 'On all the way.', goal, commands: [{ command: 'automation.clear', params: { trackId: ids.Drums, target: { kind: 'parameter', pluginId: deviceId, parameterId: 'on' } } }] });
+    expect(line.text).toContain('is the glitch of a moment');
+    const byHand = await call(mix, 'edit_plugins', { reason: 'A sweep.', goal, commands: [{ command: 'plugin.insert', params: { trackId: ids.Drums, type: 'sweep' } }] });
+    expect(byHand.text).toContain('"sweep" is put in by a moment at a change of section');
+    const effects = (await call(mix, 'get_effect', {})).text;
+    expect(effects).toContain('eq - ');
+    expect(effects).not.toMatch(/^(glitch|sweep) - /m);
+    expect((await call(mix, 'get_effect', { type: 'glitch' })).isError).toBe(true);
+    expect(devices(await project(), 'Drums')).toEqual([['glitch', 'repeat', '1/32', 1, 0]]);
+
     expect((await call(session, 'remove_moment', { moment_id: /mom_[0-9a-z]{12}/.exec(added.text)![0] })).isError).toBe(false);
     expect(own(await project())).toEqual(own(before));
-  }, 120000);
+    expect((await project()).tracks.flatMap((track) => track.plugins)).toEqual([]);
+  }, 180000);
 
-  test('a filter: the last bar or two of a track through a filter that closes or opens, and out again', async () => {
+  test('a filter: the last bar or two of a track through a filter in the track itself that closes or opens, and out again', async () => {
     const before = await project();
-    const device = (now: Project, name: string): unknown => now.tracks.find((track) => track.name === name)?.plugins.map((plugin) => [plugin.type, plugin.parameters.direction, plugin.parameters.beats, plugin.parameters.lowHz]);
-    // The level of a track over the bar before the outro: before its device, and after
-    const level = async (name: string, where: 'source' | 'output'): Promise<number> => {
+    const devices = (now: Project, name: string): unknown => now.tracks.find((track) => track.name === name)!.plugins.map((plugin) => [plugin.type, plugin.parameters.amount, plugin.parameters.lowHz]);
+    const lines = (now: Project, name: string): unknown => now.tracks.find((track) => track.name === name)!.automation.map((lane) => [lane.target.kind === 'parameter' ? lane.target.parameterId : lane.target.kind, lane.points.map((point) => [point.beat, point.value])]);
+    // The level of a track over a stretch: before its effects, and after
+    const level = async (name: string, where: 'source' | 'output', from: number, to: number): Promise<number> => {
       const now = await project();
-      return (await measureTrack(client, user, now.tracks.find((track) => track.name === name)!.id, where, { from: { beats: 12 }, to: { beats: 16 } })).dynamics.rmsDb ?? -200;
+      return (await measureTrack(client, user, now.tracks.find((track) => track.name === name)!.id, where, { from: { beats: from }, to: { beats: to } })).dynamics.rmsDb ?? -200;
     };
 
     // The vocals are a tone of 1000 Hz. A filter that closes to 250 Hz over the bar before the outro lets it through
@@ -234,25 +275,33 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     expect(close.words).toBe('Filter: "Vocals" gets duller and duller over the last bar before "Outro", as a filter closes.');
     await client.command('batch.apply', { meta: user, commands: close.apply });
     let now = await project();
-    expect(flair(now, flairTracks.close1)).toEqual([[12, 2, 2]]);
-    expect(device(now, flairTracks.close1)).toEqual([['sweep', 'close', 4, 250]]);
-    expect(now.tracks.find((track) => track.name === flairTracks.close1)!.outputTrackId).toBe(now.tracks.find((track) => track.name === flairBus)!.id);
-    expect(now.tracks.find((track) => track.name === 'Vocals')!.clips.map((clip) => +clip.lengthSeconds.toFixed(3))).toEqual([4, 2, 4]);
-    const went = await level(flairTracks.close1, 'source');
-    const came = await level(flairTracks.close1, 'output');
+    // Open at the start of the bar, closed 6 ms before the outro, where it lets go
+    expect(devices(now, 'Vocals')).toEqual([['sweep', 0, 250]]);
+    expect(lines(now, 'Vocals')).toEqual([['amount', [[12, 0], [15.988, 1], [15.988, 0]]]]);
+    expect(own(now)).toEqual(own(before));
+    expect(now.tracks.filter((track) => isFlair(track))).toEqual([]);
+    const went = await level('Vocals', 'source', 12, 16);
+    const came = await level('Vocals', 'output', 12, 16);
     expect(went).toBeGreaterThan(-60);
     expect(came).toBeLessThan(went - 0.5);
     expect(came).toBeGreaterThan(went - 3);
+    // In its last beat the tone is nearly gone; in the outro it is as it goes in
+    expect(await level('Vocals', 'output', 14.95, 15.95)).toBeLessThan(went - 6);
+    expect(await level('Vocals', 'output', 16, 20)).toBeCloseTo(await level('Vocals', 'source', 16, 20), 1);
     await client.command('batch.apply', { meta: user, commands: close.undo });
-    expect(own(await project())).toEqual(own(before));
+    now = await project();
+    expect(own(now)).toEqual(own(before));
+    expect(now.tracks.flatMap((track) => [...track.plugins, ...track.automation])).toEqual([]);
 
     // Two tracks open up over two bars into the chorus: the whole verse here
     const open = buildMove(await project(), { move: 'filter', section_id: sections[1]!, filter: 'open', bars: 2, track_ids: [ids.Drums!, ids.Bass!] });
     expect(open.words).toBe('Filter: "Drums" and "Bass" begin dull and clear over the last two bars before "Chorus", as a filter opens.');
     await client.command('batch.apply', { meta: user, commands: open.apply });
     now = await project();
-    expect(flair(now, flairTracks.open2)).toEqual([[0, 0, 4], [0, 0, 4]]);
-    expect(device(now, flairTracks.open2)).toEqual([['sweep', 'open', 8, 250]]);
+    for (const name of ['Drums', 'Bass']) {
+      expect(devices(now, name), name).toEqual([['sweep', 0, 250]]);
+      expect(lines(now, name), name).toEqual([['amount', [[0, 0], [0, 1], [8, 0]]]]);
+    }
     await client.command('batch.apply', { meta: user, commands: open.undo });
     expect(own(await project())).toEqual(own(before));
 
@@ -284,7 +333,7 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     const gains = (built: ReturnType<typeof buildMove>): number[] => [...new Set(built.apply.filter((step) => step.command === 'clip.add').map((step) => (step.params as { gainDb: number }).gainDb))];
     const drums = before.tracks.find((track) => track.id === ids.Drums)!;
     const own = drums.clips[0]!.gainDb;
-    expect(gains(buildMove(before, { move: 'stutter', section_id: sections[1]!, track_id: ids.Drums! }))).toEqual([own + drums.volumeDb]);
+    expect(gains(buildMove(before, { move: 'throw', section_id: sections[1]!, track_id: ids.Drums!, effect: 'echo' }))).toEqual([own + drums.volumeDb]);
 
     // The drums 9 dB down, into a bus that is 4 dB down: 13 dB in all
     const bus = (await client.command('track.create', { meta: user, kind: 'bus', name: 'Drum bus' })).track.id;
@@ -295,27 +344,32 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     ] });
     let now = await project();
     for (const spec of [
-      { move: 'stutter', section_id: sections[1]!, track_id: ids.Drums! },
-      { move: 'glitch', section_id: sections[1]!, glitch: 'repeat', track_ids: [ids.Drums!] },
-      { move: 'filter', section_id: sections[2]!, filter: 'close', track_ids: [ids.Drums!] },
       { move: 'throw', section_id: sections[1]!, track_id: ids.Drums!, effect: 'echo' },
+      { move: 'tail', section_id: sections[2]!, track_ids: [ids.Drums!] },
     ] as Array<Parameters<typeof buildMove>[1]>) expect(gains(buildMove(now, spec)), spec.move).toEqual([own - 13]);
+    // A stutter's slices are clips of the track itself, at the clip's own gain: the track's faders are theirs too.
+    // A glitch and a filter add no clip at all.
+    expect(gains(buildMove(now, { move: 'stutter', section_id: sections[1]!, track_id: ids.Drums! }))).toEqual([own]);
+    expect(gains(buildMove(now, { move: 'glitch', section_id: sections[1]!, glitch: 'repeat', track_ids: [ids.Drums!] }))).toEqual([]);
+    expect(gains(buildMove(now, { move: 'filter', section_id: sections[2]!, filter: 'close', track_ids: [ids.Drums!] }))).toEqual([]);
     // A swell is 3 dB under the sound itself
     expect(gains(buildMove(now, { move: 'swell', section_id: sections[1]!, track_id: ids.Drums! }))).toEqual([own - 16]);
 
     // With the Flair bus there already, and turned down by 3 dB: the copy makes up for that too
-    const stutter = buildMove(now, { move: 'stutter', section_id: sections[1]!, track_id: ids.Drums! });
-    await client.command('batch.apply', { meta: user, commands: stutter.apply });
+    const thrown = buildMove(now, { move: 'throw', section_id: sections[1]!, track_id: ids.Drums!, effect: 'echo' });
+    await client.command('batch.apply', { meta: user, commands: thrown.apply });
     now = await project();
     await client.command('track.setVolume', { meta: user, trackId: now.tracks.find((track) => track.name === flairBus)!.id, volumeDb: -3 });
     now = await project();
-    expect(gains(buildMove(now, { move: 'glitch', section_id: sections[2]!, glitch: 'crush', track_ids: [ids.Drums!] }))).toEqual([own - 10]);
+    expect(gains(buildMove(now, { move: 'tail', section_id: sections[2]!, track_ids: [ids.Drums!] }))).toEqual([own - 10]);
     await client.command('track.setVolume', { meta: user, trackId: now.tracks.find((track) => track.name === flairBus)!.id, volumeDb: 0 });
+    await client.command('batch.apply', { meta: user, commands: thrown.undo });
 
-    // And it is heard so: the beat that the stutter took over is as loud in the mix as the beat before it was
-    // The drums alone come out of their bus; the stuttered beat comes out of the Flair bus
+    // A stuttered beat is heard as the track is: it comes out of the drums' own bus as loud as the beat before it
+    const stutter = buildMove(await project(), { move: 'stutter', section_id: sections[1]!, track_id: ids.Drums! });
+    await client.command('batch.apply', { meta: user, commands: stutter.apply });
     const through = async (trackId: string, from: number): Promise<number> => (await measureTrack(client, user, trackId, 'output', { from: { beats: from }, to: { beats: from + 1 } })).dynamics.rmsDb ?? -200;
-    expect(Math.abs((await through(now.tracks.find((track) => track.name === flairBus)!.id, 7)) - (await through(bus, 6)))).toBeLessThan(3);
+    expect(Math.abs((await through(bus, 7)) - (await through(bus, 6)))).toBeLessThan(1.5);
 
     // As it was
     await client.command('batch.apply', { meta: user, commands: [
@@ -346,8 +400,9 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     expect(stutter.words).toBe('Stutter: "Drums" repeats an eighth through the last beat before "Chorus".');
     await client.command('batch.apply', { meta: user, commands: stutter.apply });
     now = await project();
-    expect(flair(now, flairTracks.dry)).toEqual([[7, 3.5, 0.25], [7.5, 3.5, 0.25]]);
-    expect(now.tracks.find((track) => track.name === 'Drums')!.clips.map((clip) => +clip.lengthSeconds.toFixed(3))).toEqual([3.5, 4, 4]);
+    // Both are clips of the drums' own track, where its effects and its pan are; nothing of it is on a Flair track
+    expect(flair(now, flairTracks.dry)).toEqual([]);
+    expect(flair(now, 'Drums')).toEqual([[0, 0, 3.5], [7, 3.5, 0.25], [7.5, 3.5, 0.25], [8, 0, 4], [16, 0, 4]]);
     await client.command('batch.apply', { meta: user, commands: stutter.undo });
     expect(own(await project())).toEqual(own(before));
     expect(flair(await project(), flairTracks.dry)).toEqual([]);
@@ -491,10 +546,55 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     expect(director.progress.moments[1]!.state).toBe('dropped');
     expect(flair(await project(), flairTracks.echo)).toEqual([]);
 
+    // It was dropped after Mix had run. Back to before Mix: the checkpoint from after Arrange has the throw in it,
+    // and the list says dropped, so it is taken out of the song again
+    await director.back('mix');
+    expect(director.progress.moments[1]!.state).toBe('dropped');
+    expect(flair(await project(), flairTracks.echo)).toEqual([]);
+    // Put in again: the Flair tracks it made the first time are still there, and are not made a second time
+    await director.moment(second.id, 'back');
+    expect(director.progress.moments[1]!.state).toBe('kept');
+    expect(flair(await project(), flairTracks.echo)).toEqual([[7, 3.5, 0.5]]);
+    expect((await project()).tracks.filter((track) => track.name === flairTracks.echo)).toHaveLength(1);
+
     // Back to before Arrange: the project is as it was then, and the moments are gone with it
     await director.back('arrange');
     expect(director.progress.moments).toEqual([]);
   }, 240000);
+
+  test('moments in the same clip come out newest first, and a lift comes off the gain the clip has by then', async () => {
+    // Sections of a bar, so that two changes lie in one clip
+    for (const id of sections) await client.command('section.delete', { meta: user, sectionId: id });
+    const made: string[] = [];
+    for (const [name, startBar, lengthBars] of [['A', 1, 1], ['B', 2, 1], ['C', 3, 2], ['D', 5, 2]] as const) made.push((await client.command('section.create', { meta: user, name, startBar, lengthBars })).section.id);
+    const before = await project();
+    const session = new Session({ engine: client, stage: 'arrange', runId: newRunId(), flair: 'plenty' });
+    const idOf = (text: string): string => text.match(/^mom_[0-9a-z]{12}/)![0];
+
+    // The beat before B goes out of the middle of each first clip, and then the beat before C out of what is left of it
+    const first = idOf((await call(session, 'add_moment', { section_id: made[1], move: 'drop_out', why: 'A breath before the second bar.' })).text);
+    const second = idOf((await call(session, 'add_moment', { section_id: made[2], move: 'drop_out', why: 'And one before the chorus.' })).text);
+    const drums = async (): Promise<number[][]> => (await project()).tracks.find((track) => track.name === 'Drums')!.clips.map((clip) => [clip.startBeats, +clip.lengthSeconds.toFixed(3)]);
+    expect(await drums()).toEqual([[0, 1.5], [4, 1.5], [8, 4], [16, 4]]);
+
+    // The older one first: refused, since the newer one's own steps count on the clip as the older one left it
+    const refused = await call(session, 'remove_moment', { moment_id: first });
+    expect(refused).toMatchObject({ isError: true });
+    expect(refused.text).toContain(`${second} (Drop-out: everything stops for the last beat before "C".) was made after it and works in the same clip. Take that one out first`);
+    expect(await drums()).toEqual([[0, 1.5], [4, 1.5], [8, 4], [16, 4]]);
+    expect((await call(session, 'remove_moment', { moment_id: second })).isError).toBe(false);
+    expect((await call(session, 'remove_moment', { moment_id: first })).isError).toBe(false);
+    expect(own(await project())).toEqual(own(before));
+
+    // A lift of 1.5 dB into D. The clip is then turned down a dB, as Mix may do, and the lift taken out: the clip
+    // is a dB under where it began, not back at where it began
+    const lift = idOf((await call(session, 'add_moment', { section_id: made[3], move: 'lift', track_ids: [ids.Vocals], why: 'The voice a little up for the end.' })).text);
+    const clip = async () => (await project()).tracks.find((track) => track.name === 'Vocals')!.clips.find((one) => one.startBeats === 16)!;
+    expect((await clip()).gainDb).toBe(1.5);
+    await client.command('clip.setGain', { meta: user, clipId: (await clip()).id, gainDb: 0.5 });
+    expect((await call(session, 'remove_moment', { moment_id: lift })).isError).toBe(false);
+    expect((await clip()).gainDb).toBe(-1);
+  }, 120000);
 
   test('what can not be made is said in words, and nothing is changed', async () => {
     const before = await project();

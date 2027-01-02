@@ -74,8 +74,10 @@ function rangeText(lane: AutomationLane, write: (value: number) => string): stri
   const [low, high] = [write(Math.min(...values)), write(Math.max(...values))];
   if (low === high) return low;
   // The unit is said once, where both have the same
-  const unit = low.slice(low.lastIndexOf(' '));
-  return `${unit.length < low.length && high.endsWith(unit) ? low.slice(0, -unit.length) : low} to ${high}`;
+  // (Only a unit: what follows the last space of "2 : 1" is part of the value)
+  const space = low.lastIndexOf(' ');
+  const unit = space > 0 && !/\d/.test(low.slice(space)) ? low.slice(space) : '';
+  return `${unit && high.endsWith(unit) ? low.slice(0, -unit.length) : low} to ${high}`;
 }
 
 // What of an effect is not said, by the values it has: a delay that follows the tempo has a note and no time of

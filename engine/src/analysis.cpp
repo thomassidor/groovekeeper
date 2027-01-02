@@ -520,33 +520,35 @@ Problems problemsOf (const Sound& sound)
     {
         // Hum is below 200 Hz: looked for in a copy of about a thousand samples a second. Each is the mean of what it
         // stands for, taken three times over, which keeps what is above from folding down onto the hum.
-        const auto full = monoOf (sound);
+        // (Made as the sound goes by, with the last `every` samples of each mean kept: no copy of the whole sound,
+        // which for an hour of it would be gigabytes)
         const auto every = static_cast<std::size_t> (std::max (1.0, std::floor (sound.sampleRate / 1000.0)));
-        std::vector<double> smooth (full.begin(), full.end());
+        const auto frames = static_cast<std::size_t> (std::max<long long> (0, sound.frames));
+        std::vector<float> mono;
+        mono.reserve (frames / every + 1);
+        std::vector<double> last[3];
+        double sums[3] = {};
+        std::size_t at = 0;
 
-        for (int times = 0; times < 3 && every > 1; ++times)
+        for (auto& ring : last)
+            ring.assign (every, 0.0);
+
+        for (std::size_t i = 0; i < frames; ++i)
         {
-            double sum = 0;
-            std::vector<double> next (smooth.size());
+            auto value = static_cast<double> (sound.channels == 1 ? sound.interleaved[i] : 0.5f * (sound.interleaved[i * 2] + sound.interleaved[i * 2 + 1]));
 
-            for (std::size_t i = 0; i < smooth.size(); ++i)
+            for (int times = 0; times < 3 && every > 1; ++times)
             {
-                sum += smooth[i];
-
-                if (i >= every)
-                    sum -= smooth[i - every];
-
-                next[i] = sum / static_cast<double> (every);
+                sums[times] += value - last[times][at];
+                last[times][at] = value;
+                value = sums[times] / static_cast<double> (every);
             }
 
-            smooth.swap (next);
+            at = (at + 1) % every;
+
+            if (i % every == 0)
+                mono.push_back (static_cast<float> (value));
         }
-
-        std::vector<float> mono;
-        mono.reserve (smooth.size() / every + 1);
-
-        for (std::size_t i = 0; i < smooth.size(); i += every)
-            mono.push_back (static_cast<float> (smooth[i]));
 
         const auto thinned = sound.sampleRate / static_cast<double> (every);
 

@@ -21,7 +21,7 @@ import type { AgentEngine } from './measure.ts';
 import { commandLine } from './protocol-text.ts';
 import { newRunId } from './run.ts';
 import type { Moment } from './moments.ts';
-import { Session, type SessionOptions } from './session.ts';
+import { Session, type Action, type SessionOptions } from './session.ts';
 import { allowed, editTools, presets, stageInstructions, stageNames, stages, systemPrompt, usualLimits, type Arrangement, type EditTool, type Flair, type Limits, type MasterTarget, type Stage } from './stages.ts';
 
 export interface McpServerOptions {
@@ -65,12 +65,16 @@ export async function startMcpServer(options: McpServerOptions): Promise<McpServ
   const target = (): MasterTarget => options.target?.() ?? presets.streaming;
   const instructions = (stage: Stage): string => stageInstructions(stage, limits(), target(), options.arrangement?.() ?? 'improve', options.flair?.() ?? 'none', options.momentsOnly?.() ?? false);
   let current: Session | null = null;
+  // The edits of each stage that was left unfinished, for when it is begun again
+  const done = new Map<Stage, Action[]>();
 
   // The tools of every stage, each once. An edit tool lists the commands of all stages: which of them the stage in
   // hand takes is checked when it is called, as for the built-in AI.
   const shown = new Map<string, McpTool>();
   for (const stage of ['mix', 'arrange', 'master', 'prepare'] as Stage[]) {
-    for (const tool of new Session({ engine, stage, runId: 'mcp', source: 'mcp' }).tools()) {
+    // (With flair, so that the moment tools of Arrange are among them: whether the user asked for any is checked
+    // when one is called)
+    for (const tool of new Session({ engine, stage, runId: 'mcp', source: 'mcp', flair: 'plenty' }).tools()) {
       if (tool.name === 'ask_user' || shown.has(tool.name)) continue;
       let description = tool.description ?? '';
       let inputSchema = tool.input_schema as Record<string, unknown>;
@@ -119,10 +123,15 @@ export async function startMcpServer(options: McpServerOptions): Promise<McpServ
         if (options.busy()) return { text: busyWords, isError: true };
         const stage = args.stage as Stage;
         if (!stages.includes(stage)) return { text: `There is no stage "${String(args.stage)}". The stages: ${stages.join(', ')}.`, isError: true };
+        // The stage that is in hand, asked for again: it goes on as it is, with what it has used of its limits
+        if (current && current.stage === stage && !current.ended) return `${systemPrompt()}\n\n${instructions(stage)}\n\nYou are a client from outside the app: there is no ask_user. Ask your own user what only they can decide.`;
+        const earlier = current && !current.ended ? current : null;
         current?.stop();
+        // What an earlier go at this stage did counts towards its limits: beginning it again is not a way round them
+        if (earlier) done.set(earlier.stage, earlier.actions);
         const runId = newRunId();
         await engine.command('history.checkpoint', { meta: { source: 'mcp', runId }, name: `Before ${stageNames[stage]}, from outside` });
-        current = new Session({ engine, stage, runId, source: 'mcp', limits: limits(), target: target(), flair: options.flair?.() ?? 'none', momentsOnly: options.momentsOnly?.() ?? false, moments: options.moments?.() ?? [], onMoments: options.onMoments, onAction: options.onAction, onWorking: options.onWorking });
+        current = new Session({ earlier: done.get(stage) ?? [], engine, stage, runId, source: 'mcp', limits: limits(), target: target(), flair: options.flair?.() ?? 'none', momentsOnly: options.momentsOnly?.() ?? false, moments: options.moments?.() ?? [], onMoments: options.onMoments, onAction: options.onAction, onWorking: options.onWorking });
         options.onStage?.(stage, 'begun');
         return `${systemPrompt()}\n\n${instructions(stage)}\n\nYou are a client from outside the app: there is no ask_user. Ask your own user what only they can decide.`;
       },

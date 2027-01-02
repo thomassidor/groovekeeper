@@ -226,10 +226,11 @@ describe('what a device card says', () => {
     expect(rowsOf('gate', { attackMs: 0.5 })).toEqual([`Threshold: ${minus}40.0 dB`, 'Ratio: 10 : 1', 'Range: 40.0 dB', 'Attack: 0.5 ms', 'Hold: 50 ms', 'Release: 150 ms']);
     expect(rowsOf('deEsser')).toEqual(['Frequency: 6.0 kHz', `Threshold: ${minus}30.0 dB`, 'Most it takes away: 8.0 dB']);
     expect(rowsOf('saturation')).toEqual(['Drive: 6.0 dB', 'Output gain: 0.0 dB', 'Mix: 100 %']);
-    expect(rowsOf('sweep')).toEqual(['Direction: close', 'Over: 4 beats', 'Closed at: 250 Hz']);
-    expect(rowsOf('glitch')).toEqual(['What it does: repeat', 'Slice: 1/16']);
-    expect(rowsOf('glitch', { mode: 'tapeStop', stopBeats: 4 })).toEqual(['What it does: tapeStop', 'Stops over: 4 beats']);
-    expect(rowsOf('glitch', { mode: 'crush' })).toEqual(['What it does: crush', 'Bits: 6', 'Sample rate: 6.0 kHz']);
+    expect(rowsOf('sweep')).toEqual(['Amount: 0', 'Closed at: 250 Hz']);
+    // (Its "On" is the number a moment's line moves: 0 where the sound passes as it is)
+    expect(rowsOf('glitch')).toEqual(['On: 0', 'What it does: repeat', 'Slice: 1/16']);
+    expect(rowsOf('glitch', { mode: 'tapeStop', stopBeats: 4 })).toEqual(['On: 0', 'What it does: tapeStop', 'Stops over: 4 beats']);
+    expect(rowsOf('glitch', { mode: 'crush' })).toEqual(['On: 0', 'What it does: crush', 'Bits: 6', 'Sample rate: 6.0 kHz']);
     expect(rowsOf('limiter')).toEqual(['Gain: 0.0 dB', `Ceiling: ${minus}1.0 dB`, 'Release: 100 ms']);
     expect(rowsOf('reverb', { decaySeconds: 2.35 })).toEqual(['Pre-delay: 20 ms', 'Decay: 2.4 s', 'Size: 50 %', 'Damping from: 5.0 kHz', 'Damping: 50 %', 'Mix: 30 %']);
   });
@@ -260,6 +261,9 @@ describe('what a device card says', () => {
   test('a value that a lane moves is written as from where to where', () => {
     const lane = { target: { kind: 'parameter' as const, pluginId: 'plg_x', parameterId: 'thresholdDb' }, points: [{ beat: 0, value: -20 }, { beat: 16, value: -12 }, { beat: 32, value: -16 }] };
     expect(rowsOf('compressor', {}, { automation: [lane] })[0]).toBe(`Threshold: ${minus}20.0 to ${minus}12.0 dB`);
+    // A value that has no unit is written whole on both sides: what follows its last space is part of it
+    const ratio = { target: { kind: 'parameter' as const, pluginId: 'plg_x', parameterId: 'ratio' }, points: [{ beat: 0, value: 2 }, { beat: 8, value: 4 }] };
+    expect(rowsOf('compressor', {}, { automation: [ratio] })[1]).toBe('Ratio: 2 : 1 to 4 : 1');
     // A lane without points moves nothing
     expect(rowsOf('compressor', {}, { automation: [{ ...lane, points: [] }] })[0]).toBe(`Threshold: ${minus}18.0 dB`);
     const band = { target: { kind: 'parameter' as const, pluginId: 'plg_x', parameterId: 'band4.gainDb' }, points: [{ beat: 0, value: 0 }, { beat: 8, value: -4 }] };

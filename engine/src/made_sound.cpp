@@ -157,7 +157,9 @@ std::vector<float> makeSound (const SoundRecipe& recipe)
     return out;
 }
 
-bool writeMadeSound (const std::filesystem::path& file, const std::vector<float>& interleaved)
+namespace
+{
+bool writeWav (const std::filesystem::path& file, const std::vector<float>& interleaved)
 {
     std::ofstream out (file, std::ios::binary | std::ios::trunc);
 
@@ -185,6 +187,27 @@ bool writeMadeSound (const std::filesystem::path& file, const std::vector<float>
     // Little-endian floats, as every computer this runs on has them
     out.write (reinterpret_cast<const char*> (interleaved.data()), static_cast<std::streamsize> (bytes));
     return out.good();
+}
+}
+
+bool writeMadeSound (const std::filesystem::path& file, const std::vector<float>& interleaved)
+{
+    // Beside its name first, and under its name once it is whole: a file that is there is taken for the sound, so
+    // half a file (the disk full, the engine ended) must never stand under the name
+    auto part = file;
+    part += ".part";
+    std::error_code problem;
+
+    if (writeWav (part, interleaved))
+    {
+        std::filesystem::rename (part, file, problem);
+
+        if (! problem)
+            return true;
+    }
+
+    std::filesystem::remove (part, problem);
+    return false;
 }
 
 } // namespace gk

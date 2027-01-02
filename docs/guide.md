@@ -11,6 +11,8 @@ From the welcome page, open one of:
 
 The result is a project in a folder of its own. Your recordings are copied into it.
 
+**Opening it again.** The welcome page lists the projects that were open. In the project's folder there is also a file named after the project, ending in `.groovekeeper`: a double-click on it opens the project in the app, also while the app is running on another project. (If the AI is at work there, the app says so and stays where it is.) The file holds nothing of the project; it only says which folder to open. The installer tells the system about such files and puts a shortcut on the desktop. For a copy that runs from the source folder on Windows, `node scripts/register-windows.mjs` does both, and with `--remove` takes them away.
+
 ## Say what you want
 
 The panel on the right is the AI's. Open the brief:
@@ -54,13 +56,13 @@ A moment is one small move where one section goes into the next, made from the s
 - **Throw**: the last bit of one track rings on in an echo or a reverb.
 - **Tail**: into a quieter section, the last beat or bar rings out in reverb, so that the loud one does not just stop.
 - **Fill**: a recording that is used nowhere plays for a bar or two.
-- **Stutter**: one track repeats a short slice.
+- **Stutter**: one track repeats a short slice, in the track itself.
 - **Swell**: what a track plays first in the new section, a voice's first word or a hit, is turned round and swells up to its entry.
 - **Lift**: a few tracks play a little louder through the section.
 - **Double**: a second recording of a part plays beside the first through the section, one to the left and one to the right, so the part gets wide. Only where the two are played tightly: the app compares them first.
 - **Sample**: one of your own sounds, from your sample folder, with its loudest point on the section's first beat. A riser is stretched a little so that it leads up over whole bars.
-- **Glitch**: the last beat or bar of one to four tracks goes through the glitch device: it repeats a short slice, slows to a standstill like a tape that is stopped, or gets coarse and gritty.
-- **Filter**: the last bar or two of one to four tracks goes through a filter that closes, so they get duller and duller until the section lands, or opens, so they begin dull and clear up into it.
+- **Glitch**: the last beat or bar of one to four tracks goes through a glitch device in each track: it repeats a short slice, slows to a standstill like a tape that is stopped, or gets coarse and gritty.
+- **Filter**: the last bar or two of one to four tracks goes through a filter in each track that closes, so they get duller and duller until the section lands, or opens, so they begin dull and clear up into it.
 - **Made sound**: a riser, a downer, a sub drop or an impact that Groovekeeper makes itself, where the song has nothing of its own for a change. It is as long as its bars at the song's tempo, and a tone in it is on the song's key note.
 
 ### Your sample folder
@@ -78,7 +80,7 @@ Each moment has a card in the panel and a small mark on the energy line. On the 
 - **Keep** and **Drop**. A dropped one can be brought back.
 - **Try another**, with a word such as "softer" if you like. There while Arrange waits for your word.
 
-What a moment adds is on tracks named "Flair", which play into one bus of that name: mute it to hear the song without them. A drop-out, the cut under a stutter and a lift change the song's own clips instead: drop the moment to hear the song without it, or use Compare A/B.
+What a moment adds is on tracks named "Flair", which play into one bus of that name: mute it to hear the song without them. A drop-out, a stutter, a glitch, a filter and a lift change what the song's own tracks play instead, so that the beat keeps its track's effects and its place left or right: drop the moment to hear the song without it, or use Compare A/B. A glitch or a filter shows as a device at the head of the track's effects, with a line that switches it on for its moment.
 
 ## Looking and listening
 

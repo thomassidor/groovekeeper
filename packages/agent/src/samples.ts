@@ -4,7 +4,8 @@
 // sorting, and a correction stays through a later scan. Nothing of the folder is changed; a sound that is used is
 // copied into the project.
 import { createHash } from 'node:crypto';
-import { readdirSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import type { Commands, Key, Project } from '../../protocol/src/generated.ts';
 import type { AgentEngine } from './measure.ts';
@@ -107,26 +108,39 @@ const endings = new Set(['.wav', '.aif', '.aiff', '.flac', '.mp3', '.ogg']);
 /** A folder holds more than this: the first ones by name are taken, and the scan says so. */
 export const mostSamples = 5000;
 
-/** The sound files under a folder, by where they are in it, with forward slashes. */
-export function soundFiles(folder: string): { files: string[]; more: boolean } {
+/** No more folders than this are looked into: a whole drive picked by mistake ends there, and the scan says so. */
+export const mostFolders = 20000;
+
+/**
+ * The sound files under a folder, by where they are in it, with forward slashes. It gives way between folders, so
+ * the app goes on answering while a large folder is walked, and it ends where `stopped` says so.
+ */
+export async function soundFiles(folder: string, stopped?: () => boolean): Promise<{ files: string[]; more: boolean }> {
   const files: string[] = [];
-  const walk = (inside: string, depth: number): void => {
-    if (depth > 8 || files.length > mostSamples) return;
+  let folders = 0;
+  let cut = false;
+  const walk = async (inside: string, depth: number): Promise<void> => {
+    if (depth > 8 || files.length > mostSamples || stopped?.()) return;
+    if (folders >= mostFolders) {
+      cut = true;
+      return;
+    }
+    folders += 1;
     let entries;
     try {
-      entries = readdirSync(join(folder, inside), { withFileTypes: true });
+      entries = await readdir(join(folder, inside), { withFileTypes: true });
     } catch {
       return;
     }
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       if (entry.name.startsWith('.')) continue;
       const here = inside ? `${inside}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) walk(here, depth + 1);
+      if (entry.isDirectory()) await walk(here, depth + 1);
       else if (entry.isFile() && endings.has(extname(entry.name).toLowerCase())) files.push(here);
     }
   };
-  walk('', 0);
-  return { files: files.slice(0, mostSamples), more: files.length > mostSamples };
+  await walk('', 0);
+  return { files: files.slice(0, mostSamples), more: cut || files.length > mostSamples };
 }
 
 export const sampleId = (file: string): string => `smp_${BigInt(`0x${createHash('sha1').update(file).digest('hex').slice(0, 16)}`).toString(36).padStart(12, '0').slice(0, 12)}`;
@@ -146,7 +160,7 @@ export interface ScanOptions {
  * asked as the user: which files of the computer are read is the user's to say, and this runs on their word only.
  */
 export async function scanSamples(options: ScanOptions): Promise<{ samples: Sample[]; more: boolean; unread: number }> {
-  const { files, more } = soundFiles(options.folder);
+  const { files, more } = await soundFiles(options.folder, options.stopped);
   const known = new Map((options.known ?? []).map((sample) => [sample.file, sample]));
   const samples: Sample[] = [];
   let unread = 0;

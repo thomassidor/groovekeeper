@@ -92,6 +92,13 @@ public:
     /// The tempo where the next process() starts, in quarter notes a minute. Called on the audio thread.
     virtual void tempo (double /*bpm*/) {}
 
+    /// true for an effect that does something at a place in the song, and so has to know when the song stands still
+    /// or goes on from another place.
+    virtual bool followsSong() const { return false; }
+    /// Before each process() of such an effect: whether the song plays, and whether this block goes on from the
+    /// last one. It does not after a start, a move to another place, or the turn of a loop.
+    virtual void song (bool /*playing*/, bool /*goesOn*/) {}
+
     /// How much later the sound comes out than it went in.
     virtual int latencyFrames() const { return 0; }
     /// What it does to the level of a steady tone, in dB, for an effect that has such a curve.

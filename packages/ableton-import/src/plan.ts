@@ -737,12 +737,16 @@ export function planLiveSetImport(summary: LiveSetSummary, options: LiveSetPlanO
   {
     const found = summary.locators.filter((locator) => locator.time !== null && locator.time >= 0).map((locator) => ({ name: locator.name, time: locator.time! })).sort((a, b) => a.time - b.time);
     const placedAt: { name: string; bar: number }[] = [];
+    const taken = new Set<number>();
     let moved = 0;
     for (const locator of found) {
       const bar = Math.round(locator.time / barBeats) + 1;
       if (Math.abs(locator.time - (bar - 1) * barBeats) > 0.001) moved++;
-      if (placedAt.some((other) => other.bar === bar)) leftOut.push(item('locator', printable(locator.name, 200), `Another locator is already in bar ${bar}: only one section can begin there.`));
-      else placedAt.push({ name: locator.name, bar });
+      if (taken.has(bar)) leftOut.push(item('locator', printable(locator.name, 200), `Another locator is already in bar ${bar}: only one section can begin there.`));
+      else {
+        taken.add(bar);
+        placedAt.push({ name: locator.name, bar });
+      }
     }
     const lastBar = Math.max(Math.ceil(songEnd / barBeats), 1);
     placedAt.forEach((section, n) => {

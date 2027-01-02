@@ -161,7 +161,7 @@ struct Outlines::Impl
                     if (error.empty())
                         ++made;
                     else if (! giveUp.load())
-                        failed[work.kept] = error;
+                        failed[work.kept] = { error, stampOf (work.audio) };
                 }
 
                 news.notify_all();
@@ -185,7 +185,21 @@ struct Outlines::Impl
     std::condition_variable news;
     std::deque<Work> waiting;
     std::set<std::filesystem::path> asked;
-    std::map<std::filesystem::path, std::string> failed;
+    // Why no outline could be made of a file, and the file as it was then: one that has changed since, or is
+    // there now, is tried again
+    std::map<std::filesystem::path, std::pair<std::string, std::string>> failed;
+
+    static std::string stampOf (const std::filesystem::path& audio)
+    {
+        std::error_code problem;
+        const auto size = std::filesystem::file_size (audio, problem);
+
+        if (problem)
+            return "none";
+
+        const auto time = std::filesystem::last_write_time (audio, problem);
+        return std::to_string (size) + "/" + (problem ? std::string ("?") : std::to_string (time.time_since_epoch().count()));
+    }
     int made = 0;
     bool over = false;
     std::atomic<bool> giveUp { false };
@@ -214,8 +228,13 @@ Outline Outlines::of (const std::filesystem::path& audio, const std::filesystem:
 
         if (const auto found = impl->failed.find (kept); found != impl->failed.end())
         {
-            outline.error = found->second;
-            return outline;
+            if (found->second.second == Impl::stampOf (audio))
+            {
+                outline.error = found->second.first;
+                return outline;
+            }
+
+            impl->failed.erase (found);
         }
 
         if (impl->asked.count (kept) > 0)

@@ -87,6 +87,9 @@ public:
     /// true if the effect it plays can listen to another track.
     bool listens() const                                        { return effect != nullptr && effect->listens(); }
 
+    /// Switched on again, it begins as new: what it held when it was switched off is not played.
+    void setEnabled (bool) override;
+
     juce::String getName() const override                       { return name; }
     juce::String getPluginType() override                       { return xmlTypeName; }
     juce::String getVendor() override                           { return "Groovekeeper"; }
@@ -132,6 +135,8 @@ private:
     bool started = false;        // something was heard since the plugin was made ready
     static constexpr long long nowhere = std::numeric_limits<long long>::min();
     long long next = nowhere;   // the sample of the song that the next block starts with, if the song plays on
+    long long songNext = nowhere;   // the same, kept for an effect that follows the song: new values do not move it
+    std::atomic<bool> switchedOn { false };   // it was switched on since the last block: what it holds is old
     /// Where in the tempo map the sound is, for an effect that follows the tempo. Read on the audio thread.
     std::unique_ptr<tracktion::tempo::Sequence::Position> place;
     juce::String name { getPluginName() };

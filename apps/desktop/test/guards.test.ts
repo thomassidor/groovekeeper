@@ -9,6 +9,8 @@ describe('the window does not choose places on the disk', () => {
     expect(notTaken('project.create', { folder: '/made-up/Song', name: 'Song' })).toBe('place');
     expect(notTaken('asset.import', { path: '/made-up/tone.wav' })).toBe('place');
     expect(notTaken('asset.import', {})).toBe('place');
+    expect(notTaken('sample.measure', { path: '/made-up/any.wav' })).toBe('place');
+    expect(notTaken('batch.apply', { commands: [{ command: 'sample.measure', params: { path: '/made-up/any.wav' } }] })).toBe('place');
     expect(notTaken('render.export', { path: '/made-up/out.wav' })).toBe('place');
     expect(notTaken('plugin.scan', { folders: ['/made-up/plugins'] })).toBe('place');
   });

@@ -632,7 +632,12 @@ namespace
         fs::copy_file (source, target, problem);
 
         if (problem)
-            refuse ("IO", "The file could not be copied into the project: " + problem.message());
+        {
+            // What was written of it before it failed does not stay: the next import would step round it
+            const auto why = problem.message();
+            fs::remove (target, problem);
+            refuse ("IO", "The file could not be copied into the project: " + why);
+        }
 
         c.copied (target);
         // The copy is the project's own, and is not written to again by anyone
@@ -1531,11 +1536,15 @@ namespace
         {
             const auto rate = (corners[i].second - corners[i - 1].second) / (corners[i].first - corners[i - 1].first);
 
-            if (rate < 0.25 - tiny || rate > 4.0 + tiny)
+            // (Written so that a rate that is no number, from markers far beyond any song, is refused too)
+            if (! (rate >= 0.25 - tiny && rate <= 4.0 + tiny))
                 refuse ("INVALID", "From " + std::to_string (corners[i - 1].first) + " to " + std::to_string (corners[i].first) + " seconds of the file the audio would play "
                                    + std::to_string (rate) + " times as long as recorded. Between a quarter and four times is possible.",
                         { { "at", "/stretch/markers" }, { "range", { { "min", 0.25 }, { "max", 4 } } } });
         }
+
+        if (! std::isfinite (time.played()))
+            refuse ("INVALID", "With these markers the clip has no length that can be told.", { { "at", "/stretch/markers" } });
 
         clip = changed;
         fitFades (clip, timeline);

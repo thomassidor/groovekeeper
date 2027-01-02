@@ -299,7 +299,8 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
       transportNews++;
       // A new start is a new count of the highest level; after a stop, the last count stays to be read
       const started = event.params.transport.playing && !view.transport?.playing;
-      set({ transport: event.params.transport, ...(event.params.transport.playing ? {} : { meter: null, levels: null }), ...(started ? { peakDb: null } : {}) });
+      // (A new start has no frame yet: the last one of the time before would put the playhead where that one ended)
+      set({ transport: event.params.transport, ...(event.params.transport.playing ? {} : { meter: null, levels: null }), ...(started ? { peakDb: null, meter: null } : {}) });
     }
     if (event.name === 'job.progress' && event.params.job.kind === 'compare') set({ compareProgress: event.params.job.stage === 'running' ? event.params.job.progress : null });
     if (event.name === 'job.progress' && event.params.job.kind === 'analyze' && event.params.job.stage !== 'running') {
@@ -312,7 +313,9 @@ export function follow(bridge: Bridge, pace: Pace = usualPace): Store {
     // What can be played follows the project
     if (event.name === 'project.opened' || event.name === 'project.changed') void readTransport();
   });
-  bridge.onMeter((meter) => set({ meter, peakDb: Math.max(view.peakDb ?? -Infinity, meter.peakDb[0], meter.peakDb[1]) }));
+  // A frame that comes after the stop is not kept as where playback is: it would be shown at the next start. Its
+  // level still counts towards the highest that was reached.
+  bridge.onMeter((meter) => set({ ...(view.transport?.playing ? { meter } : {}), peakDb: Math.max(view.peakDb ?? -Infinity, meter.peakDb[0], meter.peakDb[1]) }));
   // A frame that comes after the stop is not shown: nothing plays. A level falls 3 dB a frame at most (60 dB a
   // second), a band 2 dB. How alike the two sides are goes a fifth of the way to each new value, as a needle would.
   bridge.onLevels((levels) => {

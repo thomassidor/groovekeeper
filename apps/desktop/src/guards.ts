@@ -3,7 +3,9 @@
 
 // Commands that name a place on the disk. The page does not choose places: where a project, an audio file or an
 // export is comes from a dialog of the system, asked for by the main process.
-const namesAPlace = new Set<string>(['project.create', 'project.open', 'asset.import']);
+// (Measuring a file is reading it: the page would learn what any audio file on the computer holds, and whether a
+// file is there at all. The sample folder is scanned by the main process, from the folder the user picked.)
+const namesAPlace = new Set<string>(['project.create', 'project.open', 'asset.import', 'sample.measure']);
 // A scan for plugins searches the system's usual folders. Other folders are a place on the disk too.
 const placeIn: Record<string, string> = { 'render.export': 'path', 'plugin.scan': 'folders' };
 

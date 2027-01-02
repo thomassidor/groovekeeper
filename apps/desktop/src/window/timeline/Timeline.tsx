@@ -160,8 +160,10 @@ export function Timeline({ children }: { children?: ReactNode }) {
   const now = useRef({ frame, limits, pxPerBeat, scrollX, scrollY, fit, playheadBeat, song });
   now.current = { frame, limits, pxPerBeat, scrollX, scrollY, fit, playheadBeat, song };
 
+  // (Not under a page that lies over the window: nothing of the timeline is seen then)
+  const covered = useStore((view) => view.briefing);
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || covered) return;
     let next = requestAnimationFrame(function again() {
       setFrame((n) => n + 1);
       // Playback that leaves the picture takes the picture with it, unless the user has just put it elsewhere
@@ -173,7 +175,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
       next = requestAnimationFrame(again);
     });
     return () => cancelAnimationFrame(next);
-  }, [playing]);
+  }, [playing, covered]);
 
   const scrollBy = (dx: number, dy: number): void => {
     const { limits: l, scrollX: x, scrollY: y } = now.current;
@@ -347,6 +349,11 @@ export function Timeline({ children }: { children?: ReactNode }) {
     if (!words) return;
     store.note(`${notePlace()}: ${words}`);
     setNoteAt(null);
+  };
+  // The box is closed without a note: the keys go back to the timeline, where they were
+  const noNote = (): void => {
+    setNoteAt(null);
+    lanes.current?.querySelector<HTMLElement>('canvas')?.focus();
   };
   // The stretch that is being dragged out, or that the open note is over, as a band on its lane (on all of them
   // when it is of the whole song)
@@ -621,7 +628,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
                 top: Math.max(size.ruler + 4, Math.min(size.height - (aiHears ? 96 : 136), noteAt.trackId ? size.ruler + (project.tracks.findIndex((one) => one.id === noteAt.trackId) + 1) * rowHeight - scrollY + 4 : size.ruler + 4)),
               }}
               onKeyDown={(event) => {
-                if (event.key === 'Escape') setNoteAt(null);
+                if (event.key === 'Escape') noNote();
                 if (event.key === 'Enter') {
                   // (Not also a new line in the field the note goes to, which has the keys from here on)
                   event.preventDefault();
@@ -638,7 +645,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
                 <Button small disabled={!noteWords.trim()} title="Puts the note in the field where the AI is written to (Enter). It is sent from there." onPress={addNote}>
                   Add
                 </Button>
-                <Button small icon="x" title="No note (Escape)" onPress={() => setNoteAt(null)} />
+                <Button small icon="x" title="No note (Escape)" onPress={noNote} />
               </span>
               {!aiHears && (
                 <span className="mut small" data-gk="note-waits">

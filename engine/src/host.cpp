@@ -4500,6 +4500,11 @@ Result Host::renderFile (const std::filesystem::path& source, const std::filesys
     return {};
 }
 
+void Host::sameSoundAgain (const std::filesystem::path& file)
+{
+    impl->seen.erase (fileOf (file).getFullPathName());
+}
+
 Result Host::readAudio (const std::filesystem::path& file, AudioData& into)
 {
     double whole = 0;
@@ -4518,6 +4523,10 @@ Result Host::readAudioStart (const std::filesystem::path& file, double mostSecon
 
     const auto channels = static_cast<int> (reader->numChannels);
     wholeSeconds = static_cast<double> (reader->lengthInSamples) / reader->sampleRate;
+
+    // Read in one piece, and counted in whole numbers of this size
+    if (mostSeconds <= 0 && reader->lengthInSamples > std::numeric_limits<int>::max() / std::max (1, channels))
+        return Result::failed (in.getFullPathName().toStdString() + " is too long to be read in one piece.");
     const auto frames = static_cast<int> (mostSeconds > 0 ? std::min (reader->lengthInSamples, static_cast<juce::int64> (mostSeconds * reader->sampleRate)) : reader->lengthInSamples);
     juce::AudioBuffer<float> buffer (channels, frames);
     reader->read (&buffer, 0, frames, 0, true, true);
@@ -4526,9 +4535,14 @@ Result Host::readAudioStart (const std::filesystem::path& file, double mostSecon
     into.channels = channels;
     into.samples.resize (static_cast<size_t> (channels) * static_cast<size_t> (frames));
 
+    // A sample that is no number (a damaged file, a plugin's fault that was recorded) counts as silence: one of
+    // them would stay in every filter that measures the sound after it
     for (int f = 0; f < frames; ++f)
         for (int c = 0; c < channels; ++c)
-            into.samples[static_cast<size_t> (f) * static_cast<size_t> (channels) + static_cast<size_t> (c)] = buffer.getSample (c, f);
+        {
+            const auto sample = buffer.getSample (c, f);
+            into.samples[static_cast<size_t> (f) * static_cast<size_t> (channels) + static_cast<size_t> (c)] = std::isfinite (sample) ? sample : 0.0f;
+        }
 
     return {};
 }

@@ -2,7 +2,7 @@
 // commands of the plan are sent. A thing the engine does not take is left out and listed; the rest goes through.
 import { resolve } from 'node:path';
 import { AUDIO_ENDINGS, listFiles } from '../../file-import/src/index.ts';
-import { EngineError } from '../../protocol/src/index.ts';
+import { EngineError, fitReport } from '../../protocol/src/index.ts';
 import type { Commands, EngineClient, ImportReport, Meta } from '../../protocol/src/index.ts';
 import { importReport, planLiveSetImport } from './plan.ts';
 import type { ImportedFile, LiveSetPlan, LiveSetPlanOptions, Step } from './plan.ts';
@@ -124,7 +124,7 @@ export async function runLiveSetImport(
 
   // 3. The report, kept with the project
   signal?.throwIfAborted();
-  const report = importReport(plan, refused);
+  const report = fitReport(importReport(plan, refused));
   const { revision } = await client.command('project.setImportReport', { meta, report });
   return { revision, plan, report, refused };
 }

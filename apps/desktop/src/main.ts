@@ -13,6 +13,7 @@ import { EngineSupervisor, type EngineState } from './engine-supervisor.ts';
 import { findEngine, noEngineMessage, pageFile, preloadFile } from './where.ts';
 import { Flow } from './flow.ts';
 import { keepsSecrets, notTaken } from './guards.ts';
+import { folderFromArgs } from './project-file.ts';
 import { PluginLearner } from './plugin-learner.ts';
 import type { FlowView } from './flow-view.ts';
 
@@ -51,7 +52,22 @@ if (away) {
 // engine knows of the plugins) and could open one project with two engines, which both write to it. A second start
 // ends at once, before it has started anything, and the copy that runs comes to the front.
 const first = app.requestSingleInstanceLock();
-app.on('second-instance', () => {
+// A project the app was started on: by a double-click on the project's file, or with its folder as a word
+const askedFor = folderFromArgs(process.argv.slice(1));
+const openAsked = (folder: string): void => void flow?.openAsked(folder, agent?.view.running !== null && agent?.view.running !== undefined).catch(() => {});
+// (A Mac hands a double-clicked file over this way, before or after the app is ready)
+let askedEarly: string | null = null;
+app.on('open-file', (event, path) => {
+  event.preventDefault();
+  const folder = folderFromArgs([path]);
+  if (!folder) return;
+  if (app.isReady() && flow) openAsked(folder);
+  else askedEarly = folder;
+});
+app.on('second-instance', (_event, argv, cwd) => {
+  // A second start on a project's file: the copy that runs opens that project
+  const folder = folderFromArgs(argv.slice(1), cwd);
+  if (folder) openAsked(folder);
   if (!window || window.isDestroyed()) return;
   // (Put away for a test, it comes back to where it was, and not in front of what the person is working in)
   if (away) return window.showInactive();
@@ -81,7 +97,12 @@ const supervisor = program
 // the person's documents, unless whoever starts the app names another.
 const flow = supervisor
   ? new Flow({
-      command: (name, params) => supervisor.command(name, params),
+      // Before the engine holds another project, the AI's work on the one that is open has come to its end: the
+      // tail of an edit would otherwise reach the other project
+      command: async (name, params) => {
+        if (name === 'project.open' || name === 'project.create') await agent?.leave();
+        return supervisor.command(name, params);
+      },
       async pickFolder(title) {
         if (!window || window.isDestroyed()) return null;
         // "dialog." each time, and not a name taken from it once: a test puts its own answer there
@@ -94,7 +115,10 @@ const flow = supervisor
       pluginFolders: process.env.GK_PLUGIN_FOLDERS ? process.env.GK_PLUGIN_FOLDERS.split(delimiter).filter((place) => place !== '') : null,
       listen: (action) => learner?.act(action) ?? Promise.resolve(),
       showFile: (path) => shell.showItemInFolder(path),
-      letGo: () => supervisor.withoutProject(),
+      letGo: async () => {
+        await agent?.leave();
+        return supervisor.withoutProject();
+      },
       changed: (view) => send('gk:flow', view),
     })
   : null;
@@ -344,7 +368,7 @@ async function startEngine(): Promise<void> {
   try {
     await supervisor.start();
     // Whoever starts the app can name a project to open at once
-    const folder = process.env.GK_OPEN_PROJECT;
+    const folder = process.env.GK_OPEN_PROJECT || askedEarly || askedFor;
     if (folder) await flow?.openFolder(folder);
   } catch {
     // the state already says what went wrong, and the window shows it
@@ -395,10 +419,13 @@ app.on('before-quit', (event) => {
   if (quitting || !first) return;
   quitting = true;
   event.preventDefault();
-  void (agent?.shutdown() ?? Promise.resolve())
-    .catch(() => {})
-    .then(() => learner?.shutdown())
-    .catch(() => {})
+  // The AI's work and a plugin that is being listened to are seen to their end, but not for ever: they wait for
+  // the engine, and an engine that hangs (a plugin stuck in it) would keep the app running with no window. The
+  // engine is stopped whatever came of them.
+  const within = (work: Promise<unknown> | undefined, ms: number): Promise<unknown> =>
+    Promise.race([Promise.resolve(work).catch(() => {}), new Promise((done) => setTimeout(done, ms))]);
+  void within(agent?.shutdown(), 8000)
+    .then(() => within(learner?.shutdown(), 5000))
     .then(() => supervisor?.shutdown())
     .catch(() => {})
     .finally(() => app.quit());

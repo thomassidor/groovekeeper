@@ -28,7 +28,7 @@ import {
   type Waiting,
 } from './measure.ts';
 import { heardAt, pluginText } from './learn.ts';
-import { brightWords, buildMove, changesOf, doublePlan, glitchKinds, madeOf, madeSounds, moveHelp, MoveError, momentsText, movesFor, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Given, type Moment, type MoveSpec, type SoundRecipe, type Tightness } from './moments.ts';
+import { brightWords, buildMove, changesOf, doublePlan, glitchKinds, inTheWay, madeOf, madeSounds, moveHelp, MoveError, momentEffects, momentsText, movesFor, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Given, type Moment, type MoveSpec, type SoundRecipe, type Tightness } from './moments.ts';
 import { samplesText, type SampleSource } from './samples.ts';
 import { analysisText, beatsPerBar, clock, comparisonText, maskingText, partsText, projectText, songSeconds, trackText, unusedVariants, type MeasureDetail } from './say.ts';
 import { recordedTempo, tempoWords } from './tempo.ts';
@@ -406,8 +406,18 @@ export class Session {
       if (edit.command === 'track.delete' && track && track.kind !== 'bus' && track.kind !== 'return') {
         refuse(`"${track.name}" holds the user's recordings and is not yours to delete. Only a bus or a return can be deleted. To silence a track, mute it.`);
       }
+      if (edit.command === 'plugin.insert' && momentEffects.includes(String(edit.params.type))) {
+        refuse(`"${String(edit.params.type)}" is put in by a moment at a change of section (add_moment in Arrange, with the move "${edit.params.type === 'glitch' ? 'glitch' : 'filter'}"), with its line drawn for it. It is not an effect to put on a track by hand.`);
+      }
       if (edit.command === 'plugin.insert' && effects && !effects.includes(String(edit.params.type))) {
         refuse(`The ${stageNames[this.stage]} stage has these effects: ${effects.join(', ') || 'none'}. "${String(edit.params.type)}" belongs to a later stage.`);
+      }
+      // A moment's device and its line are the moment: the user keeps it or drops it as a whole
+      const target = edit.params.target as { pluginId?: unknown } | undefined;
+      const deviceId = typeof edit.params.pluginId === 'string' ? edit.params.pluginId : typeof target?.pluginId === 'string' ? target.pluginId : null;
+      const device = deviceId ? project.tracks.flatMap((one) => one.plugins).find((plugin) => plugin.id === deviceId) : undefined;
+      if (device && momentEffects.includes(device.type)) {
+        refuse(`${device.id} is the ${device.type === 'glitch' ? 'glitch' : 'filter'} of a moment at a change of section: it is on for that moment only and lets the sound pass otherwise. It is not set, moved, bypassed or taken out by an edit. If the moment is in the way, say so in finish_stage: the user keeps or drops it.`);
       }
     }
   }
@@ -1033,10 +1043,11 @@ export class Session {
           return `"${profile.name}" by ${profile.maker}, a plugin of the user's (plugin.insert with type "vst3" and "plugin": "${found.id}"; it starts as it comes and takes no parameters there). Its parameters are set by what the plugin shows, as text, with plugin.setParameters. Put it in and set it in one edit that holds those two commands and nothing else: plugin.insert, then plugin.setParameters with "pluginId": "new" and the settings you want it to start with. The edit is judged once, on its goal, with the plugin set as you asked; the plugin's own starting settings are never judged. Set what matters for the goal there (a compressor's threshold and makeup, a reverb's mix): a plugin that is put in without settings is judged as it comes. After that, each change to it is a plugin.setParameters edit that holds nothing else.\n${pluginText(profile)}`;
         }
         if (input.type) {
+          if (momentEffects.includes(input.type)) return refuse(`"${input.type}" belongs to a moment at a change of section: add_moment puts it in, in Arrange. It is not an effect to put on a track by hand.`);
           if (mine && !mine.includes(input.type)) return refuse(`The ${stageNames[stage]} stage has these effects: ${mine.join(', ') || 'none'}.`);
           return effectText(input.type) ?? refuse(`There is no effect "${input.type}". The effects are: ${EFFECTS.map((effect) => effect.type).join(', ')}.`);
         }
-        const lines = EFFECTS.filter((effect) => !mine || mine.includes(effect.type)).map((effect) => `${effect.type} - ${effect.name}. ${effect.summary}`);
+        const lines = EFFECTS.filter((effect) => !momentEffects.includes(effect.type) && (!mine || mine.includes(effect.type))).map((effect) => `${effect.type} - ${effect.name}. ${effect.summary}`);
         if (!mine) {
           const { plugins } = await this.engine.command('plugin.list', { meta: this.meta });
           const usable = plugins.filter((plugin) => plugin.aiMayUse);
@@ -1201,6 +1212,7 @@ export class Session {
           const most = mostMoments(flair, changes.length);
           if (there.length >= most) refuse(`The song has its ${most} moment${most === 1 ? '' : 's'}: with flair at "${flair === 'little' ? 'a little' : 'plenty'}" no more may be added. Take one out with remove_moment if another change needs one more.`);
           let built;
+          let now = project;
           try {
             const given: Given = {};
             // A double is made only of two recordings that are played tightly: they are compared first
@@ -1215,18 +1227,24 @@ export class Session {
             }
             // A sound of the app's own is made by the engine from its recipe: once for the same recipe
             if (input.move === 'made') given.made = { assetId: await this.make(project, madeOf(project, input)) };
-            built = buildMove(project, input, newId, given);
+            // Comparing recordings and bringing a sound in takes time, and changes the project: the move is built
+            // on the project as it is now, and goes in only if that is still so
+            now = await this.project();
+            built = buildMove(now, input, newId, given);
           } catch (error) {
             if (!(error instanceof MoveError)) throw error;
             return refuse(`${error.message} Nothing was changed.`);
           }
           const section = change!.section;
-          const done = await this.engine.command('batch.apply', { meta: { ...this.meta, reason: built.words }, commands: stepsOf(project, built, 'in') });
+          const done = await this.engine.command('batch.apply', { meta: { ...this.meta, reason: built.words, baseRevision: now.revision }, commands: stepsOf(now, built, 'in') });
           // Its own change: the model has seen the project up to here as far as it had before
-          if (this.seen !== null && this.seen === project.revision) this.seen = done.revision;
-          const after = changesOf(await this.project(), await this.mixOrNone()).find((one) => one.section.id === section.id)?.step ?? null;
-          const moment: Moment = { id: newId('mom'), sectionId: section.id, sectionName: section.name, bar: section.startBar, move: input.move, words: built.words, why: input.why, state: 'proposed', stepBefore: change!.step, stepAfter: after, apply: built.apply, undo: built.undo, ...(built.pan ? { pan: built.pan } : {}), revision: done.revision, at: new Date().toISOString() };
+          if (this.seen !== null && (this.seen === project.revision || this.seen === now.revision)) this.seen = done.revision;
+          // In the list as soon as it is in the song: measuring it can be stopped, and the moment is there all the same
+          const moment: Moment = { id: newId('mom'), sectionId: section.id, sectionName: section.name, bar: section.startBar, move: input.move, words: built.words, why: input.why, state: 'proposed', stepBefore: change!.step, stepAfter: null, apply: built.apply, undo: built.undo, ...(built.pan ? { pan: built.pan } : {}), revision: done.revision, at: new Date().toISOString() };
           this.moments.push(moment);
+          this.toldOfMoments();
+          const after = changesOf(await this.project(), await this.mixOrNone()).find((one) => one.section.id === section.id)?.step ?? null;
+          moment.stepAfter = after;
           this.toldOfMoments();
           return `${moment.id} is in. ${built.words} The step into "${section.name}": ${stepWords(moment.stepBefore)} before, ${stepWords(after)} with it. The user will keep it or drop it.`;
         },
@@ -1235,6 +1253,8 @@ export class Session {
       add('remove_moment', 'Takes a moment of yours out of the song again, as if it had not been made. Not one the user has kept.', object({ moment_id: { type: 'string' } }, ['moment_id']), async (input: { moment_id: string }) => {
         const moment = standing(this.moments).find((one) => one.id === input.moment_id) ?? refuse(`There is no moment ${input.moment_id} in the song. get_moments lists them.`);
         if (moment.state === 'kept') refuse(`The user has kept ${moment.id}. It stays.`);
+        const later = inTheWay(moment, this.moments, 'out');
+        if (later) refuse(`${later.id} (${later.words}) was made after it and works in the same clip. Take that one out first, then this one. Nothing was changed.`);
         const project = await this.project();
         const done = await this.engine.command('batch.apply', { meta: { ...this.meta, reason: `Taken out: ${moment.words}` }, commands: stepsOf(project, moment, 'out') });
         if (this.seen !== null && this.seen === project.revision) this.seen = done.revision;

@@ -24,12 +24,48 @@ const phases: Record<EngineState['phase'], string> = {
   stopped: 'The engine is not running.',
 };
 
+// An answer that was pressed is on its way: a second press right behind it is not a second answer
+let answered: { words: string; at: number } | null = null;
+function answerOnce(words: string, send: () => void): void {
+  if (answered && Date.now() - answered.at < 3000) return;
+  answered = { words, at: Date.now() };
+  send();
+}
+
+// What is being written to the AI, and the last note that was put into it: kept outside the panel, which is taken
+// away while another page is open
+let draft = '';
+let draftFor: string | null = null;
+let notedSoFar = 0;
+
 // Going back to before a stage undoes a whole stage, and the ones after it: it is asked first.
 function AskBack({ stage, agent, onClose }: { stage: StageView; agent: AgentView; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
-  // The keys go to the question while it is there: Cancel has the focus, and Escape is Cancel
+  // The keys go to the question while it is there: Cancel has the focus, Escape is Cancel wherever the focus is,
+  // and Tab stays among its buttons. When it goes, the focus is back where it was.
   useEffect(() => {
-    box.current?.querySelector<HTMLElement>('.c-dialog .c-btn')?.focus();
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const buttons = (): HTMLElement[] => [...(box.current?.querySelectorAll<HTMLElement>('.c-dialog .c-btn') ?? [])];
+    buttons()[0]?.focus();
+    const onKey = (event: globalThis.KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const all = buttons();
+      if (!all.length) return;
+      const at = all.indexOf(document.activeElement as HTMLElement);
+      event.preventDefault();
+      all[(at + (event.shiftKey ? -1 : 1) + all.length) % all.length]!.focus();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      if (before?.isConnected) before.focus();
+    };
   }, []);
   const later = agent.stages.slice(agent.stages.indexOf(stage) + 1).some((one) => one.status !== 'todo' && one.status !== 'skipped');
   const go = (): void => {
@@ -37,16 +73,7 @@ function AskBack({ stage, agent, onClose }: { stage: StageView; agent: AgentView
     onClose();
   };
   return (
-    <div
-      className="w-ask"
-      data-gk="ask-back"
-      ref={box}
-      onKeyDown={(event) => {
-        if (event.key !== 'Escape') return;
-        event.stopPropagation();
-        onClose();
-      }}
-    >
+    <div className="w-ask" data-gk="ask-back" ref={box}>
       <div className="c-scrim" onClick={onClose} />
       <Dialog
         title={`Go back to before ${stage.name}?`}
@@ -74,7 +101,13 @@ function MomentCard({ moment, another }: { moment: MomentView; another: boolean 
   useEffect(() => {
     if (asking) box.current?.querySelector('input')?.focus();
   }, [asking]);
-  const act = (what: 'keep' | 'drop' | 'back' | 'another'): void => store.agentAct({ do: 'moment', id: moment.id, what, ...(what === 'another' ? { word } : {}) });
+  // A press that is on its way is not sent again: the button is still there until the answer has come
+  const sent = useRef<{ state: string; at: number } | null>(null);
+  const act = (what: 'keep' | 'drop' | 'back' | 'another'): void => {
+    if (sent.current && sent.current.state === moment.state && Date.now() - sent.current.at < 3000) return;
+    sent.current = { state: moment.state, at: Date.now() };
+    store.agentAct({ do: 'moment', id: moment.id, what, ...(what === 'another' ? { word } : {}) });
+  };
   const state = moment.state === 'proposed' && asking && another ? 'asking' : moment.state;
   return (
     <div ref={box} className="ag-item" data-gk="moment" data-id={moment.id} data-state={state} data-bar={moment.bar}>
@@ -189,7 +222,7 @@ function Line({ line, agent, lastOfStage, onBack }: { line: ChatView; agent: Age
         {open && line.options.length > 0 && (
           <div className="ag-options">
             {line.options.map((option) => (
-              <Button key={option} onPress={() => store.agentAct({ do: 'say', words: option })}>
+              <Button key={option} onPress={() => answerOnce(option, () => store.agentAct({ do: 'say', words: option }))}>
                 {option}
               </Button>
             ))}
@@ -345,7 +378,18 @@ export function AgentPanel() {
   const trying = agent?.tryingAt && !moments.some((one) => one.state !== 'dropped' && one.sectionId === agent.tryingAt) ? (moments.findLast((one) => one.sectionId === agent.tryingAt) ?? null) : null;
 
   const stage = agent ? currentStage(agent) : null;
-  const [words, setWords] = useState('');
+  // (Words written for one project are not there for the next one)
+  const projectName = useStore((view) => view.project?.name ?? null);
+  if (projectName !== null && projectName !== draftFor) {
+    if (draftFor !== null) draft = '';
+    draftFor = projectName;
+  }
+  const [words, setWordsNow] = useState(draft);
+  const setWords = (next: string | ((now: string) => string)): void =>
+    setWordsNow((now) => {
+      draft = typeof next === 'function' ? next(now) : next;
+      return draft;
+    });
   const asks = agent ? inputAsks(agent) : null;
   // What was sent stays in the field until it stands in the list: words that were not taken (Claude Code is not
   // signed in, there is no key) are still there to send again.
@@ -367,11 +411,10 @@ export function AgentPanel() {
   // A note that was written at a place in the timeline is put in the field, under what stands there, and the
   // field is gone to: it is read, finished and sent from here
   const note = useStore((view) => view.note);
-  const noted = useRef(note?.n ?? 0);
   const sayField = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!note || note.n === noted.current) return;
-    noted.current = note.n;
+    if (!note || note.n === notedSoFar) return;
+    notedSoFar = note.n;
     setWords((now) => (now.trim() ? `${now.replace(/\s+$/, '')}\n${note.words}` : note.words));
     const field = sayField.current?.querySelector('textarea');
     field?.focus();
@@ -408,6 +451,10 @@ export function AgentPanel() {
   // The stage that "Go back to before" was pressed for, while it is being asked
   const [backTo, setBackTo] = useState<StageView['stage'] | null>(null);
   const askedBack = backTo && !running ? (agent?.stages.find((one) => one.stage === backTo) ?? null) : null;
+  // A run that begins takes the question away for good: it does not come up again by itself when the run ends
+  useEffect(() => {
+    if (running) setBackTo(null);
+  }, [running]);
 
   // "Keep it bypassed" puts the banner away for that plugin: it stays said on the plugin's card
   const fallen = useFallen();

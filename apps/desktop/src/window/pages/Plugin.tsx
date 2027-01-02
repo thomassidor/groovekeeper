@@ -64,7 +64,7 @@ export function Plugin({ screen }: { screen: Extract<Screen, { at: 'plugin' }> }
       </span>,
       <span className={setting.heard ? 'small pg-whole' : 'mut small pg-whole'}>{setting.heard ?? (setting.listened ? 'No change heard on its own' : 'Not listened to')}</span>,
       // Its key is the setting: with more of them shown, a row is another setting's
-      <Words key={setting.id} value={setting.words} placeholder="Your notes on it" label={`Your notes on ${setting.name}`} most={300} onKeep={(words) => act({ do: 'plugin-words', setting: setting.id, words })} />,
+      <Words key={setting.id} value={setting.words} placeholder="Your notes on it" label={`Your notes on ${setting.name}`} most={300} onKeep={(words) => act({ do: 'plugin-words', setting: setting.id, words, row: plugin.row })} />,
       <Switch on={setting.matters} title={`The AI is shown ${setting.name} and may set it`} onChange={(on) => act({ do: 'plugin-matters', setting: setting.id, on })} />,
     ],
   });
@@ -145,7 +145,7 @@ export function Plugin({ screen }: { screen: Extract<Screen, { at: 'plugin' }> }
           )}
         </div>
         <Field label="Your notes on the plugin">
-          <Words area value={plugin.words} placeholder="What it is, and what you use it for" label="Your notes on the plugin" most={600} onKeep={(words) => act({ do: 'plugin-words', setting: null, words })} />
+          <Words area value={plugin.words} placeholder="What it is, and what you use it for" label="Your notes on the plugin" most={600} onKeep={(words) => act({ do: 'plugin-words', setting: null, words, row: plugin.row })} />
         </Field>
         <Space />
         <Note icon="info">{'The AI gets your notes along with what was heard. Where they differ, yours count. Listening again keeps them.'}</Note>

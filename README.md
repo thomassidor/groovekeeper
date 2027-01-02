@@ -69,6 +69,8 @@ npm start --workspace apps/desktop
 
 The app starts on its welcome page. New projects are made in a folder called Groovekeeper in your documents.
 
+On Windows, `node scripts/register-windows.mjs` puts a shortcut to this copy of the app on the desktop and has a double-click on a project's `.groovekeeper` file open it ([why there is such a file](docs/decisions/0018-a-file-to-open-a-project-by.md)). `--remove` takes both away.
+
 `npm run installers` puts the app, Electron and the engine together as an installer for the system you are on. [docs/release.md](docs/release.md) says what comes out and what is still missing for a release.
 
 `npm run demo:mix` shows the check of M4: a script of commands builds a mix of a made-up song while the window follows. Nothing is heard: it plays on a clock in place of the sound card.

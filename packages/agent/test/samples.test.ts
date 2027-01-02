@@ -76,7 +76,7 @@ describe.skipIf(!engineProgram)('the sample folder', () => {
   });
 
   test('a scan finds the sounds, sorts each by how it moves, and leaves out what is not a sound', async () => {
-    expect(soundFiles(folder).files).toEqual(['Broken.wav', 'Build ups/Noise up.wav', 'Build ups/Tone up.wav', 'Fall.wav', 'Hits/Boom.wav', 'Pad.wav', 'Whoosh.wav']);
+    expect((await soundFiles(folder)).files).toEqual(['Broken.wav', 'Build ups/Noise up.wav', 'Build ups/Tone up.wav', 'Fall.wav', 'Hits/Boom.wav', 'Pad.wav', 'Whoosh.wav']);
     const seen: number[][] = [];
     const { samples, more, unread } = await scanSamples({ engine: client, folder, onProgress: (done, of) => seen.push([done, of]) });
     expect([more, unread]).toEqual([false, 1]);

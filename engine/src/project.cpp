@@ -181,6 +181,7 @@ struct ProjectHost::Impl
     std::vector<Entry> log;                // log[i] has seq i + 1
     std::vector<long long> undoable, redoable;
     std::map<std::string, long long> touched;   // an id or a top-level field -> the revision that last changed it
+    long long touchedFrom = 0;                   // the revision the project stood at when it was opened: what changed before is not in `touched`
     std::FILE* logFile = nullptr;
     std::uintmax_t logBytes = 0;           // how long the log is with every confirmed line, and nothing else
     int sinceSnapshot = 0;
@@ -385,6 +386,12 @@ struct ProjectHost::Impl
             if (! meta.contains ("baseRevision"))
                 return;
 
+            // What was changed before the project was opened is not known here: a command that builds on a revision
+            // from before that may build on anything
+            if (meta["baseRevision"].get<long long>() < touchedFrom)
+                refuse ("CONFLICT", "The project was opened again since revision " + std::to_string (meta["baseRevision"].get<long long>()) + ": what has changed since then can't be told. Read it again.",
+                        { { "current", current }, { "changedAt", touchedFrom }, { "revision", state["revision"] } });
+
             const auto found = touched.find (key);
 
             if (found != touched.end() && found->second > meta["baseRevision"].get<long long>())
@@ -479,14 +486,19 @@ struct ProjectHost::Impl
 
         for (const auto& entry : log)
         {
-            if (entry.undoes != 0)
+            // A step that takes back or brings forward names an earlier one. A log that names something else there
+            // is damaged: such a line is a step like any other, which nothing is taken back to.
+            const auto names = entry.undoes != 0 ? entry.undoes : entry.redoes;
+            const auto sound = names >= 1 && names < entry.seq && static_cast<std::size_t> (names) <= log.size();
+
+            if (entry.undoes != 0 && sound)
             {
                 if (! undoable.empty())
                     undoable.pop_back();
 
                 redoable.push_back (entry.undoes);
             }
-            else if (entry.redoes != 0)
+            else if (entry.redoes != 0 && sound)
             {
                 if (! redoable.empty())
                     redoable.pop_back();
@@ -522,7 +534,6 @@ struct ProjectHost::Impl
         if (problem)
             refuse ("IO", "The project folder could not be made: " + problem.message());
 
-        closeProject();
         Entry entry;
         entry.command = "project.create";
         entry.params = params;
@@ -561,6 +572,11 @@ struct ProjectHost::Impl
         if (const auto broken = schemas.checkProject (full))
             refuse ("INTERNAL", "A new project breaks its own schema (" + broken->at + ": " + broken->message + ").");
 
+        // The new log is begun before the project that is open is closed: if it can't be, that one stays open as it
+        // is. Its own log is put aside for the first line's sake, and back before it is closed.
+        auto* const logWas = logFile;
+        const auto folderWas = folder;
+        const auto bytesWas = logBytes;
         folder = where;
         logFile = openFile (folder / "commands.jsonl", "ab");
         logBytes = 0;
@@ -572,9 +588,21 @@ struct ProjectHost::Impl
         catch (const CommandError&)
         {
             closeFiles();
-            folder.clear();
+            logFile = logWas;
+            folder = folderWas;
+            logBytes = bytesWas;
             throw;
         }
+
+        auto* const begun = logFile;
+        const auto begunBytes = logBytes;
+        logFile = logWas;
+        folder = folderWas;
+        logBytes = bytesWas;
+        closeProject();
+        logFile = begun;
+        folder = where;
+        logBytes = begunBytes;
 
         state = std::move (full);
         log.push_back (std::move (entry));
@@ -690,7 +718,19 @@ struct ProjectHost::Impl
         if (const auto broken = schemas.checkProject (full))
             refuse ("IO", "The project in " + textOf (where) + " can't be read (" + broken->at + ": " + broken->message + ").");
 
-        closeProject();
+        // A file of the project that lies outside its folder is not the project's: nothing is read there or written
+        for (const auto& asset : full["assets"])
+        {
+            const auto file = pathOf (asset["file"].get<std::string>());
+            bool inside = ! file.is_absolute() && ! file.has_root_name() && ! file.has_root_directory();
+
+            for (const auto& piece : file)
+                inside = inside && piece != ".." && piece != ".";
+
+            if (! inside)
+                refuse ("IO", "The project in " + textOf (where) + " can't be read (a file of it lies outside its folder).");
+        }
+
         std::error_code problem;
 
         // What comes after the last whole line is taken off. If it has to stay, nothing may be written after it:
@@ -704,11 +744,15 @@ struct ProjectHost::Impl
         for (const auto& name : folders)
             fs::create_directories (where / name, problem);
 
-        logFile = openFile (where / "commands.jsonl", "ab");
+        auto* opened = openFile (where / "commands.jsonl", "ab");
 
-        if (logFile == nullptr)
+        if (opened == nullptr)
             refuse ("IO", "The command log in " + textOf (where) + " can't be opened for writing.");
 
+        // Only now, with nothing left that can fail: a project that can't be opened leaves the one that is open
+        // as it is
+        closeProject();
+        logFile = opened;
         folder = where;
         logBytes = goodBytes;
         const auto recovered = static_cast<long long> (entries.size()) - from;
@@ -716,11 +760,14 @@ struct ProjectHost::Impl
         log = std::move (entries);
         open = true;
         rebuildHistory();
+        touchedFrom = state["revision"].get<long long>();
 
         if (recovered != 0 || ! snapshotGood)
             writeSnapshotIfPossible();
 
         // A sound the engine made is made again if its file is gone: the recipe is what the project keeps
+        json notMade = json::array();
+
         for (const auto& asset : state["assets"])
         {
             if (! asset.contains ("made"))
@@ -733,10 +780,17 @@ struct ProjectHost::Impl
 
             const auto& made = asset["made"];
             SoundRecipe recipe { made["kind"].get<std::string>(), made["seconds"].get<double>(), made["bright"].get<double>(), made["toneHz"].get<double>(), made["seed"].get<std::uint32_t>() };
-            writeMadeSound (file, makeSound (recipe));
+
+            if (! writeMadeSound (file, makeSound (recipe)))
+                notMade.push_back (asset["name"].get<std::string>());
         }
 
-        return { { { "project", summaryOf (state) }, { "recovered", recovered } }, false, true, 0, state["revision"].get<long long>(), json::array() };
+        json result = { { "project", summaryOf (state) }, { "recovered", recovered } };
+
+        if (! notMade.empty())
+            result["notMade"] = notMade;
+
+        return { std::move (result), false, true, 0, state["revision"].get<long long>(), json::array() };
     }
 
     void closeProject()
@@ -760,6 +814,7 @@ struct ProjectHost::Impl
         undoable.clear();
         redoable.clear();
         touched.clear();
+        touchedFrom = 0;
         folder.clear();
         sinceSnapshot = 0;
     }
@@ -836,6 +891,10 @@ struct ProjectHost::Impl
                 refuse ("NOTHING_TO_UNDO", undo ? "There is nothing to take back." : "There is nothing to bring forward again.");
 
             const auto seq = from.back();
+
+            if (seq < 1 || static_cast<std::size_t> (seq) > log.size())
+                refuse ("INTERNAL", "That step is not in the project's log. Nothing was changed.");
+
             const auto& step = log[static_cast<std::size_t> (seq - 1)];
 
             if (fromAi (sender) && ! fromAi (step.params.value ("meta", json::object())))
