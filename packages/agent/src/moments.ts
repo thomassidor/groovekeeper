@@ -17,11 +17,15 @@ export interface Step {
   params: Record<string, unknown>;
 }
 
-export type Move = 'drop_out' | 'throw' | 'tail' | 'fill' | 'stutter' | 'swell' | 'lift' | 'double' | 'sample' | 'made';
+export type Move = 'drop_out' | 'throw' | 'tail' | 'fill' | 'stutter' | 'swell' | 'lift' | 'double' | 'sample' | 'made' | 'glitch';
 /** "sample" is offered only where the user has a folder of sounds: see `movesFor`. */
-export const moves: Move[] = ['drop_out', 'throw', 'tail', 'fill', 'stutter', 'swell', 'lift', 'double', 'sample', 'made'];
+export const moves: Move[] = ['drop_out', 'throw', 'tail', 'fill', 'stutter', 'swell', 'lift', 'double', 'sample', 'made', 'glitch'];
 export const movesFor = (samples: boolean): Move[] => moves.filter((move) => samples || move !== 'sample');
-export const moveNames: Record<Move, string> = { drop_out: 'Drop-out', throw: 'Throw', tail: 'Tail', fill: 'Fill', stutter: 'Stutter', swell: 'Swell', lift: 'Lift', double: 'Double', sample: 'Sample', made: 'Made sound' };
+export const moveNames: Record<Move, string> = { drop_out: 'Drop-out', throw: 'Throw', tail: 'Tail', fill: 'Fill', stutter: 'Stutter', swell: 'Swell', lift: 'Lift', double: 'Double', sample: 'Sample', made: 'Made sound', glitch: 'Glitch' };
+
+/** What the glitch device does to the last beat or bar before a section, as the model names it. */
+export const glitchKinds = ['repeat', 'tape_stop', 'crush'] as const;
+export type GlitchKind = (typeof glitchKinds)[number];
 
 /** The sounds the app makes itself, as the model names them. */
 export const madeSounds = ['riser', 'downer', 'sub_drop', 'impact'] as const;
@@ -45,7 +49,8 @@ export interface MoveSpec {
   variant_id?: string;
   bars?: number;
   from_seconds?: number;
-  slice?: '1/8' | '1/16';
+  slice?: '1/8' | '1/16' | '1/32';
+  glitch?: GlitchKind;
   gain_db?: number;
   sample_id?: string;
   sound?: MadeSound;
@@ -73,6 +78,7 @@ export const moveHelp: Record<Move, string> = {
   double: 'double: through the section a second recording of one track\'s part plays beside the one that is there, the one to the left and the other to the right: the part gets wide. "track_id", and in "variant_id" another variant of the same part (get_parts lists them). The app compares the two first and refuses a pair that is not played tightly enough; a section that comes back can be doubled each time.',
   sample: 'sample: one of the user\'s own sounds (get_samples lists them) is put at the change, its top on the section\'s first beat: a riser leads up to it and is stretched a little to whole bars, an impact lands on it, a downer falls away from it. "sample_id". A sound with a pitch is used only where its key fits the song\'s.',
   made: 'made: a sound the app makes itself, for a change the song has nothing of its own for. "sound": "riser" (noise that gets louder and brighter over the bars before the section, up to its first beat), "downer" (the other way round, falling away from the first beat), "sub_drop" (one low note that falls from the first beat) or "impact" (a thump under a burst of noise on the first beat). "bars": 1, 2, 4 or 8 (a riser and a downer 2 if left out, an impact 2, a sub drop 1). "bright": "dull", "middle" (usual) or "bright": how bright a riser ends and the others begin. "tone": true builds a riser or a downer on the song\'s key note instead of noise alone; a sub drop and an impact follow the key by themselves.',
+  glitch: 'glitch: the last beat or bar of one to four tracks before the section goes through the glitch device, in place of what they played there. "track_ids"; "glitch": "repeat" (their first slice again and again: "slice" "1/8", "1/16" (usual) or "1/32"), "tape_stop" (they slow down to a standstill, like a tape that is stopped, just before the section lands) or "crush" (they get coarse and gritty); "length": "beat" (usual) or "bar".',
   lift: 'lift: one to four tracks play a little louder through the section. "track_ids"; "gain_db" from 0.5 to 3 (1.5 if left out).',
 };
 
@@ -140,7 +146,20 @@ const no = (words: string): never => {
 };
 
 export const flairBus = 'Flair';
-export const flairTracks = { dry: 'Flair dry', echo: 'Flair echo', space: 'Flair space', left: 'Flair left', right: 'Flair right' } as const;
+export const flairTracks = {
+  dry: 'Flair dry',
+  echo: 'Flair echo',
+  space: 'Flair space',
+  left: 'Flair left',
+  right: 'Flair right',
+  // The glitch device: a track for each thing it does, since one device does one thing
+  repeat8: 'Flair repeat 1/8',
+  repeat16: 'Flair repeat 1/16',
+  repeat32: 'Flair repeat 1/32',
+  stopBeat: 'Flair tape stop',
+  stopBar: 'Flair tape stop, a bar',
+  crush: 'Flair crush',
+} as const;
 type FlairTrack = keyof typeof flairTracks;
 
 /** A track that holds what moves add, or the bus they play into. */
@@ -150,6 +169,13 @@ export const isFlair = (track: Pick<Track, 'name'>): boolean => track.name === f
 const flairEffects: Partial<Record<FlairTrack, { type: string; parameters: Record<string, number | boolean | string> }>> = {
   echo: { type: 'delay', parameters: { sync: true, note: '1/4', feedbackPercent: 45, lowCutHz: 200, highCutHz: 6000, mixPercent: 100 } },
   space: { type: 'reverb', parameters: { preDelayMs: 20, decaySeconds: 3.5, sizePercent: 70, mixPercent: 100 } },
+  // The glitch waits for a sound after silence: on these tracks that is where a move's clips begin. It is on for
+  // the beat or the bar those clips are long, and silent with the Flair bus.
+  repeat8: { type: 'glitch', parameters: { mode: 'repeat', slice: '1/8' } },
+  repeat16: { type: 'glitch', parameters: { mode: 'repeat', slice: '1/16' } },
+  repeat32: { type: 'glitch', parameters: { mode: 'repeat', slice: '1/32' } },
+  stopBeat: { type: 'glitch', parameters: { mode: 'tapeStop', stopBeats: 1 } },
+  crush: { type: 'glitch', parameters: { mode: 'crush', bits: 6, holdHz: 6000 } },
 };
 
 /** Where the tracks of a doubled part's second recording sit. */
@@ -266,7 +292,8 @@ class Build {
       id = this.id('trk');
       this.made.set(name, id);
       this.apply.push({ command: 'track.create', params: { kind: 'audio', name, id } }, { command: 'track.routeTo', params: { trackId: id, outputTrackId: bus } });
-      const effect = flairEffects[which];
+      // A tape that stops over a bar: as many beats as the song's bars have
+      const effect = which === 'stopBar' ? { type: 'glitch', parameters: { mode: 'tapeStop', stopBeats: Math.min(8, this.per) } } : flairEffects[which];
       if (effect) this.apply.push({ command: 'plugin.insert', params: { trackId: id, type: effect.type, parameters: effect.parameters } });
       const pan = flairPans[which];
       if (pan !== undefined) this.apply.push({ command: 'track.setPan', params: { trackId: id, pan } });
@@ -562,7 +589,7 @@ export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string)
       const track = build.track(spec.track_id, 'A stutter');
       if (track.locked) no(`"${track.name}" is left as it is by the user: a stutter would cut into it. Pick another track or another move.`);
       const beats = spec.length_beats === 2 ? 2 : 1;
-      const slice = spec.slice === '1/16' ? 0.25 : 0.5;
+      const slice = spec.slice === '1/16' ? 0.25 : spec.slice === '1/32' ? 0.125 : 0.5;
       const from = at - beats;
       const source = build.playing(track, from, from + slice)[0];
       if (!source) return no(`"${track.name}" does not play at the start of the last ${lengthWords(beats, per)} before ${into}: there is nothing to repeat.`);
@@ -570,7 +597,7 @@ export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string)
       // The copies are made of the clip as it is, before the cut is
       for (let k = 0; k < beats / slice; k++) build.copy(source, to, from, from + slice, k * slice, 0.003);
       build.cut(track, from, at);
-      return { apply: build.apply, undo: build.undo, words: `Stutter: "${track.name}" repeats ${slice === 0.5 ? 'an eighth' : 'a sixteenth'} through the last ${lengthWords(beats, per)} before ${into}.` };
+      return { apply: build.apply, undo: build.undo, words: `Stutter: "${track.name}" repeats ${slice === 0.5 ? 'an eighth' : slice === 0.25 ? 'a sixteenth' : 'a thirty-second'} through the last ${lengthWords(beats, per)} before ${into}.` };
     }
 
     case 'swell': {
@@ -665,6 +692,37 @@ export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string)
       const what = `"${sample.name}" (${kindWords[sample.kind]} of the user's)`;
       const words = bars ? `${what} rises over ${bars === 1 ? 'a bar' : `${bars} bars`} into ${into}` : lead < 0.1 ? `${what} lands on the first beat of ${into}` : `${what} leads into ${into}, its top on the first beat`;
       return { apply: build.apply, undo: build.undo, words: `Sample: ${words}.` };
+    }
+
+    case 'glitch': {
+      const kind = glitchKinds.includes(spec.glitch as GlitchKind) ? (spec.glitch as GlitchKind) : no(`A glitch needs "glitch": ${glitchKinds.map((one) => `"${one}"`).join(', ')}.`);
+      const ids = spec.track_ids?.length ? spec.track_ids : spec.track_id ? [spec.track_id] : no('A glitch needs "track_ids": the one to four tracks whose last beat or bar goes through it.');
+      if (ids.length > 4) no('A glitch takes four tracks at most.');
+      const bar = spec.length === 'bar';
+      const beats = bar ? per : 1;
+      const from = at - beats;
+      if (from < -eps) no(`There is not ${bar ? 'a bar' : 'a beat'} before ${into} for a glitch.`);
+      const tracks = [...new Set(ids)].map((one) => build.track(one, 'A glitch'));
+      for (const track of tracks) {
+        if (track.locked) no(`"${track.name}" is left as it is by the user: a glitch would cut into it. Pick another track or another move.`);
+        if (!build.playing(track, from, at).length) no(`"${track.name}" does not play in the last ${lengthWords(beats, per)} before ${into}: there is nothing to put through the glitch.`);
+      }
+      const which = kind === 'repeat' ? (spec.slice === '1/8' ? 'repeat8' : spec.slice === '1/32' ? 'repeat32' : 'repeat16') : kind === 'tape_stop' ? (bar ? 'stopBar' : 'stopBeat') : 'crush';
+      const to = build.flair(which);
+      // The copies are made of the clips as they are, before the cut is
+      for (const track of tracks) for (const clip of build.playing(track, from, at)) build.copy(clip, to, from, at);
+      for (const track of tracks) build.cut(track, from, at);
+      const names = tracks.map((track) => `"${track.name}"`);
+      const who = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+      const one = names.length === 1;
+      const last = `the last ${lengthWords(beats, per)} before ${into}`;
+      const words =
+        kind === 'repeat'
+          ? `${who} ${one ? 'repeats' : 'repeat'} ${which === 'repeat8' ? 'an eighth' : which === 'repeat16' ? 'a sixteenth' : 'a thirty-second'} through ${last}`
+          : kind === 'tape_stop'
+            ? `${who} ${one ? 'slows' : 'slow'} to a standstill over ${last}, like a tape that is stopped`
+            : `${who} ${one ? 'is' : 'are'} crushed to a coarse sound through ${last}`;
+      return { apply: build.apply, undo: build.undo, words: `Glitch: ${words}.` };
     }
 
     case 'made': {

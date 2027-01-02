@@ -4,6 +4,7 @@
 #include "de_esser.h"
 #include "eq.h"
 #include "gate.h"
+#include "glitch.h"
 #include "delay.h"
 #include "limiter.h"
 #include "reverb.h"
@@ -171,6 +172,9 @@ std::unique_ptr<Effect> makeEffect (const std::string& type)
 
     if (type == "delay")
         return std::make_unique<Delay>();
+
+    if (type == "glitch")
+        return std::make_unique<Glitch>();
 
     return nullptr;
 }

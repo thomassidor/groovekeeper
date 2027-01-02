@@ -101,7 +101,7 @@ describe.skipIf(!engineProgram || !testPluginFolder)('third-party plugins in a p
     const listed = await run.client.command('plugin.list', { meta: user });
     expect(listed.plugins).toEqual([]);
     expect(listed.blocked).toEqual([]);
-    expect(listed.effects.length).toBe(10);
+    expect(listed.effects.length).toBe(11);
   });
 
   test('a scan is a job: it says how far it is, and what it found is listed', async () => {

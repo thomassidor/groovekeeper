@@ -27,7 +27,7 @@ import {
   type Waiting,
 } from './measure.ts';
 import { heardAt, pluginText } from './learn.ts';
-import { brightWords, buildMove, changesOf, doublePlan, madeOf, madeSounds, moveHelp, MoveError, momentsText, movesFor, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Given, type Moment, type MoveSpec, type SoundRecipe, type Tightness } from './moments.ts';
+import { brightWords, buildMove, changesOf, doublePlan, glitchKinds, madeOf, madeSounds, moveHelp, MoveError, momentsText, movesFor, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Given, type Moment, type MoveSpec, type SoundRecipe, type Tightness } from './moments.ts';
 import { samplesText, type SampleSource } from './samples.ts';
 import { analysisText, beatsPerBar, comparisonText, maskingText, partsText, projectText, trackText, unusedVariants, type MeasureDetail } from './say.ts';
 import {
@@ -1176,7 +1176,8 @@ export class Session {
             bright: { enum: [...brightWords] },
             tone: { type: 'boolean' },
             from_seconds: { type: 'number', minimum: 0 },
-            slice: { enum: ['1/8', '1/16'] },
+            slice: { enum: ['1/8', '1/16', '1/32'] },
+            glitch: { enum: [...glitchKinds] },
             gain_db: { type: 'number', minimum: 0.5, maximum: 3 },
             ...(sounds ? { sample_id: { type: 'string' } } : {}),
           },

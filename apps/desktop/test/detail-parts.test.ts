@@ -226,6 +226,9 @@ describe('what a device card says', () => {
     expect(rowsOf('gate', { attackMs: 0.5 })).toEqual([`Threshold: ${minus}40.0 dB`, 'Ratio: 10 : 1', 'Range: 40.0 dB', 'Attack: 0.5 ms', 'Hold: 50 ms', 'Release: 150 ms']);
     expect(rowsOf('deEsser')).toEqual(['Frequency: 6.0 kHz', `Threshold: ${minus}30.0 dB`, 'Most it takes away: 8.0 dB']);
     expect(rowsOf('saturation')).toEqual(['Drive: 6.0 dB', 'Output gain: 0.0 dB', 'Mix: 100 %']);
+    expect(rowsOf('glitch')).toEqual(['What it does: repeat', 'Slice: 1/16']);
+    expect(rowsOf('glitch', { mode: 'tapeStop', stopBeats: 4 })).toEqual(['What it does: tapeStop', 'Stops over: 4 beats']);
+    expect(rowsOf('glitch', { mode: 'crush' })).toEqual(['What it does: crush', 'Bits: 6', 'Sample rate: 6.0 kHz']);
     expect(rowsOf('limiter')).toEqual(['Gain: 0.0 dB', `Ceiling: ${minus}1.0 dB`, 'Release: 100 ms']);
     expect(rowsOf('reverb', { decaySeconds: 2.35 })).toEqual(['Pre-delay: 20 ms', 'Decay: 2.4 s', 'Size: 50 %', 'Damping from: 5.0 kHz', 'Damping: 50 %', 'Mix: 30 %']);
   });

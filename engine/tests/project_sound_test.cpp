@@ -1076,6 +1076,62 @@ TEST_CASE ("the limiter in a project sounds as it does by hand, and is in its pl
     }
 }
 
+TEST_CASE ("the glitch in a project: each clip on its track is a sound that begins after silence")
+{
+    Song song;
+    song.run ("project.setTempo", { { "bpm", 120 } });
+    const auto sound = noise (2.0, 2);
+    const auto id = song.asset ("hits", sound);
+    const auto track = song.track ("Flair repeat 1/16");
+    // Two clips of a beat, which is half a second: one second in, and three
+    song.clip (track, id, { { "beats", 2 } }, { { "offsetSeconds", 0.3 }, { "lengthSeconds", 0.5 } });
+    song.clip (track, id, { { "beats", 6 } }, { { "offsetSeconds", 1.0 }, { "lengthSeconds", 0.5 } });
+
+    // What the track plays without the device: silence, with the two pieces in it
+    auto dry = steady (3.5, 0.0f);
+    std::copy (sound.samples.begin() + 14400 * 2, sound.samples.begin() + 38400 * 2, dry.samples.begin() + 48000 * 2);
+    std::copy (sound.samples.begin() + 48000 * 2, sound.samples.begin() + 72000 * 2, dry.samples.begin() + 144000 * 2);
+    CHECK (worst (song.render(), { { &dry } }) < exact);
+
+    // The device is 4 ms late and the engine puts it back: by hand, what comes out is moved 192 samples earlier
+    const auto expectedOf = [&] (const json& set)
+    {
+        auto padded = dry;
+        padded.samples.resize (padded.samples.size() + 192 * 2, 0.0f);
+        auto made = byHand ("glitch", padded, padded, set, 1.0, 120);
+        made.samples.erase (made.samples.begin(), made.samples.begin() + 192 * 2);
+        return made;
+    };
+
+    SECTION ("a repeat: the first sixteenth of each clip, four times, and silence between the two")
+    {
+        const json set = { { "mode", "repeat" }, { "slice", "1/16" } };
+        song.run ("plugin.insert", { { "trackId", track }, { "type", "glitch" }, { "parameters", set } });
+        const auto heard = song.render();
+        const auto expected = expectedOf (set);
+        CHECK (worst (heard, { { &expected } }) < exact);
+        // It is not the sound as it was: the second sixteenth of the first clip is its first again
+        CHECK (worst (heard, { { &dry } }) > 0.1);
+        CHECK (heard.samples[(48000 + 6000 + 3000) * 2] == Approx (sound.samples[(14400 + 3000) * 2]).margin (exact));
+        // And the second clip repeats its own first sixteenth, not the first clip's
+        CHECK (heard.samples[(144000 + 18000 + 3000) * 2] == Approx (sound.samples[(48000 + 3000) * 2]).margin (exact));
+    }
+
+    SECTION ("a tape stop and a crush, as by hand")
+    {
+        const json stop = { { "mode", "tapeStop" }, { "stopBeats", 1 } };
+        const auto plugin = song.run ("plugin.insert", { { "trackId", track }, { "type", "glitch" }, { "parameters", stop } })["plugin"]["id"].get<std::string>();
+        const auto stopped = expectedOf (stop);
+        CHECK (worst (song.render(), { { &stopped } }) < exact);
+        CHECK (worst (song.render(), { { &dry } }) > 0.1);
+
+        const json crush = { { "mode", "crush" }, { "bits", 4 }, { "holdHz", 6000 } };
+        song.run ("plugin.setParameters", { { "pluginId", plugin }, { "parameters", crush } });
+        const auto crushed = expectedOf (crush);
+        CHECK (worst (song.render(), { { &crushed } }) < exact);
+    }
+}
+
 TEST_CASE ("the delay in a project is on the beat, also through a change of tempo")
 {
     Song song;

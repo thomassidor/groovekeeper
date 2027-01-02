@@ -82,6 +82,8 @@ function rangeText(lane: AutomationLane, write: (value: number) => string): stri
 // its own, and the other way round. The switch between them is said by which of the two is there.
 const leftOut: Record<string, (values: ParameterValues) => string[]> = {
   delay: (values) => ['sync', values.sync === true ? 'timeMs' : 'note'],
+  // The glitch does one of three things, and only that one's values are said
+  glitch: (values) => (values.mode === 'tapeStop' ? ['slice', 'bits', 'holdHz'] : values.mode === 'crush' ? ['slice', 'stopBeats'] : ['stopBeats', 'bits', 'holdHz']),
 };
 
 // The rows of a bundled effect that is not the EQ: a row for each value. Values behind a switch of their own

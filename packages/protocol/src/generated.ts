@@ -2837,6 +2837,62 @@ export const EFFECTS: EffectInfo[] = [
         "default": 30
       }
     ]
+  },
+  {
+    "type": "glitch",
+    "name": "Glitch",
+    "summary": "For a moment at a change of section, on a track that is silent the rest of the time. It waits for a sound after silence, and repeats its first slice, slows it to a standstill like a tape that is stopped, or makes it coarse. With nothing going in, nothing comes out.",
+    "parameters": [
+      {
+        "id": "mode",
+        "name": "What it does",
+        "kind": "choice",
+        "choices": [
+          "repeat",
+          "tapeStop",
+          "crush"
+        ],
+        "default": "repeat"
+      },
+      {
+        "id": "slice",
+        "name": "Slice",
+        "kind": "choice",
+        "choices": [
+          "1/4",
+          "1/8",
+          "1/16",
+          "1/32"
+        ],
+        "default": "1/16"
+      },
+      {
+        "id": "stopBeats",
+        "name": "Stops over",
+        "kind": "number",
+        "unit": "beats",
+        "min": 0.25,
+        "max": 8,
+        "default": 1
+      },
+      {
+        "id": "bits",
+        "name": "Bits",
+        "kind": "number",
+        "min": 2,
+        "max": 16,
+        "default": 6
+      },
+      {
+        "id": "holdHz",
+        "name": "Sample rate",
+        "kind": "number",
+        "unit": "Hz",
+        "min": 500,
+        "max": 48000,
+        "default": 6000
+      }
+    ]
   }
 ];
 
