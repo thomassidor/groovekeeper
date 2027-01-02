@@ -697,9 +697,9 @@ export function copiesFollow(project: Project, moments: readonly Moment[], edits
 
 /**
  * The moves that add a sound of their own to the song: an echo, a reverb that rings out, a swell, a sound that was
- * made or brought in. Such a sound is made as loud as the one track it was taken from, and one track is far under
- * a full mix: in a real run every one of them was 18 to 27 dB under the mix where it played, and the user heard
- * none of them. So what a move added is measured against the mix at its own place, and lifted until it is heard.
+ * made or brought in. Such a sound is made as loud as the one track it was taken from, and a quiet track is far
+ * under a full mix: in a real run a swell was 17 dB under the mix where it played. So what a move added is
+ * measured against the mix at its own place, as it goes into the master, and lifted until it is heard.
  */
 export const addedSound: readonly Move[] = ['throw', 'tail', 'swell', 'sample', 'made'];
 /** How far under the mix's loudest 0.4 seconds there an added sound's own loudest 0.4 seconds may be. */

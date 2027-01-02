@@ -176,6 +176,16 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     expect((await call(session, 'remove_moment', { moment_id: moment.id })).isError).toBeFalsy();
     expect((await project()).tracks.find((track) => track.name === flairTracks.space)!.clips).toEqual([]);
 
+    // A limiter on the master that adds 12 dB: the sound is held against the mix as it goes into the master, so it
+    // is as far under it as it was, and is lifted as much
+    await client.command('plugin.insert', { meta: user, trackId: after.tracks.find((track) => track.kind === 'master')!.id, type: 'limiter', parameters: { gainDb: 12 } });
+    await call(session, 'get_project');
+    const again = await call(session, 'add_moment', { section_id: sections[2], move: 'tail', track_ids: [ids.Vocals], why: 'The voice rings out.' });
+    const saidAgain = /What it added was ([\d.]+) dB under the mix there, too quiet to be heard: it was lifted ([\d.]+) dB/.exec(again.text);
+    expect(saidAgain, again.text).not.toBeNull();
+    expect(Math.abs(Number(saidAgain![1]) - under)).toBeLessThan(2);
+    expect(Math.abs(Number(saidAgain![2]) - lift)).toBeLessThan(2);
+
     // What is heard is left as it was made; what takes nothing from a track has nothing to lift
     expect(liftToBeHeard(-14, -20.5)).toBe(0);
     expect(liftToBeHeard(-14, -22)).toBe(1);

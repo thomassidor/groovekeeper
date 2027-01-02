@@ -1,7 +1,7 @@
 // Measuring through the engine: each measurement is a job, and this waits for it. Also what a goal is: one number
 // of what was measured, and which way it should go.
 import { EngineError } from '../../protocol/src/client.ts';
-import type { Analysis, Commands, Comparison, Job, Masking, Meta, Position } from '../../protocol/src/generated.ts';
+import type { Analysis, Commands, Comparison, Job, Masking, Meta, Position, Project } from '../../protocol/src/generated.ts';
 
 /** What the tools need of an engine: its commands. An EngineClient is one. */
 export interface AgentEngine {
@@ -96,6 +96,33 @@ export async function measureMix(engine: AgentEngine, meta: Meta, range: Range =
 
 export async function measureTrack(engine: AgentEngine, meta: Meta, trackId: string, where: 'output' | 'source' = 'output', range: Range = {}, waiting?: Waiting): Promise<Analysis> {
   return (await jobDone(engine, meta, () => engine.command('analyze.track', { meta, trackId, where, ...range }), undefined, waiting)).analysis!;
+}
+
+/**
+ * The loudest 0.4 seconds (LUFS) of the mix as it goes into the master: what the sound of one track can be held
+ * against. analyze.mix measures after the master's effects and its fader, and a limiter there adds as much as it
+ * is set to: in a real project 18.6 dB, which made every sound of a track look that much further under the mix
+ * than it was. With nothing on the master it is the mix, less the master's fader. Otherwise each track that plays
+ * straight into the master is measured, and their powers are summed: as if unrelated, which is near enough to
+ * tell what is heard from what is not. null: silence there.
+ */
+export async function loudestBeforeMaster(engine: AgentEngine, meta: Meta, project: Project, range: Range = {}, waiting?: Waiting): Promise<number | null> {
+  const master = project.tracks.find((track) => track.kind === 'master');
+  if (!master || (!master.plugins.some((plugin) => !plugin.bypass) && !master.automation.length)) {
+    const db = (await measureMix(engine, meta, range, null, waiting)).loudness.momentaryMaxLufs;
+    return db === null ? null : db - (master?.volumeDb ?? 0);
+  }
+  let power = 0;
+  for (const track of project.tracks) {
+    if (track.kind === 'master' || track.outputTrackId || track.mute) continue;
+    try {
+      const db = (await measureTrack(engine, meta, track.id, 'output', range, waiting)).loudness.momentaryMaxLufs;
+      if (db !== null) power += 10 ** (db / 10);
+    } catch (error) {
+      if (!(error instanceof NothingPlays)) throw error;
+    }
+  }
+  return power > 0 ? 10 * Math.log10(power) : null;
 }
 
 export async function measureMasking(engine: AgentEngine, meta: Meta, trackIds: string[] | null, range: Range = {}, waiting?: Waiting): Promise<Masking> {

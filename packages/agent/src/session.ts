@@ -17,6 +17,7 @@ import {
   measureAsset,
   measureCompared,
   measureMasking,
+  loudestBeforeMaster,
   measureMix,
   measureTrack,
   MeasureError,
@@ -332,7 +333,8 @@ export class Session {
     let mix: number | null;
     let own: number | null;
     try {
-      mix = (await measureMix(this.engine, this.meta, range, null, this.untilStopped)).loudness.momentaryMaxLufs;
+      // (As it goes into the master: what a limiter there adds is not the mix the sound stands in)
+      mix = await loudestBeforeMaster(this.engine, this.meta, project, range, this.untilStopped);
       own = (await measureTrack(this.engine, this.meta, sound.trackId, 'output', range, this.untilStopped)).loudness.momentaryMaxLufs;
     } catch (error) {
       // Not measured: the moment is in as it was made
