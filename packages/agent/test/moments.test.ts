@@ -11,7 +11,7 @@ import { engineProgram } from '../../protocol/test/find-engine.ts';
 import { Director, newRunId, presets, Session, type Stage } from '../src/index.ts';
 import { byTheBook } from '../src/scripted.ts';
 import { measureTrack } from '../src/measure.ts';
-import { addedSoundOf, buildMove, changesOf, flairBus, flairTracks, heardUnderDb, isFlair, liftToBeHeard, momentsText, mostLiftDb, mostMoments, MoveError, stepsOf, type Moment } from '../src/moments.ts';
+import { addedSoundOf, buildMove, filterFit, changesOf, flairBus, flairTracks, heardUnderDb, isFlair, liftToBeHeard, momentsText, mostLiftDb, mostMoments, MoveError, stepsOf, type Moment } from '../src/moments.ts';
 import { call, user, writeSound } from './song.ts';
 
 describe.skipIf(!engineProgram)('moments: the moves at the changes of section', () => {
@@ -364,11 +364,41 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     expect(said({ move: 'filter', section_id: sections[1]!, filter: 'open', bars: 4, track_ids: [ids.Drums!] })).toBe('For a filter "bars" is 1 or 2.');
     expect(said({ move: 'filter', section_id: sections[1]!, filter: 'close' })).toBe('A filter needs "track_ids": the one to four tracks whose last bar or two go through it.');
 
-    // Through the session it is a moment like the others
+    // Through the session it is a moment like the others, and fitted to what the track sounds like there. The tone
+    // of 1000 Hz has nothing above itself: the filter goes to its top at once, and closes from there over the bar
     const session = new Session({ engine: client, stage: 'arrange', runId: newRunId(), flair: 'plenty' });
-    const added = await call(session, 'add_moment', { section_id: sections[2], move: 'filter', filter: 'close', track_ids: [ids.Drums], why: 'The outro is quieter: the drums close down into it.' });
+    const added = await call(session, 'add_moment', { section_id: sections[2], move: 'filter', filter: 'close', track_ids: [ids.Vocals], why: 'The outro is quieter: the voice closes down into it.' });
     expect(added.isError).toBe(false);
-    expect(added.text).toContain('Filter: "Drums" gets duller and duller over the last bar before "Outro", as a filter closes.');
+    expect(added.text).toContain('Filter: "Vocals" gets duller and duller over the last bar before "Outro", as a filter closes.');
+    expect(added.text).toMatch(/The filter closes at 250 Hz on "Vocals", which takes [\d.]+ dB off what is heard of it\./);
+    now = await project();
+    expect(devices(now, 'Vocals')).toEqual([['sweep', 0, 250]]);
+    const fitted = (lines(now, 'Vocals') as Array<[string, Array<[number, number]>]>)[0]![1];
+    expect(fitted.map(([beat]) => beat)).toEqual([12, 12, 15.988, 15.988]);
+    expect([fitted[0]![1], fitted[2]![1], fitted[3]![1]]).toEqual([0, 1, 0]);
+    expect(fitted[1]![1]).toBeGreaterThan(0.5);
+    expect(fitted[1]![1]).toBeLessThan(0.75);
+    // So it is heard over the whole bar, and not in its last third only: half a bar in, the tone is well down
+    const wentIn = await level('Vocals', 'source', 12, 16);
+    expect(await level('Vocals', 'output', 13.9, 14.9)).toBeLessThan(wentIn - 3);
+
+    // A tone of 100 Hz lies under where the filter closes, as a bass line does: closed as far as it goes, the filter
+    // takes next to nothing that is heard. The move is not made, and the model is told why
+    const unheard = await call(session, 'add_moment', { section_id: sections[1], move: 'filter', filter: 'close', track_ids: [ids.Drums], why: 'The drums close down into the chorus.' });
+    expect(unheard.isError).toBe(true);
+    expect(unheard.text).toMatch(/^A filter would not be heard on "Drums" \([\d.]+ dB\): closed as far as it goes, it takes that little off what is heard of it, and under 8 dB can not be told\. Its sound lies under where the filter closes, as a bass line's does\. Pick tracks with more top for the filter, or another move at this change\. Nothing was changed\.$/);
+    expect((await project()).tracks.find((track) => track.name === 'Drums')!.plugins).toEqual([]);
+    expect(session.moments.filter((one) => one.state !== 'dropped')).toHaveLength(1);
+
+    // What the fit goes by: a sound that lies low gets a filter that closes lower, and one that lies under it none
+    const bandsHz = [25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000, 20000];
+    const sound = (levels: Record<number, number>): number[] => bandsHz.map((hz) => levels[hz] ?? -120);
+    expect(filterFit(sound({ 1000: -20, 4000: -30 }), bandsHz)).toMatchObject({ closedHz: 250 });
+    // (A line of bass with overtones up to 1000 Hz: closed at 250 Hz the filter takes 2.8 dB off what is heard of it,
+    // at 100 Hz it takes 9; and it begins near the top of the overtones, not at 20 kHz)
+    expect(filterFit(sound({ 50: -30, 63: -18, 80: -25, 125: -21, 160: -26, 200: -28, 250: -30, 315: -34, 400: -38, 500: -42, 630: -40, 800: -40, 1000: -41 }), bandsHz)).toEqual({ closedHz: 100, fromAmount: 0.696, takesDb: 9 });
+    expect(filterFit(sound({ 50: -10, 63: -12 }), bandsHz).closedHz).toBeNull();
+    expect(filterFit(sound({}), bandsHz)).toEqual({ closedHz: null, takesDb: null });
     expect((await call(session, 'remove_moment', { moment_id: /mom_[0-9a-z]{12}/.exec(added.text)![0] })).isError).toBe(false);
     expect(own(await project())).toEqual(own(before));
   }, 120000);

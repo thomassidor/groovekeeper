@@ -69,6 +69,8 @@ export interface Given {
   sample?: { sample: Sample; assetId: string };
   /** A made sound: the asset the engine made of its recipe. */
   made?: { assetId: string };
+  /** A filter: how it is set for each track, from what the track sounds like there (see `filterFit`). Closed at 250 Hz from all the way open where it is not said. */
+  filters?: Record<string, FilterFit>;
 }
 
 export const moveHelp: Record<Move, string> = {
@@ -82,7 +84,7 @@ export const moveHelp: Record<Move, string> = {
   sample: 'sample: one of the user\'s own sounds (get_samples lists them) is put at the change, its top on the section\'s first beat: a riser leads up to it and is stretched a little to whole bars, an impact lands on it, a downer falls away from it. "sample_id". A sound with a pitch is used only where its key fits the song\'s.',
   made: 'made: a sound the app makes itself, for a change the song has nothing of its own for. "sound": "riser" (noise that gets louder and brighter over the bars before the section, up to its first beat), "downer" (the other way round, falling away from the first beat), "sub_drop" (one low note that falls from the first beat) or "impact" (a thump under a burst of noise on the first beat). "bars": 1, 2, 4 or 8 (a riser and a downer 2 if left out, an impact 2, a sub drop 1). "bright": "dull", "middle" (usual) or "bright": how bright a riser ends and the others begin. "tone": true builds a riser or a downer on the song\'s key note instead of noise alone; a sub drop and an impact follow the key by themselves.',
   glitch: 'glitch: the last beat or bar of one to four tracks before the section goes through a glitch device at the head of each track\'s own effects, in place of what they played there. "track_ids"; "glitch": "repeat" (their first slice again and again: "slice" "1/8", "1/16" (usual) or "1/32"), "tape_stop" (they slow down to a standstill, like a tape that is stopped, just before the section lands) or "crush" (they get coarse and gritty); "length": "beat" (usual) or "bar".',
-  filter: 'filter: the last bar or two of one to four tracks before the section goes through a low-pass filter at the head of each track\'s own effects, in place of what they played there. "track_ids"; "filter": "close" (they get duller and duller until the section lands: into a quieter section, or before one that should hit) or "open" (they begin dull and clear up into the section); "bars": 1 (usual) or 2.',
+  filter: 'filter: the last bar or two of one to four tracks before the section goes through a low-pass filter at the head of each track\'s own effects, in place of what they played there. For tracks with top: a voice, a synth, a guitar, hats. A bass line or a kick sounds under where the filter closes, and the move is refused there. "track_ids"; "filter": "close" (they get duller and duller until the section lands: into a quieter section, or before one that should hit) or "open" (they begin dull and clear up into the section); "bars": 1 (usual) or 2.',
   lift: 'lift: one to four tracks play a little louder through the section. "track_ids"; "gain_db" from 0.5 to 3 (1.5 if left out).',
 };
 
@@ -752,6 +754,71 @@ export function liftToBeHeard(mixDb: number | null, ownDb: number | null): numbe
   return lift < 1 ? 0 : Math.min(mostLiftDb, Math.round(lift * 10) / 10);
 }
 
+/** The A-weighting of a frequency in dB: about how much the ear makes of it at a moderate level. 0 at 1 kHz. */
+export function aWeightDb(hz: number): number {
+  const f2 = hz * hz;
+  const ra = (12194 ** 2 * f2 * f2) / ((f2 + 20.6 ** 2) * Math.sqrt((f2 + 107.7 ** 2) * (f2 + 737.9 ** 2)) * (f2 + 12194 ** 2));
+  return 20 * Math.log10(ra) + 2;
+}
+
+/**
+ * How much the filter of a moment, closed at `closedHz`, takes off what is heard of a sound with this spectrum, in
+ * dB: the sound's A-weighted level as it is, less that level through 12 dB an octave above `closedHz`. A bass line
+ * sounds almost wholly under where the filter closes, and loses next to nothing; a voice or a synth loses most of
+ * itself. null: there is no sound to go by.
+ */
+export function filterTakesDb(spectrum: ReadonlyArray<number | null>, bandsHz: readonly number[], closedHz: number): number | null {
+  let whole = 0;
+  let through = 0;
+  spectrum.forEach((db, i) => {
+    const hz = bandsHz[i];
+    // (-120 is the measurement's floor: no sound in that band)
+    if (db === null || db <= -110 || hz === undefined) return;
+    const power = 10 ** ((db + aWeightDb(hz)) / 10);
+    whole += power;
+    through += power / (1 + (hz / closedHz) ** 4);
+  });
+  return whole > 0 && through > 0 ? Math.round(10 * Math.log10(whole / through) * 10) / 10 : null;
+}
+
+/** Where the filter may close to: as it was made first, and lower for a sound that has little above that. The last is the device's lowest. */
+export const filterClosedHz = [250, 160, 100] as const;
+/** What the closed filter has to take off what is heard of a track, in dB, for the move to be heard. */
+export const filterHeardDb = 8;
+/** Where the device's filter is when it is open: it moves evenly in pitch from here to where it is closed. */
+const filterOpenHz = 20000;
+
+export interface FilterFit {
+  /** Where the filter closes to, in Hz. */
+  closedHz: number;
+  /**
+   * The amount (0 open, 1 closed) at which the filter reaches the top of the sound. It goes there at once and on
+   * from there over the stretch: moved evenly from all the way open, it spends most of a bar above a bass line's
+   * top, where nothing is heard of it, and does all its work in the last beat.
+   */
+  fromAmount: number;
+  /** What it takes off what is heard when it is closed, in dB. */
+  takesDb: number;
+}
+
+/**
+ * How the filter of a moment is set for a track with this spectrum: closed no lower than it has to be to be
+ * heard, and beginning where the sound's top is. closedHz null: closed as far as it goes it would not be heard.
+ */
+export function filterFit(spectrum: ReadonlyArray<number | null>, bandsHz: readonly number[]): FilterFit | { closedHz: null; takesDb: number | null } {
+  let most: number | null = null;
+  for (const closedHz of filterClosedHz) {
+    const takesDb = filterTakesDb(spectrum, bandsHz, closedHz);
+    if (takesDb !== null) most = Math.max(most ?? takesDb, takesDb);
+    if (takesDb === null || takesDb < filterHeardDb) continue;
+    // The top of the sound: the highest place where the filter begins to take something that is heard
+    const topHz = [...bandsHz].sort((a, b) => b - a).find((hz) => hz > closedHz && (filterTakesDb(spectrum, bandsHz, hz) ?? 0) >= 1) ?? closedHz;
+    const fromAmount = Math.max(0, Math.min(0.8, Math.log(filterOpenHz / Math.min(filterOpenHz, topHz)) / Math.log(filterOpenHz / closedHz)));
+    return { closedHz, fromAmount: Math.round(fromAmount * 1000) / 1000, takesDb };
+  }
+  return { closedHz: null, takesDb: most };
+}
+
 function moveOf(build: Build, project: Project, spec: MoveSpec, given: Given): Built {
   const { per } = build;
   const sections = [...project.sections].sort((a, b) => a.startBar - b.startBar);
@@ -999,22 +1066,17 @@ function moveOf(build: Build, project: Project, spec: MoveSpec, given: Given): B
       // go a few milliseconds before the section, so that it is open where the section's first sound comes.
       const letGo = build.before(at, sweepEarly);
       for (const track of tracks) {
+        const fit = given.filters?.[track.id] ?? { closedHz: filterClosedHz[0], fromAmount: 0 };
+        // (From where the sound's top is: a step there at the start, or from there at the end, changes nothing that is heard)
+        const top = fit.fromAmount > 0 ? [{ beat: from, value: fit.fromAmount }] : [];
         build.device(
           track,
           'sweep',
-          { amount: 0, lowHz: 250 },
+          { amount: 0, lowHz: fit.closedHz },
           'amount',
           way === 'close'
-            ? [
-                { beat: from, value: 0 },
-                { beat: letGo, value: 1 },
-                { beat: letGo, value: 0 },
-              ]
-            : [
-                { beat: from, value: 0 },
-                { beat: from, value: 1 },
-                { beat: at, value: 0 },
-              ],
+            ? [{ beat: from, value: 0 }, ...top, { beat: letGo, value: 1 }, { beat: letGo, value: 0 }]
+            : [{ beat: from, value: 0 }, { beat: from, value: 1 }, ...(fit.fromAmount > 0 ? [{ beat: at, value: fit.fromAmount }] : []), { beat: at, value: 0 }],
         );
       }
       const names = tracks.map((track) => `"${track.name}"`);

@@ -4,7 +4,7 @@
 import { checkAnswer, type Tool } from 'keeperkit/llm';
 import { join } from 'node:path';
 import { EngineError } from '../../protocol/src/client.ts';
-import { EFFECTS, type Analysis, type Commands, type Meta, type PluginProfile, type Project, type Track } from '../../protocol/src/generated.ts';
+import { EFFECTS, type Analysis, type Commands, type Meta, type PluginProfile, type Project, type Section, type Track } from '../../protocol/src/generated.ts';
 import { commandLine, effectText, shapeLines } from './protocol-text.ts';
 import {
   goalKey,
@@ -29,7 +29,7 @@ import {
   type Waiting,
 } from './measure.ts';
 import { heardAt, pluginText } from './learn.ts';
-import { addedSoundOf, brightWords, buildMove, copiesFollow, liftToBeHeard, flairTracks, changesOf, doublePlan, glitchKinds, inTheWay, madeOf, madeSounds, moveHelp, MoveError, momentEffects, momentsText, movesFor, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Given, type Moment, type MoveSpec, type SoundRecipe, type Tightness } from './moments.ts';
+import { addedSoundOf, brightWords, buildMove, copiesFollow, filterFit, filterHeardDb, liftToBeHeard, type FilterFit, flairTracks, changesOf, doublePlan, glitchKinds, inTheWay, madeOf, madeSounds, moveHelp, MoveError, momentEffects, momentsText, movesFor, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Given, type Moment, type MoveSpec, type SoundRecipe, type Tightness } from './moments.ts';
 import { samplesText, type SampleSource } from './samples.ts';
 import { analysisText, beatsPerBar, clock, comparisonText, maskingText, partsText, projectText, songSeconds, trackText, unusedVariants, type MeasureDetail } from './say.ts';
 import { recordedTempo, tempoWords } from './tempo.ts';
@@ -318,6 +318,42 @@ export class Session {
       if (!(error instanceof MeasureError) || this.stopped) throw error;
       return null;
     }
+  }
+
+  /**
+   * How the filter of a moment is set on each of its tracks, from what the track sounds like over the bars the
+   * filter works in. On a sound that lies under where the filter closes it changes next to nothing: the owner
+   * heard none on a bass line ("no noticeable effect", 2027-01-02), where closed at 250 Hz it took 3 dB off what
+   * is heard. So it closes lower where it has to, and begins at the sound's top. Where even that is not heard
+   * the move is not made: the model is told why, and picks other tracks or another move.
+   */
+  private async filterFits(project: Project, spec: MoveSpec, section: Section): Promise<Record<string, FilterFit>> {
+    const bars = spec.bars === 2 ? 2 : 1;
+    const range = { from: { bar: section.startBar - bars }, to: { bar: section.startBar } };
+    const closes: Record<string, FilterFit> = {};
+    const unheard: string[] = [];
+    for (const id of new Set(spec.track_ids?.length ? spec.track_ids : spec.track_id ? [spec.track_id] : [])) {
+      const track = project.tracks.find((one) => one.id === id);
+      if (!track) continue;
+      let sound: Analysis;
+      try {
+        sound = await measureTrack(this.engine, this.meta, id, 'source', range, this.untilStopped);
+      } catch (error) {
+        // Not measured: the filter is made as it always was
+        if (!(error instanceof MeasureError) || this.stopped) throw error;
+        continue;
+      }
+      const fit = filterFit(sound.spectrum, sound.bandsHz);
+      if (fit.closedHz === null) unheard.push(`"${track.name}" (${fit.takesDb === null ? 'no sound there' : `${fit.takesDb} dB`})`);
+      else closes[id] = fit;
+    }
+    if (unheard.length) {
+      const one = unheard.length === 1;
+      throw new MoveError(
+        `A filter would not be heard on ${unheard.join(' and ')}: closed as far as it goes, it takes that little off what is heard of ${one ? 'it' : 'them'}, and under ${filterHeardDb} dB can not be told. ${one ? 'Its sound lies' : 'Their sound lies'} under where the filter closes, as a bass line's does. Pick tracks with more top for the filter, or another move at this change.`,
+      );
+    }
+    return closes;
   }
 
   /**
@@ -1288,8 +1324,8 @@ export class Session {
           if (there.length >= most) refuse(`The song has its ${most} moment${most === 1 ? '' : 's'}: with flair at "${flair === 'little' ? 'a little' : 'plenty'}" no more may be added. Take one out with remove_moment if another change needs one more.`);
           let built;
           let now = project;
+          const given: Given = {};
           try {
-            const given: Given = {};
             // A double is made only of two recordings that are played tightly: they are compared first
             if (input.move === 'double') given.tight = await this.tightness(doublePlan(project, input).pairs);
             if (input.move === 'sample') {
@@ -1299,6 +1335,11 @@ export class Session {
                 buildMove(project, input, newId, { sample: { sample, assetId: 'ast_000000000000' } });
                 given.sample = { sample, assetId: await this.bring(project, sounds!, sample) };
               }
+            }
+            // A filter is heard only on a sound that has something above where it closes: each track is measured
+            if (input.move === 'filter') {
+              buildMove(project, input, newId);
+              given.filters = await this.filterFits(project, input, change!.section);
             }
             // A sound of the app's own is made by the engine from its recipe: once for the same recipe
             if (input.move === 'made') given.made = { assetId: await this.make(project, madeOf(project, input)) };
@@ -1318,7 +1359,9 @@ export class Session {
           const moment: Moment = { id: newId('mom'), sectionId: section.id, sectionName: section.name, bar: section.startBar, move: input.move, words: built.words, why: input.why, state: 'proposed', stepBefore: change!.step, stepAfter: null, apply: built.apply, undo: built.undo, ...(built.pan ? { pan: built.pan } : {}), ...(built.copies ? { copies: built.copies } : {}), revision: done.revision, at: new Date().toISOString() };
           this.moments.push(moment);
           this.toldOfMoments();
-          const heard = await this.madeHeard(moment);
+          // (A filter: where it closes on each track, and what that takes off what is heard of it)
+          const fits = Object.entries(given.filters ?? {}).map(([id, fit]) => `at ${fit.closedHz} Hz on "${now.tracks.find((track) => track.id === id)?.name ?? id}", which takes ${fit.takesDb} dB off what is heard of it`);
+          const heard = fits.length ? ` The filter closes ${fits.join('; ')}.` : await this.madeHeard(moment);
           const after = changesOf(await this.project(), await this.mixOrNone()).find((one) => one.section.id === section.id)?.step ?? null;
           moment.stepAfter = after;
           this.toldOfMoments();
