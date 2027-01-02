@@ -11,7 +11,7 @@ import type { Action, Check, EditCommand, ReportedProblem, Session } from './ses
 import { EngineError } from '../../protocol/src/client.ts';
 import { inTheWay, moveNames, moves, standing, stepsOf, type Moment } from './moments.ts';
 import type { SampleSource } from './samples.ts';
-import { editTools, flairFor, flairs, presets, stageNames, stages, usualLimits, type Arrangement, type EditTool, type Flair, type Limits, type MasterTarget, type Stage } from './stages.ts';
+import { editTools, flairFor, flairs, noSaving, presets, stageNames, stages, shortRunsOf, usualLimits, type Arrangement, type EditTool, type Flair, type Limits, type MasterTarget, type Saving, type Stage, type StepNow } from './stages.ts';
 
 /**
  * todo: not begun. running: the model is at work. waiting: finished, and the user has to approve it.
@@ -50,6 +50,10 @@ export interface StageProgress {
   checkpointId: string | null;
   /** The moments that were in the song at that checkpoint, by id. null: not known (a project from before this was kept). */
   momentsIn: string[] | null;
+  /** Where the stage stands among its short runs: the one that runs next, counted from 0. null: it is one run, or its short runs are over. */
+  step: number | null;
+  /** What each short run handed over to the ones after it. */
+  handover: Array<{ name: string; words: string }>;
 }
 
 export interface ChatLine {
@@ -120,6 +124,8 @@ export interface DirectorOptions {
   skip?: Stage[];
   /** The user's sample folder with what was found in it, asked when a run begins. null: they have none. */
   samples?(): SampleSource | null;
+  /** The ways of spending fewer tokens that are on. A function is asked when a run begins. Without it: none. */
+  saving?: Saving | (() => Saving);
   onChange?(progress: Progress): void;
 }
 
@@ -142,6 +148,8 @@ const freshStage = (stage: Stage, status: StageStatus = 'todo'): StageProgress =
   runs: 0,
   checkpointId: null,
   momentsIn: null,
+  step: null,
+  handover: [],
 });
 
 //======================================================================================================================
@@ -236,6 +244,8 @@ function stageFrom(kept: unknown, fresh: StageProgress): StageProgress {
     runs: numberOr(kept.runs, 0),
     checkpointId: textOrNull(kept.checkpointId),
     momentsIn: Array.isArray(kept.momentsIn) && kept.momentsIn.every((one) => typeof one === 'string') ? (kept.momentsIn as string[]) : null,
+    step: typeof kept.step === 'number' && Number.isInteger(kept.step) && kept.step >= 0 ? kept.step : null,
+    handover: listOf(kept.handover, (one): one is { name: string; words: string } => isObject(one) && isText(one.name) && isText(one.words)),
   };
 }
 
@@ -279,6 +289,14 @@ function progressFrom(text: string, fresh: Progress): Progress | null {
 
 const tokensOf = (usage: Record<string, unknown>): number =>
   ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'].reduce((sum, key) => sum + (typeof usage[key] === 'number' ? (usage[key] as number) : 0), 0);
+
+/**
+ * How hard a stage thinks. Prepare and Master are measuring and a few set moves: where that way of saving is on
+ * they think at medium, whatever the user chose above it. Arrange and Mix always think as the user chose.
+ */
+export function effortFor(stage: Stage, chosen: Effort | undefined, saving: Saving): Effort | undefined {
+  return saving.light && (stage === 'prepare' || stage === 'master') && chosen !== 'low' ? 'medium' : chosen;
+}
 
 export class Director {
   private state: Progress;
@@ -657,6 +675,22 @@ export class Director {
       // The question stays with the stage, and what the user said with it, until a run has ended by itself: a run
       // that dies on the way (a limit, a failure, the app closed) has not carried them through, and the next one
       // is given them again.
+      // A stage that begins is done in its short runs, where it has them and that way of saving is on. One that is
+      // taken up again after it finished, with the user's words, is one run: it knows what it is to change.
+      const saving = typeof this.options.saving === 'function' ? this.options.saving() : (this.options.saving ?? noSaving);
+      const plan = saving.steps ? shortRunsOf(stage.stage, this.state.flair, this.state.arrangement === 'keep') : [];
+      if (stage.runs === 0 && plan.length) {
+        stage.step = 0;
+        stage.handover = [];
+      }
+      if (stage.step !== null && stage.step >= plan.length) stage.step = null;
+      // The edits are used up: only the last run is left, which can still finish the stage
+      if (stage.step !== null && stage.actions.length >= this.state.limits.edits) stage.step = plan.length - 1;
+      const step: StepNow | null =
+        stage.step === null ? null : { n: stage.step + 1, of: plan.length, step: plan[stage.step]!, handover: [...stage.handover], editsLeft: Math.max(0, this.state.limits.edits - stage.actions.length) };
+      // The stage's turns are shared by its short runs: each has what the ones before it left, and never fewer than twenty
+      const limits = step && step.n > 1 ? { ...this.state.limits, turns: Math.max(20, this.state.limits.turns - stage.turns) } : this.state.limits;
+      const effort = effortFor(stage.stage, typeof this.options.effort === 'function' ? this.options.effort() : this.options.effort, saving);
       const asked = stage.question;
       const toldBefore = stage.told;
       const fromUser = this.toSay;
@@ -707,10 +741,12 @@ export class Director {
         backend,
         ...(backend === 'api' ? { client: await this.options.client?.() } : {}),
         model: typeof this.options.model === 'function' ? this.options.model() : this.options.model,
-        effort: typeof this.options.effort === 'function' ? this.options.effort() : this.options.effort,
+        effort,
         command: this.options.command,
         script: this.options.script?.(stage.stage, stage.runs),
-        limits: this.state.limits,
+        limits,
+        saving,
+        ...(step ? { step } : {}),
         target: this.state.target,
         arrangement: this.state.arrangement === 'keep' ? 'new' : this.state.arrangement,
         flair: this.state.flair,
@@ -763,8 +799,27 @@ export class Director {
       // What the user said too late for the model to see goes into the next run
       this.toSay.push(...run.unheard);
 
+      if (run.outcome === 'step' && run.ended?.how === 'step' && step) {
+        // One short run is done: the next takes over, with what this one handed over. No checkpoint: to the user
+        // it is still one stage.
+        stage.question = null;
+        stage.options = [];
+        stage.told = [];
+        stage.handover.push({ name: step.step.name, words: run.ended.handover });
+        stage.step = step.n;
+        this.chat({ from: 'app', kind: 'note', words: `${name}: ${step.step.name.toLowerCase()} done. Next: ${plan[step.n]!.name.toLowerCase()}.`, stage: stage.stage });
+        if (this.stopAsked) {
+          const message = `Stopped. ${name} is not finished: ${stage.actions.length} edit${stage.actions.length === 1 ? '' : 's'} so far. Every change is in the activity list and can be undone. Resume to continue.`;
+          stage.status = 'paused';
+          stage.paused = { why: 'stopped', message };
+          this.chat({ from: 'app', kind: 'paused', words: message, stage: stage.stage });
+          return;
+        }
+        continue;
+      }
       if (run.outcome === 'finished' && run.ended?.how === 'finished') {
         const { ended } = run;
+        stage.step = null;
         stage.question = null;
         stage.options = [];
         stage.told = [];

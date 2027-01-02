@@ -5,7 +5,7 @@ import { CLIS, createLlm, onPath, type FakeScript } from 'keeperkit/llm';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { Director, presets, sampleKinds, scanSamples, stageNames, startMcpServer, type AgentEngine, type McpServer, type Progress, type Sample, type Stage } from '../../../packages/agent/src/index.ts';
+import { Director, noSaving, presets, sampleKinds, savingFrom, scanSamples, stageNames, startMcpServer, type AgentEngine, type McpServer, type Progress, type Sample, type Stage } from '../../../packages/agent/src/index.ts';
 import { EFFORTS, MODELS, type ActionView, type AgentAction, type AgentView, type ClaudeView, type EffortName, type ModelName, type SoundRow, type SoundsView, type TargetView } from './agent-view.ts';
 
 export interface AgentHostDeps {
@@ -287,7 +287,16 @@ export class AgentHost {
     this.folder = folder;
     this.outsideActions = [];
     const script = this.deps.scripted?.() ?? null;
+    // The ways of spending fewer tokens are off in the app until the owner has compared a song with and without
+    // them (docs/decisions/0020-fewer-tokens.md). GK_SAVE turns them on for a trial: "all", or names with commas.
+    let saving = noSaving;
+    try {
+      saving = savingFrom(process.env.GK_SAVE);
+    } catch {
+      // A name that is not one of them: none is on
+    }
     this.director = new Director({
+      saving,
       engine: this.deps.engine,
       backend: script ? 'fake' : () => this.use,
       model: () => this.model,

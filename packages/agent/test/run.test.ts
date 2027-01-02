@@ -78,7 +78,7 @@ describe.skipIf(!engineProgram)('runs of a stage, with a scripted model', () => 
     expect(files[0]).toMatch(new RegExp(`^\\d{4}-\\d\\d-\\d\\dT[\\d-]+Z master ${run.runId}\\.json$`));
     expect(run.file).toBe(join(scratch, 'Runs', 'runs', files[0]!));
     const record = JSON.parse(readFileSync(run.file!, 'utf8'));
-    expect(record).toMatchObject({ runId: run.runId, stage: 'master', backend: 'fake', outcome: 'finished', prompts: 'v3' });
+    expect(record).toMatchObject({ runId: run.runId, stage: 'master', backend: 'fake', outcome: 'finished', prompts: 'v4', saving: [], step: null });
     expect(record.sent.system).toContain('You cannot hear.');
     expect(record.sent.prompt).toContain('Target: Streaming. Integrated loudness -14 LUFS, within 0.5 LU. True peak at or below -1 dBTP.');
     expect(record.sent.prompt).toContain('The project as it stands:\n"Runs": 120 bpm');

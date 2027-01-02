@@ -93,13 +93,107 @@ export const mixHeadroomDb = -3;
 
 //======================================================================================================================
 /** The version of the prompts in use. A change to what the model is told is a new folder, so a run can say what it ran on. */
-export const promptVersion = 'v3';
+export const promptVersion = 'v4';
+
+/**
+ * Ways of spending fewer tokens on a song, each with a switch of its own, so that one can be turned off if a song
+ * comes out worse with it (docs/decisions/0020-fewer-tokens.md).
+ */
+export interface Saving {
+  /** A long stage is done in several short runs, each fresh from the project as it stands, with a hand-over of a few lines. */
+  steps: boolean;
+  /** The app does the first measurements itself, and the fades at the joins. */
+  routine: boolean;
+  /** Short handles for ids, and the project is not fetched again where the first message holds it. */
+  short: boolean;
+  /** Prepare and Master think less. */
+  light: boolean;
+}
+export const savings = ['steps', 'routine', 'short', 'light'] as const;
+export const noSaving: Saving = { steps: false, routine: false, short: false, light: false };
+export const allSaving: Saving = { steps: true, routine: true, short: true, light: true };
+
+/** "all", "none", or the names of the switches that are on, with commas between them. */
+export function savingFrom(words: string | undefined | null): Saving {
+  const named = (words ?? '').split(',').map((word) => word.trim().toLowerCase()).filter((word) => word);
+  if (named.includes('all')) return { ...allSaving };
+  const unknown = named.filter((word) => word !== 'none' && !(savings as readonly string[]).includes(word));
+  if (unknown.length) throw new Error(`There is no way of saving called ${unknown.map((word) => `"${word}"`).join(', ')}: ${savings.join(', ')}, "all" or "none".`);
+  return { steps: named.includes('steps'), routine: named.includes('routine'), short: named.includes('short'), light: named.includes('light') };
+}
+
+/** One of the short runs a stage is done in. */
+export interface ShortRun {
+  name: string;
+  /** What this run does, and what it leaves to the others. */
+  does: string;
+}
+
+/** The short runs a stage is done in, in order. None: the stage is one run. */
+export function shortRunsOf(stage: Stage, flair: Flair = 'none', momentsOnly = false): ShortRun[] {
+  if (stage === 'mix') {
+    return [
+      { name: 'Balance', does: 'Goals 1, 2 and 6: levels and pans before any effect, then what covers the lead.' },
+      { name: 'Dynamics and space', does: 'Goal 3, and dynamics where a track\'s level jumps about: buses, the shared reverb and delay. The balance stands: change a level only where an effect of yours moved it.' },
+      { name: 'Movement', does: 'Goals 4 and 5: automation with the song, and mono. Then every goal is checked once more.' },
+    ];
+  }
+  if (stage === 'arrange' && !momentsOnly && flair !== 'none') {
+    return [
+      { name: 'The song', does: 'The goals, and of the flair what it asks of the sections. Not the moments: no `add_moment` yet.' },
+      { name: 'Moments', does: 'The moments, on the sections as they stand. Change a section or a clip only where a check at the end asks for it.' },
+    ];
+  }
+  return [];
+}
+
+/** Where a run stands among the short runs of its stage. */
+export interface StepNow {
+  /** Counted from 1. */
+  n: number;
+  of: number;
+  step: ShortRun;
+  /** What the runs before this one handed over, each with the name of its step. */
+  handover: Array<{ name: string; words: string }>;
+  /** How many of the stage's edits are left for this run and the ones after it. */
+  editsLeft: number;
+}
+
+function stepWords(now: StepNow): string {
+  const last = now.n === now.of;
+  const lines = [
+    `This stage is done in ${now.of} short runs, each starting fresh from the project as it stands. This is run ${now.n} of ${now.of}: ${now.step.name}. ${now.step.does} ${last ? 'It is the last run: end it with `finish_stage`, which checks the whole stage.' : 'Leave the rest to the runs after it. When this part is done, call `next_step` with a hand-over for the next run: what you did and why, and what it should leave alone. There is no `finish_stage` in this run.'}`,
+    `${now.editsLeft} of the stage's edits are left for this run${last ? '' : ' and the ones after it'}.`,
+  ];
+  if (now.handover.length) lines.push(`Hand-over from the runs before:\n${now.handover.map((one) => `${one.name}: ${one.words}`).join('\n')}`);
+  return lines.join('\n\n');
+}
+
+const routineWords: Record<Stage, string> = {
+  prepare:
+    'The app measured every track before you began: the numbers are in your first message. Measure again only what you change, or where you need more than is there. When the stage is finished the app gives every clip that is cut in the middle of its recording, and has no fade there, a short one: spend no edit on those fades (goal 4), unless one has to be longer.',
+  arrange:
+    'The app measured every recording and every track section by section before you began: the numbers are in your first message. Measure again only what you change, or where you need more than is there. When the stage is finished the app gives every clip that is cut in the middle of its recording, and has no fade there, a short one: spend no edit on fades at joins (goal 5), unless one has to be longer.',
+  mix: 'The app measured every track before you began: the numbers are in your first message. Measure again only what you change, or where you need more than is there.',
+  master: '',
+};
 
 const promptFile = (name: string): string => readFileSync(new URL(`../prompts/${promptVersion}/${name}.md`, import.meta.url), 'utf8').replace(/\r\n/g, '\n').trim();
 
 /** What the model is told of itself and its rules, in every stage. */
-export function systemPrompt(): string {
-  return promptFile('system').replace(/\{\{(\w+)\}\}/g, (whole, name: string) => ({ eqDb: String(smallMoves.eqDb), compressionDb: String(smallMoves.compressionDb) })[name] ?? whole);
+export function systemPrompt(stage: Stage, saving: Saving = noSaving): string {
+  const values: Record<string, string> = {
+    stageName: stageNames[stage],
+    eqDb: String(smallMoves.eqDb),
+    compressionDb: String(smallMoves.compressionDb),
+    look: saving.short
+      ? 'Look before you change. Your first message holds the project and the mix as they are now: start from them, and `measure` what the stage is about. Call `get_project` again only when a tool says that someone else changed the project.'
+      : 'Look before you change: `get_project` first, then `measure` what the stage is about.',
+    ids: saving.short
+      ? 'Ids are short handles: T3 is a track, C12 a clip, P2 an effect, S4 a section, R1 a part, V7 a variant, F5 an audio file, M2 a moment. Use them wherever a tool takes an id. Never make one up for something that exists.'
+      : 'Ids look like trk_…, clp_…, plg_… and are given by `get_project` and `get_track`. Never make one up for something that exists.',
+  };
+  return promptFile('system').replace(/\{\{(\w+)\}\}/g, (whole, name: string) => values[name] ?? whole);
 }
 
 /** What the user wants done about the arrangement that is there. keep: nothing, and there is no Arrange stage. */
@@ -155,7 +249,7 @@ const flairWords: Record<Flair, string> = {
 };
 
 /** What a stage is for, with its numbers filled in. */
-export function stageInstructions(stage: Stage, limits: Limits, target: MasterTarget, arrangement: Arrangement = 'new', flair: Flair = 'none', momentsOnly = false): string {
+export function stageInstructions(stage: Stage, limits: Limits, target: MasterTarget, arrangement: Arrangement = 'new', flair: Flair = 'none', momentsOnly = false, more: { routine?: boolean; step?: StepNow } = {}): string {
   // The arrangement is kept and there is flair: Arrange adds the moments and touches nothing else
   const only = stage === 'arrange' && momentsOnly && flair !== 'none';
   const values: Record<string, string> = {
@@ -172,6 +266,8 @@ export function stageInstructions(stage: Stage, limits: Limits, target: MasterTa
     stretchPercent: String(Math.round(stretchLimit * 100)),
     stretchLow: (1 - stretchLimit).toFixed(2),
     stretchHigh: (1 + stretchLimit).toFixed(2),
+    routine: more.routine && !only && routineWords[stage] ? `${routineWords[stage]}\n\n` : '',
   };
-  return promptFile(only ? 'moments' : stage).replace(/\{\{(\w+)\}\}/g, (whole, name: string) => values[name] ?? whole);
+  const words = promptFile(only ? 'moments' : stage).replace(/\{\{(\w+)\}\}/g, (whole, name: string) => values[name] ?? whole);
+  return more.step ? `${words}\n\n${stepWords(more.step)}` : words;
 }

@@ -124,7 +124,7 @@ export async function startMcpServer(options: McpServerOptions): Promise<McpServ
         const stage = args.stage as Stage;
         if (!stages.includes(stage)) return { text: `There is no stage "${String(args.stage)}". The stages: ${stages.join(', ')}.`, isError: true };
         // The stage that is in hand, asked for again: it goes on as it is, with what it has used of its limits
-        if (current && current.stage === stage && !current.ended) return `${systemPrompt()}\n\n${instructions(stage)}\n\nYou are a client from outside the app: there is no ask_user. Ask your own user what only they can decide.`;
+        if (current && current.stage === stage && !current.ended) return `${systemPrompt(stage)}\n\n${instructions(stage)}\n\nYou are a client from outside the app: there is no ask_user. Ask your own user what only they can decide.`;
         const earlier = current && !current.ended ? current : null;
         current?.stop();
         // What an earlier go at this stage did counts towards its limits: beginning it again is not a way round them
@@ -133,7 +133,7 @@ export async function startMcpServer(options: McpServerOptions): Promise<McpServ
         await engine.command('history.checkpoint', { meta: { source: 'mcp', runId }, name: `Before ${stageNames[stage]}, from outside` });
         current = new Session({ earlier: done.get(stage) ?? [], engine, stage, runId, source: 'mcp', limits: limits(), target: target(), flair: options.flair?.() ?? 'none', momentsOnly: options.momentsOnly?.() ?? false, moments: options.moments?.() ?? [], onMoments: options.onMoments, onAction: options.onAction, onWorking: options.onWorking });
         options.onStage?.(stage, 'begun');
-        return `${systemPrompt()}\n\n${instructions(stage)}\n\nYou are a client from outside the app: there is no ask_user. Ask your own user what only they can decide.`;
+        return `${systemPrompt(stage)}\n\n${instructions(stage)}\n\nYou are a client from outside the app: there is no ask_user. Ask your own user what only they can decide.`;
       },
     },
     {

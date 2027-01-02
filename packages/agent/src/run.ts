@@ -4,23 +4,26 @@
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { runToolLoop, type FakeScript, type LoopResult } from 'keeperkit/llm';
-import { measureMix, MeasureError, type AgentEngine } from './measure.ts';
-import { analysisText, partsText, projectText } from './say.ts';
-import type { Moment } from './moments.ts';
+import { Handles } from './handles.ts';
+import { measureAsset, measureMix, measureTrack, MeasureError, type AgentEngine } from './measure.ts';
+import { analysisLine, analysisText, partsText, projectText } from './say.ts';
+import { isFlair, type Moment } from './moments.ts';
 import { Session, type Action, type Call, type Ended, type SessionOptions } from './session.ts';
 import type { SampleSource } from './samples.ts';
-import { presets, promptVersion, stageInstructions, stageNames, systemPrompt, usualLimits, type Arrangement, type Flair, type Limits, type MasterTarget, type Stage } from './stages.ts';
+import { noSaving, presets, promptVersion, stageInstructions, stageNames, systemPrompt, usualLimits, type Arrangement, type Flair, type Limits, type MasterTarget, type Saving, type Stage, type StepNow } from './stages.ts';
+import type { Project } from '../../protocol/src/generated.ts';
 
 export type Backend = 'claude-code' | 'api' | 'fake';
 
 /**
  * How a run ended.
- * finished: the stage is done. question: the model asked the user. stopped: the user stopped it.
+ * finished: the stage is done. step: one of its short runs is done, and the next takes over. question: the model
+ * asked the user. stopped: the user stopped it.
  * limit: the turns ran out. usage_limit: the plan's limit was reached. not_ready: Claude Code is not installed or not
  * signed in, or the API did not take the key. failed: anything else. Every one but "finished" can be taken up again
  * with a new run.
  */
-export type RunOutcome = 'finished' | 'question' | 'stopped' | 'limit' | 'usage_limit' | 'not_ready' | 'failed';
+export type RunOutcome = 'finished' | 'step' | 'question' | 'stopped' | 'limit' | 'usage_limit' | 'not_ready' | 'failed';
 
 export interface RunOptions {
   engine: AgentEngine;
@@ -46,6 +49,10 @@ export interface RunOptions {
   /** Arrange: the moments there are, and who is told when one is added or taken out. */
   moments?: Moment[];
   onMoments?: SessionOptions['onMoments'];
+  /** The ways of spending fewer tokens that are on. None if left out. */
+  saving?: Saving;
+  /** Where this run stands among the short runs of its stage. Without it the run is the whole stage. */
+  step?: StepNow;
   /** What earlier runs of this stage did, for a run that takes the stage up again. */
   earlier?: Action[];
   /** What the user has said that the stage has to take in: feedback, or the answer to a question. */
@@ -111,12 +118,51 @@ export function writeWhole(file: string, text: string): void {
   renameSync(beside, file);
 }
 
+/** How many tracks and how many recordings the app measures before a run, at most. */
+const mostMeasured = 24;
+
+/**
+ * Routine work the app does itself: what every run of a stage measures first. Every track in a line, and in
+ * Arrange every recording with its tempo and key. The same numbers a `measure` would give, measured now.
+ */
+export async function firstMeasures(options: Pick<RunOptions, 'engine' | 'stage' | 'momentsOnly'>, session: Session, project: Project): Promise<string | null> {
+  if (options.stage === 'master' || (options.stage === 'arrange' && options.momentsOnly)) return null;
+  const measured = async (what: string, measure: () => Promise<Parameters<typeof analysisLine>[0]>): Promise<string> => {
+    try {
+      return analysisLine(await measure(), what);
+    } catch (error) {
+      if (!(error instanceof MeasureError)) throw error;
+      return `${what}: can't be measured (${error.message})`;
+    }
+  };
+  // Before its devices and fader where the recording itself is the question, after them where the mix is
+  const where = options.stage === 'mix' ? 'output' : 'source';
+  const tracks = project.tracks.filter((track) => (options.stage === 'mix' ? track.kind !== 'master' && !track.mute : track.kind === 'audio' && !isFlair(track)) && (track.kind !== 'audio' || track.clips.length > 0));
+  const lines: string[] = [];
+  for (const track of tracks.slice(0, mostMeasured)) lines.push(await measured(`${track.id} "${track.name}"`, () => measureTrack(options.engine, session.meta, track.id, where)));
+  if (tracks.length > mostMeasured) lines.push(`… and ${tracks.length - mostMeasured} more tracks, not measured.`);
+  const parts = lines.length ? [`Every track alone, ${where === 'output' ? 'after its devices and fader' : 'before its devices and fader'}, measured now:\n${lines.join('\n')}`] : [];
+  if (options.stage === 'arrange') {
+    const files = [...new Set(project.parts.flatMap((part) => part.variants.map((variant) => variant.assetId)))];
+    const of = (assetId: string): string => project.parts.flatMap((part) => part.variants.filter((variant) => variant.assetId === assetId).map((variant) => `"${variant.name}"`)).join(', ');
+    const fileLines: string[] = [];
+    for (const assetId of files.slice(0, mostMeasured)) fileLines.push(await measured(`${assetId} (${of(assetId)})`, () => measureAsset(options.engine, session.meta, assetId)));
+    if (files.length > mostMeasured) fileLines.push(`… and ${files.length - mostMeasured} more recordings, not measured.`);
+    if (fileLines.length) parts.push(`Every recording of a variant, the whole file, measured now:\n${fileLines.join('\n')}`);
+  }
+  return parts.length ? parts.join('\n\n') : null;
+}
+
 /** What the model is given at the start of a run. */
-export async function runPrompt(options: Pick<RunOptions, 'engine' | 'stage' | 'earlier' | 'fromUser' | 'toldBefore' | 'asked' | 'arrangement' | 'flair' | 'momentsOnly' | 'samples'>, session: Session): Promise<string> {
+export async function runPrompt(options: Pick<RunOptions, 'engine' | 'stage' | 'earlier' | 'fromUser' | 'toldBefore' | 'asked' | 'arrangement' | 'flair' | 'momentsOnly' | 'samples' | 'saving' | 'step'>, session: Session): Promise<string> {
   const project = (await options.engine.command('project.getState', { meta: session.meta, detail: 'full' })).project!;
   // The prompt shows the project whole: a change by someone else after this is one the model has not seen
   session.saw(project.revision);
-  const parts = [stageInstructions(options.stage, session.limits, session.target, options.arrangement ?? 'new', options.flair ?? 'none', options.momentsOnly === true), `The project as it stands:\n${projectText(project)}`];
+  const saving = options.saving ?? noSaving;
+  const parts = [
+    stageInstructions(options.stage, session.limits, session.target, options.arrangement ?? 'new', options.flair ?? 'none', options.momentsOnly === true, { routine: saving.routine, ...(options.step ? { step: options.step } : {}) }),
+    `The project as it stands:\n${projectText(project)}`,
+  ];
   if (options.stage === 'arrange') parts.push(`The parts and their variants:\n${partsText(project)}`);
   // The user's own risers and impacts: said to be there, and listed when the model asks
   const sounds = options.stage === 'arrange' && (options.flair ?? 'none') !== 'none' ? (options.samples?.samples ?? []).filter((sample) => sample.kind !== 'other') : [];
@@ -130,6 +176,10 @@ export async function runPrompt(options: Pick<RunOptions, 'engine' | 'stage' | '
   } catch (error) {
     if (!(error instanceof MeasureError)) throw error;
     parts.push(`The mix can't be measured yet: ${error.message}`);
+  }
+  if (saving.routine) {
+    const first = await firstMeasures(options, session, project);
+    if (first) parts.push(first);
   }
   if (options.earlier?.length) {
     const lines = options.earlier.map((action) => `${action.n}. ${action.outcome === 'kept' ? 'Kept' : 'Taken back'}: ${action.reason} (${action.goalWords}: ${action.before ?? 'nothing'} before, ${action.after ?? 'nothing'} after)`);
@@ -153,6 +203,7 @@ function ending(loop: LoopResult, session: Session, stage: Stage, limits: Limits
   const done = `${session.actions.length} edit${session.actions.length === 1 ? '' : 's'} so far`;
   if (session.ended?.how === 'finished') return { outcome: 'finished', message: session.ended.summary };
   if (session.ended?.how === 'question') return { outcome: 'question', message: session.ended.question };
+  if (session.ended?.how === 'step') return { outcome: 'step', message: session.ended.handover };
   if (stopped || loop.outcome === 'stopped') return { outcome: 'stopped', message: `Stopped. ${name} is not finished: ${done}. Every change is in the activity list and can be undone. Resume to continue.` };
   if (loop.outcome === 'max_turns') return { outcome: 'limit', message: `${name} used all ${limits.turns} turns without finishing: ${done}. Resume to give it more.` };
   if (loop.outcome === 'error' && loop.errorCode === 'usage_limit') {
@@ -180,6 +231,7 @@ export async function runStage(options: RunOptions): Promise<RunResult> {
   const runId = newRunId();
   const started = new Date();
   const limits = { ...usualLimits, ...options.limits };
+  const saving = options.saving ?? noSaving;
   // The run's file is written when the run begins and again after every call of a tool, so that a run that is cut
   // short (the app closed, the power gone) still shows what was sent up to then. `keep` is set once there is
   // something to write.
@@ -198,6 +250,8 @@ export async function runStage(options: RunOptions): Promise<RunResult> {
     moments: options.moments,
     onMoments: options.onMoments,
     earlier: options.earlier,
+    stepOnly: !!options.step && options.step.n < options.step.of,
+    routine: saving.routine,
     onAction: options.onAction,
     onCall: (call) => {
       keep();
@@ -207,8 +261,21 @@ export async function runStage(options: RunOptions): Promise<RunResult> {
   });
   options.onSession?.(session);
 
-  const system = systemPrompt();
-  const prompt = await runPrompt(options, session);
+  // With short handles the model never sees an id: what it is told says T3, and what it sends is turned back
+  // before a tool sees it. The session, the engine and the calls in the run's file hold the real ids.
+  const handles = saving.short ? new Handles() : null;
+  const tools = handles
+    ? session.tools().map((tool) => ({
+        ...tool,
+        run: async (input: unknown, context: Parameters<typeof tool.run>[1]) => {
+          const answer = await tool.run(handles.long(input), context);
+          return typeof answer === 'string' ? handles.short(answer) : { ...answer, text: handles.short(answer.text) };
+        },
+      }))
+    : session.tools();
+  const system = systemPrompt(options.stage, saving);
+  const whole = await runPrompt(options, session);
+  const prompt = handles ? handles.short(whole) : whole;
   let stopped = false;
   const onAbort = (): void => {
     stopped = true;
@@ -219,7 +286,7 @@ export async function runStage(options: RunOptions): Promise<RunResult> {
 
   // Everything that went to the model, and everything that came back. No sound: words and numbers, and of pictures
   // the files beside it. While the run is under way `ended`, `outcome` and `message` are null.
-  const sent = { system, prompt, tools: session.tools().map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.input_schema })) };
+  const sent = { system, prompt, tools: tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: tool.input_schema })) };
   const sofar: { turns: number; usage: LoopResult['usage']; costUsd: number } = { turns: 0, usage: {}, costUsd: 0 };
   let over: { loop: LoopResult; outcome: RunOutcome; message: string } | null = null;
   let file: string | null = null;
@@ -249,6 +316,9 @@ export async function runStage(options: RunOptions): Promise<RunResult> {
           backend: options.backend,
           model: options.backend === 'fake' ? null : (options.model ?? 'fable'),
           prompts: promptVersion,
+          effort: options.backend === 'fake' ? null : (options.effort ?? 'high'),
+          saving: Object.entries(saving).filter(([, on]) => on).map(([name]) => name),
+          step: options.step ? { n: options.step.n, of: options.step.of, name: options.step.step.name } : null,
           cliVersion: over?.loop.cliVersion ?? null,
           outcome: over?.outcome ?? null,
           message: over?.message ?? null,
@@ -280,9 +350,9 @@ export async function runStage(options: RunOptions): Promise<RunResult> {
       ...(options.backend === 'api' && options.client ? { client: options.client } : {}),
       system,
       prompt,
-      tools: session.tools(),
+      tools,
       maxTurns: limits.turns,
-      isFinished: (call: { name: string }, result) => (call.name === 'finish_stage' || call.name === 'ask_user') && !result.isError,
+      isFinished: (call: { name: string }, result) => (call.name === 'finish_stage' || call.name === 'next_step' || call.name === 'ask_user') && !result.isError,
       // KeeperKit counts the answers from 0: the first answer is turn 0, and one answer has been given
       onTurn: ({ turn, usage, costUsd }: { turn: number; usage: LoopResult['usage']; costUsd?: number }) => {
         sofar.turns = turn + 1;

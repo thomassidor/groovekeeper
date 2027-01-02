@@ -195,6 +195,25 @@ export function analysisText(analysis: Analysis, what: string, detail: MeasureDe
   return lines.join('\n');
 }
 
+/**
+ * What was measured on one sound, in a line: for a list of every track or every recording, where the whole of
+ * `analysisText` for each would be a page. Its sections follow where the song has them, and its tempo and key
+ * where it is a file.
+ */
+export function analysisLine(analysis: Analysis, what: string): string {
+  const { loudness, peaks, dynamics } = analysis;
+  if (loudness.integratedLufs === null) return `${what}: too quiet to have a loudness, next to nothing sounds in it.`;
+  const bits = [
+    `${one(loudness.integratedLufs)} LUFS, loudest 3 s ${maybe(loudness.shortTermMaxLufs, 'LUFS')}, true peak ${maybe(peaks.trueDb, 'dBTP')}, crest ${maybe(dynamics.crestDb, 'dB')}, noise floor ${maybe(analysis.noiseFloorDb, 'dBFS')}`,
+    `fullest ${fullest(analysis.spectrum, analysis.bandsHz, 3) || 'none'}`,
+  ];
+  if (analysis.channels === 2 && analysis.stereo.monoLossDb !== null) bits.push(`${one(analysis.stereo.monoLossDb)} dB in mono`);
+  if (analysis.tempo) bits.push(analysis.tempo.bpm === null ? 'no tempo can be told' : `${two(analysis.tempo.bpm)} bpm (confidence ${two(analysis.tempo.confidence)}${analysis.tempo.toConfirm ? ', UNSURE' : ''})`);
+  if (analysis.key) bits.push(analysis.key.key === null ? 'no key can be told' : `${analysis.key.key} (confidence ${two(analysis.key.confidence)}${analysis.key.toConfirm ? ', UNSURE' : ''})`);
+  if (analysis.sections.length) bits.push(`by section in LUFS: ${analysis.sections.map((section) => `"${section.name}" ${section.integratedLufs === null ? 'silent' : one(section.integratedLufs)}`).join(', ')}`);
+  return `${what}: ${bits.join('; ')}. ${analysis.problems.length ? analysis.problems.map((problem) => problem.words).join(' ') : 'No problems found.'}`;
+}
+
 /** Which tracks cover which. */
 export function maskingText(masking: Masking, project: Project): string {
   const name = (id: string): string => `"${project.tracks.find((track) => track.id === id)?.name ?? id}" (${id})`;

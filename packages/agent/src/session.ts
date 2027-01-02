@@ -30,6 +30,7 @@ import {
 } from './measure.ts';
 import { heardAt, pluginText } from './learn.ts';
 import { addedSoundOf, brightWords, buildMove, changeHeard, changeWords, copiesFollow, filterFit, filterHeardDb, liftToBeHeard, mixChange, stretchOf, type FilterFit, flairTracks, changesOf, doublePlan, glitchKinds, inTheWay, madeOf, madeSounds, moveHelp, MoveError, momentEffects, momentsText, movesFor, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Given, type Moment, type MoveSpec, type SoundRecipe, type Tightness } from './moments.ts';
+import { isFlair } from './moments.ts';
 import { samplesText, type SampleSource } from './samples.ts';
 import { analysisText, beatsPerBar, clock, comparisonText, maskingText, partsText, projectText, songSeconds, trackText, unusedVariants, type MeasureDetail } from './say.ts';
 import { recordedTempo, tempoWords } from './tempo.ts';
@@ -97,7 +98,9 @@ export interface ReportedProblem {
 
 export type Ended =
   | { how: 'finished'; summary: string; needsEar: string[]; problems: ReportedProblem[]; unfinished: string | null; checks: Check[] }
-  | { how: 'question'; question: string; options: string[] };
+  | { how: 'question'; question: string; options: string[] }
+  /** One of a stage's short runs is done, and the next takes over with these words. */
+  | { how: 'step'; handover: string };
 
 /** One call of a tool, as it went to the model. */
 export interface Call {
@@ -145,7 +148,14 @@ export interface SessionOptions {
   drawMs?: number;
   /** true: the pictures that tools answered with are held in `pictures`, for a run to write beside its file. */
   keepPictures?: boolean;
+  /** true: this run is one of a stage's short runs and not the last. It ends with next_step, and has no finish_stage. */
+  stepOnly?: boolean;
+  /** true: the app does the fades at the cuts itself when Prepare or Arrange is finished. */
+  routine?: boolean;
 }
+
+/** The fade the app gives a clip where it is cut in the middle of its recording: long enough not to click, too short to be heard. */
+export const cutFadeSeconds = 0.01;
 
 /** "Verse 2" and "verse" are the same kind of section: its name without a number at the end. */
 const kindOf = (name: string): string => name.trim().replace(/[\s#]*\d+$/, '').trim().toLowerCase();
@@ -732,10 +742,37 @@ export class Session {
     }
   }
 
+  /**
+   * Routine work the app does itself: a clip that is cut in the middle of its recording, at its start or at its
+   * end, and has no fade there gets a short one, so that the cut does not click. One step, with its reason, that
+   * can be undone like any other. Not on a track the user leaves as it is, and not on the Flair tracks, whose
+   * clips the moments fade themselves. Returns how many clips it changed.
+   */
+  private async fadesAtCuts(): Promise<number> {
+    const project = await this.project();
+    const lengths = new Map(project.assets.map((asset) => [asset.id, asset.lengthSeconds]));
+    const commands: Array<{ command: 'clip.setFades'; params: { clipId: string; fadeInSeconds: number; fadeOutSeconds: number } }> = [];
+    for (const track of project.tracks) {
+      if (track.kind !== 'audio' || track.locked || isFlair(track)) continue;
+      for (const clip of track.clips) {
+        const whole = lengths.get(clip.assetId);
+        const cutAtStart = clip.offsetSeconds > 0.02;
+        const cutAtEnd = whole !== undefined && clip.offsetSeconds + clip.lengthSeconds < whole - 0.02;
+        const fadeInSeconds = cutAtStart && clip.fadeInSeconds === 0 ? cutFadeSeconds : clip.fadeInSeconds;
+        const fadeOutSeconds = cutAtEnd && clip.fadeOutSeconds === 0 ? cutFadeSeconds : clip.fadeOutSeconds;
+        if (fadeInSeconds !== clip.fadeInSeconds || fadeOutSeconds !== clip.fadeOutSeconds) commands.push({ command: 'clip.setFades', params: { clipId: clip.id, fadeInSeconds, fadeOutSeconds } });
+      }
+    }
+    if (!commands.length) return 0;
+    const done = await this.engine.command('batch.apply', { meta: { ...this.meta, reason: `A short fade on ${commands.length} clip${commands.length === 1 ? '' : 's'} cut in the middle of a recording (the app's routine work)`, baseRevision: project.revision }, commands });
+    if (this.seen !== null && this.seen === project.revision) this.seen = done.revision;
+    return commands.length;
+  }
+
   private async edit(tool: EditTool, input: { reason: string; goal: Record<string, unknown>; commands: EditCommand[]; why_further?: string }): Promise<string> {
     const { limits } = this;
     if (this.actions.length >= limits.edits) {
-      refuse(`This stage's limit of ${limits.edits} edits is reached. Call finish_stage now, and say in "unfinished" what is left undone.`);
+      refuse(this.options.stepOnly ? `This stage's limit of ${limits.edits} edits is reached. Call next_step now, and say in the hand-over what is left undone.` : `This stage's limit of ${limits.edits} edits is reached. Call finish_stage now, and say in "unfinished" what is left undone.`);
     }
     const mine = allowed[this.stage][tool] ?? [];
     const edits = input.commands.map((edit) => {
@@ -1508,6 +1545,19 @@ export class Session {
       },
     );
 
+    if (this.options.stepOnly) {
+      add(
+        'next_step',
+        `Ends this run of the ${stageNames[stage]} stage and hands over to the next, which starts fresh: it sees the project as it stands, every edit so far with its reason, and your hand-over, and nothing else of this run.`,
+        object({ handover: { type: 'string', minLength: 20, maxLength: 700, description: 'For the next run, in at most five short lines: what you did and why, what it should leave alone, and what is still open.' } }, ['handover']),
+        async (input: { handover: string }) => {
+          this.ended = { how: 'step', handover: input.handover.trim() };
+          return 'Handed over. This run ends here.';
+        },
+      );
+      return tools;
+    }
+
     add(
       'finish_stage',
       `Ends the ${stageNames[stage]} stage. The app measures what the stage has to have reached; if that is not met, it says what is off and the stage is not finished, unless "unfinished" says what could not be done and why.`,
@@ -1530,6 +1580,7 @@ export class Session {
         if (judged) refuse(`The summary says "${judged[0]}". You have not heard it. Say what was measured and which way it moved, and leave how it sounds to the user.`);
         const needsEar = input.needs_ear.map((one) => one.trim()).filter((one) => one);
         if (!needsEar.length) refuse('"needs_ear" has to name at least one thing a person should listen to before trusting this. Nothing was done.');
+        const faded = this.options.routine && (stage === 'prepare' || (stage === 'arrange' && !this.momentsOnly)) ? await this.fadesAtCuts() : 0;
         const checks = await this.checks();
         const off = checks.filter((check) => check.must && !check.ok);
         const unfinished = input.unfinished?.trim() || null;
@@ -1544,7 +1595,7 @@ export class Session {
           unfinished,
           checks,
         };
-        return `The ${stageNames[stage]} stage is finished. ${checks.map((check) => check.words).join(' ')}`;
+        return `The ${stageNames[stage]} stage is finished. ${faded ? `The app gave ${faded} clip${faded === 1 ? '' : 's'} a short fade where ${faded === 1 ? 'it is' : 'they are'} cut in the middle of a recording. ` : ''}${checks.map((check) => check.words).join(' ')}`;
       },
     );
 
@@ -1563,7 +1614,7 @@ export class Session {
         isError = true;
       } else if (this.ended) {
         // Not every loop stops at the call that ended the run: what comes in the same answer after it is not done
-        text = `The run has ended with ${this.ended.how === 'finished' ? 'finish_stage' : 'ask_user'}. Nothing was done.`;
+        text = `The run has ended with ${this.ended.how === 'finished' ? 'finish_stage' : this.ended.how === 'step' ? 'next_step' : 'ask_user'}. Nothing was done.`;
         isError = true;
       } else {
         try {
