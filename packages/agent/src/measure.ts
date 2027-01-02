@@ -18,6 +18,9 @@ export interface Range {
 /** Why something could not be measured, in words for the model. */
 export class MeasureError extends Error {}
 
+/** The engine found nothing that plays where it was to measure: no clips in the project, or none on that track. */
+export class NothingPlays extends MeasureError {}
+
 /** How a measurement is waited for. */
 export interface Waiting {
   /** Fires when the one who asked no longer wants the answer: the job under way is cancelled, and none is begun. */
@@ -59,7 +62,7 @@ export async function jobDone(engine: AgentEngine, meta: Meta, start: () => Prom
         await sleep(150);
         continue;
       }
-      if (error instanceof EngineError) throw new MeasureError(error.message);
+      if (error instanceof EngineError) throw error.reason === 'INVALID' && /^There is nothing to measure/.test(error.message) ? new NothingPlays(error.message) : new MeasureError(error.message);
       throw error;
     }
     let moved = Date.now();

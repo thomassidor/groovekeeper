@@ -315,6 +315,32 @@ class Build {
     return id;
   }
 
+  /** What the faders do to a track's clips, in dB: its own and those of the buses it plays into. Not the master's. */
+  private level(trackId: string | null | undefined): number {
+    let sum = 0;
+    const seen = new Set<string>();
+    for (let id = trackId; id && !seen.has(id); ) {
+      seen.add(id);
+      const track = this.project.tracks.find((one) => one.id === id);
+      if (!track || track.kind === 'master') break;
+      sum += track.volumeDb;
+      id = track.outputTrackId;
+    }
+    return sum;
+  }
+
+  /**
+   * The gain of a clip's copy on a Flair track, `more` dB over the clip's own: so that the copy is as loud there as
+   * the clip is on its own track, whose fader the copy does not go through. (Its pan and its effects it does not
+   * go through either, and those a clip can't make up for.)
+   */
+  gainThere(clip: Clip, toTrackId: string, more = 0): number {
+    const own = this.project.tracks.find((one) => one.clips.some((other) => other.id === clip.id));
+    // A Flair track made in this build is at 0, and plays into the Flair bus, which may be there already
+    const there = this.project.tracks.some((one) => one.id === toTrackId) ? this.level(toTrackId) : this.level(this.project.tracks.find((one) => one.name === flairBus)?.id);
+    return Math.max(-100, Math.min(24, Math.round((clip.gainDb + more + this.level(own?.id) - there) * 10) / 10));
+  }
+
   /**
    * A copy of what a clip plays from one beat to another, on another track, moved later by `shift` beats. The copy
    * is the clip whole, stretched as it is, and then cut to the stretch: so it plays just what the clip plays there.
@@ -326,7 +352,7 @@ class Build {
     const id = this.id('clp');
     // Of another recording of the same part: the same stretch of it, which lies `laterSeconds` further into its file
     const later = other?.laterSeconds ?? 0;
-    this.apply.push({ command: 'clip.add', params: { trackId: toTrackId, assetId: other?.assetId ?? clip.assetId, at: { beats: round(clip.startBeats + shift) }, offsetSeconds: round(clip.offsetSeconds + later), lengthSeconds: clip.lengthSeconds, gainDb: clip.gainDb, id } });
+    this.apply.push({ command: 'clip.add', params: { trackId: toTrackId, assetId: other?.assetId ?? clip.assetId, at: { beats: round(clip.startBeats + shift) }, offsetSeconds: round(clip.offsetSeconds + later), lengthSeconds: clip.lengthSeconds, gainDb: this.gainThere(clip, toTrackId), id } });
     const stretch = clip.stretch?.markers && later ? { ...clip.stretch, markers: clip.stretch.markers.map((marker) => ({ ...marker, seconds: round(marker.seconds + later) })) } : clip.stretch;
     if (stretch) this.apply.push({ command: 'clip.setStretch', params: { clipId: id, stretch } });
     const trim: Record<string, unknown> = { clipId: id };
@@ -624,7 +650,7 @@ export function buildMove(project: Project, spec: MoveSpec, id: (prefix: string)
       const reverb = spec.effect === 'reverb';
       const to = build.flair(reverb ? 'space' : 'dry');
       // A little under the sound itself: it leads up to it, and is not it
-      for (const clip of first) build.turned(clip, to, at, at + beats, at, Math.round((clip.gainDb - 3) * 10) / 10);
+      for (const clip of first) build.turned(clip, to, at, at + beats, at, build.gainThere(clip, to, -3));
       return { apply: build.apply, undo: build.undo, words: `Swell: the first ${lengthWords(beats, per)} of "${track.name}" in ${into}, turned round, ${reverb ? 'swells up to it in reverb' : 'swells up to it'}.` };
     }
 

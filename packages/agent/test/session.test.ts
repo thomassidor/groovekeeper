@@ -527,6 +527,20 @@ describe.skipIf(!engineProgram)("the agent's tools", () => {
     expect(mix.actions[0]).toMatchObject({ outcome: 'reverted', after: null });
   });
 
+  test('an edit that takes every clip away is kept where less sound was its goal: silence is a value, not a failure', async () => {
+    const start = await mark();
+    const arrange = session('arrange');
+    const clips = (await project()).tracks.flatMap((one) => one.clips.map((clip) => clip.id));
+    expect(clips.length).toBeGreaterThan(1);
+    const commands = clips.map((clipId) => ({ command: 'clip.delete', params: { clipId } }));
+    const cleared = await call(arrange, 'edit_clips', { reason: 'What was imported is cleared, so that the song can be built anew.', goal: { measure: 'integrated_lufs', of: 'mix', direction: 'down' }, commands });
+    expect(cleared.isError).toBe(false);
+    expect(cleared.text).toMatch(/^Kept\. integrated loudness in LUFS of the mix, down: -\d+\.\d\d before, and nothing sounds there now\./);
+    expect((await project()).tracks.flatMap((one) => one.clips)).toEqual([]);
+    expect(arrange.actions[0]).toMatchObject({ outcome: 'kept', after: null });
+    await backTo(start);
+  });
+
   test('small moves hold for what an edit makes and sets in one step, and for a compressor worked by automation', async () => {
     const start = await mark();
     const mix = session('mix');

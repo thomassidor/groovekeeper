@@ -278,6 +278,55 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     expect(own(await project())).toEqual(own(before));
   }, 120000);
 
+  test('a copy on a Flair track is as loud as the clip is on its own track: the faders it does not go through are in its gain', async () => {
+    const before = await project();
+    // The gain of every copy a move makes: one number where they are all the same
+    const gains = (built: ReturnType<typeof buildMove>): number[] => [...new Set(built.apply.filter((step) => step.command === 'clip.add').map((step) => (step.params as { gainDb: number }).gainDb))];
+    const drums = before.tracks.find((track) => track.id === ids.Drums)!;
+    const own = drums.clips[0]!.gainDb;
+    expect(gains(buildMove(before, { move: 'stutter', section_id: sections[1]!, track_id: ids.Drums! }))).toEqual([own + drums.volumeDb]);
+
+    // The drums 9 dB down, into a bus that is 4 dB down: 13 dB in all
+    const bus = (await client.command('track.create', { meta: user, kind: 'bus', name: 'Drum bus' })).track.id;
+    await client.command('batch.apply', { meta: user, commands: [
+      { command: 'track.setVolume', params: { trackId: ids.Drums!, volumeDb: -9 } },
+      { command: 'track.setVolume', params: { trackId: bus, volumeDb: -4 } },
+      { command: 'track.routeTo', params: { trackId: ids.Drums!, outputTrackId: bus } },
+    ] });
+    let now = await project();
+    for (const spec of [
+      { move: 'stutter', section_id: sections[1]!, track_id: ids.Drums! },
+      { move: 'glitch', section_id: sections[1]!, glitch: 'repeat', track_ids: [ids.Drums!] },
+      { move: 'filter', section_id: sections[2]!, filter: 'close', track_ids: [ids.Drums!] },
+      { move: 'throw', section_id: sections[1]!, track_id: ids.Drums!, effect: 'echo' },
+    ] as Array<Parameters<typeof buildMove>[1]>) expect(gains(buildMove(now, spec)), spec.move).toEqual([own - 13]);
+    // A swell is 3 dB under the sound itself
+    expect(gains(buildMove(now, { move: 'swell', section_id: sections[1]!, track_id: ids.Drums! }))).toEqual([own - 16]);
+
+    // With the Flair bus there already, and turned down by 3 dB: the copy makes up for that too
+    const stutter = buildMove(now, { move: 'stutter', section_id: sections[1]!, track_id: ids.Drums! });
+    await client.command('batch.apply', { meta: user, commands: stutter.apply });
+    now = await project();
+    await client.command('track.setVolume', { meta: user, trackId: now.tracks.find((track) => track.name === flairBus)!.id, volumeDb: -3 });
+    now = await project();
+    expect(gains(buildMove(now, { move: 'glitch', section_id: sections[2]!, glitch: 'crush', track_ids: [ids.Drums!] }))).toEqual([own - 10]);
+    await client.command('track.setVolume', { meta: user, trackId: now.tracks.find((track) => track.name === flairBus)!.id, volumeDb: 0 });
+
+    // And it is heard so: the beat that the stutter took over is as loud in the mix as the beat before it was
+    // The drums alone come out of their bus; the stuttered beat comes out of the Flair bus
+    const through = async (trackId: string, from: number): Promise<number> => (await measureTrack(client, user, trackId, 'output', { from: { beats: from }, to: { beats: from + 1 } })).dynamics.rmsDb ?? -200;
+    expect(Math.abs((await through(now.tracks.find((track) => track.name === flairBus)!.id, 7)) - (await through(bus, 6)))).toBeLessThan(3);
+
+    // As it was
+    await client.command('batch.apply', { meta: user, commands: [
+      ...stutter.undo,
+      { command: 'track.routeTo', params: { trackId: ids.Drums!, outputTrackId: drums.outputTrackId ?? null } },
+      { command: 'track.setVolume', params: { trackId: ids.Drums!, volumeDb: drums.volumeDb } },
+      { command: 'track.delete', params: { trackId: bus } },
+    ] });
+    expect((await project()).tracks.find((track) => track.id === ids.Drums)!.volumeDb).toBe(drums.volumeDb);
+  }, 120000);
+
   test('a fill, a stutter and a lift, each as it says, and each out again', async () => {
     const before = await project();
     const vocals = before.parts.find((part) => part.name === 'Vocals')!;

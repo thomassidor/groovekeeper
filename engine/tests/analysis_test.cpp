@@ -479,3 +479,22 @@ TEST_CASE ("how much one sound covers another")
         CHECK (gk::maskingOf (lead, quiet).score == Approx (0.0).margin (0.01));
     }
 }
+
+TEST_CASE ("a sound that swells slowly and has no beat gets a tempo it looked for, or none")
+{
+    // Noise that comes and goes every few seconds. What repeats in it is far slower than any tempo, so how alike
+    // the sound is to itself a beat later only falls, evenly, over the whole range that is looked in: there is no
+    // top in it to find more exactly. (Following that slope once led to a beat of less than nothing, and a
+    // measurement that never ended.)
+    for (const double every : { 3.2, 5.0, 7.5 })
+        for (const double rate : { 48000.0, 88200.0 })
+        {
+            Noise noise;
+            const auto timing = gk::timingOf (both (30.0, [&] (double t) { return 0.3 * (0.5 - 0.5 * std::cos (2.0 * pi * t / every)) * noise.next(); }, rate).sound());
+            INFO ("every " << every << " s at " << rate << ": " << timing.bpm.value_or (0.0));
+            // Between 50 and 220, give or take the half a step that finding a top exactly can move it
+            CHECK ((! timing.bpm.has_value() || (*timing.bpm > 49.0 && *timing.bpm < 232.0)));
+            CHECK (timing.firstBeatSeconds >= 0.0);
+            CHECK (timing.firstBeatSeconds < 1.5);
+        }
+}

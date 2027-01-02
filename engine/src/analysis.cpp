@@ -763,8 +763,14 @@ Timing timingOf (const Sound& sound)
             return {};
 
         const auto a = alike (static_cast<std::size_t> (at - 1)), b = most, c = alike (static_cast<std::size_t> (at + 1));
+
+        // The highest of the five is at their edge, and it goes on rising beyond: a slope, with no top near to
+        // find more exactly. (A curve through three points of a slope has its top anywhere, also before nothing.)
+        if (a > b || c > b)
+            return {};
+
         const auto bend = a - 2.0 * b + c;
-        return static_cast<double> (at) + (bend < 0 ? 0.5 * (a - c) / bend : 0.0);
+        return static_cast<double> (at) + (bend < 0 ? std::clamp (0.5 * (a - c) / bend, -0.5, 0.5) : 0.0);
     };
 
     if (const auto exact = topNear (best))
@@ -773,6 +779,10 @@ Timing timingOf (const Sound& sound)
     for (const double times : { 2.0, 4.0, 8.0, 16.0 })
         if (const auto exact = topNear (best * times))
             best = *exact / times;
+
+    // Never: a beat is at least as long as the shortest that was looked for, less what finding it exactly can move it
+    if (! std::isfinite (best) || best < 1.0)
+        return out;
 
     out.bpm = 60.0 * perSecond / best;
     out.confidence = std::max (0.0, std::min (1.0, bestAlike));

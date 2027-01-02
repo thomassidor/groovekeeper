@@ -29,6 +29,8 @@
 #include "project.h"
 #include "schemas.h"
 
+#include <atomic>
+#include <memory>
 #include <thread>
 #include <cstdint>
 #include <deque>
@@ -150,7 +152,17 @@ private:
     };
 
     std::unique_ptr<Measuring> measuring;
-    std::vector<std::thread> measurers;     // the threads that measure, joined before the next starts and at the end
+    // A thread that measures, and whether it has come to its end. Those that have are joined before the next starts.
+    // One that has not (its measurement was ended from outside, and it is still at work) is left to finish: waiting
+    // for it here would keep every command waiting with it.
+    struct Measurer
+    {
+        std::thread thread;
+        std::shared_ptr<std::atomic<bool>> over;
+    };
+
+    std::vector<Measurer> measurers;
+    void joinMeasurersThatAreOver();
     nlohmann::json startMeasuring (std::unique_ptr<Measuring>);
     void measureNext();
     void measured (const std::string& job, std::size_t take, nlohmann::json reading);

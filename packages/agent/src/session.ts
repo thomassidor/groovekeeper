@@ -20,6 +20,7 @@ import {
   measureMix,
   measureTrack,
   MeasureError,
+  NothingPlays,
   type AgentEngine,
   usualQuietMs,
   type Goal,
@@ -747,8 +748,10 @@ export class Session {
       try {
         after = await goalValue(this.engine, this.meta, goal, this.seenThrough);
       } catch (error) {
-        // A measurement that can't be made, or the engine itself falling over what the edit put in
-        unmeasured = error instanceof Error ? error.message : String(error);
+        // Nothing plays there any more, where something did: the edit took it all away. That is a value, none,
+        // and whether it is worse is for the goal to say: see below.
+        // Otherwise: a measurement that can't be made, or the engine itself falling over what the edit put in
+        if (!(error instanceof NothingPlays && before !== null)) unmeasured = error instanceof Error ? error.message : String(error);
       }
       // Worse too: what could be measured before and is silent now, unless less of it was the goal
       const worse = unmeasured !== null || (before !== null && after !== null && gotWorse(goal, before, after)) || (before !== null && after === null && goal.direction !== 'down');
@@ -822,7 +825,7 @@ export class Session {
           if (thing?.id && /\.(create|insert|add|split)$/.test(edits[index]!.command)) made.push(`${kind} ${thing.id}`);
         }
       });
-      const moved = before === null || after === null ? 'there is nothing to compare: one of the two could not be measured' : `${fixed(before)} before, ${fixed(after)} after`;
+      const moved = before !== null && after === null ? `${fixed(before)} before, and nothing sounds there now` : before === null || after === null ? 'there is nothing to compare: one of the two could not be measured' : `${fixed(before)} before, ${fixed(after)} after`;
       // An edit that left its goal where it was is kept, and said to have done nothing for it
       const still = before !== null && after !== null && fixed(before) === fixed(after);
       return [`Kept${still ? ', but the goal did not move' : ''}. ${inWords}: ${moved}.`, ...(made.length ? [`New: ${made.join(', ')}.`] : []), ...stale, count].join('\n');

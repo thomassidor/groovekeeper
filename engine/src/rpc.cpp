@@ -7,6 +7,8 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -333,9 +335,28 @@ Rpc::~Rpc()
     host.onPluginState ({});
     *alive = false;
 
-    for (auto& thread : measurers)
-        if (thread.joinable())
-            thread.join();
+    // A measuring thread ends within seconds of its sound. One that has not after that long is not waited for:
+    // it tells no one what it found, since this is gone.
+    for (int waited = 0; waited < 50 && std::any_of (measurers.begin(), measurers.end(), [] (const Measurer& one) { return ! one.over->load(); }); ++waited)
+        std::this_thread::sleep_for (std::chrono::milliseconds (100));
+
+    for (auto& one : measurers)
+        if (one.thread.joinable())
+        {
+            if (one.over->load())
+                one.thread.join();
+            else
+                one.thread.detach();
+        }
+}
+
+void Rpc::joinMeasurersThatAreOver()
+{
+    for (auto& one : measurers)
+        if (one.over->load() && one.thread.joinable())
+            one.thread.join();
+
+    measurers.erase (std::remove_if (measurers.begin(), measurers.end(), [] (const Measurer& one) { return ! one.thread.joinable(); }), measurers.end());
 }
 
 // What was changed in a third-party plugin's own window gets into the project as a command of the user: into its
@@ -898,22 +919,40 @@ void Rpc::measureNext()
             return;
         }
 
-        for (auto& thread : measurers)
-            if (thread.joinable())
-                thread.join();
+        joinMeasurersThatAreOver();
 
-        measurers.clear();
-        const auto& take = measuring->takes[at];
-        measurers.emplace_back ([this, id, at, audio, sections = take.sections, bars = take.bars, timingAndKey = take.timingAndKey, stillAlive = std::weak_ptr<bool> (alive)]
+        // Each thread that is still at work holds the whole sound it measures
+        if (measurers.size() >= 3)
         {
+            endMeasuring ("failed", "Three earlier measurements have not come to an end. Close the app and open it again.");
+            return;
+        }
+
+        const auto& take = measuring->takes[at];
+        auto over = std::make_shared<std::atomic<bool>> (false);
+        measurers.push_back ({ std::thread ([this, id, at, audio, over, sections = take.sections, bars = take.bars, timingAndKey = take.timingAndKey, stillAlive = std::weak_ptr<bool> (alive)]
+        {
+            // Said whichever way this ends
+            struct Over
+            {
+                std::shared_ptr<std::atomic<bool>> flag;
+                ~Over() { flag->store (true); }
+            } sayWhenOver { over };
+
             auto reading = readingOf ({ audio->samples.data(), audio->frames(), audio->channels, audio->sampleRate }, sections, timingAndKey, bars);
+
+            if (stillAlive.expired())
+                return;
+
+            // Before what was found is passed on: the next sound's thread starts from there, and joins this one
+            over->store (true);
 
             host.post ([this, id, at, reading = std::move (reading), stillAlive]() mutable
             {
                 if (! stillAlive.expired())
                     measured (id, at, std::move (reading));
             });
-        });
+        }), over });
     };
 
     if (take.state.is_null())
