@@ -3,14 +3,15 @@
 // pieces found each other once they were put together: the main process as one file, the window's page, the engine
 // beside the app, and the prompts and the schema the agent reads. A scripted model stands in for Claude: no login
 // is used and nothing is sent. The engine runs on the clock, so nothing is heard.
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readlinkSync, rmSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { FakeStep } from 'keeperkit/llm';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { makeSong, type Song } from '../../../packages/agent/test/song.ts';
 import { EngineClient, startEngine } from '../../../packages/protocol/src/index.ts';
+import { projectFileEnding } from '../src/project-file.ts';
 import { done, launch, until, type Running } from './in-app.ts';
 
 const packaged = process.env.GK_PACKAGED ? resolve(process.env.GK_PACKAGED) : undefined;
@@ -75,4 +76,27 @@ describe.skipIf(!packaged)('the app as it is installed', () => {
     expect(project.tracks.find((track) => track.id === song.bass)!.volumeDb).toBe(-14);
     expect(running.pageErrors).toEqual([]);
   }, 180000);
+
+  test("started again on a project's file, as a double-click starts it, the copy that runs opens that project", async () => {
+    // Another project, made with the engine that came with the app, and its file
+    const own = await startEngine({ program: ownEngine, device: 'clock', settings: join(folder, 'other engine') });
+    const client = await EngineClient.connect(own.port, own.token);
+    await client.command('project.create', { meta: { source: 'user' }, folder: join(folder, 'Paper Boat'), name: 'Paper Boat', bpm: 100 });
+    client.close();
+    await own.stop();
+    const file = join(folder, 'Paper Boat', `Paper Boat${projectFileEnding}`);
+    writeFileSync(file, 'A project file.\n');
+
+    // What the system runs for a double-click: the program, with the file as its last word
+    const second = spawn(packaged!, [`--user-data-dir=${join(folder, 'user')}`, file], { stdio: 'ignore', env: { ...(process.env as Record<string, string>), GK_ENGINE_DEVICE: 'clock', GK_OPEN_PROJECT: '' } });
+    const ended = await new Promise<number | string | null>((resolve) => {
+      const late = setTimeout(() => resolve('it was still running after 30 seconds'), 30000);
+      second.once('exit', (code) => (clearTimeout(late), resolve(code)));
+      second.once('error', (error) => (clearTimeout(late), resolve(`it could not be started: ${error.message}`)));
+    });
+    if (typeof ended === 'string') second.kill();
+    expect(ended).toBe(0);
+    await until('the project to be named', () => running.page.locator('.w-proj').textContent(), (name) => name === 'Paper Boat', 30000);
+    expect(running.pageErrors).toEqual([]);
+  }, 120000);
 });
