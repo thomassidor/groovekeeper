@@ -553,6 +553,13 @@ ol {
 }
 
 /* A note for the AI at a place in the timeline: a line at the place, and beside it the box it is written in */
+/* Note mode: the pointer points at a place. While the picture is dragged, it is held. */
+.lanes.is-noting .c-timeline {
+  cursor: crosshair;
+}
+.lanes.is-panning .c-timeline {
+  cursor: grabbing;
+}
 .lanes .tl-note-line {
   position: absolute;
   top: 0;

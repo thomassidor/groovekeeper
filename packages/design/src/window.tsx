@@ -170,8 +170,10 @@ export interface TrackAreaProps {
   children?: ReactNode;
   /** With it, two small buttons at the foot of the lanes show more or less of the song: +1 is in, −1 is out. */
   onZoom?: (step: 1 | -1) => void;
-  /** In the app: writes a note for the AI at the place where playback stands. */
+  /** In the app: switches note mode on or off. In it, a click or a drag in the timeline says where a note for the AI goes. */
   onNote?: () => void;
+  /** Note mode is on. */
+  noting?: boolean;
   /** Which of the two cannot go further: "in", "out" or both. */
   zoomEnds?: { in: boolean; out: boolean };
   /** With it, buttons beside those make the rows lower or taller, or as tall as lets all of them fill the panel. */
@@ -187,7 +189,7 @@ export interface TrackAreaProps {
 }
 
 /** The timeline's panel: the track names with their switches on the left, the lanes on the right. */
-export function TrackArea({ followAi, onFollowAi, headers, scrollY = 0, children, onZoom, onNote, zoomEnds, onRows, rowsEnds, rowHeight, onRowsKey, onRowsFocus }: TrackAreaProps) {
+export function TrackArea({ followAi, onFollowAi, headers, scrollY = 0, children, onZoom, onNote, noting, zoomEnds, onRows, rowsEnds, rowHeight, onRowsKey, onRowsFocus }: TrackAreaProps) {
   const follow = (
     <Switch on={followAi ?? false} disabled={followAi === null} onChange={onFollowAi}>
       Follow AI
@@ -216,7 +218,7 @@ export function TrackArea({ followAi, onFollowAi, headers, scrollY = 0, children
           <div className="w-tl-view">
             {onNote && (
               <span className="w-tl-zoom" role="group" aria-label="Note for the AI">
-                <Button small icon="message-square" title="Write a note for the AI at the playhead (C). Or right-click a place in the timeline." onPress={onNote}>
+                <Button small icon="message-square" on={!!noting} title="Note for the AI: press, then click a place in the timeline or drag across a track. At the playhead: C. A right-click is a note at any time." onPress={onNote}>
                   Note
                 </Button>
               </span>

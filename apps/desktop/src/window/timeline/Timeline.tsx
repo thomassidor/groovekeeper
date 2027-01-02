@@ -182,6 +182,10 @@ export function Timeline({ children }: { children?: ReactNode }) {
     const { limits: l, scrollX: x, scrollY: y } = now.current;
     setLooking((before) => ({ ...before, scrollX: Math.max(0, Math.min(l.x, x + dx)), scrollY: Math.max(0, Math.min(l.y, y + dy)) }));
   };
+  const scrollTo = (x: number, y: number): void => {
+    const { limits: l } = now.current;
+    setLooking((before) => ({ ...before, scrollX: Math.max(0, Math.min(l.x, x)), scrollY: Math.max(0, Math.min(l.y, y)) }));
+  };
   const zoomBy = (factor: number, x: number): void => {
     const { frame: f, pxPerBeat: zoom, scrollX: from, fit: least } = now.current;
     const next = zoomAbout({ pxPerBeat: zoom, scrollX: from }, x, factor, least, Math.max(least, mostPxPerBeat));
@@ -235,8 +239,10 @@ export function Timeline({ children }: { children?: ReactNode }) {
 
   // A click moves playback there and, in a track's lane, picks that track: the panel below then shows it
   const onClick = (event: MouseEvent<HTMLCanvasElement>): void => {
-    // The click that ends a drag across a lane is not one: the drag picked a stretch for a note
+    // The click that ends a drag is not one: the drag moved the picture, or picked a stretch for a note
     if (dragged.current) return void (dragged.current = false);
+    // In note mode a click points at the place the note is about
+    if (noting) return noteHere(event);
     const box = event.currentTarget.getBoundingClientRect();
     const row = rowAtY({ rulerHeight: size.ruler, rowHeight, scrollY, rows: lined }, event.clientY - box.top);
     const track = row === null ? null : tracks?.[row];
@@ -287,10 +293,19 @@ export function Timeline({ children }: { children?: ReactNode }) {
     if (!song) return;
     setNoteAt({ beat: Math.max(0, Math.min(song.lengthBeats, beat)), toBeat, trackId });
     setNoteWords('');
+    // The place is pointed at: note mode is over, and the pointer moves the picture again
+    setNoting(false);
   };
+  // Note mode: the Note button switches it on, and then a click, or a drag across a track's lane, says where the
+  // note goes. Outside it a drag moves the picture, as the owner asked for (2027-01-02): a drag that opened a note
+  // box was in the way of looking around. A right click is a note at that place at any time.
+  const [noting, setNoting] = useState(false);
   const onContextMenu = (event: MouseEvent<HTMLCanvasElement>): void => {
-    if (!song || !project) return;
     event.preventDefault();
+    noteHere(event);
+  };
+  const noteHere = (event: MouseEvent<HTMLCanvasElement>): void => {
+    if (!song || !project) return;
     const box = event.currentTarget.getBoundingClientRect();
     const y = event.clientY - box.top;
     const beat = beatAtX({ pxPerBeat, scrollX }, event.clientX - box.left);
@@ -301,19 +316,46 @@ export function Timeline({ children }: { children?: ReactNode }) {
     // Elsewhere on the ruler it is a note on the song at that bar, on a row a note on that track there
     openNote(beat, y < size.ruler ? null : (project.tracks[row]?.id ?? null));
   };
-  // A drag across a track's lane picks a stretch of that track, in whole bars, and opens the note for it. The
-  // window is listened to while the button is down, so that the drag may leave the lanes.
+  // A drag moves the picture: through the song sideways, through the tracks up and down. In note mode a drag
+  // across a track's lane picks a stretch of that track, in whole bars, and opens the note for it. The window is
+  // listened to while the button is down, so that the drag may leave the lanes.
   const [drag, setDrag] = useState<NoteAt | null>(null);
+  const [panning, setPanning] = useState(false);
   const dragged = useRef(false);
   const seen = useRef({ pxPerBeat, scrollX });
   seen.current = { pxPerBeat, scrollX };
+  const pan = (event: MouseEvent<HTMLCanvasElement>): void => {
+    const from = { x: event.clientX, y: event.clientY, scrollX: now.current.scrollX, scrollY: now.current.scrollY };
+    let moving = false;
+    const moved = (at: globalThis.MouseEvent): void => {
+      // A few pixels are a click with an unsteady hand
+      if (!moving && Math.hypot(at.clientX - from.x, at.clientY - from.y) < 6) return;
+      if (!moving) setPanning(true);
+      moving = true;
+      // (The picture is the user's for a while: playback does not take it along)
+      leftAlone.current = performance.now();
+      scrollTo(from.scrollX + from.x - at.clientX, from.scrollY + from.y - at.clientY);
+    };
+    const ended = (): void => {
+      window.removeEventListener('mousemove', moved);
+      window.removeEventListener('mouseup', ended);
+      if (!moving) return;
+      setPanning(false);
+      dragged.current = true;
+      // Released outside the lanes there is no click to take the mark away
+      setTimeout(() => void (dragged.current = false), 0);
+    };
+    window.addEventListener('mousemove', moved);
+    window.addEventListener('mouseup', ended);
+  };
   const onMouseDown = (event: MouseEvent<HTMLCanvasElement>): void => {
     if (event.button !== 0 || !song || !project) return;
+    dragged.current = false;
+    if (!noting) return pan(event);
     const box = event.currentTarget.getBoundingClientRect();
     const row = rowAtY({ rulerHeight: size.ruler, rowHeight, scrollY, rows: lined }, event.clientY - box.top);
     const track = row === null ? null : project.tracks[row];
     if (!track) return;
-    dragged.current = false;
     const from = { x: event.clientX, beat: beatAtX(seen.current, event.clientX - box.left) };
     let over: NoteAt | null = null;
     const moved = (now: globalThis.MouseEvent): void => {
@@ -408,7 +450,7 @@ export function Timeline({ children }: { children?: ReactNode }) {
       End: () => can && seek(song.endBeats),
       ArrowDown: () => pickBy(1),
       ArrowUp: () => pickBy(-1),
-      Escape: () => store.select(null),
+      Escape: () => (noting ? setNoting(false) : store.select(null)),
       '+': () => zoomBy(1.25, about),
       '=': () => zoomBy(1.25, about),
       '-': () => zoomBy(0.8, about),
@@ -578,16 +620,17 @@ export function Timeline({ children }: { children?: ReactNode }) {
       scrollY={scrollY}
       onZoom={(step) => zoomBy(step > 0 ? 1.25 : 0.8, zoomAt)}
       zoomEnds={{ out: !song || pxPerBeat <= fit, in: !song || pxPerBeat >= Math.max(fit, mostPxPerBeat) }}
-      onNote={song ? () => openNote(sentTo.current ?? playheadBeat, selected) : undefined}
+      onNote={song ? () => setNoting((on) => !on) : undefined}
+      noting={noting}
       onRows={stepRows}
       rowsEnds={{ lower: rowHeight <= lowestRow, taller: rowHeight >= tallestRow, fit: rows === 'fit' }}
       rowHeight={rows === null ? undefined : rowHeight}
     >
-      <div ref={lanes} className="lanes">
+      <div ref={lanes} className={`lanes${noting ? ' is-noting' : ''}${panning ? ' is-panning' : ''}`} data-noting={noting ? '' : undefined}>
         {scene && project ? (
           <TimelineCanvas
             scene={scene}
-            label={`The timeline of ${project.name}: ${count(project.tracks.length, 'track')}, ${count(project.sections.length, 'section')}. Click to move playback. With the keys: left and right move it a bar, up and down pick a track, plus and minus zoom, 0 shows the whole song, C writes a note for the AI where playback stands.`}
+            label={`The timeline of ${project.name}: ${count(project.tracks.length, 'track')}, ${count(project.sections.length, 'section')}. Click to move playback, drag to move the picture. With the keys: left and right move it a bar, up and down pick a track, plus and minus zoom, 0 shows the whole song, C writes a note for the AI where playback stands.`}
             tabIndex={0}
             onClick={onClick}
             onMouseDown={onMouseDown}

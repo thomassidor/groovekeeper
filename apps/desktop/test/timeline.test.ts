@@ -237,7 +237,7 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     expect([await indent('Bass DI'), await indent('Reverb'), await indent('Master')]).toEqual(Array(3).fill(await indent('Drums')));
     expect(names.slice(-2)).toEqual(['Reverb', 'Master']);
     expect(clips).toBeGreaterThan(200);
-    expect(await canvas().getAttribute('aria-label')).toBe('The timeline of Harbour Lights: 32 tracks, 8 sections. Click to move playback. With the keys: left and right move it a bar, up and down pick a track, plus and minus zoom, 0 shows the whole song, C writes a note for the AI where playback stands.');
+    expect(await canvas().getAttribute('aria-label')).toBe('The timeline of Harbour Lights: 32 tracks, 8 sections. Click to move playback, drag to move the picture. With the keys: left and right move it a bar, up and down pick a track, plus and minus zoom, 0 shows the whole song, C writes a note for the AI where playback stands.');
 
     // The whole song fits the lanes; the picture has their size, pixel for pixel
     const lanes = await box();
@@ -427,6 +427,50 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     await page.keyboard.up('Control');
     await until('all the way out', () => number('px-per-beat'), (zoom) => Math.abs(zoom - fit) < 1e-3);
     expect(await number('scroll-x')).toBe(0);
+  });
+
+  test('a drag moves the picture: through the song and through the tracks, and it picks nothing, moves no playback and opens no note', async () => {
+    const lanes = await box();
+    await canvas().focus();
+    await page.keyboard.press('Escape');
+    const picked = (): Promise<string[]> => page.locator('.w-tl-rows .c-tr.is-selected .c-tr-name').allTextContents();
+    const stood = await number('playhead-beat');
+    // Zoomed in, so that there is song to either side
+    await page.mouse.move(lanes.x + 300, lanes.y + 200);
+    await page.mouse.wheel(0, -400);
+    await until('zoomed in', () => number('scroll-x'), (x) => x > 300);
+    const [x, y] = [await number('scroll-x'), await number('scroll-y')];
+
+    // To the left and up by 120 and 66 pixels: the picture goes with the pointer, so what is seen is that much later
+    // in the song and further down the tracks
+    await page.mouse.move(lanes.x + 400, lanes.y + 300);
+    await page.mouse.down();
+    await page.mouse.move(lanes.x + 340, lanes.y + 270, { steps: 3 });
+    expect(await page.evaluate("getComputedStyle(document.querySelector('[data-gk=timeline]')).cursor")).toBe('grabbing');
+    await page.mouse.move(lanes.x + 280, lanes.y + 234, { steps: 3 });
+    await page.mouse.up();
+    await until('the picture moved', async () => [await number('scroll-x'), await number('scroll-y')], ([nowX, nowY]) => nowX === x + 120 && nowY === y + 66);
+    expect(await page.evaluate("getComputedStyle(document.querySelector('[data-gk=timeline]')).cursor")).not.toBe('grabbing');
+    // It was no click: no track is picked, playback stands where it stood, and there is no note
+    expect(await picked()).toEqual([]);
+    expect(await number('playhead-beat')).toBe(stood);
+    expect(await page.locator('[data-gk="note"]').count()).toBe(0);
+    expect(await page.locator('[data-gk="stretch"]').count()).toBe(0);
+
+    // Back, and no further than the song and the tracks go; it may end outside the lanes
+    await page.mouse.move(lanes.x + 100, lanes.y + 100);
+    await page.mouse.down();
+    await page.mouse.move(lanes.x + 700, lanes.y + 400, { steps: 3 });
+    await page.mouse.move(lanes.x + 5000, lanes.y + 3000, { steps: 2 });
+    await page.mouse.up();
+    await until('the start of the song and the first tracks', async () => [await number('scroll-x'), await number('scroll-y')], ([nowX, nowY]) => nowX === 0 && nowY === 0);
+    expect(await picked()).toEqual([]);
+
+    // The whole song again
+    await canvas().focus();
+    await page.keyboard.press('0');
+    await until('all the way out', () => number('px-per-beat'), (zoom) => Math.abs(zoom - 632 / (92 * 4)) < 1e-3);
+    expect(pageErrors).toEqual([]);
   });
 
   test('with the timeline in focus the keys move playback by bars and zoom; Space still plays', async () => {
@@ -849,9 +893,15 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     await page.keyboard.press('Escape');
     expect(await stretch.count()).toBe(0);
 
-    // A drag across the kick's lane, from inside bar 9 to inside bar 12: those four bars of the kick
+    // A drag across the kick's lane, from inside bar 9 to inside bar 12, in note mode: those four bars of the kick
     const kick = (await header('Kick').boundingBox())!;
     const y = kick.y + kick.height / 2;
+    const noteMode = page.getByRole('group', { name: 'Note for the AI' }).getByRole('button');
+    const noting = (): Promise<boolean> => page.locator('.lanes').evaluate((lanes) => lanes.classList.contains('is-noting'));
+    expect([await noteMode.getAttribute('aria-pressed'), await noting()]).toEqual(['false', false]);
+    await noteMode.click();
+    expect([await noteMode.getAttribute('aria-pressed'), await noting()]).toEqual(['true', true]);
+    expect(await page.evaluate("getComputedStyle(document.querySelector('[data-gk=timeline]')).cursor")).toBe('crosshair');
     await page.mouse.move(at.x + 34 * perBeat, y);
     await page.mouse.down();
     await page.mouse.move(at.x + 41 * perBeat, y, { steps: 4 });
@@ -863,6 +913,8 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     await note.waitFor();
     expect(await place()).toBe('Note for the AI \u00b7 on "Kick", bars 9 to 12 (Verse 1)');
     expect(await stretch.getAttribute('data-bars')).toBe('9 to 12');
+    // The place is said: note mode is over
+    expect([await noteMode.getAttribute('aria-pressed'), await noting()]).toEqual(['false', false]);
     const band = (await stretch.boundingBox())!;
     expect(band.x).toBeCloseTo(at.x + 32 * perBeat, 0);
     expect(band.width).toBeCloseTo(16 * perBeat, 0);
@@ -881,6 +933,21 @@ describe.skipIf(!engineProgram)('the timeline, with a song of 32 tracks', () => 
     await page.mouse.click(at.x + 34 * perBeat, at.y + 8, { button: 'right' });
     expect(await place()).toBe(`Note for the AI \u00b7 on "Kick", in Verse 1 (bars ${verse})`);
     await page.keyboard.press('Escape');
+    // In note mode a click says the place: a bar of that track. Playback stays where it is
+    await noteMode.click();
+    await page.mouse.click(at.x + 34 * perBeat, y);
+    await note.waitFor();
+    expect(await place()).toMatch(/^Note for the AI \u00b7 bar 9 \(0:\d\d, [^)]+\), on "Kick"$/);
+    expect(await number('playhead-beat')).toBe(stood);
+    await page.keyboard.press('Escape');
+    expect(await noting()).toBe(false);
+    // Escape leaves note mode with no note, and picks nothing off
+    await noteMode.click();
+    await canvas().focus();
+    await page.keyboard.press('Escape');
+    expect([await noting(), await note.count()]).toEqual([false, 0]);
+    await until('the kick still picked', () => header('Kick').evaluate((row) => row.classList.contains('is-selected')), (is) => is);
+
     // A drag of a few pixels is a click: playback goes there, and there is no note
     await page.mouse.move(at.x + 64 * perBeat, y);
     await page.mouse.down();
