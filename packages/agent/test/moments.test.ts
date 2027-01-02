@@ -156,7 +156,7 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     const faint = await call(session, 'add_moment', { section_id: sections[1], move: 'lift', track_ids: [ids.Bass], gain_db: 0.5, why: 'A little more bass in the chorus.' });
     expect(faint.isError).toBe(true);
     expect(faint.text).toMatch(
-      /^Lift: "Bass" plays 0\.5 dB louder through "Chorus"\. It was made and taken out again: in the mix it changes next to nothing over its stretch \(the level by \+0\.[0-3] dB, and most at (50|63) Hz, by \+0\.[3-6] dB; under 0\.5 dB of level and 1\.5 dB in any part of the spectrum can not be told\)\. A moment has to be heard\. Make the move of a track that is in front at this change, or pick another move: a drop_out is always heard, and the move "made" adds a sound of its own, a riser or an impact\. The song is as it was\.$/,
+      /^Lift: "Bass" plays 0\.5 dB louder through "Chorus"\. It was made and taken out again: in the mix it changes next to nothing over its stretch \(the level by \+0\.[0-3] dB, and most at (50|63) Hz, by \+0\.[3-6] dB; under 1 dB of level and 2\.5 dB in any part of the spectrum can not be told\)\. A moment has to be heard\. Make the move of a track that is in front at this change, or pick another move: a drop_out is always heard, and the move "made" adds a sound of its own, a riser or an impact\. The song is as it was\.$/,
     );
     expect(own(await project())).toEqual(own(before));
     expect(session.moments).toEqual([]);
@@ -173,8 +173,10 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     expect(mixChange(mix(-20, [-20, -30, -70]), mix(-20.2, [-20.4, -30.9, -55]))).toEqual({ levelDb: -0.2, bandHz: 1000, bandDb: -0.9, heard: false });
     // One that comes up from nothing to where it is heard is a change
     expect(mixChange(mix(-20, [-20, -30, -70]), mix(-20, [-20, -30, -40]))).toMatchObject({ bandHz: 4000, bandDb: 20, heard: true });
-    expect(mixChange(mix(-20, [-20, -30, -70]), mix(-20.2, [-20.4, -32, -70]))).toMatchObject({ bandHz: 1000, bandDb: -2, heard: true });
-    expect(mixChange(mix(-20, [-20, -30, -70]), mix(-20.6, [-20.6, -30.6, -70]))).toMatchObject({ levelDb: -0.6, heard: true });
+    expect(mixChange(mix(-20, [-20, -30, -70]), mix(-20.2, [-20.4, -33, -70]))).toMatchObject({ bandHz: 1000, bandDb: -3, heard: true });
+    expect(mixChange(mix(-20, [-20, -30, -70]), mix(-21.2, [-21.2, -31.2, -70]))).toMatchObject({ levelDb: -1.2, heard: true });
+    // (The moment the owner heard nothing of: 0.7 dB of level, 1.2 dB in its strongest band)
+    expect(mixChange(mix(-20, [-20, -30, -70]), mix(-19.3, [-18.8, -30, -70]))).toMatchObject({ levelDb: 0.7, bandDb: 1.2, heard: false });
     expect(mixChange(mix(-20, [-20, -30, -70]), mix(null, [-120, -120, -120]))).toMatchObject({ levelDb: null, heard: true });
     expect(changeWords({ levelDb: -0.8, bandHz: 2500, bandDb: 4.2, heard: true })).toBe('the level by -0.8 dB, and most at 2.5 kHz, by +4.2 dB');
     expect(stretchOf(before, { move: 'drop_out', section_id: sections[1]! })).toEqual({ fromBeat: 7, toBeat: 8 });
@@ -734,12 +736,12 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     expect((await call(session, 'remove_moment', { moment_id: first })).isError).toBe(false);
     expect(own(await project())).toEqual(own(before));
 
-    // A lift of 1.5 dB into D. The clip is then turned down a dB, as Mix may do, and the lift taken out: the clip
+    // A lift of 3 dB into D. The clip is then turned down a dB, as Mix may do, and the lift taken out: the clip
     // is a dB under where it began, not back at where it began
     const lift = idOf((await call(session, 'add_moment', { section_id: made[3], move: 'lift', track_ids: [ids.Vocals], why: 'The voice a little up for the end.' })).text);
     const clip = async () => (await project()).tracks.find((track) => track.name === 'Vocals')!.clips.find((one) => one.startBeats === 16)!;
-    expect((await clip()).gainDb).toBe(1.5);
-    await client.command('clip.setGain', { meta: user, clipId: (await clip()).id, gainDb: 0.5 });
+    expect((await clip()).gainDb).toBe(3);
+    await client.command('clip.setGain', { meta: user, clipId: (await clip()).id, gainDb: 2 });
     expect((await call(session, 'remove_moment', { moment_id: lift })).isError).toBe(false);
     expect((await clip()).gainDb).toBe(-1);
   }, 120000);

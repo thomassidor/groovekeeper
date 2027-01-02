@@ -85,7 +85,7 @@ export const moveHelp: Record<Move, string> = {
   made: 'made: a sound the app makes itself, for a change the song has nothing of its own for. "sound": "riser" (noise that gets louder and brighter over the bars before the section, up to its first beat), "downer" (the other way round, falling away from the first beat), "sub_drop" (one low note that falls from the first beat) or "impact" (a thump under a burst of noise on the first beat). "bars": 1, 2, 4 or 8 (a riser and a downer 2 if left out, an impact 2, a sub drop 1). "bright": "dull", "middle" (usual) or "bright": how bright a riser ends and the others begin. "tone": true builds a riser or a downer on the song\'s key note instead of noise alone; a sub drop and an impact follow the key by themselves.',
   glitch: 'glitch: the last beat or bar of one to four tracks before the section goes through a glitch device at the head of each track\'s own effects, in place of what they played there. "track_ids"; "glitch": "repeat" (their first slice again and again: "slice" "1/8", "1/16" (usual) or "1/32"), "tape_stop" (they slow down to a standstill, like a tape that is stopped, just before the section lands) or "crush" (they get coarse and gritty); "length": "beat" (usual) or "bar".',
   filter: 'filter: the last bar or two of one to four tracks before the section goes through a low-pass filter at the head of each track\'s own effects, in place of what they played there. For tracks with top: a voice, a synth, a guitar, hats. A bass line or a kick sounds under where the filter closes, and the move is refused there. "track_ids"; "filter": "close" (they get duller and duller until the section lands: into a quieter section, or before one that should hit) or "open" (they begin dull and clear up into the section); "bars": 1 (usual) or 2.',
-  lift: 'lift: one to four tracks play a little louder through the section. "track_ids"; "gain_db" from 0.5 to 3 (1.5 if left out).',
+  lift: 'lift: one to four tracks play a little louder through the section. "track_ids"; "gain_db" from 0.5 to 3 (3 if left out). Of one track, under 2.5 dB is not heard in the mix and is taken out again.',
 };
 
 export type MomentState = 'proposed' | 'kept' | 'dropped';
@@ -781,8 +781,12 @@ export function stretchOf(project: Project, spec: MoveSpec): { fromBeat: number;
   }
 }
 
-/** What a move has to change in the mix over its stretch to count as heard: the level of the whole, or one part of the spectrum. */
-export const changeHeard = { levelDb: 0.5, bandDb: 1.5 };
+/**
+ * What a move has to change in the mix over its stretch to count as heard: the level of the whole, or one part of
+ * the spectrum. Set by the moment the owner heard nothing of (a filter on a bass line: 0.7 dB of level, 1.2 dB
+ * at 63 Hz) and by two in the same song that stand out (3.2 dB and 4 dB in a band).
+ */
+export const changeHeard = { levelDb: 1, bandDb: 2.5 };
 
 export interface MixChange {
   /** The level of the mix over the stretch with the move, less the level before it. null: one side is silent. */
@@ -998,7 +1002,7 @@ function moveOf(build: Build, project: Project, spec: MoveSpec, given: Given): B
     case 'lift': {
       const ids = [...new Set(spec.track_ids ?? [])];
       if (ids.length < 1 || ids.length > 4) no('A lift takes one to four tracks in "track_ids".');
-      const gain = Math.min(3, Math.max(0.5, spec.gain_db ?? 1.5));
+      const gain = Math.min(3, Math.max(0.5, spec.gain_db ?? 3));
       const end = at + section.lengthBars * per;
       const names: string[] = [];
       for (const trackId of ids) {
