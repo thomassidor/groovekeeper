@@ -11,7 +11,7 @@ import { engineProgram } from '../../protocol/test/find-engine.ts';
 import { Director, newRunId, presets, Session, type Stage } from '../src/index.ts';
 import { byTheBook } from '../src/scripted.ts';
 import { measureTrack } from '../src/measure.ts';
-import { addedSoundOf, buildMove, filterFit, changesOf, flairBus, flairTracks, heardUnderDb, isFlair, liftToBeHeard, momentsText, mostLiftDb, mostMoments, MoveError, stepsOf, type Moment } from '../src/moments.ts';
+import { addedSoundOf, buildMove, changeWords, filterFit, mixChange, stretchOf, changesOf, flairBus, flairTracks, heardUnderDb, isFlair, liftToBeHeard, momentsText, mostLiftDb, mostMoments, MoveError, stepsOf, type Moment } from '../src/moments.ts';
 import { call, user, writeSound } from './song.ts';
 
 describe.skipIf(!engineProgram)('moments: the moves at the changes of section', () => {
@@ -76,7 +76,7 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
 
     const added = await call(session, 'add_moment', { section_id: sections[1], move: 'drop_out', why: 'The chorus lands harder after a breath.' });
     expect(added.isError).toBe(false);
-    expect(added.text).toMatch(/^mom_[0-9a-z]{12} is in\. Drop-out: everything stops for the last beat before "Chorus"\. The step into "Chorus": 0\.0 LU before, \+\d+\.\d LU with it\. The user will keep it or drop it\.$/);
+    expect(added.text).toMatch(/^mom_[0-9a-z]{12} is in\. Drop-out: everything stops for the last beat before "Chorus"\. In the mix it changes the level by (all there is|-[\d.]+ dB)(, and most at [\d.]+ k?Hz, by -[\d.]+ dB)?\. The step into "Chorus": 0\.0 LU before, \+\d+\.\d LU with it\. The user will keep it or drop it\.$/);
     const now = await project();
     // Every track's first clip ends a beat early, at beat 7, with a fade that does not click
     for (const track of now.tracks.filter((one) => one.kind === 'audio')) {
@@ -147,6 +147,40 @@ describe.skipIf(!engineProgram)('moments: the moves at the changes of section', 
     expect(then.tracks.filter((track) => isFlair(track)).map((track) => track.name).sort()).toEqual(['Flair', 'Flair echo', 'Flair space']);
     expect(flair(then, flairTracks.echo)).toEqual([]);
     expect(flair(then, flairTracks.space)).toEqual([[6, 3, 1], [12, 2, 2], [12, 2, 2]]);
+  }, 120000);
+
+  test('a move that changes next to nothing in the mix is taken out again, and the model is told why; one that is heard comes back with what it changed', async () => {
+    const before = await project();
+    const session = new Session({ engine: client, stage: 'arrange', runId: newRunId(), flair: 'plenty' });
+    // Half a dB more of one of three tracks that are as loud as each other: a sixth of a dB in the mix
+    const faint = await call(session, 'add_moment', { section_id: sections[1], move: 'lift', track_ids: [ids.Bass], gain_db: 0.5, why: 'A little more bass in the chorus.' });
+    expect(faint.isError).toBe(true);
+    expect(faint.text).toMatch(
+      /^Lift: "Bass" plays 0\.5 dB louder through "Chorus"\. It was made and taken out again: in the mix it changes next to nothing over its stretch \(the level by \+0\.[0-3] dB, and most at (50|63) Hz, by \+0\.[3-6] dB; under 0\.5 dB of level and 1\.5 dB in any part of the spectrum can not be told\)\. A moment has to be heard\. Make the move of a track that is in front at this change, or pick another move: a drop_out is always heard, and the move "made" adds a sound of its own, a riser or an impact\. The song is as it was\.$/,
+    );
+    expect(own(await project())).toEqual(own(before));
+    expect(session.moments).toEqual([]);
+    // The model goes on from there, with no word of a project it has not seen: 3 dB of it is heard
+    const clear = await call(session, 'add_moment', { section_id: sections[1], move: 'lift', track_ids: [ids.Bass], gain_db: 3, why: 'The bass carries the chorus.' });
+    expect(clear.isError).toBe(false);
+    expect(clear.text).toMatch(/Lift: "Bass" plays 3 dB louder through "Chorus"\. In the mix it changes the level by \+[\d.]+ dB, and most at (50|63) Hz, by \+(2\.[5-9]|3(\.[0-5])?) dB\. The step into "Chorus":/);
+    expect(session.moments).toHaveLength(1);
+
+    // What the measure goes by
+    const bandsHz = [63, 1000, 4000];
+    const mix = (rmsDb: number | null, spectrum: number[]) => ({ dynamics: { rmsDb, crestDb: null, peakToLoudnessDb: null }, spectrum, bandsHz });
+    // (A band more than 30 dB under the loudest carries nothing that is heard in the mix: what it does is not counted)
+    expect(mixChange(mix(-20, [-20, -30, -70]), mix(-20.2, [-20.4, -30.9, -55]))).toEqual({ levelDb: -0.2, bandHz: 1000, bandDb: -0.9, heard: false });
+    // One that comes up from nothing to where it is heard is a change
+    expect(mixChange(mix(-20, [-20, -30, -70]), mix(-20, [-20, -30, -40]))).toMatchObject({ bandHz: 4000, bandDb: 20, heard: true });
+    expect(mixChange(mix(-20, [-20, -30, -70]), mix(-20.2, [-20.4, -32, -70]))).toMatchObject({ bandHz: 1000, bandDb: -2, heard: true });
+    expect(mixChange(mix(-20, [-20, -30, -70]), mix(-20.6, [-20.6, -30.6, -70]))).toMatchObject({ levelDb: -0.6, heard: true });
+    expect(mixChange(mix(-20, [-20, -30, -70]), mix(null, [-120, -120, -120]))).toMatchObject({ levelDb: null, heard: true });
+    expect(changeWords({ levelDb: -0.8, bandHz: 2500, bandDb: 4.2, heard: true })).toBe('the level by -0.8 dB, and most at 2.5 kHz, by +4.2 dB');
+    expect(stretchOf(before, { move: 'drop_out', section_id: sections[1]! })).toEqual({ fromBeat: 7, toBeat: 8 });
+    expect(stretchOf(before, { move: 'filter', section_id: sections[2]!, bars: 2 })).toEqual({ fromBeat: 8, toBeat: 16 });
+    expect(stretchOf(before, { move: 'lift', section_id: sections[1]! })).toEqual({ fromBeat: 8, toBeat: 16 });
+    expect(stretchOf(before, { move: 'tail', section_id: sections[1]! })).toBeNull();
   }, 120000);
 
   test('what a move adds is made to be heard: measured against the mix where it plays, and lifted when it is far under it', async () => {

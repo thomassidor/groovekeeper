@@ -29,7 +29,7 @@ import {
   type Waiting,
 } from './measure.ts';
 import { heardAt, pluginText } from './learn.ts';
-import { addedSoundOf, brightWords, buildMove, copiesFollow, filterFit, filterHeardDb, liftToBeHeard, type FilterFit, flairTracks, changesOf, doublePlan, glitchKinds, inTheWay, madeOf, madeSounds, moveHelp, MoveError, momentEffects, momentsText, movesFor, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Given, type Moment, type MoveSpec, type SoundRecipe, type Tightness } from './moments.ts';
+import { addedSoundOf, brightWords, buildMove, changeHeard, changeWords, copiesFollow, filterFit, filterHeardDb, liftToBeHeard, mixChange, stretchOf, type FilterFit, flairTracks, changesOf, doublePlan, glitchKinds, inTheWay, madeOf, madeSounds, moveHelp, MoveError, momentEffects, momentsText, movesFor, mostMoments, newId, standing, stepsOf, stepWords, tightness, type Given, type Moment, type MoveSpec, type SoundRecipe, type Tightness } from './moments.ts';
 import { samplesText, type SampleSource } from './samples.ts';
 import { analysisText, beatsPerBar, clock, comparisonText, maskingText, partsText, projectText, songSeconds, trackText, unusedVariants, type MeasureDetail } from './say.ts';
 import { recordedTempo, tempoWords } from './tempo.ts';
@@ -361,7 +361,13 @@ export class Session {
    * clips are lifted where it is too far under it (see `addedSound` in moments.ts). What was found, in words for
    * the model. The lift is part of the moment: it is put in again as loud as it was made here.
    */
-  private async madeHeard(moment: Moment): Promise<string> {
+  private async madeHeard(moment: Moment): Promise<{ words: string; silent?: boolean }> {
+    const said = await this.levelled(moment);
+    return said === null ? { words: '', silent: true } : { words: said };
+  }
+
+  /** null: what the moment added makes no sound. */
+  private async levelled(moment: Moment): Promise<string | null> {
     const project = await this.project();
     const sound = addedSoundOf(project, moment);
     if (!sound) return '';
@@ -377,7 +383,7 @@ export class Session {
       if (!(error instanceof MeasureError) || this.stopped) throw error;
       return '';
     }
-    if (own === null) return ' What it added makes no sound there.';
+    if (own === null) return null;
     if (mix === null) return '';
     const under = Math.round((mix - own) * 10) / 10;
     const lift = liftToBeHeard(mix, own);
@@ -1352,6 +1358,20 @@ export class Session {
             return refuse(`${error.message} Nothing was changed.`);
           }
           const section = change!.section;
+          // A moment has to be heard (the owner, 2027-01-02: "a general fix so flair actually adds something"). A
+          // move that changes what the song's own tracks play is measured in the mix, over the stretch it works
+          // in, before it and with it; one that adds a sound of its own is held against the mix by itself
+          const stretch = stretchOf(now, input);
+          const range = stretch ? { from: { beats: stretch.fromBeat }, to: { beats: stretch.toBeat } } : null;
+          const mixThere = async (): Promise<Analysis | null> => {
+            try {
+              return await measureMix(this.engine, this.meta, range!, null, this.untilStopped);
+            } catch (error) {
+              if (!(error instanceof MeasureError) || this.stopped) throw error;
+              return null;
+            }
+          };
+          const before = range ? await mixThere() : null;
           const done = await this.engine.command('batch.apply', { meta: { ...this.meta, reason: built.words, baseRevision: now.revision }, commands: stepsOf(now, built, 'in') });
           // Its own change: the model has seen the project up to here as far as it had before
           if (this.seen !== null && (this.seen === project.revision || this.seen === now.revision)) this.seen = done.revision;
@@ -1361,7 +1381,28 @@ export class Session {
           this.toldOfMoments();
           // (A filter: where it closes on each track, and what that takes off what is heard of it)
           const fits = Object.entries(given.filters ?? {}).map(([id, fit]) => `at ${fit.closedHz} Hz on "${now.tracks.find((track) => track.id === id)?.name ?? id}", which takes ${fit.takesDb} dB off what is heard of it`);
-          const heard = fits.length ? ` The filter closes ${fits.join('; ')}.` : await this.madeHeard(moment);
+          let heard = fits.length ? ` The filter closes ${fits.join('; ')}.` : '';
+          // What can not be heard is taken out again, and the model is told why: it makes another move there
+          const unheard = async (why: string): Promise<never> => {
+            const as = await this.project();
+            const out = await this.engine.command('batch.apply', { meta: { ...this.meta, reason: `Taken out again, since it would not be heard: ${built.words}`, baseRevision: as.revision }, commands: stepsOf(as, moment, 'out') });
+            if (this.seen !== null && this.seen === as.revision) this.seen = out.revision;
+            this.moments.splice(this.moments.indexOf(moment), 1);
+            this.toldOfMoments();
+            return refuse(`${built.words} It was made and taken out again: ${why} A moment has to be heard. Make the move of a track that is in front at this change, or pick another move: a drop_out is always heard, and the move "made" adds a sound of its own, a riser or an impact. The song is as it was.`);
+          };
+          if (!range) {
+            const added = await this.madeHeard(moment);
+            if (added.silent) await unheard('what it added makes no sound there.');
+            heard += added.words;
+          } else if (before) {
+            const after = await mixThere();
+            if (after) {
+              const change = mixChange(before, after);
+              if (!change.heard) await unheard(`in the mix it changes next to nothing over its stretch (${changeWords(change)}; under ${changeHeard.levelDb} dB of level and ${changeHeard.bandDb} dB in any part of the spectrum can not be told).`);
+              heard += ` In the mix it changes ${changeWords(change)}.`;
+            }
+          }
           const after = changesOf(await this.project(), await this.mixOrNone()).find((one) => one.section.id === section.id)?.step ?? null;
           moment.stepAfter = after;
           this.toldOfMoments();

@@ -754,6 +754,74 @@ export function liftToBeHeard(mixDb: number | null, ownDb: number | null): numbe
   return lift < 1 ? 0 : Math.min(mostLiftDb, Math.round(lift * 10) / 10);
 }
 
+/**
+ * Where a move that changes what the song's own tracks play does so, in beats: the stretch over which the mix is
+ * measured before the move and with it. null for a move that adds a sound of its own (`addedSound`): that one is
+ * held against the mix by itself.
+ */
+export function stretchOf(project: Project, spec: MoveSpec): { fromBeat: number; toBeat: number } | null {
+  if (addedSound.includes(spec.move)) return null;
+  const section = project.sections.find((one) => one.id === spec.section_id);
+  if (!section) return null;
+  const per = beatsPerBar(project);
+  const at = (section.startBar - 1) * per;
+  const before = (beats: number): { fromBeat: number; toBeat: number } => ({ fromBeat: Math.max(0, at - beats), toBeat: at });
+  switch (spec.move) {
+    case 'drop_out':
+    case 'glitch':
+      return before(spec.length === 'bar' ? per : 1);
+    case 'stutter':
+      return before(spec.length_beats === 2 ? 2 : 1);
+    case 'fill':
+    case 'filter':
+      return before((spec.bars === 2 ? 2 : 1) * per);
+    // A lift and a double go through the section: its first bars say whether they are heard
+    default:
+      return { fromBeat: at, toBeat: at + Math.min(2, section.lengthBars) * per };
+  }
+}
+
+/** What a move has to change in the mix over its stretch to count as heard: the level of the whole, or one part of the spectrum. */
+export const changeHeard = { levelDb: 0.5, bandDb: 1.5 };
+
+export interface MixChange {
+  /** The level of the mix over the stretch with the move, less the level before it. null: one side is silent. */
+  levelDb: number | null;
+  /** The third of an octave that changed most, among those that carry sound, and by how much. null: none carries sound. */
+  bandHz: number | null;
+  bandDb: number;
+  heard: boolean;
+}
+
+/**
+ * What a move changed in the mix over its stretch, from the mix measured there before it and with it. A band
+ * counts where it is within 30 dB of the loudest on either side: further down nothing is heard of it in the mix.
+ */
+export function mixChange(before: Pick<Analysis, 'dynamics' | 'spectrum' | 'bandsHz'>, after: Pick<Analysis, 'dynamics' | 'spectrum' | 'bandsHz'>): MixChange {
+  const [was, is] = [before.dynamics.rmsDb, after.dynamics.rmsDb];
+  const levelDb = was === null || is === null ? null : Math.round((is - was) * 10) / 10;
+  const top = Math.max(...before.spectrum, ...after.spectrum);
+  let bandHz: number | null = null;
+  let bandDb = 0;
+  before.spectrum.forEach((db, i) => {
+    const with_ = after.spectrum[i] ?? db;
+    if (Math.max(db, with_) < top - 30) return;
+    // (What is under the floor of what counts is as good as there: a band that empties does not read as 90 dB)
+    const by = Math.max(with_, top - 40) - Math.max(db, top - 40);
+    if (Math.abs(by) > Math.abs(bandDb)) [bandHz, bandDb] = [before.bandsHz[i] ?? null, Math.round(by * 10) / 10];
+  });
+  // Sound where there was none, or none where there was sound, is heard
+  const heard = (was === null) !== (is === null) || (levelDb !== null && Math.abs(levelDb) >= changeHeard.levelDb) || Math.abs(bandDb) >= changeHeard.bandDb;
+  return { levelDb, bandHz, bandDb, heard };
+}
+
+/** A change of the mix, in words for the model: "the level by -0.8 dB, and most at 2.5 kHz, by +4.2 dB". */
+export function changeWords(change: MixChange): string {
+  const signed = (db: number): string => `${db > 0 ? '+' : ''}${db} dB`;
+  const hz = change.bandHz === null ? null : change.bandHz >= 1000 ? `${Math.round(change.bandHz / 100) / 10} kHz` : `${change.bandHz} Hz`;
+  return `the level by ${change.levelDb === null ? 'all there is' : signed(change.levelDb)}${hz ? `, and most at ${hz}, by ${signed(change.bandDb)}` : ''}`;
+}
+
 /** The A-weighting of a frequency in dB: about how much the ear makes of it at a moderate level. 0 at 1 kHz. */
 export function aWeightDb(hz: number): number {
   const f2 = hz * hz;
