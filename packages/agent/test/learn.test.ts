@@ -110,7 +110,8 @@ describe.skipIf(!engineProgram)('learning an effect by listening', () => {
     expect(width.heard).toContain('width');
     expect(width.places[0]!.correlation).toBe(1);
     expect(width.places[2]!.correlation!).toBeLessThan(width.places[1]!.correlation!);
-  });
+    // (Ten listenings, each a render: on a slow machine of CI they took more than the usual half minute, once)
+  }, 120000);
 });
 
 describe.skipIf(!engineProgram || !testPluginFolder)('learning a third-party plugin by listening', () => {
@@ -352,6 +353,35 @@ describe.skipIf(!engineProgram || !testPluginFolder)('learning a third-party plu
     expect(three.text).toContain('is put in and set by an edit that holds those two commands and nothing else');
     expect(await pluginsOn()).toHaveLength(2);
     await client.command('plugin.remove', { meta: user, pluginId: second.id });
+
+    // Put in switched off, to look at its window before it is heard. A plugin takes settings only while sound runs
+    // through it, and switched on as it comes it would be judged by settings nobody chose: so it is switched on and
+    // set by one edit, judged once.
+    const high = { measure: 'band_db', of: trackOf.id, hz: 4000, direction: 'up' };
+    // (The user took a plugin out just now: the model looks again before it edits)
+    await call(session, 'get_project');
+    const off = await call(session, 'edit_plugins', { reason: 'A third one, switched off, to look at first.', goal: high, commands: [{ command: 'plugin.insert', params: { trackId: trackOf.id, type: 'vst3', plugin: found.id, bypass: true } }] });
+    expect(off.text).toMatch(/^Kept/);
+    const third = (await pluginsOn()).at(-1)!;
+    expect(third.bypass).toBe(true);
+    expect(await asText({ plugin_id: third.id })).toContain('switch it on and set it in one edit that holds plugin.bypass with "bypass": false and then plugin.setParameters for it');
+    const onAndSet = (text: string) =>
+      call(session, 'edit_plugins', { reason: 'Switched on, and driven.', goal: high, commands: [{ command: 'plugin.bypass', params: { pluginId: third.id, bypass: false } }, { command: 'plugin.setParameters', params: { pluginId: third.id, parameters: { [drive.id]: text } } }] });
+    const editsSoFar = session.actions.length;
+    const switched = await onAndSet('10 dB');
+    expect(switched.text).toMatch(/^Kept\. the band around 4000 Hz of /);
+    expect((await pluginsOn()).at(-1)).toMatchObject({ id: third.id, bypass: false });
+    expect(await asText({ plugin_id: third.id })).toContain('now "10.0 dB".');
+    expect(session.actions).toHaveLength(editsSoFar + 1);
+    // Settings it does not have: it is switched off again, and no edit is counted
+    await client.command('plugin.bypass', { meta: user, pluginId: third.id, bypass: true });
+    await call(session, 'get_project');
+    const notOn = await onAndSet('a lot');
+    expect(notOn.isError).toBe(true);
+    expect(notOn.text).toMatch(/^The plugin was switched on, but could not be set: .+ It was switched off again, and the project is as it was before this edit\. No edit is counted\.$/s);
+    expect((await pluginsOn()).at(-1)).toMatchObject({ id: third.id, bypass: true });
+    expect(session.actions).toHaveLength(editsSoFar + 1);
+    await client.command('plugin.remove', { meta: user, pluginId: third.id });
 
     // In a run, a picture that went to the model is kept beside the run's file, and the call names it: the runs
     // folder shows all that was sent

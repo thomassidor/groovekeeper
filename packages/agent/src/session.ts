@@ -383,6 +383,18 @@ export class Session {
     return set!.params.pluginId === 'new' || (typeof put!.params.id === 'string' && set!.params.pluginId === put!.params.id);
   }
 
+  /**
+   * An edit that switches a plugin of the user's on and sets it: plugin.bypass with "bypass": false, then
+   * plugin.setParameters for the same plugin. A plugin takes settings only while sound runs through it, so one
+   * that was put in switched off (to look at its window first) can't be set before it is on; and switched on as it
+   * comes it is heard with settings that are nobody's choice. The two are sent one after the other and judged as one.
+   */
+  private ownPluginOn(project: Project, edits: EditCommand[]): boolean {
+    const [on, set] = edits;
+    if (edits.length !== 2 || on!.command !== 'plugin.bypass' || on!.params.bypass !== false || set!.command !== 'plugin.setParameters' || set!.params.pluginId !== on!.params.pluginId) return false;
+    return this.ownPluginSet(project, set!) !== null;
+  }
+
   /** What a stage does not do, whatever the commands allow. */
   private rules(project: Project, edits: EditCommand[]): void {
     const effects = effectsOf[this.stage];
@@ -681,8 +693,10 @@ export class Session {
       edits[0] = { command: edits[0]!.command, params: { ...edits[0]!.params, id } };
       edits[1] = { command: edits[1]!.command, params: { ...edits[1]!.params, pluginId: id } };
     }
+    const on = !pair && this.ownPluginOn(project, edits);
+    const two = pair || on;
     // The settings of a plugin that is not there yet touch the track it is put on: the insert says which
-    this.rules(project, pair ? [edits[0]!] : edits);
+    this.rules(project, two ? [edits[0]!] : edits);
     const big = await this.bigMoves(project, edits);
     const why = input.why_further?.trim() ?? '';
     if (big.length && !why) {
@@ -691,7 +705,7 @@ export class Session {
 
     // A fader moved under a moment's copy: the copy's gain goes with it, in the same step, so that it is measured,
     // kept and taken back with the edit
-    const follow = pair ? [] : copiesFollow(project, this.moments, edits);
+    const follow = two ? [] : copiesFollow(project, this.moments, edits);
     const sent = follow.length ? [...edits, ...follow.map((one) => ({ command: 'clip.setGain', params: { clipId: one.clipId, gainDb: one.gainDb } }))] : edits;
 
     let before: number | null;
@@ -711,7 +725,8 @@ export class Session {
       let applied: { revision: number; results: unknown[] };
       // The revision of the edit's first step, where it makes more than one
       let first: number | null = null;
-      if (pair) {
+      if (two) {
+        const [did, undid] = pair ? ['put in', 'taken out again'] : ['switched on', 'switched off again'];
         const put = await this.engine.command('batch.apply', { meta, commands: [edits[0]!] });
         first = put.revision;
         try {
@@ -722,16 +737,16 @@ export class Session {
           // Not set as asked: the plugin is not left in the song as it came
           const inStep = this.seen === null || put.revision === this.seen + 1;
           if (inStep) this.seen = put.revision;
-          let out = 'It was taken out again, and the project is as it was before this edit.';
+          let out = `It was ${undid}, and the project is as it was before this edit.`;
           try {
             const took = await this.takeBack(put.revision, 'Taken back: the plugin could not be set as asked.');
             if ('revision' in took) {
               if (inStep) this.seen = took.revision;
-            } else out = `It could not be taken out again (${took.why}): it stands in the project as it came. Look at the project with get_project before you go on.`;
+            } else out = `It could not be ${undid} (${took.why}): it stands in the project as it came. Look at the project with get_project before you go on.`;
           } catch (undoError) {
-            out = `It could not be taken out again (${undoError instanceof Error ? undoError.message : String(undoError)}): it stands in the project as it came. Look at the project with get_project before you go on.`;
+            out = `It could not be ${undid} (${undoError instanceof Error ? undoError.message : String(undoError)}): it stands in the project as it came. Look at the project with get_project before you go on.`;
           }
-          return refuse(`The plugin was put in, but could not be set: ${error.message} ${out} No edit is counted.`);
+          return refuse(`The plugin was ${did}, but could not be set: ${error.message} ${out} No edit is counted.`);
         }
       } else if (this.ownPluginSet(project, edits[0]!)) {
         // Alone, as the rules have seen to, and sent as itself: a step like any other, which undo takes back
@@ -1052,14 +1067,14 @@ export class Session {
             return `${got.plugin.id} on ${got.trackId}${got.plugin.bypass ? ', bypassed' : ''}:\n${effectText(got.plugin.type)}\nSet now: ${JSON.stringify(got.plugin.parameters)}`;
           }
           const { profile } = await this.engine.command('plugin.getProfile', { meta: this.meta, plugin: got.plugin.plugin!.id });
-          return `${got.plugin.id} on ${got.trackId}${got.plugin.bypass ? ', bypassed' : ''}: "${profile.name}", a plugin of the user's. Its parameters are set by what the plugin shows, as text, with plugin.setParameters in an edit that holds nothing else.${profile.aiMayLook ? ' look_at_plugin shows its window.' : ''}\n${pluginText(profile, got.shown ?? {})}`;
+          return `${got.plugin.id} on ${got.trackId}${got.plugin.bypass ? ', bypassed' : ''}: "${profile.name}", a plugin of the user's. Its parameters are set by what the plugin shows, as text, with plugin.setParameters in an edit that holds nothing else.${got.plugin.bypass ? ' It is switched off, and a plugin takes settings only while sound runs through it: switch it on and set it in one edit that holds plugin.bypass with "bypass": false and then plugin.setParameters for it, and nothing else. That edit is judged once, with the plugin set as you asked.' : ''}${profile.aiMayLook ? ' look_at_plugin shows its window.' : ''}\n${pluginText(profile, got.shown ?? {})}`;
         }
         if (input.plugin) {
           const { plugins } = await this.engine.command('plugin.list', { meta: this.meta });
           const found = plugins.find((plugin) => plugin.id === input.plugin && plugin.aiMayUse);
           if (!found) return refuse(`There is no plugin "${input.plugin}" that the user lets you use. The ones you may use: ${plugins.filter((plugin) => plugin.aiMayUse).map((plugin) => `"${plugin.name}" (${plugin.id})`).join('; ') || 'none'}.`);
           const { profile } = await this.engine.command('plugin.getProfile', { meta: this.meta, plugin: found.id });
-          return `"${profile.name}" by ${profile.maker}, a plugin of the user's (plugin.insert with type "vst3" and "plugin": "${found.id}"; it starts as it comes and takes no parameters there). Its parameters are set by what the plugin shows, as text, with plugin.setParameters. Put it in and set it in one edit that holds those two commands and nothing else: plugin.insert, then plugin.setParameters with "pluginId": "new" and the settings you want it to start with. The edit is judged once, on its goal, with the plugin set as you asked; the plugin's own starting settings are never judged. Set what matters for the goal there (a compressor's threshold and makeup, a reverb's mix): a plugin that is put in without settings is judged as it comes. After that, each change to it is a plugin.setParameters edit that holds nothing else.\n${pluginText(profile)}`;
+          return `"${profile.name}" by ${profile.maker}, a plugin of the user's (plugin.insert with type "vst3" and "plugin": "${found.id}"; it starts as it comes and takes no parameters there). Its parameters are set by what the plugin shows, as text, with plugin.setParameters. Put it in and set it in one edit that holds those two commands and nothing else: plugin.insert, then plugin.setParameters with "pluginId": "new" and the settings you want it to start with. The edit is judged once, on its goal, with the plugin set as you asked; the plugin's own starting settings are never judged. Set what matters for the goal there (a compressor's threshold and makeup, a reverb's mix): a plugin that is put in without settings is judged as it comes. After that, each change to it is a plugin.setParameters edit that holds nothing else.${profile.aiMayLook ? ' To see its window before it is heard: put it in alone with "bypass": true, call look_at_plugin, then switch it on and set it in one edit that holds plugin.bypass with "bypass": false and then plugin.setParameters for it, and nothing else.' : ''}\n${pluginText(profile)}`;
         }
         if (input.type) {
           if (momentEffects.includes(input.type)) return refuse(`"${input.type}" belongs to a moment at a change of section: add_moment puts it in, in Arrange. It is not an effect to put on a track by hand.`);

@@ -146,7 +146,9 @@ describe.skipIf(!hasElectron)('the gallery page, in the browser the app has', ()
       // letters on macOS, which is not the same each time: measured there, two pixels of one letter apart by 6 of
       // 255. So 8 is let through: nothing that an eye sees, and a wrong colour or a moved line is far more.
       const { count, where } = painted[i] ? pixelsApart(a, b, 48) : pixelsApart(a, b, 8);
-      if (count > (painted[i] ? a.width * a.height * 0.0005 : 0)) {
+      // (And on macOS a pixel or two of a letter can be apart by a little more than that, in one run and not the
+      // next: seen in CI, 2 of 659 120 and 2 of 498 960. A handful is let through there.)
+      if (count > (painted[i] ? a.width * a.height * 0.0005 : process.platform === 'darwin' ? 6 : 0)) {
         apart.push(`${group.name}: ${count} of ${a.width * a.height} pixels, ${where}`);
         // Both pictures, for a person who goes looking
         const folder = join(design, 'dist', 'shots', 'apart');
